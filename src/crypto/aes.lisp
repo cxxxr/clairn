@@ -3,7 +3,7 @@
 ;;;; and key wrap (RFC 3394).
 
 (defpackage :clairn/crypto/aes
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/crypto/hash #:octets-integer #:integer-octets #:concat-octets #:xor-octets)
   (:export #:aes-supported-key-p #:aes-cbc-encrypt #:aes-cbc-decrypt #:aes-ctr #:aes-gcm-encrypt
            #:aes-gcm-decrypt #:aes-kw-wrap #:aes-kw-unwrap))

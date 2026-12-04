@@ -2,7 +2,7 @@
 ;;;; codec of the video track, and where each of its frames is.
 
 (defpackage :clairn/media/container
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:export #:media #:make-media #:media-p #:media-duration #:media-width #:media-height
            #:media-video-codec #:media-audio-codec #:media-frames #:media-codec-private
            #:media-data #:media-decoder

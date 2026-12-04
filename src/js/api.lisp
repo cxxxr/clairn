@@ -1,6 +1,6 @@
 ;;;; The embedding API of the JavaScript engine.
 ;;;;
-;;;; Everything an embedder (the browser) needs is exported from CLAIRN.JS
+;;;; Everything an embedder (the browser) needs is exported from CLAIRN/JS
 ;;;; here.  A short tour:
 ;;;;
 ;;;;   (defvar *realm* (js:make-realm))            ; a global object with all built-ins
@@ -115,7 +115,7 @@
 ;;;; (lambda (level text)), or replace the global `console`.
 
 (defpackage :clairn/js/api
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/unicode #:lisp-string-to-utf16 #:utf16-to-lisp-string)
   (:import-from :clairn/js/numconv #:integer-to-double)
   (:import-from :clairn/js/types #:*realm* #:*symbol-to-string-tag* #:*vm* #:+attr-accessor+

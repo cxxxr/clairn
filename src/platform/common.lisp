@@ -3,7 +3,7 @@
 ;;;; JavaScript host).  The rest of Clairn calls only these.
 
 (defpackage :clairn/platform/common
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:export #:exchange #:run-main #:exit #:getenv #:command-line-arguments #:program-file
            #:read-file-octets #:write-file-octets #:file-exists-p #:ensure-directory #:move-file
            #:remove-file #:current-time-ms #:random-octets #:pmap #:collect-garbage-when-idle

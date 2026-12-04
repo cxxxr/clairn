@@ -3,7 +3,7 @@
 ;;;; again, and the result is that of restyling the whole document.
 
 (defpackage :clairn-tests/browser/has-restyle
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/browser/window #:test-data-url)
   (:import-from :clairn/browser)
   (:import-from :clairn/browser/loader)
@@ -23,22 +23,22 @@ section:has(> p[data-x]) { color: rgb(0, 0, 255) }
 
 #-(and clysm (not clysm-native))
 (defun has-restyle-page (body)
-  (let ((page (clairn.browser:load-page
-               (test-data-url (clairn.util:concat *has-restyle-sheet* body))
+  (let ((page (clairn/browser:load-page
+               (test-data-url (clairn/util:concat *has-restyle-sheet* body))
                :width 400 :height 300 :scripting t)))
-    (clairn.browser::page-flush page)
+    (clairn/browser::page-flush page)
     page))
 
 #-(and clysm (not clysm-native))
 (defun has-restyle-colors (page)
   "The color of every element of PAGE with an id, as (id . color)."
   (let ((colors '()))
-    (clairn.dom:do-descendants (node (clairn.browser:page-document page))
-      (when (and (clairn.dom:element-p node) (clairn.dom:get-attribute node "id"))
-        (push (cons (clairn.dom:get-attribute node "id")
-                    (clairn.browser:page-eval
+    (clairn/dom:do-descendants (node (clairn/browser:page-document page))
+      (when (and (clairn/dom:element-p node) (clairn/dom:get-attribute node "id"))
+        (push (cons (clairn/dom:get-attribute node "id")
+                    (clairn/browser:page-eval
                      page (format nil "getComputedStyle(document.getElementById('~A')).color"
-                                  (clairn.dom:get-attribute node "id"))))
+                                  (clairn/dom:get-attribute node "id"))))
               colors)))
     (nreverse colors)))
 
@@ -46,16 +46,16 @@ section:has(> p[data-x]) { color: rgb(0, 0, 255) }
 (defun has-restyle-check (page script)
   "Run SCRIPT in PAGE and flush: whether the restyle was not of the whole
 document, and whether the colors are those of a whole restyle."
-  (clairn.browser:page-eval page script)
+  (clairn/browser:page-eval page script)
   (let ((full (clairn/browser/loader::page-style-dirty page)))
-    (clairn.browser::page-flush page)
+    (clairn/browser::page-flush page)
     (let ((incremental (has-restyle-colors page)))
-      (clairn.browser::restyle-page page)
+      (clairn/browser::restyle-page page)
       (values (not full) (equal incremental (has-restyle-colors page)) incremental))))
 
 #-(and clysm (not clysm-native))
 (deftest has-restyle-touches-only-related-changes
-  (let ((clairn.script:*console-to-stderr* nil)
+  (let ((clairn/script:*console-to-stderr* nil)
         (body "<div class=card id=c><span id=s>x</span></div><div class=other id=o></div>
 <ul><li id=l1>a</li><li id=l2>b</li></ul>
 <section id=sec><p id=p>p</p></section>
@@ -98,17 +98,17 @@ li:first-child { color: rgb(1, 2, 3) }
 
 #-(and clysm (not clysm-native))
 (deftest context-restyle-matches-the-whole-restyle
-  (let ((clairn.script:*console-to-stderr* nil)
+  (let ((clairn/script:*console-to-stderr* nil)
         (body "<div id=d><span id=ds>t</span></div>
 <div id=c><p class=in id=cin>x</p></div>
 <div class=wrap id=wr><div id=w1><i class=deep id=deep1>a</i></div><div id=w2><i class=deep id=deep2>b</i></div></div>
 <ul id=ul><li id=li1>1</li><li id=li2>2</li></ul>
 <div id=a><span id=as>s</span></div>"))
     (flet ((check (script expected-colors)
-             (let ((page (clairn.browser:load-page
-                          (test-data-url (clairn.util:concat *context-restyle-sheet* body))
+             (let ((page (clairn/browser:load-page
+                          (test-data-url (clairn/util:concat *context-restyle-sheet* body))
                           :width 400 :height 300 :scripting t)))
-               (clairn.browser::page-flush page)
+               (clairn/browser::page-flush page)
                (multiple-value-bind (partial same colors) (has-restyle-check page script)
                  (is partial)
                  (is same)
@@ -134,16 +134,16 @@ li:first-child { color: rgb(1, 2, 3) }
 
 #-(and clysm (not clysm-native))
 (deftest focus-within-restyles-its-compounds-only
-  (let ((clairn.script:*console-to-stderr* nil))
+  (let ((clairn/script:*console-to-stderr* nil))
     (flet ((page-with (sheet)
-             (let ((page (clairn.browser:load-page
+             (let ((page (clairn/browser:load-page
                           (test-data-url
-                           (clairn.util:concat
+                           (clairn/util:concat
                             "<style>" sheet "</style>
 <div class=menu id=m><button id=b1>a</button><span id=s>s</span></div>
 <div id=o><input id=i></div>"))
                           :width 400 :height 300 :scripting t)))
-               (clairn.browser::page-flush page)
+               (clairn/browser::page-flush page)
                page)))
       (let ((page (page-with ".menu:focus-within > span { color: rgb(255, 0, 0) }")))
         ;; (focus in the menu, then out of it)

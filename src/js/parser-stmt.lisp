@@ -2,7 +2,7 @@
 ;;;; modules and the entry points.  See parser.lisp.
 
 (defpackage :clairn/js/parser-stmt
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/lexer #:*js-s-anonymous* #:*js-s-async* #:*js-s-constructor*
                 #:*js-s-default* #:*js-s-prototype* #:*lx-end* #:*lx-last-end* #:*lx-line*
                 #:*lx-pos* #:*lx-tend* #:*lx-tk* #:*lx-tline* #:*lx-tnl* #:*lx-toctal*

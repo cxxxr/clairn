@@ -2,7 +2,7 @@
 ;;;; host resolver rules of the HTTP client.
 
 (defpackage :clairn-tests/wpt
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn/net/http #:*host-resolver-rules* #:map-host)
   (:import-from :clairn/wpt #:handler-response #:parse-headers-file #:pipe-headers #:pipe-status
                            #:sub-path-p #:substitute-template #:template-error #:wpt-host-p

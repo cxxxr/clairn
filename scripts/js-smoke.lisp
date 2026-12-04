@@ -11,8 +11,8 @@
 (defvar *modules-directory* "node_modules/")
 
 (defun read-js (path)
-  (clairn.js:utf16-to-lisp-string
-   (clairn/js/unicode::utf8-decode-to-utf16-lenient (clairn.platform:read-file-octets path))))
+  (clairn/js:utf16-to-lisp-string
+   (clairn/js/unicode::utf8-decode-to-utf16-lenient (clairn/platform:read-file-octets path))))
 
 (defparameter *cases*
   '(("lodash" ("lodash/lodash.min.js")
@@ -53,23 +53,23 @@
   (round (* 1000 (get-internal-real-time)) internal-time-units-per-second))
 
 (defun run-case (name files expression expected)
-  (let ((realm (clairn.js:make-realm))
+  (let ((realm (clairn/js:make-realm))
         (start (now-ms)))
     (handler-case
-        (clairn.js:with-realm (realm)
-          (clairn.js:evaluate "var self = globalThis, window = globalThis, global = globalThis; var process = {env: {NODE_ENV: 'production'}};")
+        (clairn/js:with-realm (realm)
+          (clairn/js:evaluate "var self = globalThis, window = globalThis, global = globalThis; var process = {env: {NODE_ENV: 'production'}};")
           (dolist (f files)
-            (clairn.js:evaluate (read-js (concatenate 'string *modules-directory* f)) :name f))
-          (let ((result (clairn.js:lisp-string (clairn.js:evaluate expression))))
-            (clairn.js:run-jobs)
+            (clairn/js:evaluate (read-js (concatenate 'string *modules-directory* f)) :name f))
+          (let ((result (clairn/js:lisp-string (clairn/js:evaluate expression))))
+            (clairn/js:run-jobs)
             (cond ((string= result expected)
                    (format t "ok    ~A (~D ms)~%" name (- (now-ms) start))
                    t)
                   (t (format t "FAIL  ~A~%  expected ~A~%  got      ~A~%" name expected result)
                      nil))))
-      (clairn.js:js-condition (c)
-        (format t "FAIL  ~A: ~A~%~A~%" name (clairn.js:js-condition-message c)
-                (clairn.js:js-condition-stack c))
+      (clairn/js:js-condition (c)
+        (format t "FAIL  ~A: ~A~%~A~%" name (clairn/js:js-condition-message c)
+                (clairn/js:js-condition-stack c))
         nil)
       (error (c) (format t "FAIL  ~A: Lisp error ~A~%" name c) nil))))
 
@@ -85,5 +85,5 @@
     (zerop failures)))
 
 (defun main ()
-  (clairn.platform:exit
-   (if (run (first (last (clairn.platform:command-line-arguments)))) 0 1)))
+  (clairn/platform:exit
+   (if (run (first (last (clairn/platform:command-line-arguments)))) 0 1)))

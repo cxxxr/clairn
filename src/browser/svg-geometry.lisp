@@ -4,7 +4,7 @@
 ;;;; are those of the geometry, without the stroke, as in Chrome.
 
 (defpackage :clairn/browser/svg-geometry
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/browser/loader #:svg-multiply)
   (:import-from :clairn/browser/scripting #:svg-element-bbox #:svg-root-content-size)
   (:import-from :clairn/browser/media #:+svg-hidden-elements+ #:+svg-identity+
@@ -120,15 +120,15 @@ has no segment."
 content's user space to its parent's (x and y, then the viewBox; its
 transform not included), and the viewport (w h) of its content."
   (flet ((n (name reference)
-           (or (svg-viewport-length (clairn.dom:get-attribute element name) reference) 0d0))
+           (or (svg-viewport-length (clairn/dom:get-attribute element name) reference) 0d0))
          (size (name reference)
-           (let ((v (svg-viewport-length (clairn.dom:get-attribute element name) reference)))
+           (let ((v (svg-viewport-length (clairn/dom:get-attribute element name) reference)))
              (if (and v (>= v 0)) v reference))))
     (let* ((w (size "width" (first viewport))) (h (size "height" (second viewport)))
-           (view (svg-viewport-matrix (clairn.dom:get-attribute element "viewBox")
-                                      (clairn.dom:get-attribute element "preserveAspectRatio")
+           (view (svg-viewport-matrix (clairn/dom:get-attribute element "viewBox")
+                                      (clairn/dom:get-attribute element "preserveAspectRatio")
                                       w h))
-           (view-box (svg-numbers (or (clairn.dom:get-attribute element "viewBox") ""))))
+           (view-box (svg-numbers (or (clairn/dom:get-attribute element "viewBox") ""))))
       (values (svg-multiply (list 1d0 0d0 0d0 1d0
                                   (coerce (n "x" (first viewport)) 'double-float)
                                   (coerce (n "y" (second viewport)) 'double-float))
@@ -142,7 +142,7 @@ transform not included), and the viewport (w h) of its content."
 its parent (its transform, and for a nested <svg> its viewport), and the
 viewport (w h) of its content, ELEMENT being in VIEWPORT."
   (let ((transform (or (svg-element-transform element viewport) +svg-identity+)))
-    (if (string= (clairn.dom:element-local-name element) "svg")
+    (if (string= (clairn/dom:element-local-name element) "svg")
         (multiple-value-bind (inner content) (svg-nested-viewport element viewport)
           (values (svg-multiply transform inner) content))
         (values transform viewport))))
@@ -150,10 +150,10 @@ viewport (w h) of its content, ELEMENT being in VIEWPORT."
 (defun svg-root-space (svg width height)
   "The matrix from the user space of the outer <svg> element SVG to its
 picture of WIDTH x HEIGHT px, and the viewport (w h) of its content."
-  (let ((view (svg-viewport-matrix (clairn.dom:get-attribute svg "viewBox")
-                                   (clairn.dom:get-attribute svg "preserveAspectRatio")
+  (let ((view (svg-viewport-matrix (clairn/dom:get-attribute svg "viewBox")
+                                   (clairn/dom:get-attribute svg "preserveAspectRatio")
                                    width height))
-        (view-box (svg-numbers (or (clairn.dom:get-attribute svg "viewBox") ""))))
+        (view-box (svg-numbers (or (clairn/dom:get-attribute svg "viewBox") ""))))
     (if view
         (values view (list (third view-box) (fourth view-box)))
         (values +svg-identity+ (list (coerce width 'double-float)
@@ -163,11 +163,11 @@ picture of WIDTH x HEIGHT px, and the viewport (w h) of its content."
   "The elements from the outermost <svg> around ELEMENT (in the SVG
 namespace) down to ELEMENT."
   (let ((chain '()))
-    (do ((node element (clairn.dom:node-parent node)))
-        ((not (and (clairn.dom:element-p node) (eq (clairn.dom:element-namespace node) :svg))))
+    (do ((node element (clairn/dom:node-parent node)))
+        ((not (and (clairn/dom:element-p node) (eq (clairn/dom:element-namespace node) :svg))))
       (push node chain))
     ;; (an <svg> in a foreignObject is a root of its own)
-    (let ((root (position "svg" chain :key #'clairn.dom:element-local-name :test #'string=
+    (let ((root (position "svg" chain :key #'clairn/dom:element-local-name :test #'string=
                                       :from-end nil)))
       (and root (nthcdr root chain)))))
 
@@ -194,7 +194,7 @@ namespace) down to ELEMENT."
       (list x y (+ x w) (+ y h)))))
 
 (defun svg-inside-p (node ancestor)
-  (loop for n = node then (clairn.dom:node-parent n)
+  (loop for n = node then (clairn/dom:node-parent n)
         while n
         thereis (eq n ancestor)))
 
@@ -203,9 +203,9 @@ namespace) down to ELEMENT."
 content, ELEMENT being in VIEWPORT (w h) with the text STYLE (its own);
 NIL when it has no geometry.  The second value is false when the box does
 not count in the box of a group (a rectangle or circle of no size)."
-  (let ((name (clairn.dom:element-local-name element)))
+  (let ((name (clairn/dom:element-local-name element)))
     (flet ((n (attribute reference)
-             (coerce (or (svg-viewport-length (clairn.dom:get-attribute element attribute)
+             (coerce (or (svg-viewport-length (clairn/dom:get-attribute element attribute)
                                               reference)
                          0d0)
                      'double-float))
@@ -226,8 +226,8 @@ not count in the box of a group (a rectangle or circle of no size)."
          (let* ((cx (n "cx" (first viewport))) (cy (n "cy" (second viewport)))
                 (rx (max 0d0 (n "rx" (first viewport)))) (ry (max 0d0 (n "ry" (second viewport))))
                 ;; (auto: the other one)
-                (rx (if (clairn.dom:get-attribute element "rx") rx ry))
-                (ry (if (clairn.dom:get-attribute element "ry") ry rx)))
+                (rx (if (clairn/dom:get-attribute element "rx") rx ry))
+                (ry (if (clairn/dom:get-attribute element "ry") ry rx)))
            (values (list (- cx rx) (- cy ry) (+ cx rx) (+ cy ry)) (and (plusp rx) (plusp ry)))))
         ((string= name "line")
          (let ((x1 (n "x1" (first viewport))) (y1 (n "y1" (second viewport)))
@@ -235,13 +235,13 @@ not count in the box of a group (a rectangle or circle of no size)."
            (values (list (min x1 x2) (min y1 y2) (max x1 x2) (max y1 y2)) t)))
         ((member name '("polyline" "polygon") :test #'string=)
          (let ((box nil))
-           (loop for (x y) on (svg-numbers (or (clairn.dom:get-attribute element "points") ""))
+           (loop for (x y) on (svg-numbers (or (clairn/dom:get-attribute element "points") ""))
                    by #'cddr
                  while y
                  do (setf box (svg-extend-box box x y)))
            (values box t)))
         ((string= name "path")
-         (values (svg-path-extent (or (clairn.dom:get-attribute element "d") "")) t))
+         (values (svg-path-extent (or (clairn/dom:get-attribute element "d") "")) t))
         ((member name '("image" "foreignObject") :test #'string=)
          (let ((x (n "x" (first viewport))) (y (n "y" (second viewport)))
                (w (max 0d0 (n "width" (first viewport))))
@@ -250,9 +250,9 @@ not count in the box of a group (a rectangle or circle of no size)."
         ((string= name "text")
          (values (svg-glyphs-extent (svg-text-element-glyphs element style viewport)) t))
         ((member name '("tspan" "textPath") :test #'string=)
-         (let ((text (do ((p (clairn.dom:node-parent element) (clairn.dom:node-parent p)))
-                         ((not (clairn.dom:element-p p)) nil)
-                       (when (string= (clairn.dom:element-local-name p) "text") (return p)))))
+         (let ((text (do ((p (clairn/dom:node-parent element) (clairn/dom:node-parent p)))
+                         ((not (clairn/dom:element-p p)) nil)
+                       (when (string= (clairn/dom:element-local-name p) "text") (return p)))))
            (when text
              (let ((glyphs (svg-text-element-glyphs text (svg-text-style-of text) viewport)))
                (values (svg-glyphs-extent
@@ -260,23 +260,23 @@ not count in the box of a group (a rectangle or circle of no size)."
                                        glyphs))
                        t)))))
         ((string= name "use")
-         (let ((target (svg-use-target (clairn.dom:node-document element) element)))
+         (let ((target (svg-use-target (clairn/dom:node-document element) element)))
            (when (and target (< depth 8) (svg-displayed-p target))
              (let ((move (list 1d0 0d0 0d0 1d0 (n "x" (first viewport))
                                (n "y" (second viewport)))))
-               (if (string= (clairn.dom:element-local-name target) "symbol")
+               (if (string= (clairn/dom:element-local-name target) "symbol")
                    (let* ((w (let ((v (svg-viewport-length
-                                       (clairn.dom:get-attribute element "width")
+                                       (clairn/dom:get-attribute element "width")
                                        (first viewport))))
                                (if (and v (>= v 0)) v (first viewport))))
                           (h (let ((v (svg-viewport-length
-                                       (clairn.dom:get-attribute element "height")
+                                       (clairn/dom:get-attribute element "height")
                                        (second viewport))))
                                (if (and v (>= v 0)) v (second viewport))))
                           (view (svg-viewport-matrix
-                                 (clairn.dom:get-attribute target "viewBox")
-                                 (clairn.dom:get-attribute target "preserveAspectRatio") w h))
-                          (view-box (svg-numbers (or (clairn.dom:get-attribute target "viewBox")
+                                 (clairn/dom:get-attribute target "viewBox")
+                                 (clairn/dom:get-attribute target "preserveAspectRatio") w h))
+                          (view-box (svg-numbers (or (clairn/dom:get-attribute target "viewBox")
                                                      ""))))
                      (svg-children-bbox target
                                         (if view (list (third view-box) (fourth view-box))
@@ -298,9 +298,9 @@ not count in the box of a group (a rectangle or circle of no size)."
   "The union of the boxes of the children of ELEMENT that are drawn, in
 its content's user space mapped by MATRIX; NIL when none counts."
   (let ((box nil))
-    (clairn.dom:do-children (child element)
-      (when (and (clairn.dom:element-p child)
-                 (not (member (clairn.dom:element-local-name child) +svg-hidden-elements+
+    (clairn/dom:do-children (child element)
+      (when (and (clairn/dom:element-p child)
+                 (not (member (clairn/dom:element-local-name child) +svg-hidden-elements+
                               :test #'string=))
                  (svg-displayed-p child))
         (multiple-value-bind (local inner) (svg-local-space child viewport)
@@ -333,7 +333,7 @@ resource such as <defs>).  NIL when it is not in an <svg>."
         (let ((drawn (svg-displayed-p (first chain))))
           (dolist (node (rest chain))
             (when (or (not (svg-displayed-p node))
-                      (member (clairn.dom:element-local-name node) +svg-hidden-elements+
+                      (member (clairn/dom:element-local-name node) +svg-hidden-elements+
                               :test #'string=))
               (setf drawn nil))
             (multiple-value-bind (local inner) (svg-local-space node viewport)
@@ -347,9 +347,9 @@ resource such as <defs>).  NIL when it is not in an <svg>."
   "The size in px of the content box of the outer <svg> around ELEMENT
 (300 x 150 when it has no box)."
   (let* ((root (first (svg-ancestry element)))
-         (box (and root (clairn.dom:element-box root))))
+         (box (and root (clairn/dom:element-box root))))
     (if box
-        (values (clairn.layout:box-content-width box) (clairn.layout:box-content-height box))
+        (values (clairn/layout:box-content-width box) (clairn/layout:box-content-height box))
         (values 300d0 150d0))))
 
 (defun svg-element-bbox (element width height)
@@ -380,4 +380,4 @@ NIL (not drawn)."
               (svg-transformed-rect matrix x0 y0 (- x1 x0) (- y1 y0))))))
     (error () nil)))
 
-(setf clairn.layout:*svg-element-rect* #'svg-drawn-rect)
+(setf clairn/layout:*svg-element-rect* #'svg-drawn-rect)

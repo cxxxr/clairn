@@ -1,5 +1,5 @@
 (defpackage :clairn-tests/compress
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn/compress #:adler32 #:compress-octets #:compressor-feed #:crc32
                                 #:decompress-error #:decompress-octets #:decompressor-feed
                                 #:make-compressor #:make-decompressor)
@@ -62,14 +62,14 @@
 
 (deftest brotli-small-streams
   (is-equal "The quick brown fox jumps over the lazy dog. Information about the Government, international relations."
-            (clairn.encoding:decode-utf8
+            (clairn/encoding:decode-utf8
              (decompress-octets
               (hex "1b6600a09c09762c64328ab0435e5385a1bd493233b63cc3d36b1097b9bc4e397008dad2208fa8ab1e1c87d7973d9148a6b12158623b081981ff7e567e9e4f93b76522a302")
               :brotli)))
   ;; the empty stream; the large window (WPT)
   (is-equal 0 (length (decompress-octets (hex "06") :brotli)))
   (is-equal "Hello World"
-            (clairn.encoding:decode-utf8
+            (clairn/encoding:decode-utf8
              (decompress-octets (hex "111914000248656c6c6f20576f726c6403") :brotli)))
   (is-equal :truncated (fault (hex "1b6600a09c09762c") :brotli))
   (is-equal :junk (fault (hex "0600") :brotli))
@@ -78,7 +78,7 @@
 
 (deftest decompress-faults
   (let ((gz (hex "1f8b0800000000000003cb48cdc9c9070086a6103605000000")))
-    (is-equal "hello" (clairn.encoding:decode-utf8 (decompress-octets gz :gzip)))
+    (is-equal "hello" (clairn/encoding:decode-utf8 (decompress-octets gz :gzip)))
     (flet ((changed (i value)
              (let ((v (copy-seq gz))) (setf (aref v i) value) v)))
       (is-equal :corrupt (fault (changed 2 0) :gzip))                ; CM
@@ -90,12 +90,12 @@
     (is-equal :truncated (fault (subseq gz 0 12) :gzip))
     (is-equal :junk (fault (concatenate 'octets gz (hex "00")) :gzip))
     ;; lenient: what comes before the end is given
-    (is-equal "hello" (clairn.encoding:decode-utf8
+    (is-equal "hello" (clairn/encoding:decode-utf8
                        (decompress-octets (subseq gz 0 (- (length gz) 3)) :gzip :lenient t)))
     (is (handler-case (progn (decompress-octets (subseq gz 0 20) :gzip) nil)
           (decompress-error () t))))
   (let ((zz (hex "789ccb48cdc9c90700062c0215")))
-    (is-equal "hello" (clairn.encoding:decode-utf8 (decompress-octets zz :zlib)))
+    (is-equal "hello" (clairn/encoding:decode-utf8 (decompress-octets zz :zlib)))
     (let ((v (copy-seq zz))) (setf (aref v 12) 0) (is-equal :corrupt (fault v :zlib)))
     (let ((v (copy-seq zz))) (setf (aref v 1) #x9d) (is-equal :corrupt (fault v :zlib)))
     (is-equal :corrupt (fault (hex "78bb") :zlib)))          ; a preset dictionary
@@ -114,7 +114,7 @@
          (data (concatenate 'octets header (vector (logand hcrc 255) (ash hcrc -8)) body
                             (loop for i below 4 collect (ldb (byte 8 (* 8 i)) crc))
                             (vector 6 0 0 0))))
-    (is-equal "fields" (clairn.encoding:decode-utf8 (decompress-octets data :gzip)))
+    (is-equal "fields" (clairn/encoding:decode-utf8 (decompress-octets data :gzip)))
     (let ((v (copy-seq data)))
       (incf (aref v (length header)))
       (is-equal :corrupt (fault v :gzip)))))
@@ -149,10 +149,10 @@
 
 (deftest http-content-encoding
   (let* ((body (compress-octets (text "<p>hello</p>") :brotli))
-         (r (clairn.net:parse-response
+         (r (clairn/net:parse-response
              (concatenate 'octets
                           (text (format nil "HTTP/1.1 200 OK~C~CContent-Encoding: br~C~CContent-Length: ~D~C~C~C~C"
                                         #\Return #\Newline #\Return #\Newline (length body)
                                         #\Return #\Newline #\Return #\Newline))
                           body))))
-    (is-equal "<p>hello</p>" (clairn.encoding:decode-utf8 (clairn.net:response-body r)))))
+    (is-equal "<p>hello</p>" (clairn/encoding:decode-utf8 (clairn/net:response-body r)))))

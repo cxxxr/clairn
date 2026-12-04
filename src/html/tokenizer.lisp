@@ -7,8 +7,8 @@
 ;;;; recognized by looking ahead instead of by states of their own.
 
 (defpackage :clairn/html/tokenizer
-  (:use :cl :clairn.util)
-  (:import-from :clairn.dom #:node #:doctype #:element-namespace #:intern-name #:make-attr
+  (:use :cl :clairn/util)
+  (:import-from :clairn/dom #:node #:doctype #:element-namespace #:intern-name #:make-attr
                 #:attr-name)
   (:import-from :clairn/html/entities #:*entity-data* #:*legacy-entity-data*)
   (:import-from :clairn/html/parser #:chars #:to-chars #:sbuf #:sbuf-push #:sbuf-clear #:sbuf-equal

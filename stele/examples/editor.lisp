@@ -101,7 +101,7 @@ that the window goes on drawing frames meanwhile).")
   "Count the lines that have TEXT, on another thread (docs/gui-engine.md
 5.7): the window goes on with its frames, and *SEARCH* gets the number."
   (let* ((lines (map 'list #'line-text *lines*))    ; (the texts now)
-         (handle (clairn.platform:run-in-background
+         (handle (clairn/platform:run-in-background
                   (lambda ()
                     (let ((n 0))
                       (dotimes (pass *search-passes* n)
@@ -109,7 +109,7 @@ that the window goes on drawing frames meanwhile).")
     (setf *search* :running)
     (stele/window:poll-while
      (lambda ()
-       (multiple-value-bind (done n) (clairn.platform:background-result handle)
+       (multiple-value-bind (done n) (clairn/platform:background-result handle)
          (if done (progn (setf *search* n) nil) t))))))
 
 (defun open-palette () (setf *palette-text* "" *palette-open* t))
@@ -157,7 +157,7 @@ that the window goes on drawing frames meanwhile).")
     (:span :class "number" (princ-to-string (1+ number)))
     (:span :class "text" (line-text line))))
 
-(defvar *native-body* (equal (clairn.platform:getenv "CLAIRN_NATIVE_BODY") "1")
+(defvar *native-body* (equal (clairn/platform:getenv "CLAIRN_NATIVE_BODY") "1")
   "True when the body is a native element (BODY-VIEW).")
 
 ;;; The native body: it draws the lines from TOP (px scrolled) that its box
@@ -184,16 +184,16 @@ that the window goes on drawing frames meanwhile).")
 (defun body-view-font (view)
   (or (body-view-cached-font view)
       (setf (body-view-cached-font view)
-            (or (clairn.native-element:native-element-font (body-view-element view))
-                (clairn.native-element:native-font '(:monospace) 13)))))
+            (or (clairn/native-element:native-element-font (body-view-element view))
+                (clairn/native-element:native-font '(:monospace) 13)))))
 
 (defun body-view-changed (&optional (view *body-view*))
   (when (and view (body-view-element view))
-    (clairn.native-element:native-invalidate (body-view-element view))))
+    (clairn/native-element:native-invalidate (body-view-element view))))
 
 (defun body-view-char-width (view)
   (let ((font (body-view-font view)))
-    (clairn.platform:text-width font "0" 0 1)))
+    (clairn/platform:text-width font "0" 0 1)))
 
 (defun body-view-position (view x y)
   "The (line . column) of the character boundary nearest to X, Y."
@@ -223,16 +223,16 @@ that the window goes on drawing frames meanwhile).")
               for from = (if (= i start-line) start-column 0)
               for to = (if (= i end-line) end-column (1+ (length text)))   ; (and the line break)
               when (> to from)
-                do (clairn.native-element:native-rect
+                do (clairn/native-element:native-rect
                     (+ 56 (* from cw)) (- (* i +line-height+) (body-view-top view))
                     (* (- to from) cw) +line-height+ '(#x2c #x3e #x5c)))))))
 
-(defmethod clairn.native-element:native-paint ((view body-view) width height)
+(defmethod clairn/native-element:native-paint ((view body-view) width height)
   (declare (ignore width))
   (setf (body-view-height view) height)
   (let* ((font (body-view-font view))
-         (ascent (clairn.platform:font-ascent font))
-         (descent (clairn.platform:font-descent font))
+         (ascent (clairn/platform:font-ascent font))
+         (descent (clairn/platform:font-descent font))
          (half-leading (/ (- +line-height+ ascent descent) 2))
          (top (body-view-top view))
          (first (floor top +line-height+))
@@ -244,29 +244,29 @@ that the window goes on drawing frames meanwhile).")
           do (let ((number (princ-to-string (1+ i)))
                    (text (line-text (svref *lines* i)))
                    (preedit (body-view-preedit view)))
-               (clairn.native-element:native-text
-                (- 44 (clairn.platform:text-width font number 0 (length number)))
+               (clairn/native-element:native-text
+                (- 44 (clairn/platform:text-width font number 0 (length number)))
                 baseline number font '(#x8a #x8c #x91))
                (if (and (= i (car *cursor*)) (plusp (length preedit)))
                    ;; what is composed, underlined, at the caret
                    (let* ((column (min (cdr *cursor*) (length text)))
-                          (x (+ 56 (clairn.platform:text-width font text 0 column)))
-                          (w (clairn.platform:text-width font preedit 0 (length preedit))))
-                     (clairn.native-element:native-text
+                          (x (+ 56 (clairn/platform:text-width font text 0 column)))
+                          (w (clairn/platform:text-width font preedit 0 (length preedit))))
+                     (clairn/native-element:native-text
                       56 baseline (concatenate 'string (subseq text 0 column) preedit
                                                (subseq text column))
                       font '(#xd8 #xd8 #xd4))
-                     (clairn.native-element:native-rect x (+ baseline 2) w 1 '(#xd8 #xd8 #xd4)))
-                   (clairn.native-element:native-text 56 baseline text font '(#xd8 #xd8 #xd4)))))))
+                     (clairn/native-element:native-rect x (+ baseline 2) w 1 '(#xd8 #xd8 #xd4)))
+                   (clairn/native-element:native-text 56 baseline text font '(#xd8 #xd8 #xd4)))))))
 
-(defmethod clairn.native-element:native-caret-rect ((view body-view))
+(defmethod clairn/native-element:native-caret-rect ((view body-view))
   ;; (the input method shows its candidates there)
   (let* ((font (body-view-font view))
          (text (line-text (svref *lines* (car *cursor*))))
          (column (min (cdr *cursor*) (length text)))
          (preedit (body-view-preedit view)))
-    (list (+ 56 (clairn.platform:text-width font text 0 column)
-             (clairn.platform:text-width font preedit 0 (body-view-preedit-caret view)))
+    (list (+ 56 (clairn/platform:text-width font text 0 column)
+             (clairn/platform:text-width font preedit 0 (body-view-preedit-caret view)))
           (- (* (car *cursor*) +line-height+) (body-view-top view))
           1 +line-height+)))
 
@@ -277,7 +277,7 @@ that the window goes on drawing frames meanwhile).")
       (setf (body-view-top view) top)
       (body-view-changed view))))
 
-(defmethod clairn.native-element:native-event ((view body-view) event)
+(defmethod clairn/native-element:native-event ((view body-view) event)
   (case (first event)
     (:wheel (body-view-scroll view (third event)) t)
     (:text (setf (body-view-anchor view) nil (body-view-point view) nil
@@ -323,7 +323,7 @@ that the window goes on drawing frames meanwhile).")
 (defun native-body-mounted (node)
   (let ((view (make-body-view :element node)))
     (setf *body-view* view)
-    (clairn.native-element:attach-native-element node view)))
+    (clairn/native-element:attach-native-element node view)))
 
 (defcomponent body ()
   (if *native-body*

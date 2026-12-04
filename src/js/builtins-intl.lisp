@@ -12,7 +12,7 @@
 ;;;; The embedder sets *INTL-DEFAULT-LOCALE*.
 
 (defpackage :clairn/js/builtins-intl
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:f64* #:finite-p #:infinite-p #:minus-zero-p #:nan-p)
   (:import-from :clairn/js/unicode #:code-info #:ensure-unicode-tables #:js-string-downcase
                 #:js-string-normalize #:surrogate-code-p)

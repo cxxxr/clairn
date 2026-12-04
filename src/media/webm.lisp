@@ -3,7 +3,7 @@
 ;;;; first video track (without lacing, as video is stored).
 
 (defpackage :clairn/media/webm
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/media/container
                 #:make-media #:make-frame #:read-be #:read-ieee-float
                 #:media-error)

@@ -1,7 +1,7 @@
 ;;;; Tests of the time counted for each stage (src/stages.lisp).
 
 (defpackage :clairn-tests/stages
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn/stages #:*clock* #:reset-stage-times #:stage-times #:with-stage
                               #:without-stages))
 

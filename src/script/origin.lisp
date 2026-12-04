@@ -18,7 +18,7 @@
 ;;;;   origin-keyed document does not set document.domain.
 
 (defpackage :clairn/script/origin
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*window* #:host #:wdata #:window #:window-document)
   (:import-from :clairn/script/binding #:dom-throw #:target)
   (:import-from :clairn/script/node #:effective-domain #:set-document-domain)
@@ -191,8 +191,8 @@ srcdoc), that of the maker, since the two share one origin."
   "The host of the origin of WINDOW (NIL when it is opaque)."
   (let ((origin (window-origin window)))
     (and (string/= origin "null")
-         (let ((url (handler-case (clairn.url:parse-url origin) (error () nil))))
-           (and url (clairn.url:url-host url))))))
+         (let ((url (handler-case (clairn/url:parse-url origin) (error () nil))))
+           (and url (clairn/url:url-host url))))))
 
 (defun effective-domain (window)
   "HTML: the effective domain of the origin of WINDOW, or NIL (opaque)."
@@ -209,9 +209,9 @@ srcdoc), that of the maker, since the two share one origin."
   "The host that STRING parses to (lowercase, IDNA), or NIL."
   (and (plusp (length string))
        (not (find-if (lambda (c) (find c "/\\?#@:[]% ")) string))
-       (let ((url (handler-case (clairn.url:parse-url (concat "http://" string "/"))
+       (let ((url (handler-case (clairn/url:parse-url (concat "http://" string "/"))
                     (error () nil))))
-         (and url (clairn.url:url-host url)))))
+         (and url (clairn/url:url-host url)))))
 
 (defun registrable-domain-suffix-p (string host)
   "HTML: STRING is a registrable domain suffix of or is equal to HOST."
@@ -221,7 +221,7 @@ srcdoc), that of the maker, since the two share one origin."
              (and (domain-host-p suffix) (domain-host-p host)
                   (string-suffix-p (concat "." suffix) host)
                   ;; not the public suffix of HOST, nor a part of it
-                  (let ((site (clairn.net:registrable-domain host)))
+                  (let ((site (clairn/net:registrable-domain host)))
                     (and (string/= site host)
                          (or (string= site suffix)
                              (string-suffix-p (concat "." site) suffix)))))))))
@@ -288,7 +288,7 @@ Contexts): https, wss or file, or localhost."
     (or (string-prefix-p "https:" origin)
         (string-prefix-p "wss:" origin)
         (let ((url (current-url window)))
-          (and url (not (stringp url)) (string= (clairn.url:url-scheme url) "file")))
+          (and url (not (stringp url)) (string= (clairn/url:url-scheme url) "file")))
         (let ((host (origin-host window)))
           (and host (or (string= host "localhost") (string-suffix-p ".localhost" host)
                         (string= host "127.0.0.1") (string= host "[::1]")))))))
@@ -302,7 +302,7 @@ whatever the frames between (a data: frame) are."
           while parent do (setf top parent))
     (let ((url (current-url top)))
       (if (and url (not (stringp url))
-               (member (clairn.url:url-scheme url) '("https" "wss") :test #'string=))
+               (member (clairn/url:url-scheme url) '("https" "wss") :test #'string=))
           t
           (potentially-trustworthy-window-p top)))))
 

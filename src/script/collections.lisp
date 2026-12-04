@@ -1,7 +1,7 @@
 ;;;; NodeList, HTMLCollection, NamedNodeMap and Attr, DOMTokenList, DOMStringMap.
 
 (defpackage :clairn/script/collections
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*dom-version* #:*window* #:window-document)
   (:import-from :clairn/script/binding #:attr-ref #:definterface #:dom-throw #:js-type-error #:str
                 #:unwrap #:wclass #:wrap)
@@ -227,7 +227,7 @@
                                    (window-document *window*)))))
       (cond ((null base) "about:blank")
             ((stringp base) base)
-            (t (clairn.url:url-string base)))))
+            (t (clairn/url:url-string base)))))
   (:get "ownerDocument" :node (a)
     (if (attr-ref-element a) (node-document (attr-ref-element a)) (window-document *window*)))
   (:get "specified" :bool (a) t)

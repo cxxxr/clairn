@@ -8,7 +8,7 @@
 ;;;; one of the host names reaches the same server.
 
 (defpackage :clairn/wpt
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/url
                 #:parse-url #:url-scheme #:url-host #:url-effective-port
                 #:url-path-string #:url-query #:percent-decode-to-string #:url-string)

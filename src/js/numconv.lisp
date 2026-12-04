@@ -14,7 +14,7 @@
 ;;;; Needs float.lisp and JS-WHITESPACE-CHAR-P of unicode.lisp.
 
 (defpackage :clairn/js/numconv
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:+-infinity+ #:+infinity+ #:+nan+ #:infinite-p #:nan-p)
   (:import-from :clairn/js/unicode #:js-whitespace-char-p)
   (:export #:%integer-to-decimal-string #:%ratio-to-double #:%round-to-double #:%shortest-digits

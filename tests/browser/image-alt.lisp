@@ -4,7 +4,7 @@
 ;;;; fonts and the canvas of the host.
 
 (defpackage :clairn-tests/browser/image-alt
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/browser/cjk-spacing #:span-box)
   (:import-from :clairn-tests/browser/window #:browser-js #:open-test-browser #:page-pixel)
   (:import-from :clairn/browser)
@@ -56,14 +56,14 @@
   ;; but shows its fallback content: a block canvas is as wide as its
   ;; container and as high as its content (or by the aspect ratio of its
   ;; width and height attributes, which are not its width and height)
-  (let* ((page (clairn.browser:load-page
+  (let* ((page (clairn/browser:load-page
                 "data:text/html,<!doctype html><body style='margin:0'><canvas id=a style='display:block'></canvas><canvas id=b width=100 height=50 style='display:block'></canvas><canvas id=c width=100 height=50 style='display:block;width:30px'></canvas>"
                 :width 800 :height 600))
-         (document (clairn.browser:page-document page)))
-    (clairn.browser:layout-page page)
+         (document (clairn/browser:page-document page)))
+    (clairn/browser:layout-page page)
     (is-equal '((800 0) (800 400) (30 15))
               (mapcar (lambda (id)
-                        (let ((box (clairn.dom:element-box (clairn.dom:get-element-by-id document id))))
-                          (list (round (clairn.layout:box-width box))
-                                (round (clairn.layout:box-height box)))))
+                        (let ((box (clairn/dom:element-box (clairn/dom:get-element-by-id document id))))
+                          (list (round (clairn/layout:box-width box))
+                                (round (clairn/layout:box-height box)))))
                       '("a" "b" "c")))))

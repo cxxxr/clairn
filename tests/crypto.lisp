@@ -1,9 +1,9 @@
-;;;; Tests of clairn.crypto: the test vectors of the standards (FIPS 180-4,
+;;;; Tests of clairn/crypto: the test vectors of the standards (FIPS 180-4,
 ;;;; RFC 4231, 6070, 5869, FIPS 197, the GCM paper, RFC 3394, 6979, 8032,
 ;;;; 7748) and signatures that Chrome made.
 
 (defpackage :clairn-tests/crypto
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn/crypto #:aes-cbc-decrypt #:aes-cbc-encrypt #:aes-ctr #:aes-gcm-decrypt
                               #:aes-gcm-encrypt #:aes-kw-unwrap #:aes-kw-wrap #:curve-by-name
                               #:decode-pkcs8 #:decode-spki #:digest #:ec-generate #:ec-public-key

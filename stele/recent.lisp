@@ -26,13 +26,13 @@
   "The file of the recent documents: *RECENT-FILE*, else
 $XDG_DATA_HOME/recently-used.xbel, else ~/.local/share/recently-used.xbel
 \(NIL without a home)."
-  (let ((xdg (clairn.platform:getenv "XDG_DATA_HOME"))
-        (home (clairn.platform:getenv "HOME")))
-    (flet ((dir (s) (if (clairn.util:string-suffix-p "/" s) s (clairn.util:concat s "/"))))
+  (let ((xdg (clairn/platform:getenv "XDG_DATA_HOME"))
+        (home (clairn/platform:getenv "HOME")))
+    (flet ((dir (s) (if (clairn/util:string-suffix-p "/" s) s (clairn/util:concat s "/"))))
       (cond (*recent-file*)
-            ((and xdg (plusp (length xdg))) (clairn.util:concat (dir xdg) "recently-used.xbel"))
+            ((and xdg (plusp (length xdg))) (clairn/util:concat (dir xdg) "recently-used.xbel"))
             ((and home (plusp (length home)))
-             (clairn.util:concat (dir home) ".local/share/recently-used.xbel"))
+             (clairn/util:concat (dir home) ".local/share/recently-used.xbel"))
             (t nil)))))
 
 ;;; ---- the text of the file
@@ -43,7 +43,7 @@ $XDG_DATA_HOME/recently-used.xbel, else ~/.local/share/recently-used.xbel
 one of !$&'()*+,-./:=@_~ as %XX."
   (with-output-to-string (out)
     (write-string "file://" out)
-    (loop for octet across (clairn.encoding:encode-utf8 path)
+    (loop for octet across (clairn/encoding:encode-utf8 path)
           do (if (or (<= 48 octet 57) (<= 65 octet 90) (<= 97 octet 122)
                      (find (code-char octet) "!$&'()*+,-./:=@_~"))
                  (write-char (code-char octet) out)
@@ -76,7 +76,7 @@ when it is not known)."
   (let ((slash (or (position #\/ path :from-end t) -1))
         (dot (position #\. path :from-end t)))
     (or (and dot (> dot (1+ slash))
-             (cdr (assoc (clairn.util:ascii-downcase (subseq path (1+ dot))) *mime-types*
+             (cdr (assoc (clairn/util:ascii-downcase (subseq path (1+ dot))) *mime-types*
                          :test #'string=)))
         "application/octet-stream")))
 
@@ -93,7 +93,7 @@ when it is not known)."
 (defun find-tag (text name start end)
   "The start (at <) and end (at >) of the first tag NAME (\"bookmark\",
 not \"bookmark:applications\") in TEXT between START and END."
-  (let ((open (clairn.util:concat "<" name)))
+  (let ((open (clairn/util:concat "<" name)))
     (loop for pos = (search open text :start2 start :end2 end)
           while pos
           do (let ((after (+ pos (length open))))
@@ -107,7 +107,7 @@ not \"bookmark:applications\") in TEXT between START and END."
 (defun attribute-position (text tag-start tag-end name)
   "The start and end of the value of the attribute NAME of the tag at
 TAG-START..TAG-END (with double quotes), or NIL."
-  (let ((key (clairn.util:concat name "=\"")))
+  (let ((key (clairn/util:concat name "=\"")))
     (loop for pos = (search key text :start2 tag-start :end2 tag-end)
           while pos
           do (when (space-char-p (char text (1- pos)))
@@ -125,9 +125,9 @@ TAG-START..TAG-END (with double quotes), or NIL."
 \(escaped already)."
   (multiple-value-bind (start end) (attribute-position text tag-start tag-end name)
     (if start
-        (clairn.util:concat (subseq text 0 start) value (subseq text end))
+        (clairn/util:concat (subseq text 0 start) value (subseq text end))
         (let ((at (if (char= (char text (1- tag-end)) #\/) (1- tag-end) tag-end)))
-          (clairn.util:concat (subseq text 0 at) " " name "=\"" value "\"" (subseq text at))))))
+          (clairn/util:concat (subseq text 0 at) " " name "=\"" value "\"" (subseq text at))))))
 
 (defun set-attributes (text tag-start name-values)
   "TEXT with the attributes of the tag at TAG-START set: NAME-VALUES is a plist
@@ -174,8 +174,8 @@ elements of a new bookmark have them)."
   (multiple-value-bind (start end) (find-tag text "xbel" 0 (length text))
     (loop for (prefix uri) in '(("bookmark" "http://www.freedesktop.org/standards/desktop-bookmarks")
                                 ("mime" "http://www.freedesktop.org/standards/shared-mime-info"))
-          do (unless (attribute-position text start end (clairn.util:concat "xmlns:" prefix))
-               (setf text (set-attribute text start end (clairn.util:concat "xmlns:" prefix) uri))
+          do (unless (attribute-position text start end (clairn/util:concat "xmlns:" prefix))
+               (setf text (set-attribute text start end (clairn/util:concat "xmlns:" prefix) uri))
                (setf end (position #\> text :start start))))
     text))
 
@@ -208,25 +208,25 @@ visited at TIME by APPLICATION."
         (setf element
               (cond (applications-end
                      (let ((at (line-start element applications-end)))
-                       (clairn.util:concat (subseq element 0 at)
+                       (clairn/util:concat (subseq element 0 at)
                                            (application-element application exec time "          ")
                                            (subseq element at))))
                     (info-end
                      (let ((at (line-start element info-end)))
-                       (clairn.util:concat
+                       (clairn/util:concat
                         (subseq element 0 at)
                         (format nil "      <metadata owner=\"http://freedesktop.org\">~%        <bookmark:applications>~%~A        </bookmark:applications>~%      </metadata>~%"
                                 (application-element application exec time "          "))
                         (subseq element at))))
                     (bookmark-end
                      (let ((at (line-start element bookmark-end)))
-                       (clairn.util:concat
+                       (clairn/util:concat
                         (subseq element 0 at)
                         (format nil "    <info>~%      <metadata owner=\"http://freedesktop.org\">~%        <bookmark:applications>~%~A        </bookmark:applications>~%      </metadata>~%    </info>~%"
                                 (application-element application exec time "          "))
                         (subseq element at))))
                     (t element)))))
-    (clairn.util:concat (subseq text 0 start) element (subseq text end))))
+    (clairn/util:concat (subseq text 0 start) element (subseq text end))))
 
 (defun update-recent-text (text path &key application exec (time (iso-time)) (mime (mime-type path)))
   "The text of the file of recent documents TEXT (NIL: there is none yet)
@@ -248,7 +248,7 @@ an XBEL file that can be changed."
             (if (char= (char text (1- tag-end)) #\/)
                 ;; (<bookmark .../>: replaced by a whole one)
                 (return-from update-recent-text
-                  (update-recent-text (clairn.util:concat (subseq text 0 tag-start)
+                  (update-recent-text (clairn/util:concat (subseq text 0 tag-start)
                                                           (subseq text (1+ tag-end)))
                                       path :application application :exec exec :time time
                                            :mime mime))
@@ -263,7 +263,7 @@ an XBEL file that can be changed."
     (let ((text (with-namespaces text)))
       (let* ((xbel-end (search "</xbel>" text :from-end t))
              (at (line-start text xbel-end)))
-        (clairn.util:concat (subseq text 0 at)
+        (clairn/util:concat (subseq text 0 at)
                             (bookmark-element href mime application exec time)
                             (subseq text at))))))
 
@@ -272,8 +272,8 @@ an XBEL file that can be changed."
 (defun read-text (path)
   "The text of the file PATH: NIL when there is none, :BAD when it cannot be
 read as UTF-8."
-  (when (clairn.platform:file-exists-p path)
-    (handler-case (clairn.encoding:decode-utf8-strict (clairn.platform:read-file-octets path))
+  (when (clairn/platform:file-exists-p path)
+    (handler-case (clairn/encoding:decode-utf8-strict (clairn/platform:read-file-octets path))
       (error () :bad))))
 
 (defun directory-of (path)
@@ -291,15 +291,15 @@ windows), with the command EXEC.  True when FILE was written."
           (when new
             (handler-case
                 (let ((directory (directory-of file))
-                      (temporary (clairn.util:concat file ".clairn-"
-                                                     (princ-to-string (clairn.platform:current-time-ms)))))
-                  (when directory (clairn.platform:ensure-directory directory))
-                  (clairn.platform:write-file-octets temporary (clairn.encoding:encode-utf8 new))
-                  (handler-case (clairn.platform:move-file temporary file)
+                      (temporary (clairn/util:concat file ".clairn-"
+                                                     (princ-to-string (clairn/platform:current-time-ms)))))
+                  (when directory (clairn/platform:ensure-directory directory))
+                  (clairn/platform:write-file-octets temporary (clairn/encoding:encode-utf8 new))
+                  (handler-case (clairn/platform:move-file temporary file)
                     (error ()
                       ;; (no rename: written in place)
-                      (clairn.platform:write-file-octets file (clairn.encoding:encode-utf8 new))
-                      (handler-case (clairn.platform:remove-file temporary) (error () nil))))
+                      (clairn/platform:write-file-octets file (clairn/encoding:encode-utf8 new))
+                      (handler-case (clairn/platform:remove-file temporary) (error () nil))))
                   t)
               (error (e)
                 (format *error-output* "~&; stele: cannot add ~A to ~A: ~A~%" path file e)

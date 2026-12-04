@@ -11,12 +11,12 @@
 ;;;; A value is the serialization of the value (opaque here).
 ;;;;
 ;;;; A transaction keeps the steps that undo what it did; aborting it runs
-;;;; them.  The databases are kept in the profile (clairn.net:save-profile,
+;;;; them.  The databases are kept in the profile (clairn/net:save-profile,
 ;;;; the part "indexeddb"): where the profile is, is for the application to
-;;;; say (clairn.net:*profile-directory*).
+;;;; say (clairn/net:*profile-directory*).
 
 (defpackage :clairn/script/indexeddb
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:wdata)
   (:import-from :clairn/script/binding #:*reported-exceptions* #:call-reporting #:iface #:jbool
                 #:jnum #:js-list #:jstr #:nullish #:str #:target #:target-plist)
@@ -143,7 +143,7 @@
           (when steps (idb-changed))))))
 
 (defun idb-changed ()
-  (clairn.net:profile-changed "indexeddb"))
+  (clairn/net:profile-changed "indexeddb"))
 
 ;;; ---- databases
 
@@ -356,9 +356,9 @@ end when REVERSE, at most COUNT (all when 0)."
                                         collect (princ-to-string (length ikeys))
                                         append ikeys))
                            records))))))
-    (clairn.net:write-records (concat dir "indexeddb") *idb-header* (nreverse records))))
+    (clairn/net:write-records (concat dir "indexeddb") *idb-header* (nreverse records))))
 
-(clairn.net:register-profile-part "indexeddb" 'idb-save)
+(clairn/net:register-profile-part "indexeddb" 'idb-save)
 
 (defun idb-number (string)
   (let ((n (handler-case (parse-integer string) (error () nil))))
@@ -406,11 +406,11 @@ end when REVERSE, at most COUNT (all when 0)."
                          do (idb-add-index-entries index key ikeys))))))))))))
 
 (defun idb-ensure-loaded ()
-  (let ((dir (clairn.net:profile-directory)))
+  (let ((dir (clairn/net:profile-directory)))
     (when (and dir (not (equal dir *idb-loaded-from*)))
       (setf *idb-loaded-from* dir)
       (let ((loaded (make-hash-table :test 'equal)))
-       (dolist (record (handler-case (clairn.net:read-records (concat dir "indexeddb") *idb-header*)
+       (dolist (record (handler-case (clairn/net:read-records (concat dir "indexeddb") *idb-header*)
                         (error () nil)))
         (when (and (>= (length record) 3)
                    ;; (the databases used since the browser started stay as they are)

@@ -1,12 +1,12 @@
 ;;;; The window: its events go to the tab strip, the toolbar and the
 ;;;; shortcuts of the browser, and the rest to the page of the tab that is
-;;;; shown (CLAIRN.BROWSER:BROWSER-PAGE-EVENT).  The scripts of the other tabs
+;;;; shown (CLAIRN/BROWSER:BROWSER-PAGE-EVENT).  The scripts of the other tabs
 ;;;; run too.
 
 (defpackage :clairn-app/window
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/net) (:import-from :clairn/platform)
-  (:import-from :clairn.browser
+  (:import-from :clairn/browser
                 #:browser-navigate #:browser-back #:browser-forward #:browser-reload
                 #:browser-url #:browser-title #:browser-page-event #:browser-settle
                 #:browser-resize #:browser-dragging-p #:browser-cancel-press
@@ -50,7 +50,7 @@ strip).  Two values: true when EVENT was for them, and the result."
        (destructuring-bind (x y &optional (button 1) &rest more) (rest event)
          (declare (ignore more))
          (let ((hit (and (< y (browser-view-top browser))
-                         (tab-strip-hit set (clairn.browser:browser-width browser) x))))
+                         (tab-strip-hit set (clairn/browser:browser-width browser) x))))
            (when hit
              (browser-cancel-press browser)
              (destructuring-bind (hit-tab . part) hit
@@ -185,25 +185,25 @@ the window has to be drawn again, and :QUIT when it is to be closed."
   (use-window-profile)
   (let ((set (make-window-tabs :width width :height height :scripting scripting
                                :live-animations t))
-        (saved (clairn.platform:current-time-ms)))
-    (clairn.platform:run-window
+        (saved (clairn/platform:current-time-ms)))
+    (clairn/platform:run-window
      (lambda (event canvas)
        (let ((result (if (eq (first event) :init)
                          (progn (browser-navigate (tab-browser (tab-set-current set)) url) t)
                          (window-event set event))))
          ;; what changed is saved every few seconds, and when the window closes
-         (let ((now (clairn.platform:current-time-ms)))
+         (let ((now (clairn/platform:current-time-ms)))
            (when (or (eq result :quit) (> (- now saved) 2000))
              (setf saved now)
-             (clairn.net:save-profile)))
+             (clairn/net:save-profile)))
          (cond ((eq result :quit) :quit)
                (result
                 (when canvas
                   (let ((tab (tab-set-current set)))
                     (draw-tab tab canvas)
-                    (clairn.platform:set-window-title
+                    (clairn/platform:set-window-title
                      (concat (browser-title (tab-browser tab)) " — Clairn"))))
                 t)
                (t nil))))
      :title "Clairn" :width width :height height)
-    (clairn.net:save-profile)))
+    (clairn/net:save-profile)))

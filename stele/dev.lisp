@@ -155,7 +155,7 @@ it waits for."
   (if (in-ui-p)
       (funcall function)
       (let ((done (sb-thread:make-semaphore)) (values '()) (failure nil))
-        (clairn.platform:post
+        (clairn/platform:post
          (lambda ()
            (unwind-protect
                 (handler-case
@@ -188,7 +188,7 @@ they call were redefined)."
       (refresh-now)
       (unless *refresh-pending*
         (setf *refresh-pending* t)
-        (clairn.platform:post (lambda ()
+        (clairn/platform:post (lambda ()
                                 (setf *refresh-pending* nil)
                                 (refresh-now)))))
   nil)
@@ -221,7 +221,7 @@ two frames; then show what changed (SHOW-CHANGES)."
         (multiple-value-prog1 (funcall function) (show-changes definitions)))
       (let ((definitions (interface-definitions))
             (parked (sb-thread:make-semaphore)) (release (sb-thread:make-semaphore)))
-        (clairn.platform:post (lambda ()
+        (clairn/platform:post (lambda ()
                                 (sb-thread:signal-semaphore parked)
                                 (sb-thread:wait-on-semaphore release)))
         ;; (if the window does not take it within a second (a long callback),

@@ -1,10 +1,10 @@
 ;;;; <video> and <audio>: the natives under the media elements of the prelude
 ;;;; (HTMLMediaElement's state, events and clock are there).  The media data
-;;;; are parsed here (clairn.media) and kept on the element, where layout
+;;;; are parsed here (clairn/media) and kept on the element, where layout
 ;;;; finds the size of the video and paint the frame to show.
 
 (defpackage :clairn/script/media
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*window* #:host-invalidate #:window-helpers #:window-host)
   (:import-from :clairn/script/binding #:call-reporting #:js-list #:unwrap-node #:wrap)
   (:import-from :clairn/script/node #:in-main-document-p #:media-connected #:media-element-p
@@ -52,25 +52,25 @@ element another resource to try."
   ;;     height, has video, has audio], or null when the data are not media
   ;;     that Clairn reads
   (let* ((element (unwrap-node node))
-         (octets (clairn.js:buffer-source-bytes bytes))
-         (media (and element octets (clairn.media:parse-media octets))))
+         (octets (clairn/js:buffer-source-bytes bytes))
+         (media (and element octets (clairn/media:parse-media octets))))
     (cond
       ((null media) :null)
       (t
-       (let ((width (clairn.media:media-width media))
-             (height (clairn.media:media-height media))
-             (video (and (clairn.media:media-video-codec media) t)))
+       (let ((width (clairn/media:media-width media))
+             (height (clairn/media:media-height media))
+             (video (and (clairn/media:media-video-codec media) t)))
          (setf (getf (node-plist element) :media) media
                (getf (node-plist element) :media-time) 0d0)
          (remf (node-plist element) :video-frame)
          (when (and video width height)
            (setf (getf (node-plist element) :video-size) (cons width height))
            (media-changed element :image))
-         (js-list (list (js-number (or (clairn.media:media-duration media) -1))
+         (js-list (list (js-number (or (clairn/media:media-duration media) -1))
                         (js-number (if video (or width 0) 0))
                         (js-number (if video (or height 0) 0))
                         video
-                        (and (clairn.media:media-audio-codec media) t))))))))
+                        (and (clairn/media:media-audio-codec media) t))))))))
 
 (defnative "mediaForget" (node)
   ;; the element has no media data any more (the load algorithm runs again)
@@ -90,24 +90,24 @@ element another resource to try."
 the size its key frame before the frame at TIME says (a VP8 stream may
 change its size at a key frame), else the size of the track; NIL when
 MEDIA has no video."
-  (when (clairn.media:media-video-codec media)
-    (let* ((frames (clairn.media:media-frames media))
-           (index (clairn.media:frame-index-at media time))
+  (when (clairn/media:media-video-codec media)
+    (let* ((frames (clairn/media:media-frames media))
+           (index (clairn/media:frame-index-at media time))
            (key (and index
-                     (eq (clairn.media:media-video-codec media) :vp8)
+                     (eq (clairn/media:media-video-codec media) :vp8)
                      (loop for i downfrom index to 0
-                           when (clairn.media:frame-key (aref frames i)) return i))))
+                           when (clairn/media:frame-key (aref frames i)) return i))))
       (multiple-value-bind (width height)
           (and key
                (let ((frame (aref frames key)))
-                 (clairn.media:vp8-key-frame-size
-                  (clairn.media:media-data media)
-                  :start (clairn.media:frame-offset frame)
-                  :end (+ (clairn.media:frame-offset frame) (clairn.media:frame-size frame)))))
+                 (clairn/media:vp8-key-frame-size
+                  (clairn/media:media-data media)
+                  :start (clairn/media:frame-offset frame)
+                  :end (+ (clairn/media:frame-offset frame) (clairn/media:frame-size frame)))))
         (if width
             (cons width height)
-            (let ((width (clairn.media:media-width media))
-                  (height (clairn.media:media-height media)))
+            (let ((width (clairn/media:media-width media))
+                  (height (clairn/media:media-height media)))
               (and width height (cons width height))))))))
 
 (defnative "mediaShow" (node (time :num) (poster :bool))
@@ -139,34 +139,34 @@ MEDIA has no video."
 (defun decode-video-frames (media from to)
   "Decode the frames FROM to TO (indexes of MEDIA-FRAMES) with MEDIA's
 decoder; the RGBA octets, width and height of the last, or NIL."
-  (let ((frames (clairn.media:media-frames media))
-        (data (clairn.media:media-data media))
-        (decoder (car (clairn.media:media-decoder media)))
+  (let ((frames (clairn/media:media-frames media))
+        (data (clairn/media:media-data media))
+        (decoder (car (clairn/media:media-decoder media)))
         rgba width height)
     (loop for i from from to to
           do (let ((frame (aref frames i)))
                (multiple-value-setq (rgba width height)
-                 (clairn.media:vp8-decode-frame
-                  decoder data :start (clairn.media:frame-offset frame)
-                               :end (+ (clairn.media:frame-offset frame)
-                                       (clairn.media:frame-size frame))))
-               (setf (cdr (clairn.media:media-decoder media)) i)))
+                 (clairn/media:vp8-decode-frame
+                  decoder data :start (clairn/media:frame-offset frame)
+                               :end (+ (clairn/media:frame-offset frame)
+                                       (clairn/media:frame-size frame))))
+               (setf (cdr (clairn/media:media-decoder media)) i)))
     (and rgba (values rgba width height))))
 
 (defun video-frame-octets (media index)
   "The RGBA octets, width and height of the frame INDEX of MEDIA, decoded
 from the key frame before it (or on from the frame decoded last)."
-  (let* ((frames (clairn.media:media-frames media))
-         (state (clairn.media:media-decoder media))
+  (let* ((frames (clairn/media:media-frames media))
+         (state (clairn/media:media-decoder media))
          (start (loop for i downfrom index to 0
-                      when (clairn.media:frame-key (aref frames i)) return i)))
+                      when (clairn/media:frame-key (aref frames i)) return i)))
     (when start
       (if (and state (cdr state) (<= start (cdr state)) (< (cdr state) index))
           ;; on from the frame decoded last (no key frame between)
           (decode-video-frames media (1+ (cdr state)) index)
           (progn
-            (setf (clairn.media:media-decoder media)
-                  (cons (clairn.media:make-vp8-decoder) nil))
+            (setf (clairn/media:media-decoder media)
+                  (cons (clairn/media:make-vp8-decoder) nil))
             (decode-video-frames media start index))))))
 
 (defun element-video-image (element)
@@ -175,10 +175,10 @@ shows (at its current position), or NIL (the poster frame shows, or the
 frames are not decoded)."
   (let* ((plist (node-plist element))
          (media (getf plist :media)))
-    (when (and media (eq (clairn.media:media-video-codec media) :vp8)
+    (when (and media (eq (clairn/media:media-video-codec media) :vp8)
                (or (not (getf plist :show-poster t))
                    (null (get-attribute element "poster"))))
-      (let ((index (clairn.media:frame-index-at media (getf plist :media-time 0d0)))
+      (let ((index (clairn/media:frame-index-at media (getf plist :media-time 0d0)))
             (cached (getf plist :video-frame)))
         (cond
           ((null index) nil)
@@ -186,9 +186,9 @@ frames are not decoded)."
           (t
            (let ((image (handler-case
                             (multiple-value-bind (rgba width height) (video-frame-octets media index)
-                              (and rgba (clairn.platform:make-image-from-rgba width height rgba)))
+                              (and rgba (clairn/platform:make-image-from-rgba width height rgba)))
                           (error ()
-                            (setf (clairn.media:media-decoder media) nil)
+                            (setf (clairn/media:media-decoder media) nil)
                             nil))))
              (setf (getf (node-plist element) :video-frame) (cons index image))
              image)))))))

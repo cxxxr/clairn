@@ -1,7 +1,7 @@
 ;;;; Measuring how fast pages open and answer the user (scripts/bench-pages).
 
 (defpackage :clairn/browser/bench
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/browser/loader #:*image-cache* #:clear-resource-cache #:page-window)
   (:import-from :clairn/browser/window #:browser-draw #:browser-error #:browser-event
                 #:browser-navigate #:browser-page #:browser-run-loop #:browser-settle
@@ -14,8 +14,8 @@
 (in-package :clairn/browser/bench)
 
 (defun elapsed-ms (start)
-  "ms since START (from CLAIRN.STAGES:NOW-MS)."
-  (- (clairn.stages:now-ms) start))
+  "ms since START (from CLAIRN/STAGES:NOW-MS)."
+  (- (clairn/stages:now-ms) start))
 
 (defun bench-frame (browser canvas event)
   "Handle EVENT as the window does and draw the window if it changed."
@@ -42,7 +42,7 @@ focus-on SELECTOR and wait MS are done but not measured."
              (format t "op ~A ~,2F~{ ~A~}~%" label ms more)))
       (cond
         ((string= name "scroll")
-         (let ((start (clairn.stages:now-ms))
+         (let ((start (clairn/stages:now-ms))
                (dy (or (parse-integer rest :junk-allowed t) 400)))
            (bench-frame browser canvas (list :wheel 0 dy))
            (let ((first (elapsed-ms start))
@@ -50,12 +50,12 @@ focus-on SELECTOR and wait MS are done but not measured."
                  (frame-ms 0d0))
              (loop while (browser-user-scrolls browser)
                    repeat 200
-                   do (let* ((start (clairn.stages:now-ms))
+                   do (let* ((start (clairn/stages:now-ms))
                              (next (+ start 16)))
                         (bench-frame browser canvas tick)
                         (incf frames)
                         (incf frame-ms (elapsed-ms start))
-                        (let ((left (- next (clairn.stages:now-ms))))
+                        (let ((left (- next (clairn/stages:now-ms))))
                           (when (plusp left) (sleep (/ left 1000))))))
              (report "scroll" first)
              (report "scroll-frame" (if (plusp frames) (/ frame-ms frames) 0d0)
@@ -67,7 +67,7 @@ focus-on SELECTOR and wait MS are done but not measured."
                    ((string= name "click-on")
                     (let ((element (or (shown-element browser rest)
                                        (selected-element browser rest))))
-                      (if (and element (clairn.dom:element-box element))
+                      (if (and element (clairn/dom:element-box element))
                           (multiple-value-bind (x y) (element-center browser element)
                             (list (list :mouse-down x y 1 1) (list :mouse-up x y 1)))
                           (progn (format t "op ~A no element~%" name)
@@ -75,7 +75,7 @@ focus-on SELECTOR and wait MS are done but not measured."
                    ((string= name "key")
                     (list (list :key (intern (string-upcase rest) :keyword) nil nil nil)))
                    (t (list (list :text rest)))))
-               (start (clairn.stages:now-ms)))
+               (start (clairn/stages:now-ms)))
            (dolist (event events) (bench-frame browser canvas event))
            (bench-frame browser canvas tick)
            (report name (elapsed-ms start))
@@ -83,7 +83,7 @@ focus-on SELECTOR and wait MS are done but not measured."
         ((string= name "focus-on")
          (let ((element (selected-element browser rest)))
            (when (and element (browser-window browser))
-             (clairn.script:focus-element (browser-window browser) element))
+             (clairn/script:focus-element (browser-window browser) element))
            (settle)))
         ((string= name "wait")
          (browser-wait browser (or (parse-integer rest :junk-allowed t) 100)))
@@ -93,21 +93,21 @@ focus-on SELECTOR and wait MS are done but not measured."
   "Open URL RUNS times, each time in a new browser with empty caches of
 resources and images, as a window would (until its scripts are idle, and
 drawn), and do OPS on it (see BENCH-OP).  Prints for each run a line with
-the time of each stage of the loading (CLAIRN.STAGES), then a line for
+the time of each stage of the loading (CLAIRN/STAGES), then a line for
 each op."
   (dotimes (run runs)
     (clear-resource-cache)
     (clrhash *image-cache*)
-    (let ((canvas (clairn.platform:make-canvas width height))
+    (let ((canvas (clairn/platform:make-canvas width height))
           (browser (make-browser :width width :height height :scripting scripting))
-          (start (clairn.stages:now-ms)))
-      (clairn.stages:reset-stage-times)
+          (start (clairn/stages:now-ms)))
+      (clairn/stages:reset-stage-times)
       (browser-navigate browser url)
       (browser-run-loop browser :max-ms 8000)
       (browser-settle browser)
       (browser-draw browser canvas)
       (let* ((wall (elapsed-ms start))
-             (times (clairn.stages:stage-times))
+             (times (clairn/stages:stage-times))
              (busy (loop for (stage ms) on times by #'cddr
                          unless (eq stage :idle) sum ms)))
         (format t "run ~D~{ ~(~A~)=~,1F~} total=~,1F wall=~,1F~@[ error=~S~]~%"
@@ -116,5 +116,5 @@ each op."
         (bench-op browser canvas op))
       (let ((page (browser-page browser)))
         (when (and page (page-window page))
-          (clairn.script:destroy-window (page-window page))))
+          (clairn/script:destroy-window (page-window page))))
       (finish-output))))

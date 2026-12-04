@@ -6,7 +6,7 @@
 ;;;; event of its global).  A service worker (global ServiceWorkerGlobalScope)
 ;;;; belongs to a registration (one per origin and scope), not to a page:
 ;;;; its window has an event loop of its own, a background loop of
-;;;; clairn.loop, which runs whenever the loop of any page runs.  A
+;;;; clairn/loop, which runs whenever the loop of any page runs.  A
 ;;;; registration has up to three versions (installing, waiting, active);
 ;;;; the pages that have a ServiceWorkerRegistration for it follow them.
 ;;;; The active version is kept in the profile (its script, which runs
@@ -23,7 +23,7 @@
 ;;;; and helpers.workerScope, which makes the global of a worker.
 
 (defpackage :clairn/script/worker
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*window* #:default-fetch #:host #:host-device-pixel-ratio
                 #:host-fetch #:host-get-cookies #:host-user-agent #:make-host #:wdata #:window
                 #:window-closed #:window-console-hook #:window-document #:window-host #:window-js
@@ -135,7 +135,7 @@
     (setf (worker-terminated worker) t
           (worker-pending worker) '())
     (when (worker-loop worker)
-      (clairn.loop:remove-background-loop (worker-loop worker)))
+      (clairn/loop:remove-background-loop (worker-loop worker)))
     (let ((window (worker-window worker)))
       (when window
         (setf (window-closed window) t)
@@ -148,8 +148,8 @@ URL: that of its script."
   (let* ((parent (worker-parent worker))
          (service (service-worker-p worker))
          (parent-host (if service (worker-host worker) (window-host parent)))
-         (parsed (or (handler-case (clairn.url:parse-url url) (error () nil))
-                     (clairn.url:parse-url "about:blank")))
+         (parsed (or (handler-case (clairn/url:parse-url url) (error () nil))
+                     (clairn/url:parse-url "about:blank")))
          (document (make-document :url parsed))
          (host (make-host :fetch (host-fetch parent-host)
                           :get-cookies (host-get-cookies parent-host)
@@ -280,7 +280,7 @@ or undefined) and start it."
   (let ((parent (worker-parent worker)))
     (if (nullish source)
         (let ((fetch (host-fetch (window-host parent))))
-          (clairn.loop:start-async
+          (clairn/loop:start-async
            (window-loop parent)
            (lambda () (funcall fetch url :cache t
                                :referrer (document-url (window-document parent))
@@ -391,11 +391,11 @@ loop does not share it)."
 (defun ensure-service-workers-loaded ()
   "Add the registrations kept in the profile (their active versions, not
 running) the first time they are looked at."
-  (let ((dir (clairn.net:profile-directory)))
+  (let ((dir (clairn/net:profile-directory)))
     (when (and dir (not (equal dir *service-workers-loaded-from*)))
       (setf *service-workers-loaded-from* dir)
       (dolist (record (handler-case
-                          (clairn.net:read-records (concat dir "service-workers")
+                          (clairn/net:read-records (concat dir "service-workers")
                                                    *service-workers-header*)
                         (error () nil)))
         (when (>= (length record) 4)
@@ -410,7 +410,7 @@ running) the first time they are looked at."
                       (append *service-worker-registrations* (list reg)))))))))))
 
 (defun save-service-workers (dir)
-  (clairn.net:write-records
+  (clairn/net:write-records
    (concat dir "service-workers") *service-workers-header*
    (loop for reg in *service-worker-registrations*
          for active = (registration-active reg)
@@ -418,7 +418,7 @@ running) the first time they are looked at."
            collect (list (registration-origin reg) (registration-scope reg)
                          (worker-url active) (worker-source active)))))
 
-(clairn.net:register-profile-part "service-workers" 'save-service-workers)
+(clairn/net:register-profile-part "service-workers" 'save-service-workers)
 
 (defun find-registration (origin scope)
   (find-if (lambda (r) (and (equal (registration-origin r) origin)
@@ -502,13 +502,13 @@ with KIND and ARGS (strings, numbers, :null, or the lists of WORKER-INFO)."
 (defun start-service-worker (worker)
   "Make the window of WORKER, on an event loop of its own, and run its
 script.  True when the script ran without throwing."
-  (let ((loop (clairn.loop:make-event-loop)))
+  (let ((loop (clairn/loop:make-event-loop)))
     (setf (worker-loop worker) loop)
-    (clairn.loop:add-background-loop loop)
+    (clairn/loop:add-background-loop loop)
     (let ((window (make-worker-window worker (worker-url worker)))
           (ok t))
       (setf (worker-window worker) window
-            (clairn.loop::event-loop-after-task loop)
+            (clairn/loop::event-loop-after-task loop)
             (lambda ()
               (unless (window-closed window)
                 (with-window (window) (microtask-checkpoint window)))))
@@ -541,7 +541,7 @@ its origin, used when WORKER has none."
 of the newest version, a new version installs.  DONE (when given) is
 called with NIL, or with the kind and the status of the failure."
   (let ((fetch (host-fetch host)))
-    (clairn.loop:start-async
+    (clairn/loop:start-async
      loop
      (lambda () (funcall fetch url :destination :script))
      (lambda (&optional status reason headers body final &rest more)
@@ -637,7 +637,7 @@ a controller or ALWAYS)."
              (eq (registration-active (worker-registration worker)) worker))
     (setf (worker-state worker) "activated")
     (notify-registration (worker-registration worker))
-    (clairn.net:profile-changed "service-workers")))
+    (clairn/net:profile-changed "service-workers")))
 
 (defun find-service-worker-by-id (id)
   (dolist (reg *service-worker-registrations*)
@@ -658,7 +658,7 @@ redundant once no window is controlled by them."
       (setf (registration-active reg) nil)))
   (notify-registration reg)
   (setf *service-worker-registrations* (remove reg *service-worker-registrations*))
-  (clairn.net:profile-changed "service-workers"))
+  (clairn/net:profile-changed "service-workers"))
 
 (defun service-worker-client-gone (window)
   "WINDOW, which a service worker may control, went: a waiting version may
@@ -803,7 +803,7 @@ https: URL), or NIL."
                     (and parent
                          (let ((url (document-url (window-document window))))
                            (or (null url) (stringp url)
-                               (string= (clairn.url:url-scheme url) "about")))
+                               (string= (clairn/url:url-scheme url) "about")))
                          (wdata :controller parent))
                     *navigation-controller*)))
     (setf (wdata :client-order window) (incf *service-worker-client-count*))
@@ -907,7 +907,7 @@ values are strings, \"true\" for a boolean that is)."
                             (let ((p (js-array-to-vector pair)))
                               (cons (str (svref p 0)) (str (svref p 1)))))
                           (js-array-to-list (svref v 2)))
-                  (copy-seq (or (clairn.js:buffer-source-bytes (svref v 3)) (make-octets 0)))
+                  (copy-seq (or (clairn/js:buffer-source-bytes (svref v 3)) (make-octets 0)))
                   (str (svref v 4))
                   (if (> (length v) 5) (str (svref v 5)) "default"))))
          (t nil)))
@@ -941,7 +941,7 @@ error).  INIT: as for DISPATCH-FETCH-EVENT."
   (let ((worker (if (eq worker :controller) (wdata :controller window) worker))
         (loop (window-loop window)))
     (flet ((from-network ()
-             (clairn.loop:start-async loop network callback)))
+             (clairn/loop:start-async loop network callback)))
       (if (and worker (not (worker-terminated worker))
                (or (string-prefix-p "http:" url) (string-prefix-p "https:" url)))
           (dispatch-fetch-event
@@ -950,7 +950,7 @@ error).  INIT: as for DISPATCH-FETCH-EVENT."
              (cond ((eq result :fallback)
                     (unless (window-closed window) (from-network)))
                    (t (setf result (usable-fetch-result result mode init))
-                      (clairn.loop:post-task
+                      (clairn/loop:post-task
                        loop (lambda ()
                               (unless (window-closed window)
                                 (if result
@@ -965,7 +965,7 @@ error).  INIT: as for DISPATCH-FETCH-EVENT."
            :client-id (if (string= mode "navigate") "" (window-client-id window))
            :resulting-client-id resulting-client-id
            :referrer (let ((url (document-url (window-document window))))
-                       (if (or (null url) (stringp url)) "" (clairn.url:url-string url))))
+                       (if (or (null url) (stringp url)) "" (clairn/url:url-string url))))
           (from-network)))))
 
 ;; (a request that the main flow waits for: the worker's loop runs here
@@ -978,18 +978,18 @@ error).  INIT: as for DISPATCH-FETCH-EVENT."
 :FALLBACK (to the network), NIL (a network error) or (status reason headers
 body final-url type).  INIT: as for DISPATCH-FETCH-EVENT."
   (let ((done nil) (result :fallback)
-        (deadline (+ (clairn.platform:current-time-ms) *navigation-timeout-ms*)))
+        (deadline (+ (clairn/platform:current-time-ms) *navigation-timeout-ms*)))
     (dispatch-fetch-event worker (lambda (r) (setf done t result r))
                           :url url :method method :headers headers :body body
                           :mode mode :destination destination :client-id client-id
                           :resulting-client-id resulting-client-id :referrer referrer
                           :init init)
     (loop until done
-          do (clairn.loop:run-ready (worker-loop worker))
+          do (clairn/loop:run-ready (worker-loop worker))
              (unless done
-               (when (> (clairn.platform:current-time-ms) deadline) (return))
-               (clairn.platform:wait-for-posted
-                (min 20 (or (clairn.loop:next-delay (worker-loop worker)) 20)))))
+               (when (> (clairn/platform:current-time-ms) deadline) (return))
+               (clairn/platform:wait-for-posted
+                (min 20 (or (clairn/loop:next-delay (worker-loop worker)) 20)))))
     (cond ((not done) :fallback)
           ((consp result)
            (setf result (usable-fetch-result result mode
@@ -1015,13 +1015,13 @@ history)."
 
 (defparameter *document-accept*
   '(("Accept" . "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"))
-  "The Accept header of a navigation (that of clairn.net for a document),
+  "The Accept header of a navigation (that of clairn/net for a document),
 which the fetch event sees.")
 
 (defun service-worker-navigation-response (worker url &key (method "GET") headers body
                                                          reload history (resulting-client-id ""))
   "The response of the service WORKER to the navigation to URL (a
-clairn.net response), NIL when it leaves it to the network (or does not
+clairn/net response), NIL when it leaves it to the network (or does not
 answer in time).  Signals an error when it gives a network error.  RELOAD
 and HISTORY: as for NAVIGATION-REQUEST-INIT."
   (let ((result (service-worker-response-now worker url :method method
@@ -1036,8 +1036,8 @@ and HISTORY: as for NAVIGATION-REQUEST-INIT."
           ((null result) (error "The service worker gave a network error for ~A" url))
           (t (destructuring-bind (status reason headers body final &rest more) result
                (declare (ignore more))
-               (clairn.net:make-response :status status :reason reason :headers headers
-                                         :body body :url (clairn.url:parse-url final)))))))
+               (clairn/net:make-response :status status :reason reason :headers headers
+                                         :body body :url (clairn/url:parse-url final)))))))
 
 ;;; The subresources of a controlled document that the browser fetches
 ;;; (style sheets, images, fonts) go through the fetch event too: the
@@ -1059,11 +1059,11 @@ integrity attribute).  Waits for the response."
          worker url :mode mode :destination destination
                     :client-id (window-client-id window)
                     :referrer (cond ((stringp referrer) referrer)
-                                    (referrer (clairn.url:url-string referrer))
+                                    (referrer (clairn/url:url-string referrer))
                                     (t (let ((u (document-url (window-document window))))
                                          (if (or (null u) (stringp u))
                                              ""
-                                             (clairn.url:url-string u)))))
+                                             (clairn/url:url-string u)))))
                     :init (list (cons "credentials" credentials) (cons "integrity" integrity)))
         :fallback)))
 
@@ -1081,7 +1081,7 @@ integrity attribute).  Waits for the response."
         (let ((url (current-url window)))
           (cond ((null url) "about:blank")
                 ((stringp url) url)
-                (t (clairn.url:url-string url))))
+                (t (clairn/url:url-string url))))
         (if (window-parent-window window) "nested" "top-level")
         ;; (as document.hasFocus())
         (window-inside-p (focused-window window) window)
@@ -1149,7 +1149,7 @@ controls, or ALL of them."
       (dolist (window (worker-clients-of worker t))
         (let ((url (current-url window)))
           (when (and url (not (stringp url))
-                     (eq (matching-registration (clairn.url:url-string url)) reg))
+                     (eq (matching-registration (clairn/url:url-string url)) reg))
             (set-window-controller window worker t))))
       t)))
 
@@ -1186,7 +1186,7 @@ a while (a notificationclick)."
   (let ((url (current-url window)))
     (cond ((null url) "about:blank")
           ((stringp url) url)
-          (t (clairn.url:url-string url)))))
+          (t (clairn/url:url-string url)))))
 
 (defun http-url-p (url-string)
   (or (string-prefix-p "http:" url-string) (string-prefix-p "https:" url-string)))

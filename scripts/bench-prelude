@@ -18,7 +18,7 @@ for impl in ${1:-sbcl clysm}; do
       mkdir -p build
       rm -f build/bench-prelude.wasm
       "$CLYSM" build --asd "$root/clairn.asd" --system clairn/script \
-        --eval '(clairn.platform:run-main (function clairn/scripts/bench-prelude:bench-prelude))' \
+        --eval '(clairn/platform:run-main (function clairn/scripts/bench-prelude:bench-prelude))' \
         -o build/bench-prelude.wasm "$here/bench-prelude.lisp" 2>&1 | grep -v '^;'
       [ -f build/bench-prelude.wasm ] || { echo "bench-prelude: the build failed" >&2; exit 1; }
       "$CLYSM" exec build/bench-prelude.wasm ;;

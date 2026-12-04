@@ -1,7 +1,7 @@
 ;;;; The operators: arithmetic, comparison, bitwise; on numbers and BigInts.
 
 (defpackage :clairn/js/operators
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:+-infinity+ #:+infinity+ #:+nan+ #:f64* #:f64+ #:f64- #:f64/
                 #:infinite-p #:minus-zero-p #:nan-p)
   (:import-from :clairn/js/numconv #:string-to-js-bigint)

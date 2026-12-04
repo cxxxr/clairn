@@ -13,7 +13,7 @@
 ;;;; the moves of the pointer and the release go to it wherever the pointer is.
 
 (defpackage :clairn/browser/native
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/browser/loader #:install-native-hook #:page-boxes #:page-data
                 #:page-document)
   (:import-from :clairn/browser/scripting #:note-layout-dirty #:page-invalidate #:request-redraw)
@@ -35,14 +35,14 @@
 done in PAGE."
   (let ((document (page-document page)))
     (when document
-      (setf (getf (clairn.dom:node-plist document) :native-hook)
+      (setf (getf (clairn/dom:node-plist document) :native-hook)
             (lambda (kind element)
               (native-element-changed page kind element))))))
 
 (defun native-element-changed (page kind element)
   ;; (the boxes around it forget the items they kept: those of ELEMENT
   ;; are among them)
-  (do ((box (clairn.dom:element-box element) (clairn.layout:box-parent box)))
+  (do ((box (clairn/dom:element-box element) (clairn/layout:box-parent box)))
       ((null box))
     (remf (clairn/layout/box::box-plist box) :paint-kept))
   (ecase kind
@@ -53,29 +53,29 @@ done in PAGE."
 
 (defun native-element-at (node)
   "The native element that is NODE or around it, or NIL."
-  (loop for n = node then (clairn.dom:node-parent n)
+  (loop for n = node then (clairn/dom:node-parent n)
         while n
-        when (clairn.native-element:native-element-p n)
+        when (clairn/native-element:native-element-p n)
           return n))
 
 (defun native-local-point (browser element x y)
   "The point of the view X, Y in px from the top left corner of the
 content box of ELEMENT."
-  (let ((box (clairn.dom:element-box element))
+  (let ((box (clairn/dom:element-box element))
         (sx (browser-scroll-x browser)) (sy (browser-scroll-y browser)))
     (if (null box)
         (values 0d0 0d0)
-        (multiple-value-bind (bx by) (clairn.layout:element-rect element :scroll-x sx :scroll-y sy
+        (multiple-value-bind (bx by) (clairn/layout:element-rect element :scroll-x sx :scroll-y sy
                                                                           :transforms nil)
-          (values (coerce (- (+ x sx) bx (clairn.layout:box-border-left box)
-                             (clairn.layout:box-padding-left box))
+          (values (coerce (- (+ x sx) bx (clairn/layout:box-border-left box)
+                             (clairn/layout:box-padding-left box))
                           'double-float)
                   (coerce (- (+ (- y (browser-view-top browser)) sy) by
-                             (clairn.layout:box-border-top box) (clairn.layout:box-padding-top box))
+                             (clairn/layout:box-border-top box) (clairn/layout:box-padding-top box))
                           'double-float))))))
 
 (defun send-native-event (element event)
-  (clairn.native-element:native-event (clairn.native-element:native-object element) event))
+  (clairn/native-element:native-event (clairn/native-element:native-object element) event))
 
 (defun native-focused-element (browser)
   "The native element of the page of BROWSER that has the focus of the keys, or NIL.
@@ -83,17 +83,17 @@ An element of the page focused since outside of it (a field that a script
 focused) takes the focus from it: its object then gets (:blur)."
   (let* ((page (browser-page browser))
          (element (and page (getf (page-data page) :native-focus))))
-    (if (and element (clairn.dom:connected-p element)
-             (clairn.native-element:native-element-p element)
+    (if (and element (clairn/dom:connected-p element)
+             (clairn/native-element:native-element-p element)
              ;; (an element of the page focused since, as a field that a
              ;; script focused, takes the keys)
-             (let ((focused (and page (clairn.script:focused-element
+             (let ((focused (and page (clairn/script:focused-element
                                        (browser-window-of-page browser)))))
                (or (null focused) (eq (native-element-at focused) element))))
         element
         (progn (when page (remf (page-data page) :native-focus))
                ;; (its object hears that the keys stopped coming to it)
-               (when (and element (clairn.native-element:native-element-p element))
+               (when (and element (clairn/native-element:native-element-p element))
                  (send-native-event element (list :blur)))
                nil))))
 
@@ -104,9 +104,9 @@ as it does when something that cannot be focused is pressed: the keys
 are ELEMENT's."
   (let ((window (and element (browser-page browser) (browser-window-of-page browser))))
     (when window
-      (let ((focused (clairn.script:focused-element window)))
+      (let ((focused (clairn/script:focused-element window)))
         (when (and focused (not (eq (native-element-at focused) element)))
-          (clairn.script:blur-focused window)))))
+          (clairn/script:blur-focused window)))))
   (let ((page (browser-page browser))
         (old (native-focused-element browser)))
     (unless (eq old element)
@@ -124,10 +124,10 @@ go to its object, which gets (:focus) (and the one that had it (:blur)),
 as when it is pressed.  An element of the page that had the focus outside
 of ELEMENT loses it.  ELEMENT."
   (when element
-    (unless (and (clairn.native-element:native-element-p element)
+    (unless (and (clairn/native-element:native-element-p element)
                  (browser-page browser)
-                 (eq (clairn.dom:node-document element) (page-document (browser-page browser)))
-                 (clairn.dom:connected-p element))
+                 (eq (clairn/dom:node-document element) (page-document (browser-page browser)))
+                 (clairn/dom:connected-p element))
       (error "~S is not a native element of the page of ~S" element browser)))
   (set-native-focus browser element)
   element)
@@ -197,17 +197,17 @@ handles when it did not (the click count of a press is counted here)."
 (defun native-caret-window-rect (browser element)
   "The caret of the native ELEMENT (NATIVE-CARET-RECT) in window px: (x y
 w h), or NIL."
-  (let ((rect (clairn.native-element:native-caret-rect
-               (clairn.native-element:native-object element)))
-        (box (clairn.dom:element-box element)))
+  (let ((rect (clairn/native-element:native-caret-rect
+               (clairn/native-element:native-object element)))
+        (box (clairn/dom:element-box element)))
     (when (and rect box)
       (destructuring-bind (x y w h) rect
         (let ((sx (browser-scroll-x browser)) (sy (browser-scroll-y browser)))
-          (multiple-value-bind (bx by) (clairn.layout:element-rect element :scroll-x sx :scroll-y sy
+          (multiple-value-bind (bx by) (clairn/layout:element-rect element :scroll-x sx :scroll-y sy
                                                                             :transforms nil)
             (view-rect-in-window
              browser
-             (+ (- bx sx) (clairn.layout:box-border-left box) (clairn.layout:box-padding-left box) x)
+             (+ (- bx sx) (clairn/layout:box-border-left box) (clairn/layout:box-padding-left box) x)
              (+ (- by sy) (browser-view-top browser)
-                (clairn.layout:box-border-top box) (clairn.layout:box-padding-top box) y)
+                (clairn/layout:box-border-top box) (clairn/layout:box-padding-top box) y)
              w h)))))))

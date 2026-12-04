@@ -16,8 +16,8 @@
 ;;;;   (:block #\{ . values)    (:fn "name" . values)
 
 (defpackage :clairn/css/syntax
-  (:use :cl :clairn.util)
-  (:import-from :clairn.stages)
+  (:use :cl :clairn/util)
+  (:import-from :clairn/stages)
   (:import-from :clairn/url)
   (:export #:name-char-p #:css-whitespace-p #:tokenize #:parse-css-float #:ident-p #:ident-name
            #:ident-is #:fn-p #:fn-name #:fn-args #:token-number-p #:token-percentage-p
@@ -467,7 +467,7 @@ length of SOURCE at the end."
 
 (defstruct stylesheet
   (rules '())                ; list of rules, in order
-  (url nil)                  ; base URL (a clairn.url:url) or NIL
+  (url nil)                  ; base URL (a clairn/url:url) or NIL
   (referrer nil)             ; the URL string it was fetched from (the Referer
                              ; of the requests of its url()s), or NIL
   (origin :author)           ; :user-agent, :user or :author
@@ -821,7 +821,7 @@ Returns the declarations and the nested rules."
 (defun parse-stylesheet (source &rest args)
   "Parse the CSS text SOURCE into a STYLESHEET.  REFERRER: the URL string it
 was fetched from (see STYLESHEET-REFERRER)."
-  (clairn.stages:with-stage (:css)
+  (clairn/stages:with-stage (:css)
     (apply #'parse-stylesheet-1 source args)))
 
 (defun parse-stylesheet-1 (source &key url (origin :author) owner media referrer)

@@ -2,7 +2,7 @@
 ;;;; (src/platform/svg-colors.lisp).
 
 (defpackage :clairn-tests/svg-colors
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn/platform/svg-colors #:svg-with-hex-colors))
 
 (in-package :clairn-tests/svg-colors)

@@ -3,11 +3,9 @@
 ;;;; Each file of src/browser/ is a package of its own (clairn/browser/loader,
 ;;;; clairn/browser/window, ...).  This file imports every file in the order
 ;;;; they load and exports again the names the rest of Clairn and the
-;;;; application use.  The nickname clairn.browser is the name the callers
-;;;; have used.
+;;;; application use.
 
 (defpackage :clairn/browser
-  (:nicknames :clairn.browser)
   (:use)
   (:import-from :clairn/browser/loader #:*log-fetches* #:clear-resource-cache #:collect-stylesheets
                 #:document-base-url #:element-image-url #:fetch-resource #:frame-page-laid-out

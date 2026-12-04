@@ -3,7 +3,7 @@
 ;;;; JavaScript from Lisp.
 
 (defpackage :clairn/script/binding
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*console-to-stderr* #:*window* #:wdata #:window
                 #:window-classes #:window-closed #:window-console-hook #:window-data
                 #:window-deadline #:window-depth #:window-document #:window-errors #:window-helpers
@@ -558,9 +558,9 @@ the global object, else NIL."
   (setf (step-budget) 200000)
   (let ((window *window*))
     (when (and window (window-deadline window)
-               (> (clairn.platform:current-time-ms) (window-deadline window)))
+               (> (clairn/platform:current-time-ms) (window-deadline window)))
       ;; give the handlers of the script a little time, then stop it again
-      (setf (window-deadline window) (+ (clairn.platform:current-time-ms) 300))
+      (setf (window-deadline window) (+ (clairn/platform:current-time-ms) 300))
       (incf (gethash :terminations (window-data window) 0))
       (throw-js-error :error "Script terminated: it ran too long"))))
 
@@ -568,8 +568,8 @@ the global object, else NIL."
   (if (eq window *window*)
       (funcall function)
       (let ((*window* window)
-            (clairn.loop:*loop* (window-loop window))
-            (clairn.js:*console-output* #'console-output)
+            (clairn/loop:*loop* (window-loop window))
+            (clairn/js:*console-output* #'console-output)
             ;; what navigator.language says (the prelude): the default locale of Intl
             (clairn/js/builtins-intl::*intl-default-locale* *default-locale*))
         (flet ((run ()
@@ -637,7 +637,7 @@ removed frame) queued meanwhile."
     ;; microtasks that keep queuing microtasks are stopped like a long script
     (setf (window-deadline window)
           (max (or (window-deadline window) 0)
-               (+ (clairn.platform:current-time-ms) *runaway-time-limit-ms*)))
+               (+ (clairn/platform:current-time-ms) *runaway-time-limit-ms*)))
     (setf (step-budget) 200000
           (interrupt-hook) #'watchdog)
     (unwind-protect (progn (run-jobs-bounded window)
@@ -670,7 +670,7 @@ uses the queue of the realm directly: see docs/js-engine-requests.md.)"
         (catching-js-exceptions ((funcall (the function (car cell))))
           (lambda (e) (report-exception e)))
         (when (and (zerop (mod count 1000))
-                   (> (clairn.platform:current-time-ms) (window-deadline window)))
+                   (> (clairn/platform:current-time-ms) (window-deadline window)))
           (setf (clairn/js/types::realm-microtasks-head realm) nil
                 (clairn/js/types::realm-microtasks-tail realm) nil)
           (incf (gethash :terminations (window-data window) 0))
@@ -680,7 +680,7 @@ uses the queue of the realm directly: see docs/js-engine-requests.md.)"
 (defun arm-watchdog (window)
   "A script of WINDOW starts to run: it is stopped when it runs too long."
   (setf (window-deadline window)
-        (+ (clairn.platform:current-time-ms)
+        (+ (clairn/platform:current-time-ms)
            (if (gethash :terminations (window-data window))
                *runaway-time-limit-ms*
                *script-time-limit-ms*)))
@@ -696,7 +696,7 @@ of a script, and the shared microtask queue waits for the outer one.")
   (plusp *script-entries*))
 
 (defun call-js-entry (function)
-  (clairn.stages:with-stage (:script)
+  (clairn/stages:with-stage (:script)
     (let ((window *window*)
           (outer *script-entries*))
       (when (zerop (window-depth window)) (arm-watchdog window))

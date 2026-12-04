@@ -2,8 +2,8 @@
 ;;;; Standard and Chromium's html.css) and presentational hints.
 
 (defpackage :clairn/css/ua
-  (:use :cl :clairn.util)
-  (:import-from :clairn.dom)
+  (:use :cl :clairn/util)
+  (:import-from :clairn/dom)
   (:import-from :clairn/css/syntax #:parse-css-float #:component-values-from-string #:split-on-ws)
   (:import-from :clairn/css/selector #:dir-attribute-state #:element-directionality)
   (:import-from :clairn/css/values #:make-dim #:make-pct #:color #:make-color #:keyword-of
@@ -312,7 +312,7 @@ without them (other than the elements below) has no hints.")
 (defun presentational-hints (element)
   "A list of (PROP . specified-value) for the presentational attributes of
 ELEMENT."
-  (unless (eq (clairn.dom:element-namespace element) :html)
+  (unless (eq (clairn/dom:element-namespace element) :html)
     (return-from presentational-hints
       (let ((hints '()))
         (flet ((add (name value)
@@ -322,28 +322,28 @@ ELEMENT."
                  (dolist (pair (parse-property-value name (component-values-from-string text)))
                    (push pair hints))))
           ;; SVG presentation attributes that matter to us
-          (let ((fill (clairn.dom:get-attribute element "fill"))
-                (stroke (clairn.dom:get-attribute element "stroke"))
-                (opacity (clairn.dom:get-attribute element "opacity"))
-                (width (clairn.dom:get-attribute element "width"))
-                (height (clairn.dom:get-attribute element "height")))
+          (let ((fill (clairn/dom:get-attribute element "fill"))
+                (stroke (clairn/dom:get-attribute element "stroke"))
+                (opacity (clairn/dom:get-attribute element "opacity"))
+                (width (clairn/dom:get-attribute element "width"))
+                (height (clairn/dom:get-attribute element "height")))
             (when fill (add-attribute "fill" fill))
             (when stroke (add-attribute "stroke" stroke))
             ;; (the opacity of the box of an <svg> too)
             (when opacity (add-attribute "opacity" opacity))
-            (when (string= (clairn.dom:element-local-name element) "svg")
+            (when (string= (clairn/dom:element-local-name element) "svg")
               ;; (the document element of an SVG document fills the
               ;; viewport: its width and height default to 100%)
-              (let ((root (clairn.dom:document-p (clairn.dom:node-parent element))))
+              (let ((root (clairn/dom:document-p (clairn/dom:node-parent element))))
                 (when (or width root)
                   (add "width" (svg-length-hint "width" (or width "100%"))))
                 (when (or height root)
                   (add "height" (svg-length-hint "height" (or height "100%"))))))))
         hints)))
-  (let ((name (clairn.dom:element-local-name element))
+  (let ((name (clairn/dom:element-local-name element))
         (hints '()))
-    (unless (or (some (lambda (a) (gethash (clairn.dom:attr-name a) *hint-attributes*))
-                      (clairn.dom:element-attributes element))
+    (unless (or (some (lambda (a) (gethash (clairn/dom:attr-name a) *hint-attributes*))
+                      (clairn/dom:element-attributes element))
                 ;; a cell takes the cellpadding of its table
                 (string= name "td") (string= name "th")
                 ;; takes its direction from its text
@@ -353,7 +353,7 @@ ELEMENT."
       (return-from presentational-hints
         (cond ((string= name "font") nil)
               (t nil))))
-    (labels ((attr (n) (clairn.dom:get-attribute element n))
+    (labels ((attr (n) (clairn/dom:get-attribute element n))
              (add (prop-name value)
                (when value (push (cons (find-prop prop-name) value) hints)))
              (is (&rest names) (member name names :test #'string=))
@@ -496,12 +496,12 @@ ELEMENT."
                   (add (concat "border-" side "-style") :solid)))))))
       (when (is "td" "th")
         ;; cellpadding of the table
-        (let ((table (do ((a (clairn.dom:node-parent element) (clairn.dom:node-parent a)))
-                         ((not (clairn.dom:element-p a)) nil)
-                       (when (string= (clairn.dom:element-local-name a) "table")
+        (let ((table (do ((a (clairn/dom:node-parent element) (clairn/dom:node-parent a)))
+                         ((not (clairn/dom:element-p a)) nil)
+                       (when (string= (clairn/dom:element-local-name a) "table")
                          (return a)))))
           (when table
-            (let ((padding (clairn.dom:get-attribute table "cellpadding")))
+            (let ((padding (clairn/dom:get-attribute table "cellpadding")))
               (when padding
                 (let ((px (hint-pixels padding)))
                   (when px

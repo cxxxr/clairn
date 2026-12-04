@@ -2,7 +2,7 @@
 ;;;; rule) and the CSSOM: style sheets and their rules.
 
 (defpackage :clairn/script/style
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*dom-version* #:*window* #:host #:host-element-metric
                 #:host-element-rect #:host-flush-layout #:host-image-for-url #:host-image-url
                 #:host-load-image #:host-scroll-position #:host-style-engine #:host-viewport-size
@@ -91,7 +91,7 @@ margin-top, cssFloat -> float, webkitTransform -> -webkit-transform."
   "The computed values of properties that Clairn does not draw (their initial values).")
 
 (defun css-property-known-p (name)
-  (or (clairn.css:property-known-p name)
+  (or (clairn/css:property-known-p name)
       (member name *extra-css-properties* :test #'string=)))
 
 ;;; ---- declarations as text
@@ -1115,13 +1115,13 @@ of more longhands first.")
 
 (defparameter *more-longhands*
   '()
-  "Longhands that a declaration sets besides those of CLAIRN.CSS and of
+  "Longhands that a declaration sets besides those of CLAIRN/CSS and of
 *SHORTHAND-MODELS* (those Chrome gives a value with var()).")
 
 (defun covered-longhands (name)
   "The longhands the declaration NAME sets."
   (let ((model (shorthand-model name)))
-    (union (union (clairn.css:shorthand-longhands name)
+    (union (union (clairn/css:shorthand-longhands name)
                   (and model (append (shorthand-model-longhands model)
                                      (shorthand-model-var-longhands model)))
                   :test #'string=)
@@ -1281,13 +1281,13 @@ of NAME written as their longhands (to change or remove one of them)."
   "A list of (name value important) from CSS declarations, as Chrome keeps them."
   (canonical-entries
    (mapcar (lambda (d)
-             (let ((name (clairn.css:decl-name d)))
+             (let ((name (clairn/css:decl-name d)))
                (list name
                      (strip-ascii-whitespace
-                      (or (clairn.css:decl-text d)
-                          (clairn.css:serialize-component-values
-                           (normalize-specified-values name (clairn.css:decl-value d)))))
-                     (clairn.css:decl-important d))))
+                      (or (clairn/css:decl-text d)
+                          (clairn/css:serialize-component-values
+                           (normalize-specified-values name (clairn/css:decl-value d)))))
+                     (clairn/css:decl-important d))))
            declarations)))
 
 (defun entries-to-text (entries)
@@ -1298,7 +1298,7 @@ of NAME written as their longhands (to change or remove one of them)."
         (format out "~A: ~A~:[~; !important~];" (first e) (second e) (third e))))))
 
 (defun parse-entries (text)
-  (declarations-to-entries (clairn.css:parse-declaration-list text)))
+  (declarations-to-entries (clairn/css:parse-declaration-list text)))
 (defun style-entries (sd)
   (ecase (style-decl-kind sd)
     (:inline
@@ -1312,7 +1312,7 @@ of NAME written as their longhands (to change or remove one of them)."
                     (setf (getf (node-plist element) :style-entries) (cons text entries))
                     entries))))))
     (:rule
-     (declarations-to-entries (clairn.css:style-rule-declarations (style-decl-owner sd))))
+     (declarations-to-entries (clairn/css:style-rule-declarations (style-decl-owner sd))))
     (:computed '())))
 
 (defvar *entries-canonical* nil
@@ -1333,9 +1333,9 @@ Chrome keeps them (CANONICAL-ENTRIES).")
                     (cons (get-attribute element "style") entries))))))
     (:rule
      (let ((rule (style-decl-owner sd)))
-       (clairn.css:style-rule-declarations rule)        ; parse it first
+       (clairn/css:style-rule-declarations rule)        ; parse it first
        (setf (clairn/css/syntax::style-rule-%declarations rule)
-             (clairn.css:parse-declaration-list (entries-to-text entries)))
+             (clairn/css:parse-declaration-list (entries-to-text entries)))
        (rule-changed rule)))
     (:computed
      (dom-throw "NoModificationAllowedError" "A computed style cannot be changed")))
@@ -1360,13 +1360,13 @@ longhands are there (NIL when it cannot be written)."
 
 (defun valid-declaration-p (name value)
   (or (string-prefix-p "--" name)
-      (not (clairn.css:property-known-p name))
-      (let ((d (first (clairn.css:parse-declaration-list (concat name ": " value)))))
+      (not (clairn/css:property-known-p name))
+      (let ((d (first (clairn/css:parse-declaration-list (concat name ": " value)))))
         (and d
-             (or (clairn.css:css-wide-keyword-p
-                  (first (clairn.css:strip-ws (clairn.css:decl-value d))))
+             (or (clairn/css:css-wide-keyword-p
+                  (first (clairn/css:strip-ws (clairn/css:decl-value d))))
                  (search "var(" value)
-                 (clairn.css:parse-property-value name (clairn.css:decl-value d)))))))
+                 (clairn/css:parse-property-value name (clairn/css:decl-value d)))))))
 
 (defun style-set-property (sd name value &optional important)
   (let* ((entries (split-folded-entry (style-entries sd) name))
@@ -1412,14 +1412,14 @@ longhands are there (NIL when it cannot be written)."
          (document (window-document window))
          (engine (or (wdata :own-engine window)
                      (setf (wdata :own-engine window)
-                           (clairn.css:make-style-engine document :scripting t)))))
+                           (clairn/css:make-style-engine document :scripting t)))))
     (unless (eql (wdata :own-engine-version window) (window-version window))
-      (clairn.css:engine-set-author-sheets
+      (clairn/css:engine-set-author-sheets
        engine
        (append (remove nil (mapcar #'element-stylesheet
                                    (find-elements document #'style-element-p)))
                (document-adopted-stylesheets document)))
-      (clairn.css:style-document engine)
+      (clairn/css:style-document engine)
       (setf (wdata :own-engine-version window) (window-version window)))
     engine))
 
@@ -1437,9 +1437,9 @@ longhands are there (NIL when it cannot be written)."
   (let ((engine (current-style-engine))
         (pseudo (pseudo-keyword pseudo)))
     (if pseudo
-        (let* ((own (clairn.css:element-computed-style engine element))
+        (let* ((own (clairn/css:element-computed-style engine element))
                (style
-                 (or (handler-case (clairn.css:pseudo-style engine element pseudo)
+                 (or (handler-case (clairn/css:pseudo-style engine element pseudo)
                        (error () nil))
                      ;; no rule mentions it: the style it would have (the inherited
                      ;; properties of the element, the initial values of the others)
@@ -1450,21 +1450,21 @@ longhands are there (NIL when it cannot be written)."
           (if (and style (eq pseudo :backdrop))
               (backdrop-style style)
               style))
-        (clairn.css:element-computed-style engine element))))
+        (clairn/css:element-computed-style engine element))))
 
 (defun backdrop-style (style)
   "STYLE of a ::backdrop as Chrome computes it, in the top layer or not:
 a position other than absolute and fixed is absolute, and the display is
 blockified."
-  (let ((position (svref style clairn.css:+position+))
-        (display (svref style clairn.css:+display+)))
+  (let ((position (svref style clairn/css:+position+))
+        (display (svref style clairn/css:+display+)))
     (if (and (member position '(:absolute :fixed))
              (eq display (clairn/css/cascade::blockify display)))
         style
         (let ((s (copy-seq style)))
           (unless (member position '(:absolute :fixed))
-            (setf (svref s clairn.css:+position+) :absolute))
-          (setf (svref s clairn.css:+display+) (clairn/css/cascade::blockify display))
+            (setf (svref s clairn/css:+position+) :absolute))
+          (setf (svref s clairn/css:+display+) (clairn/css/cascade::blockify display))
           s))))
 
 (defun px-string (x)
@@ -1473,7 +1473,7 @@ as Chrome does (1234.56px, 26.6641px)."
   (concat (matrix-number-string x) "px"))
 
 (defun number-string (x)
-  (clairn.css:format-px (coerce x 'double-float)))
+  (clairn/css:format-px (coerce x 'double-float)))
 
 (defun matrix-number-string (x)
   "X with 6 significant digits, as Chrome writes the numbers of matrix()
@@ -1538,14 +1538,14 @@ as Chrome does (1234.56px, 26.6641px)."
          (pseudo (pseudo-keyword (style-decl-pseudo sd)))
          (parent (if pseudo element (node-parent element)))
          (value (or (handler-case
-                        (clairn.css:property-value-string
+                        (clairn/css:property-value-string
                          style name (and (element-p parent) (element-style parent)))
                       (error () nil))
                     ""))
          (host (window-host *window*)))
     (flet ((used-box ()
              (and (element-box element)
-                  (not (eq (svref style clairn.css:+display+) :none))
+                  (not (eq (svref style clairn/css:+display+) :none))
                   (funcall (host-element-metric host) element (list :used-box pseudo)))))
       (cond
         ((assoc name *used-size-properties* :test #'string=)
@@ -1560,7 +1560,7 @@ as Chrome does (1234.56px, 26.6641px)."
                                                      :test #'string=)))))
                value)))
         ((member name '("top" "bottom" "left" "right") :test #'string=)
-         (let ((position (svref style clairn.css:+position+)))
+         (let ((position (svref style clairn/css:+position+)))
            (labels ((base (side)
                       ;; what a percentage of SIDE is of: the containing
                       ;; block, or for sticky the viewport (its scrollport)
@@ -1603,7 +1603,7 @@ as Chrome does (1234.56px, 26.6641px)."
                                                    ("left" . "right") ("right" . "left"))
                                             :test #'string=)))
                          (raw (or (handler-case
-                                      (clairn.css:property-value-string style other nil)
+                                      (clairn/css:property-value-string style other nil)
                                     (error () nil))
                                   "auto"))
                          (opposite (and (string/= raw "auto") (side-px other raw))))
@@ -1616,23 +1616,23 @@ as Chrome does (1234.56px, 26.6641px)."
          ;; the used value: the percentages of the border box in px
          (let* ((box (used-box))
                 (origin (svref style (if (string= name "transform-origin")
-                                         clairn.css:+transform-origin+
-                                         clairn.css:+perspective-origin+)))
-                (x (or (clairn.css:origin-x origin) (clairn.css:make-pct 50)))
-                (y (or (clairn.css:origin-y origin) (clairn.css:make-pct 50)))
-                (z (clairn.css:origin-z origin)))
+                                         clairn/css:+transform-origin+
+                                         clairn/css:+perspective-origin+)))
+                (x (or (clairn/css:origin-x origin) (clairn/css:make-pct 50)))
+                (y (or (clairn/css:origin-y origin) (clairn/css:make-pct 50)))
+                (z (clairn/css:origin-z origin)))
            (flet ((resolve (v size)
-                    (cond ((clairn.css:pct-p v)
-                           (px-string (* (/ (clairn.css:pct-value v) 100) size)))
+                    (cond ((clairn/css:pct-p v)
+                           (px-string (* (/ (clairn/css:pct-value v) 100) size)))
                           ((realp v) (px-string v))
-                          (t (clairn.css:serialize-value v)))))
+                          (t (clairn/css:serialize-value v)))))
              (concat (resolve x (getf box :border-width)) " "
                      (resolve y (getf box :border-height))
-                     (cond ((not (realp z)) (concat " " (clairn.css:serialize-value z)))
+                     (cond ((not (realp z)) (concat " " (clairn/css:serialize-value z)))
                            ((zerop z) "")
                            (t (concat " " (px-string z))))))))
         ((and (member name '("grid-template-columns" "grid-template-rows") :test #'string=)
-              (member (svref style clairn.css:+display+) '(:grid :inline-grid))
+              (member (svref style clairn/css:+display+) '(:grid :inline-grid))
               (consp (used-box))
               (getf (used-box) :grid-tracks))
          ;; the used sizes of the tracks
@@ -1659,7 +1659,7 @@ as Chrome does (1234.56px, 26.6641px)."
          (join-strings (mapcar (lambda (part)
                                  (if (string-suffix-p "%" part)
                                      (number-string
-                                      (/ (handler-case (clairn.util:parse-decimal
+                                      (/ (handler-case (clairn/util:parse-decimal
                                                         part :end (1- (length part)))
                                            (error () 100))
                                          100))
@@ -1958,12 +1958,12 @@ longhand, for the longhands of NAME)."
     (cond
       ((null style) "")
       ((string-prefix-p "--" name)
-       (let ((v (clairn.css:style-custom-property style name)))
+       (let ((v (clairn/css:style-custom-property style name)))
          (cond ((null v) "")
                ((stringp v) v)
                (t (strip-ascii-whitespace
-                   (or (clairn.css:style-custom-property-source-text style name)
-                       (clairn.css:serialize-component-values v)))))))
+                   (or (clairn/css:style-custom-property-source-text style name)
+                       (clairn/css:serialize-component-values v)))))))
       ((assoc name *unsupported-computed-values* :test #'string=)
        (cdr (assoc name *unsupported-computed-values* :test #'string=)))
       ((word-member name '("background-position-x" "background-position-y"))
@@ -1975,9 +1975,9 @@ longhand, for the longhands of NAME)."
                                        (t (second x-y)))))
                              (split-list-value (computed-value sd "background-position")))
                      ", "))
-      ((not (clairn.css:property-known-p name)) "")
-      ((clairn.css:shorthand-longhands name)
-       (computed-shorthand sd style name (clairn.css:shorthand-longhands name)))
+      ((not (clairn/css:property-known-p name)) "")
+      ((clairn/css:shorthand-longhands name)
+       (computed-shorthand sd style name (clairn/css:shorthand-longhands name)))
       (t (computed-longhand sd style name)))))
 
 (defun style-get-property (sd name)
@@ -1988,9 +1988,9 @@ longhand, for the longhands of NAME)."
 (defun computed-property-names ()
   (or (wdata :computed-names)
       (setf (wdata :computed-names)
-            (loop for p across clairn.css:*props*
-                  when (and p (not (string-prefix-p "-clairn-" (clairn.css:prop-name p))))
-                    collect (clairn.css:prop-name p)))))
+            (loop for p across clairn/css:*props*
+                  when (and p (not (string-prefix-p "-clairn-" (clairn/css:prop-name p))))
+                    collect (clairn/css:prop-name p)))))
 
 (defun style-names (sd)
   (if (eq (style-decl-kind sd) :computed)
@@ -2073,11 +2073,11 @@ the element under :SHEET-CACHE as (key . sheet)."
              (cdr cache)
              (let* ((base (document-base (node-owner element)))
                     (media (get-attribute element "media"))
-                    (sheet (let ((clairn.css:*base-url* base))
-                             (clairn.css:parse-stylesheet
+                    (sheet (let ((clairn/css:*base-url* base))
+                             (clairn/css:parse-stylesheet
                               text :url base :owner element
-                              :media (and media (clairn.css:component-values-from-string media))))))
-               (setf (clairn.css:stylesheet-disabled sheet)
+                              :media (and media (clairn/css:component-values-from-string media))))))
+               (setf (clairn/css:stylesheet-disabled sheet)
                      (getf (node-plist element) :sheet-disabled))
                (setf (getf (node-plist element) :sheet-cache) (cons text sheet))
                sheet))))
@@ -2108,7 +2108,7 @@ the element under :SHEET-CACHE as (key . sheet)."
     (call-helper "styleSheetList" (js-list (mapcar #'sheet-wrapper sheets)))))
 
 (defun document-adopted-stylesheets (document)
-  "The style sheets (clairn.css) of document.adoptedStyleSheets."
+  "The style sheets (clairn/css) of document.adoptedStyleSheets."
   (let ((array (getf (node-plist document) :adopted-sheets)))
     (and array (js-object-p array)
          (loop for o in (handler-case (js-array-to-list array) (error () nil))
@@ -2122,7 +2122,7 @@ the element under :SHEET-CACHE as (key . sheet)."
   (declare (ignorable sheet))
   (incf (window-version *window*))
   (incf *dom-version*)
-  (invalidate :sheets (clairn.css:stylesheet-owner sheet) :rules))
+  (invalidate :sheets (clairn/css:stylesheet-owner sheet) :rules))
 
 (defun rule-changed (rule)
   (let ((sheet (rule-top-sheet rule)))
@@ -2201,7 +2201,7 @@ fires load again)."
                          (let ((image (funcall (host-image-for-url (window-host window)) url)))
                            (and image density
                                 (not (eql (getf (node-plist node) :natural-width)
-                                          (natural-px (/ (clairn.platform:image-width image)
+                                          (natural-px (/ (clairn/platform:image-width image)
                                                          density))))))))
             (update-image-data node)))))))
 
@@ -2374,8 +2374,8 @@ of the scroll containers it is in (as an intersection observer, edges included).
                      (t
                       (let ((style (and (element-p node) (element-style node))))
                         (when (and style (element-box node)
-                                   (not (and (eq (svref style clairn.css:+overflow-x+) :visible)
-                                             (eq (svref style clairn.css:+overflow-y+) :visible))))
+                                   (not (and (eq (svref style clairn/css:+overflow-x+) :visible)
+                                             (eq (svref style clairn/css:+overflow-y+) :visible))))
                           (multiple-value-bind (cx cy cw ch) (funcall (host-element-rect host) node)
                             (unless (clip cx cy cw ch) (return nil)))))
                       (setf node (node-parent node)))))
@@ -2417,7 +2417,7 @@ rejected (EncodingError) when it is broken or has no source."
 (defun rule-top-sheet (rule)
   "The style sheet that RULE was put into (not the one it was parsed in)."
   (or (gethash rule (rule-owner-table))
-      (clairn.css:rule-sheet rule)))
+      (clairn/css:rule-sheet rule)))
 
 (defun rule-owner-table ()
   (or (wdata :rule-owners)
@@ -2428,9 +2428,9 @@ rejected (EncodingError) when it is broken or has no source."
       (setf (wdata :rule-wrappers) (make-hash-table :test 'eq))))
 
 (defun rule-interface (rule)
-  (if (clairn.css:style-rule-p rule)
-      (if (clairn.css:keyframe-rule-p rule) "CSSKeyframeRule" "CSSStyleRule")
-      (let ((name (clairn.css:at-rule-name rule)))
+  (if (clairn/css:style-rule-p rule)
+      (if (clairn/css:keyframe-rule-p rule) "CSSKeyframeRule" "CSSStyleRule")
+      (let ((name (clairn/css:at-rule-name rule)))
         (cond ((string= name "media") "CSSMediaRule")
               ((string= name "supports") "CSSSupportsRule")
               ((string= name "import") "CSSImportRule")
@@ -2447,19 +2447,19 @@ rejected (EncodingError) when it is broken or has no source."
             (make-host-object (wclass (rule-interface rule)) rule))))
 
 (defun rule-selector-text (rule)
-  (let ((range (clairn.css:style-rule-selector-tokens rule))
-        (sheet (clairn.css:rule-sheet rule)))
+  (let ((range (clairn/css:style-rule-selector-tokens rule))
+        (sheet (clairn/css:rule-sheet rule)))
     (or (getf (wdata :selector-texts) rule)
         (strip-ascii-whitespace
-         (clairn.css:serialize-tokens (clairn.css:stylesheet-tokens sheet)
+         (clairn/css:serialize-tokens (clairn/css:stylesheet-tokens sheet)
                                       (car range) (cdr range))))))
 
 (defun invalid-selector-rule-p (rule)
   "True when RULE is a style rule whose selector is invalid (the parser of
 Chrome drops it: it is not in cssRules)."
-  (and (clairn.css:style-rule-p rule)
-       (not (eq (clairn.css:style-rule-selector-tokens rule) :nest))
-       (null (clairn.css:rule-selectors rule))))
+  (and (clairn/css:style-rule-p rule)
+       (not (eq (clairn/css:style-rule-selector-tokens rule) :nest))
+       (null (clairn/css:rule-selectors rule))))
 
 (defun without-invalid-rules (rules)
   (if (some #'invalid-selector-rule-p rules)
@@ -2469,45 +2469,45 @@ Chrome drops it: it is not in cssRules)."
 (defun sheet-rules (sheet)
   "The rules of SHEET as cssRules has them (those with an invalid selector
 are dropped from the sheet)."
-  (let ((rules (clairn.css:stylesheet-rules sheet)))
+  (let ((rules (clairn/css:stylesheet-rules sheet)))
     (let ((kept (without-invalid-rules rules)))
-      (unless (eq kept rules) (setf (clairn.css:stylesheet-rules sheet) kept))
+      (unless (eq kept rules) (setf (clairn/css:stylesheet-rules sheet) kept))
       kept)))
 
 (defun rule-child-rules (rule)
   "The child rules of RULE as cssRules has them (see SHEET-RULES)."
-  (cond ((clairn.css:keyframes-rule-p rule) (clairn.css:keyframe-rules rule))
-        ((clairn.css:style-rule-p rule)
-         (let* ((rules (clairn.css:style-rule-children rule))
+  (cond ((clairn/css:keyframes-rule-p rule) (clairn/css:keyframe-rules rule))
+        ((clairn/css:style-rule-p rule)
+         (let* ((rules (clairn/css:style-rule-children rule))
                 (kept (without-invalid-rules rules)))
            (unless (eq kept rules) (setf (clairn/css/syntax::style-rule-%children rule) kept))
            kept))
         (t
-         (let* ((rules (clairn.css:at-rule-rules rule))
+         (let* ((rules (clairn/css:at-rule-rules rule))
                 (kept (without-invalid-rules rules)))
-           (unless (eq kept rules) (setf (clairn.css:at-rule-rules rule) kept))
+           (unless (eq kept rules) (setf (clairn/css:at-rule-rules rule) kept))
            kept))))
 
 (defun keyframes-name-text (rule)
   "The name of the @keyframes RULE as cssText has it (an identifier)."
-  (let ((name (or (clairn.css:keyframes-rule-name rule) "")))
+  (let ((name (or (clairn/css:keyframes-rule-name rule) "")))
     (with-output-to-string (out) (clairn/css/syntax::css-escape-ident name out))))
 
 (defun rule-css-text (rule)
   (cond
-    ((clairn.css:keyframe-rule-p rule)
+    ((clairn/css:keyframe-rule-p rule)
      (let ((declarations (entries-to-text (declarations-to-entries
-                                           (clairn.css:style-rule-declarations rule)))))
-       (format nil "~A { ~@[~A ~]}" (clairn.css:keyframe-rule-key-text rule)
+                                           (clairn/css:style-rule-declarations rule)))))
+       (format nil "~A { ~@[~A ~]}" (clairn/css:keyframe-rule-key-text rule)
                (and (plusp (length declarations)) declarations))))
-    ((clairn.css:keyframes-rule-p rule)
+    ((clairn/css:keyframes-rule-p rule)
      ;; (as Chrome: a space after the {, and each keyframe on a line)
-     (format nil "@~A ~A { ~%~{  ~A~%~}}" (clairn.css:at-rule-name rule)
+     (format nil "@~A ~A { ~%~{  ~A~%~}}" (clairn/css:at-rule-name rule)
              (keyframes-name-text rule)
-             (mapcar #'rule-css-text (clairn.css:keyframe-rules rule))))
-    ((clairn.css:style-rule-p rule)
+             (mapcar #'rule-css-text (clairn/css:keyframe-rules rule))))
+    ((clairn/css:style-rule-p rule)
      (let ((declarations (entries-to-text (declarations-to-entries
-                                           (clairn.css:style-rule-declarations rule))))
+                                           (clairn/css:style-rule-declarations rule))))
            (children (rule-child-rules rule)))
        (cond (children
               ;; (as Chrome: the declarations and the nested rules on lines of their own)
@@ -2519,34 +2519,34 @@ are dropped from the sheet)."
              (t (format nil "~A { ~A }" (rule-selector-text rule) declarations)))))
     (t
      (let ((prelude (strip-ascii-whitespace
-                     (clairn.css:serialize-component-values (clairn.css:at-rule-prelude rule))))
-           (name (clairn.css:at-rule-name rule)))
+                     (clairn/css:serialize-component-values (clairn/css:at-rule-prelude rule))))
+           (name (clairn/css:at-rule-name rule)))
        ;; (no space for an empty prelude: `@font-face {')
        (when (plusp (length prelude)) (setf prelude (concatenate 'string " " prelude)))
-       (cond ((not (clairn.css:at-rule-has-block rule))
+       (cond ((not (clairn/css:at-rule-has-block rule))
               (format nil "@~A~A;" name prelude))
              ((rule-child-rules rule)
               (format nil "@~A~A {~%~{  ~A~%~}}" name prelude
                       (mapcar #'rule-css-text (rule-child-rules rule))))
              (t
-              (let ((declarations (handler-case (clairn.css:at-rule-declarations rule)
+              (let ((declarations (handler-case (clairn/css:at-rule-declarations rule)
                                     (error () nil))))
                 (format nil "@~A~A { ~A }" name prelude
                         (entries-to-text
                          (if (string= name "font-face")
                              ;; (as Chrome: only the valid descriptors, in its form)
                              (mapcar (lambda (e) (list (first e) (second e) nil))
-                                     (clairn.css:font-face-descriptor-entries declarations))
+                                     (clairn/css:font-face-descriptor-entries declarations))
                              (declarations-to-entries declarations)))))))))))
 
 (defun parse-one-rule (text sheet)
   "The rule of the CSS TEXT, to be put into SHEET."
-  (let* ((url (clairn.css:stylesheet-url sheet))
-         (parsed (let ((clairn.css:*base-url* url))
+  (let* ((url (clairn/css:stylesheet-url sheet))
+         (parsed (let ((clairn/css:*base-url* url))
                    ;; (the url()s of the rule have the Referer of the sheet)
-                   (clairn.css:parse-stylesheet
-                    text :url url :referrer (clairn.css:stylesheet-referrer sheet))))
-         (rules (clairn.css:stylesheet-rules parsed)))
+                   (clairn/css:parse-stylesheet
+                    text :url url :referrer (clairn/css:stylesheet-referrer sheet))))
+         (rules (clairn/css:stylesheet-rules parsed)))
     (unless (and rules (null (rest rules)))
       (dom-throw "SyntaxError" "Failed to parse the rule '~A'" text))
     (when (invalid-selector-rule-p (first rules))
@@ -2582,44 +2582,44 @@ are dropped from the sheet)."
 (defun rule-list-object (function)
   (make-host-object (wclass "CSSRuleList") function))
 
-(definterface "StyleSheet" (:type clairn.css:stylesheet)
+(definterface "StyleSheet" (:type clairn/css:stylesheet)
   (:get "type" :str (s) "text/css")
   (:get "href" :str (s)
-    (let ((owner (clairn.css:stylesheet-owner s)))
+    (let ((owner (clairn/css:stylesheet-owner s)))
       (and owner (string= (element-local-name owner) "link")
-           (let ((url (clairn.css:stylesheet-url s)))
-             (and url (if (stringp url) url (clairn.url:url-string url)))))))
-  (:get "ownerNode" :node (s) (clairn.css:stylesheet-owner s))
+           (let ((url (clairn/css:stylesheet-url s)))
+             (and url (if (stringp url) url (clairn/url:url-string url)))))))
+  (:get "ownerNode" :node (s) (clairn/css:stylesheet-owner s))
   (:get "parentStyleSheet" :any (s) :null)
   (:get "title" :str (s)
-    (let ((owner (clairn.css:stylesheet-owner s)))
+    (let ((owner (clairn/css:stylesheet-owner s)))
       (and owner (get-attribute owner "title"))))
   (:get "media" :any (s)
     (call-helper "mediaList"
                  (js-string (strip-ascii-whitespace
-                             (clairn.css:serialize-component-values
-                              (clairn.css:stylesheet-media s))))))
-  (:get "disabled" :bool (s) (clairn.css:stylesheet-disabled s))
+                             (clairn/css:serialize-component-values
+                              (clairn/css:stylesheet-media s))))))
+  (:get "disabled" :bool (s) (clairn/css:stylesheet-disabled s))
   (:set "disabled" (s (v :bool))
-    (setf (clairn.css:stylesheet-disabled s) v)
+    (setf (clairn/css:stylesheet-disabled s) v)
     (sheet-changed s)))
 
 (defun sheet-insert-rule (sheet text index)
   (let ((rule (parse-one-rule text sheet)))
-    (setf (clairn.css:stylesheet-rules sheet)
+    (setf (clairn/css:stylesheet-rules sheet)
           (insert-at (sheet-rules sheet) rule index))
     (sheet-changed sheet)
     index))
 
 (definterface "CSSStyleSheet"
-    (:parent "StyleSheet" :type clairn.css:stylesheet
+    (:parent "StyleSheet" :type clairn/css:stylesheet
      :constructor (lambda (new-target args)
                     (let* ((options (arg args 0))
-                           (sheet (clairn.css:make-stylesheet
+                           (sheet (clairn/css:make-stylesheet
                                    :url (document-base (window-document *window*))))
                            (o (instance-for new-target "CSSStyleSheet" sheet)))
                       (when (dict-bool options "disabled")
-                        (setf (clairn.css:stylesheet-disabled sheet) t))
+                        (setf (clairn/css:stylesheet-disabled sheet) t))
                       (setf (gethash sheet (sheet-table)) o))))
   (:get "cssRules" :any (s)
     (rule-list-object (lambda () (sheet-rules s))))
@@ -2629,7 +2629,7 @@ are dropped from the sheet)."
   (:method "insertRule" :num (s (text :str) &optional (index :int))
     (sheet-insert-rule s text index))
   (:method "deleteRule" :void (s (index :int))
-    (setf (clairn.css:stylesheet-rules s) (delete-at (sheet-rules s) index))
+    (setf (clairn/css:stylesheet-rules s) (delete-at (sheet-rules s) index))
     (sheet-changed s))
   (:method "addRule" :num (s (selector :str) (style :str) &optional index)
     (sheet-insert-rule s (format nil "~A { ~A }" selector style)
@@ -2638,25 +2638,25 @@ are dropped from the sheet)."
                            (int index)))
     -1)
   (:method "removeRule" :void (s &optional (index :int))
-    (setf (clairn.css:stylesheet-rules s) (delete-at (sheet-rules s) index))
+    (setf (clairn/css:stylesheet-rules s) (delete-at (sheet-rules s) index))
     (sheet-changed s))
   (:method "replaceSync" :void (s (text :str))
-    (let ((parsed (let ((clairn.css:*base-url* (clairn.css:stylesheet-url s)))
-                    (clairn.css:parse-stylesheet text :url (clairn.css:stylesheet-url s)))))
-      (dolist (rule (clairn.css:stylesheet-rules parsed))
+    (let ((parsed (let ((clairn/css:*base-url* (clairn/css:stylesheet-url s)))
+                    (clairn/css:parse-stylesheet text :url (clairn/css:stylesheet-url s)))))
+      (dolist (rule (clairn/css:stylesheet-rules parsed))
         (setf (gethash rule (rule-owner-table)) s))
-      (setf (clairn.css:stylesheet-rules s) (clairn.css:stylesheet-rules parsed))
+      (setf (clairn/css:stylesheet-rules s) (clairn/css:stylesheet-rules parsed))
       (sheet-changed s)))
   (:method "replace" :any (s (text :str))
-    (let ((parsed (let ((clairn.css:*base-url* (clairn.css:stylesheet-url s)))
-                    (clairn.css:parse-stylesheet text :url (clairn.css:stylesheet-url s)))))
-      (dolist (rule (clairn.css:stylesheet-rules parsed))
+    (let ((parsed (let ((clairn/css:*base-url* (clairn/css:stylesheet-url s)))
+                    (clairn/css:parse-stylesheet text :url (clairn/css:stylesheet-url s)))))
+      (dolist (rule (clairn/css:stylesheet-rules parsed))
         (setf (gethash rule (rule-owner-table)) s))
-      (setf (clairn.css:stylesheet-rules s) (clairn.css:stylesheet-rules parsed))
+      (setf (clairn/css:stylesheet-rules s) (clairn/css:stylesheet-rules parsed))
       (sheet-changed s)
       (resolved-promise %this))))
 
-(definterface "CSSRule" (:type clairn.css:rule)
+(definterface "CSSRule" (:type clairn/css:rule)
   (:const "STYLE_RULE" 1) (:const "CHARSET_RULE" 2) (:const "IMPORT_RULE" 3)
   (:const "MEDIA_RULE" 4) (:const "FONT_FACE_RULE" 5) (:const "PAGE_RULE" 6)
   (:const "KEYFRAMES_RULE" 7) (:const "KEYFRAME_RULE" 8) (:const "NAMESPACE_RULE" 10)
@@ -2679,34 +2679,34 @@ are dropped from the sheet)."
     (let ((parent (clairn/css/syntax::rule-parent r))) (if parent (rule-wrapper parent) :null))))
 
 (defmacro define-grouping-rule (name)
-  `(definterface ,name (:parent "CSSRule" :type clairn.css:rule)
+  `(definterface ,name (:parent "CSSRule" :type clairn/css:rule)
      (:get "cssRules" :any (r) (rule-list-object (lambda () (rule-child-rules r))))
      (:get "conditionText" :str (r)
-       (if (clairn.css:at-rule-p r)
+       (if (clairn/css:at-rule-p r)
            (strip-ascii-whitespace
-            (clairn.css:serialize-component-values (clairn.css:at-rule-prelude r)))
+            (clairn/css:serialize-component-values (clairn/css:at-rule-prelude r)))
            ""))
      (:get "name" :str (r)
-       (if (clairn.css:at-rule-p r)
+       (if (clairn/css:at-rule-p r)
            (strip-ascii-whitespace
-            (clairn.css:serialize-component-values (clairn.css:at-rule-prelude r)))
+            (clairn/css:serialize-component-values (clairn/css:at-rule-prelude r)))
            ""))
      (:get "media" :any (r)
        (call-helper "mediaList"
-                    (js-string (if (clairn.css:at-rule-p r)
+                    (js-string (if (clairn/css:at-rule-p r)
                                    (strip-ascii-whitespace
-                                    (clairn.css:serialize-component-values
-                                     (clairn.css:at-rule-prelude r)))
+                                    (clairn/css:serialize-component-values
+                                     (clairn/css:at-rule-prelude r)))
                                    ""))))
      (:method "insertRule" :num (r (text :str) &optional (index :int))
-       (when (clairn.css:at-rule-p r)
+       (when (clairn/css:at-rule-p r)
          (let ((rule (parse-one-rule text (rule-top-sheet r))))
-           (setf (clairn.css:at-rule-rules r) (insert-at (rule-child-rules r) rule index))
+           (setf (clairn/css:at-rule-rules r) (insert-at (rule-child-rules r) rule index))
            (rule-changed r)))
        index)
      (:method "deleteRule" :void (r (index :int))
-       (when (clairn.css:at-rule-p r)
-         (setf (clairn.css:at-rule-rules r) (delete-at (rule-child-rules r) index))
+       (when (clairn/css:at-rule-p r)
+         (setf (clairn/css:at-rule-rules r) (delete-at (rule-child-rules r) index))
          (rule-changed r)))))
 
 (define-grouping-rule "CSSGroupingRule")
@@ -2717,51 +2717,51 @@ are dropped from the sheet)."
 
 (defun keyframe-rule-matching (rule key)
   "The last keyframe of the @keyframes RULE whose selector is KEY, or NIL."
-  (let ((percentages (clairn.css:keyframe-key-percentages
-                      (clairn.css:component-values-from-string key))))
+  (let ((percentages (clairn/css:keyframe-key-percentages
+                      (clairn/css:component-values-from-string key))))
     (and percentages
-         (find-if (lambda (r) (equal (mapcar #'float (clairn.css:keyframe-rule-percentages r))
+         (find-if (lambda (r) (equal (mapcar #'float (clairn/css:keyframe-rule-percentages r))
                                      (mapcar #'float percentages)))
-                  (clairn.css:keyframe-rules rule) :from-end t))))
+                  (clairn/css:keyframe-rules rule) :from-end t))))
 
 (definterface "CSSKeyframesRule"
-    (:parent "CSSRule" :type clairn.css:rule
+    (:parent "CSSRule" :type clairn/css:rule
      :get (lambda (object key)
             (if (integerp key)
                 (let ((rule (and (>= key 0)
-                                 (nth key (clairn.css:keyframe-rules (host-object-data object))))))
+                                 (nth key (clairn/css:keyframe-rules (host-object-data object))))))
                   (if rule (rule-wrapper rule) :absent))
                 :absent)))
-  (:get "cssRules" :any (r) (rule-list-object (lambda () (clairn.css:keyframe-rules r))))
-  (:get "length" :num (r) (length (clairn.css:keyframe-rules r)))
-  (:get "name" :str (r) (or (clairn.css:keyframes-rule-name r) ""))
+  (:get "cssRules" :any (r) (rule-list-object (lambda () (clairn/css:keyframe-rules r))))
+  (:get "length" :num (r) (length (clairn/css:keyframe-rules r)))
+  (:get "name" :str (r) (or (clairn/css:keyframes-rule-name r) ""))
   (:set "name" (r (v :str))
-    (let ((value (clairn/css/properties::single (clairn.css:component-values-from-string v))))
+    (let ((value (clairn/css/properties::single (clairn/css:component-values-from-string v))))
       ;; an identifier when the name is one, else a string
-      (setf (clairn.css:at-rule-prelude r)
-            (list (if (and (clairn.css:ident-p value) (string= (clairn.css:ident-name value) v))
+      (setf (clairn/css:at-rule-prelude r)
+            (list (if (and (clairn/css:ident-p value) (string= (clairn/css:ident-name value) v))
                       value
                       (cons :string v)))))
     (rule-changed r))
   (:method "appendRule" :void (r (text :str))
-    (let ((rule (clairn.css:parse-keyframe-rule text r)))
+    (let ((rule (clairn/css:parse-keyframe-rule text r)))
       (when rule
         (setf (gethash rule (rule-owner-table)) (rule-top-sheet r))
-        (setf (clairn.css:at-rule-rules r) (append (clairn.css:keyframe-rules r) (list rule)))
+        (setf (clairn/css:at-rule-rules r) (append (clairn/css:keyframe-rules r) (list rule)))
         (rule-changed r))))
   (:method "deleteRule" :void (r (key :str))
     (let ((rule (keyframe-rule-matching r key)))
       (when rule
-        (setf (clairn.css:at-rule-rules r) (remove rule (clairn.css:keyframe-rules r)))
+        (setf (clairn/css:at-rule-rules r) (remove rule (clairn/css:keyframe-rules r)))
         (rule-changed r))))
   (:method "findRule" :any (r (key :str))
     (let ((rule (keyframe-rule-matching r key)))
       (if rule (rule-wrapper rule) :null))))
 
-(definterface "CSSKeyframeRule" (:parent "CSSRule" :type clairn.css:rule)
-  (:get "keyText" :str (r) (clairn.css:keyframe-rule-key-text r))
+(definterface "CSSKeyframeRule" (:parent "CSSRule" :type clairn/css:rule)
+  (:get "keyText" :str (r) (clairn/css:keyframe-rule-key-text r))
   (:set "keyText" (r (v :str))
-    (unless (clairn.css:set-keyframe-rule-key r v)
+    (unless (clairn/css:set-keyframe-rule-key r v)
       (dom-throw "SyntaxError" "The key '~A' is invalid" v))
     (rule-changed r))
   (:get "style" :any (r)
@@ -2770,7 +2770,7 @@ are dropped from the sheet)."
               (make-host-object (wclass "CSSStyleDeclaration")
                                 (make-style-decl :kind :rule :owner r))))))
 
-(definterface "CSSStyleRule" (:parent "CSSRule" :type clairn.css:rule)
+(definterface "CSSStyleRule" (:parent "CSSRule" :type clairn/css:rule)
   (:get "selectorText" :str (r) (rule-selector-text r))
   (:set "selectorText" (r (v :str)) nil)
   (:get "style" :any (r)
@@ -2781,9 +2781,9 @@ are dropped from the sheet)."
   (:get "cssRules" :any (r) (rule-list-object (lambda () (rule-child-rules r))))
   (:get "styleMap" :any (r) (js-object)))
 
-(definterface "CSSImportRule" (:parent "CSSRule" :type clairn.css:rule)
+(definterface "CSSImportRule" (:parent "CSSRule" :type clairn/css:rule)
   (:get "href" :str (r) "")
   (:get "styleSheet" :any (r) :null))
 
-(definterface "CSSFontFaceRule" (:parent "CSSRule" :type clairn.css:rule)
+(definterface "CSSFontFaceRule" (:parent "CSSRule" :type clairn/css:rule)
   (:get "style" :any (r) (js-object)))

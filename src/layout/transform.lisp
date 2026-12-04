@@ -2,7 +2,7 @@
 ;;;; homographies of the boxes seen through a perspective).
 
 (defpackage :clairn/layout/transform
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/layout/box #:box #:box-container #:box-height #:box-kind #:box-node
                 #:box-plist #:box-style #:box-width #:box-x #:box-y #:sref)
   (:import-from :clairn/layout/sizing #:px)

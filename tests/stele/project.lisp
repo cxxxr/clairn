@@ -5,7 +5,7 @@
 ;;;; projects in a temporary directory.  SBCL only (stele/dev).
 
 (defpackage :clairn-tests/stele/project
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :stele/project #:find-project #:project-css-files #:project-directory
                               #:project-source-files)
   (:import-from :uiop/driver))

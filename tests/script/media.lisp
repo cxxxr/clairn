@@ -2,7 +2,7 @@
 ;;;; (as Chrome).
 
 (defpackage :clairn-tests/script/media
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/script/support #:js #:make-test-window))
 
 (in-package :clairn-tests/script/media)

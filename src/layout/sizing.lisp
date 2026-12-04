@@ -3,7 +3,7 @@
 ;;;; and the predicates of the writing modes.
 
 (defpackage :clairn/layout/sizing
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/layout/box #:box #:box-border-bottom #:box-border-left #:box-border-right
                 #:box-border-top #:box-children #:box-kind #:box-margin-bottom #:box-margin-left
                 #:box-margin-right #:box-margin-top #:box-node #:box-padding-bottom
@@ -18,9 +18,9 @@
                 #:+padding-top+ #:+position+ #:+scrollbar-gutter+ #:+scrollbar-width+
                 #:+text-align+ #:+writing-mode+ #:aspect-ratio-number #:resolve-lp
                 #:vertical-writing-mode-p)
-  (:import-from :clairn.dom #:document-p #:element-local-name #:element-namespace #:element-p
+  (:import-from :clairn/dom #:document-p #:element-local-name #:element-namespace #:element-p
                 #:element-style #:node-parent)
-  (:import-from :clairn.platform)
+  (:import-from :clairn/platform)
   (:export #:*imposed-height* #:*in-vertical-layout* #:*nested-roots* #:*orthogonal-inline-size*
            #:absolutely-positioned-p #:block-justification #:border-box-p #:box-aspect-ratio
            #:box-gutter #:clamp-height #:content-box-width #:content-size #:distribute-auto-margins
@@ -281,13 +281,13 @@ writing mode, on the side of its vertical scrollbar (the left in rtl)."
   "True for the element whose overflow applies to the viewport: the root,
 or body when the root's overflow is visible (its scrollbar-gutter keeps
 nothing on its own box)."
-  (let ((parent (clairn.dom:node-parent element)))
-    (or (clairn.dom:document-p parent)
-        (and (eq (clairn.dom:element-namespace element) :html)
-             (string= (clairn.dom:element-local-name element) "body")
+  (let ((parent (clairn/dom:node-parent element)))
+    (or (clairn/dom:document-p parent)
+        (and (eq (clairn/dom:element-namespace element) :html)
+             (string= (clairn/dom:element-local-name element) "body")
              (element-p parent)
-             (clairn.dom:document-p (clairn.dom:node-parent parent))
-             (let ((style (clairn.dom:element-style parent)))
+             (clairn/dom:document-p (clairn/dom:node-parent parent))
+             (let ((style (clairn/dom:element-style parent)))
                (and style
                     (eq (sref style +overflow-x+) :visible)
                     (eq (sref style +overflow-y+) :visible)))))))
@@ -307,9 +307,9 @@ into one glyph."
       0d0
       (let ((pair (make-string 2)))
         (setf (char pair 0) previous (char pair 1) next)
-        (let ((kern (- (clairn.platform:text-width font pair)
-                       (clairn.platform:char-width font previous)
-                       (clairn.platform:char-width font next))))
+        (let ((kern (- (clairn/platform:text-width font pair)
+                       (clairn/platform:char-width font previous)
+                       (clairn/platform:char-width font next))))
           (if (< (abs kern) 0.01d0) 0d0 kern)))))
 
 (defun vertical-style-p (style)

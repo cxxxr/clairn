@@ -9,7 +9,7 @@
 ;;;; its row.
 
 (defpackage :clairn/layout/table
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/layout/box #:box #:box-baseline #:box-border-bottom #:box-border-left
                 #:box-border-right #:box-border-top #:box-children #:box-content-width
                 #:box-content-x #:box-content-y #:box-height #:box-kind #:box-margin-bottom
@@ -37,7 +37,7 @@
                 #:+margin-left+ #:+margin-right+ #:+max-width+ #:+min-width+ #:+padding-left+
                 #:+padding-right+ #:+table-layout+ #:+vertical-align+ #:+width+ #:pct #:pct-p
                 #:pct-value #:used-color)
-  (:import-from :clairn.dom #:element-p #:get-attribute))
+  (:import-from :clairn/dom #:element-p #:get-attribute))
 (in-package :clairn/layout/table)
 
 ;;; ---- laying a box out as a block (used by layout modes not written yet)

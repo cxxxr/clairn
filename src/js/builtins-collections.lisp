@@ -25,7 +25,7 @@
 ;;;; entry lives exactly as long as its key: see "weak side tables" below.
 
 (defpackage :clairn/js/builtins-collections
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:infinite-p #:nan-p)
   (:import-from :clairn/js/types #:*symbol-iterator* #:*symbol-species* #:*symbol-to-string-tag*
                 #:+attr-configurable+ #:+attr-writable+ #:+no-slots+ #:accessor #:finreg-cells

@@ -6,11 +6,9 @@
 ;;;; Pixels are kept as octets (four per pixel), never packed into one
 ;;;; integer: clysm's fixnums have 31 bits.
 ;;;;
-;;;; The entry of src/canvas/, which re-exports the names the other parts
-;;;; use.  The nickname clairn.canvas is the name the callers have used.
+;;;; The entry of src/canvas/, which re-exports the names the other parts use.
 
 (defpackage :clairn/canvas
-  (:nicknames :clairn.canvas)
   (:use)
   (:import-from :clairn/canvas/raster #:bitmap #:bitmap-p #:make-bitmap #:bitmap-width
                 #:bitmap-height #:bitmap-pixels #:bitmap-tile-count #:bitmap-generation

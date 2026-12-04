@@ -1,7 +1,6 @@
 ;;;; A minimal test harness that behaves the same on clysm and SBCL.
 
 (defpackage :clairn/test
-  (:nicknames :clairn.test)
   (:use :cl)
   (:export #:deftest #:is #:is-equal #:run-tests #:run-tests-and-exit #:*tests* #:exit))
 

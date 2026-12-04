@@ -2,7 +2,7 @@
 ;;;; from layout (through the host).
 
 (defpackage :clairn/script/element
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*window* #:host #:host-element-metric #:host-element-rect
                 #:host-element-rects #:host-flush-layout #:host-reveal #:host-scroll-position
                 #:host-scroll-to #:wdata #:window #:window-document #:window-host)
@@ -47,7 +47,7 @@
 
 (defun fragment-from-markup (context markup)
   "Parse MARKUP as the children of the element CONTEXT: a document fragment."
-  (clairn.html:parse-html-fragment markup context :scripting t))
+  (clairn/html:parse-html-fragment markup context :scripting t))
 
 (defun set-inner-html (node markup)
   (with-mutation-batch ((or (and (element-p node) (element-template-content node)) node))
@@ -152,10 +152,10 @@ element whose overflow is visible."
   (flush-layout element)
   (let ((style (element-style element)))
     (when (and style
-               (not (and (eq (svref style clairn.css:+overflow-x+) :visible)
-                         (eq (svref style clairn.css:+overflow-y+) :visible))))
+               (not (and (eq (svref style clairn/css:+overflow-x+) :visible)
+                         (eq (svref style clairn/css:+overflow-y+) :visible))))
       (let ((across (max 0 (- (metric element :scroll-width) (metric element :client-width)))))
-        (if (member (svref style clairn.css:+writing-mode+) '(:vertical-rl :sideways-rl))
+        (if (member (svref style clairn/css:+writing-mode+) '(:vertical-rl :sideways-rl))
             (values 0 (max 0 (- (metric element :scroll-height) (metric element :client-height)))
                     (- across))
             (values across
@@ -262,7 +262,7 @@ scroll-behavior (FLUSH: the styles are brought up to date first)."
     (:instant nil)
     (t (when flush (flush-layout element))
        (let ((style (and element (element-style element))))
-         (and style (eq (svref style clairn.css:+scroll-behavior+) :smooth))))))
+         (and style (eq (svref style clairn/css:+scroll-behavior+) :smooth))))))
 
 (defun smooth-scroll-of (target &optional (window *window*))
   (find target (wdata :smooth-scrolls window) :key #'smooth-target))
@@ -310,7 +310,7 @@ X, Y (as far as it goes)."
                 (if root
                     (let ((across (max 0 (- (metric root :scroll-width) w))))
                       ;; (a vertical-rl page is scrolled from its right edge)
-                      (if (and style (member (svref style clairn.css:+writing-mode+)
+                      (if (and style (member (svref style clairn/css:+writing-mode+)
                                              '(:vertical-rl :sideways-rl)))
                           (values 0 (max 0 (- (metric root :scroll-height) h)) (- across))
                           (values across (max 0 (- (metric root :scroll-height) h)) 0)))
@@ -475,7 +475,7 @@ whose children are clones of the shadow root's (DOM Standard, clone a node)."
         (setf (getf (node-plist r) :adopted-sheets) (js-list '()))))
   (:set "adoptedStyleSheets" (r v)
     (setf (getf (node-plist r) :adopted-sheets) v
-          ;; what the style engine reads (clairn.css: shadow-root-sheets)
+          ;; what the style engine reads (clairn/css: shadow-root-sheets)
           (getf (node-plist r) :adopted-css-sheets)
           (loop for o in (handler-case (js-array-to-list v) (error () nil))
                 for sheet = (unwrap o)
@@ -568,14 +568,14 @@ whose children are clones of the shadow root's (DOM Standard, clone a node)."
       (and root (equal (getf (node-plist root) :shadow-mode) "open") root)))
   (:get "assignedSlot" :any (e) :null)
   (:method "closest" :node (e (selector :str))
-    (let ((clairn.css:*scope-element* e))
-      (clairn.css:element-closest e (parse-selector selector))))
+    (let ((clairn/css:*scope-element* e))
+      (clairn/css:element-closest e (parse-selector selector))))
   (:method "matches" :bool (e (selector :str))
-    (let ((clairn.css:*scope-element* e))
-      (clairn.css:matches-selector-list-p (parse-selector selector) e)))
+    (let ((clairn/css:*scope-element* e))
+      (clairn/css:matches-selector-list-p (parse-selector selector) e)))
   (:method "webkitMatchesSelector" :bool (e (selector :str))
-    (let ((clairn.css:*scope-element* e))
-      (clairn.css:matches-selector-list-p (parse-selector selector) e)))
+    (let ((clairn/css:*scope-element* e))
+      (clairn/css:matches-selector-list-p (parse-selector selector) e)))
   (:method "insertAdjacentElement" :node (e (position :str) (node :node!))
     (unless (element-p node) (js-type-error "The argument is not an Element"))
     (insert-adjacent e position node))

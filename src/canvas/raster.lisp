@@ -1,9 +1,9 @@
 ;;;; Bitmaps, coverage masks, the polygon rasterizer and compositing.
 
 (defpackage :clairn/canvas/raster
-  (:use :cl :clairn.util)
-  (:import-from :clairn.css)
-  (:import-from :clairn.platform)
+  (:use :cl :clairn/util)
+  (:import-from :clairn/css)
+  (:import-from :clairn/platform)
   (:export #:bitmap #:make-bitmap #:bitmap-p #:bitmap-width #:bitmap-height #:bitmap-generation
            #:bitmap-on-change #:resize-bitmap #:bitmap-empty-p #:bitmap-tile-count #:div255
            #:bitmap-rgba #:bitmap-pixels #:put-rgba #:image-premultiplied #:color-paint
@@ -235,10 +235,10 @@ shown through a smaller image."
                (handler-case
                    (let ((k (display-factor bitmap)))
                      (if (= k 1)
-                         (clairn.platform:make-image-from-rgba
+                         (clairn/platform:make-image-from-rgba
                           (bitmap-width bitmap) (bitmap-height bitmap) (bitmap-rgba bitmap))
                          (multiple-value-bind (rgba w h) (bitmap-display-rgba bitmap k)
-                           (clairn.platform:make-image-from-rgba w h rgba))))
+                           (clairn/platform:make-image-from-rgba w h rgba))))
                  (error () nil))))))
 
 ;;; ---- coverage masks

@@ -12,7 +12,7 @@
 ;;;; enclosing environment.
 
 (defpackage :clairn/js/compile-core
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/types #:%absent #:*realm* #:*symbol-iterator* #:*symbol-unscopables*
                 #:*vm* #:+attr-accessor+ #:+attr-hidden+ #:+attr-writable+ #:arguments-env
                 #:arguments-map #:binding #:binding-mutable #:binding-value #:clo-env #:code

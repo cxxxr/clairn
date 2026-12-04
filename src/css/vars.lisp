@@ -2,7 +2,7 @@
 ;;;; the substitution of var() in the values of properties.
 
 (defpackage :clairn/css/vars
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/css/syntax #:tokenize #:ident-p #:ident-name #:ident-is #:fn-p #:fn-name
                 #:fn-args #:token-percentage-p #:token-dimension-p #:parse-component-values
                 #:strip-ws #:split-on-comma #:split-on-ws #:serialize-component-values #:rule

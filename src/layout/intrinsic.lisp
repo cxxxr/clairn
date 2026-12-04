@@ -2,7 +2,7 @@
 ;;;; elements.
 
 (defpackage :clairn/layout/intrinsic
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/layout/box #:*intrinsic-depth* #:box #:box-children #:box-height #:box-image
                 #:box-kind #:box-margin-left #:box-margin-right #:box-max-content #:box-min-content
                 #:box-node #:box-plist #:box-pseudo #:box-style #:box-width #:box-x
@@ -18,8 +18,8 @@
                 #:+float+ #:+height+ #:+margin-left+ #:+margin-right+ #:+max-width+ #:+min-width+
                 #:+padding-left+ #:+padding-right+ #:+position+ #:+width+ #:aspect-ratio-number
                 #:pct-p #:token-number-p #:tokenize)
-  (:import-from :clairn.dom #:element-namespace #:element-p #:get-attribute #:node-plist)
-  (:import-from :clairn.platform)
+  (:import-from :clairn/dom #:element-namespace #:element-p #:get-attribute #:node-plist)
+  (:import-from :clairn/platform)
   (:import-from :clairn/native-element)
   (:export #:*flex-intrinsic-widths* #:*grid-intrinsic-widths* #:*inline-intrinsic-widths*
            #:*layout-ruby* #:*nested-horizontal-intrinsic-widths* #:*orthogonal-intrinsic-widths*
@@ -167,7 +167,7 @@ of its element), else the length."
           ((consp value)
            (let* ((node (box-node box))
                   (remembered (and (null (box-pseudo box)) (element-p node)
-                                   (getf (clairn.dom:node-plist node) :cv-remembered))))
+                                   (getf (clairn/dom:node-plist node) :cv-remembered))))
              (cond (remembered (if block (cdr remembered) (car remembered)))
                    ((realp (cdr value)) (coerce (cdr value) 'double-float))
                    (t 0d0))))
@@ -218,9 +218,9 @@ of its element), else the length."
 (defun text-field-width (box)
   "The intrinsic content width of the text field or the textarea BOX."
   (if (getf (box-plist box) :field-area)
-      (clairn.platform:text-area-width (style-font (box-style box))
+      (clairn/platform:text-area-width (style-font (box-style box))
                                        (getf (box-plist box) :field-size))
-      (clairn.platform:text-control-width (style-font (box-style box))
+      (clairn/platform:text-control-width (style-font (box-style box))
                                           (getf (box-plist box) :field-size))))
 
 (defun ensure-intrinsic (box)
@@ -272,19 +272,19 @@ ratio, and a natural size of 0 in the contained axes."
   (let ((node (box-node box))
         (image (box-image box)))
     (cond
-      ((clairn.native-element:native-element-p node)
+      ((clairn/native-element:native-element-p node)
        ;; (the size that its object says it has, if any)
        (multiple-value-bind (w h)
-           (clairn.native-element:native-intrinsic-size (clairn.native-element:native-object node))
+           (clairn/native-element:native-intrinsic-size (clairn/native-element:native-object node))
          (let ((w (and (realp w) (coerce w 'double-float)))
                (h (and (realp h) (coerce h 'double-float))))
            (values w h (and w h (plusp h) (/ w h))))))
       (image
        (let* ((density (getf (box-plist box) :image-density 1d0))
-              (w (/ (coerce (clairn.platform:image-width image) 'double-float) density))
-              (h (/ (coerce (clairn.platform:image-height image) 'double-float) density)))
+              (w (/ (coerce (clairn/platform:image-width image) 'double-float) density))
+              (h (/ (coerce (clairn/platform:image-height image) 'double-float) density)))
          (values w h (if (plusp h) (/ w h) nil))))
-      ((and (element-p node) (eq (clairn.dom:element-namespace node) :svg))
+      ((and (element-p node) (eq (clairn/dom:element-namespace node) :svg))
        (let ((w (attribute-pixels node "width")) (h (attribute-pixels node "height"))
              (view-box (get-attribute node "viewBox")))
          (let ((ratio (cond ((and w h (plusp h)) (/ w h))
@@ -305,7 +305,7 @@ ratio, and a natural size of 0 in the contained axes."
        ;; the size of the video once its metadata are loaded (a poster frame
        ;; that shows is the box's image, above); before, 300x150 without a
        ;; ratio (as Chrome)
-       (let ((size (getf (clairn.dom:node-plist node) :video-size)))
+       (let ((size (getf (clairn/dom:node-plist node) :video-size)))
          (if (and size (plusp (car size)) (plusp (cdr size)))
              (let ((w (coerce (car size) 'double-float)) (h (coerce (cdr size) 'double-float)))
                (values w h (/ w h)))
@@ -322,9 +322,9 @@ ratio, and a natural size of 0 in the contained axes."
        (let ((alt (get-attribute node "alt")))
          (if (and alt (plusp (length alt)) (not (getf (box-plist box) :loading))
                   ;; (a lazy image that is not fetched yet: nothing, as Chrome)
-                  (not (getf (clairn.dom:node-plist node) :lazy-deferred)))
+                  (not (getf (clairn/dom:node-plist node) :lazy-deferred)))
              (let ((font (style-font (box-style box))))
-               (values (min 400d0 (clairn.platform:text-width font alt))
+               (values (min 400d0 (clairn/platform:text-width font alt))
                        (font-line-height (box-style box) font)
                        nil))
              (values 0d0 0d0 nil))))

@@ -2,10 +2,9 @@
 ;;;; (RFC 1952) wrappers, and Brotli (RFC 7932).  Decompression takes the
 ;;;; data a chunk at a time; compression writes LZ77 with Huffman codes.
 ;;;; The entry of src/compress/, which re-exports the names the other parts
-;;;; use.  The nickname clairn.compress is the name the callers have used.
+;;;; use.
 
 (defpackage :clairn/compress
-  (:nicknames :clairn.compress)
   (:use)
   (:import-from :clairn/compress/common
                 #:decompress-error #:decompressor-feed #:crc32 #:adler32)

@@ -3,7 +3,7 @@
 ;;;; video track, from its sample tables or the runs of its fragments.
 
 (defpackage :clairn/media/mp4
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/media/container
                 #:make-media #:make-frame #:read-be #:media-error)
   (:export #:mp4-p #:parse-mp4))

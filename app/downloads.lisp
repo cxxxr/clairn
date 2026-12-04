@@ -1,11 +1,11 @@
 ;;;; Where the downloads are saved.  The core gives the application each
 ;;;; file that a page asks to save (EMBEDDER-DOWNLOAD-FN); the tabs save it
-;;;; here (CLAIRN.BROWSER:SAVE-DOWNLOAD) and list it.
+;;;; here (CLAIRN/BROWSER:SAVE-DOWNLOAD) and list it.
 
 (defpackage :clairn-app/downloads
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/platform)
-  (:import-from :clairn.browser #:save-download)
+  (:import-from :clairn/browser #:save-download)
   (:export #:*downloads-directory* #:downloads-directory #:save-to-downloads))
 
 (in-package :clairn-app/downloads)
@@ -17,9 +17,9 @@
   "Where downloads are saved: *DOWNLOADS-DIRECTORY*, $CLAIRN_DOWNLOADS, else
 ~/Downloads (a string ending in /)."
   (let ((dir (or *downloads-directory*
-                 (let ((d (clairn.platform:getenv "CLAIRN_DOWNLOADS")))
+                 (let ((d (clairn/platform:getenv "CLAIRN_DOWNLOADS")))
                    (and d (plusp (length d)) d))
-                 (let ((home (clairn.platform:getenv "HOME")))
+                 (let ((home (clairn/platform:getenv "HOME")))
                    (and home (plusp (length home)) (concat home "/Downloads")))
                  "Downloads")))
     (if (string-suffix-p "/" dir) dir (concat dir "/"))))

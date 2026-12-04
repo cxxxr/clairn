@@ -1,7 +1,7 @@
 ;;;; Running scripts; direct and indirect eval; the Function constructor.
 
 (defpackage :clairn/js/eval
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/lexer #:js-syntax-error #:js-syntax-error-line #:js-syntax-error-message)
   (:import-from :clairn/js/parser #:*ps-offsets* #:make-offset-log)
   (:import-from :clairn/js/parser-stmt #:parse-function-constructor #:parse-script)

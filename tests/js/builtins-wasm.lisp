@@ -3,7 +3,7 @@
 ;;;; modules are assembled byte by byte in the scripts).
 
 (defpackage :clairn-tests/js/builtins-wasm
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn-tests/js/unicode #:js))
 
 (in-package :clairn-tests/js/builtins-wasm)

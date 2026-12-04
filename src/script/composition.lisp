@@ -16,7 +16,7 @@
 ;;;; (COMPOSITION-SPANS).
 
 (defpackage :clairn/script/composition
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*window* #:host #:wdata #:window #:window-js)
   (:import-from :clairn/script/binding #:jstr #:with-window)
   (:import-from :clairn/script/events #:fire-event)

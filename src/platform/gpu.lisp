@@ -15,7 +15,7 @@
 ;;;; among the others.
 
 (defpackage :clairn/platform/gpu
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/platform/common #:*gpu-fallbacks* #:canvas #:canvas-clear
                                         #:canvas-draw-image #:canvas-draw-text
                                         #:canvas-fill-gradient #:canvas-fill-gradient-tiles

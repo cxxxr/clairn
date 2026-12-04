@@ -2,7 +2,7 @@
 ;;;; (src/paint/paint.lisp), as Chrome draws them.
 
 (defpackage :clairn-tests/browser/borders
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/browser/window #:open-test-browser #:page-pixel)
   (:import-from :clairn/css)
   (:import-from :clairn/paint/paint))
@@ -12,8 +12,8 @@
 (defun three-d (r g b)
   "The dark and the light color of a 3D border of R G B, as (r g b) lists."
   (multiple-value-bind (dark light)
-      (clairn/paint/paint::three-d-colors (clairn.css:make-color r g b))
-    (flet ((rgb (c) (list (clairn.css:color-r c) (clairn.css:color-g c) (clairn.css:color-b c))))
+      (clairn/paint/paint::three-d-colors (clairn/css:make-color r g b))
+    (flet ((rgb (c) (list (clairn/css:color-r c) (clairn/css:color-g c) (clairn/css:color-b c))))
       (list (rgb dark) (rgb light)))))
 
 (deftest three-d-border-colors

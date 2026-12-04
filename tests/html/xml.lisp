@@ -1,7 +1,7 @@
 ;;;; The XML parser.
 
 (defpackage :clairn-tests/html/xml
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn/dom #:attr-local-name #:attr-namespace #:cdata-section-p #:children
                            #:comment-p #:doctype-name #:doctype-p #:document-body
                            #:document-content-type #:document-element #:document-title #:element

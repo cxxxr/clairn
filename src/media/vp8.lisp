@@ -9,7 +9,7 @@
 ;;;; same as extending their edges without end.
 
 (defpackage :clairn/media/vp8
-  (:use :cl :clairn.util :clairn/media/vp8-tables)
+  (:use :cl :clairn/util :clairn/media/vp8-tables)
   (:export #:make-vp8-decoder #:vp8-decode-frame #:vp8-key-frame-size #:vp8-error
            #:+vp8-max-pixels+))
 (in-package :clairn/media/vp8)

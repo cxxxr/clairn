@@ -2,7 +2,7 @@
 ;;;; location, history, storage), and the natives the prelude builds on.
 
 (defpackage :clairn/script/window
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:%make-window #:*window* #:default-frame-response #:host
                 #:host-alert #:host-animation-frame #:host-confirm #:host-device-pixel-ratio
                 #:host-fetch #:host-frame-entry #:host-frame-history #:host-frame-host
@@ -115,10 +115,10 @@
           (js-condition (c) (report-js-condition c)))))))
 
 (defun queue-task (function &optional (window *window*))
-  (clairn.loop:post-task (window-loop window) (window-task window function)))
+  (clairn/loop:post-task (window-loop window) (window-task window function)))
 
 (defun set-window-timer (function delay &optional interval (window *window*))
-  (clairn.loop:set-timer (window-loop window) (window-task window function) delay interval))
+  (clairn/loop:set-timer (window-loop window) (window-task window function) delay interval))
 
 ;;; ---- updating the rendering
 ;;;
@@ -212,7 +212,7 @@ about:blank of a popup stays while its navigation is pending, or ends
 with a 204), else CURRENT-URL."
   (let* ((document (window-document window))
          (url (document-url document)))
-    (if (and url (not (stringp url)) (string= (clairn.url:url-scheme url) "about")
+    (if (and url (not (stringp url)) (string= (clairn/url:url-scheme url) "about")
              (getf (node-plist document) :creator-origin))
         url
         (current-url window))))
@@ -223,8 +223,8 @@ srcdoc or about:blank, that of the window that made it; \"null\" for a
 document sandboxed without allow-same-origin."
   (let ((url (origin-url window)))
     (cond ((sandboxed-p :origin window) "null")
-          ((and url (not (stringp url)) (string/= (clairn.url:url-scheme url) "about"))
-           (clairn.url:url-origin url))
+          ((and url (not (stringp url)) (string/= (clairn/url:url-scheme url) "about"))
+           (clairn/url:url-origin url))
           ((getf (node-plist (window-document window)) :creator-origin))
           (t "null"))))
 
@@ -241,8 +241,8 @@ for an opaque origin, the document that has it (EQUAL compares them)."
               (let ((url (origin-url window))
                     (plist (node-plist document)))
                 (cond ((member :origin (getf plist :sandbox-flags)) document)
-                      ((and url (not (stringp url)) (string/= (clairn.url:url-scheme url) "about"))
-                       (let ((origin (clairn.url:url-origin url)))
+                      ((and url (not (stringp url)) (string/= (clairn/url:url-scheme url) "about"))
+                       (let ((origin (clairn/url:url-origin url)))
                          (if (string= origin "null") document origin)))
                       ((getf plist :creator-key))
                       ((let ((origin (getf plist :creator-origin)))
@@ -253,11 +253,11 @@ for an opaque origin, the document that has it (EQUAL compares them)."
   (let ((url (current-url)))
     (cond ((null url) "about:blank")
           ((stringp url) url)
-          (t (clairn.url:url-string url)))))
+          (t (clairn/url:url-string url)))))
 
 (defun set-current-url (url-string)
   "The URL of the document changes without loading (pushState, a fragment)."
-  (let ((url (clairn.url:parse-url url-string)))
+  (let ((url (clairn/url:parse-url url-string)))
     (when url
       (setf (window-url *window*) url
             (document-url (window-document *window*)) url))))
@@ -265,8 +265,8 @@ for an opaque origin, the document that has it (EQUAL compares them)."
 (defun same-document-url-p (new)
   (let ((old (current-url)))
     (and old (not (stringp old))
-         (clairn.url:url-fragment new)
-         (clairn.url:url-equal new old :fragment nil))))
+         (clairn/url:url-fragment new)
+         (clairn/url:url-equal new old :fragment nil))))
 
 (defun scroll-to-fragment (fragment)
   "Scroll to the element that FRAGMENT (as in the URL, percent-encoded)
@@ -274,7 +274,7 @@ indicates: the element with that id, or the a element with that name; the
 top of the document for \"\" and \"top\".  The element is focused when it
 can be (otherwise nothing is).  (HTML: scroll to the fragment.)"
   (let* ((document (window-document *window*))
-         (decoded (clairn.url:percent-decode-to-string fragment))
+         (decoded (clairn/url:percent-decode-to-string fragment))
          (target
            (or (get-element-by-id document fragment)
                (get-element-by-id document decoded)
@@ -286,7 +286,7 @@ can be (otherwise nothing is).  (HTML: scroll to the fragment.)"
          (host (window-host *window*)))
     ;; :target matches it (before the scroll: its scroll-margin may come
     ;; from a :target rule)
-    (dolist (e (clairn.css:set-target-element document (and (element-p target) target)))
+    (dolist (e (clairn/css:set-target-element document (and (element-p target) target)))
       (invalidate :state e))
     ;; as scrollIntoView(): the scroll containers around the target too,
     ;; and across when it is not in view (scrolling does not move a fixed
@@ -360,11 +360,11 @@ link or form that navigates: *NAVIGATION-SOURCE*."
          ;; (relative to the document of the script that asked: a parent
          ;; that navigates its frame names a URL of its own)
          (resolved (resolve-url string (window-document (or *entry-window* *calling-window* window))))
-         (url (and resolved (clairn.url:parse-url resolved))))
+         (url (and resolved (clairn/url:parse-url resolved))))
     (cond
       ((null url) nil)
       ((not (navigation-allowed-p window)) nil)
-      ((string= (clairn.url:url-scheme url) "javascript")
+      ((string= (clairn/url:url-scheme url) "javascript")
        (navigate-to-javascript-url window resolved))
       (download
        (unless (eq (apply #'navigation-fire-for window :push resolved
@@ -396,7 +396,7 @@ link or form that navigates: *NAVIGATION-SOURCE*."
                                      t)
                   (fire-event window "popstate" :iface "PopStateEvent"
                                      :fields (list "state" :null))))
-           (scroll-to-fragment (clairn.url:url-fragment url))
+           (scroll-to-fragment (clairn/url:url-fragment url))
            (unless same
              (queue-task
               (lambda ()
@@ -491,9 +491,9 @@ browsing context does nothing.)"
                                     (setf new nil))
                                    ;; (HTML: setting the hash to the one there is does nothing)
                                    ((eq part :hash)
-                                    (when (and new (equal (clairn.url:url-fragment
-                                                           (clairn.url:parse-url new))
-                                                          (clairn.url:url-fragment u)))
+                                    (when (and new (equal (clairn/url:url-fragment
+                                                           (clairn/url:parse-url new))
+                                                          (clairn/url:url-fragment u)))
                                       (setf new nil)))
                                    ((not (eq part :protocol)))
                                    ((eq (protocol-setter-scheme u value) :failure)
@@ -501,7 +501,7 @@ browsing context does nothing.)"
                                                (format nil "'~A' is an invalid protocol." value)))
                                    ((null new))
                                    ;; (only to another HTTP(S) URL)
-                                   ((not (member (clairn.url:url-scheme (clairn.url:parse-url new))
+                                   ((not (member (clairn/url:url-scheme (clairn/url:parse-url new))
                                                  '("http" "https") :test #'string=))
                                     (setf new nil)))
                              (when new (navigate-to new))))
@@ -530,17 +530,17 @@ browsing context does nothing.)"
   "HTML, can have its URL rewritten: the URL of a document can become TARGET
 (URLs) with pushState.  As Chrome, about:blank, about:srcdoc, data: and
 javascript: documents can change only their fragment."
-  (flet ((u (x) (if (stringp x) (clairn.url:parse-url x) x)))
+  (flet ((u (x) (if (stringp x) (clairn/url:parse-url x) x)))
     (let ((d (u document-url)) (n (u target)))
       (and d n
            (every (lambda (part) (equal (funcall part d) (funcall part n)))
-                  (list #'clairn.url:url-scheme #'clairn.url:url-username
-                        #'clairn.url:url-password #'clairn.url:url-host #'clairn.url:url-port))
-           (or (member (clairn.url:url-scheme n) '("http" "https") :test #'string=)
-               (if (string= (clairn.url:url-scheme n) "file")
+                  (list #'clairn/url:url-scheme #'clairn/url:url-username
+                        #'clairn/url:url-password #'clairn/url:url-host #'clairn/url:url-port))
+           (or (member (clairn/url:url-scheme n) '("http" "https") :test #'string=)
+               (if (string= (clairn/url:url-scheme n) "file")
                    ;; (file: only the query and fragment may change)
-                   (equal (clairn.url:url-path-string d) (clairn.url:url-path-string n))
-                   (clairn.url:url-equal d n :fragment nil)))))))
+                   (equal (clairn/url:url-path-string d) (clairn/url:url-path-string n))
+                   (clairn/url:url-equal d n :fragment nil)))))))
 
 (defun check-fully-active (window)
   "HTML: the history of a window whose frame went (its document is no longer
@@ -550,7 +550,7 @@ fully active) throws."
 
 (defun history-set-state (window state url replace)
   (check-fully-active window)
-  (let ((state (let ((clairn.js:*structured-clone-for-storage* t))
+  (let ((state (let ((clairn/js:*structured-clone-for-storage* t))
                  (call-function (property (window-js window) "structuredClone") :undefined state)))
         (new (if (nullish url) (current-url-string) (resolve-url (str url)))))
     (unless new (dom-throw "SecurityError" "The URL is not valid"))
@@ -569,7 +569,7 @@ fully active) throws."
 
 ;;; ---- storage
 ;;;
-;;; localStorage is kept in the profile (clairn.net:save-profile), in the
+;;; localStorage is kept in the profile (clairn/net:save-profile), in the
 ;;; file local-storage: a record per item, origin name value.
 
 (defvar *storages* (make-hash-table :test 'equal)
@@ -585,12 +585,12 @@ fully active) throws."
 (defun ensure-local-storage-loaded ()
   "Add the localStorage of the profile to *STORAGES* the first time it is
 used (the origins used since the browser started stay as they are)."
-  (let ((dir (clairn.net:profile-directory)))
+  (let ((dir (clairn/net:profile-directory)))
     (when (and dir (not (equal dir *local-storage-loaded-from*)))
       (setf *local-storage-loaded-from* dir)
       (let ((loaded (make-hash-table :test 'equal)))
         (dolist (record (handler-case
-                            (clairn.net:read-records (concat dir "local-storage")
+                            (clairn/net:read-records (concat dir "local-storage")
                                                      *local-storage-header*)
                           (error () nil)))
           (when (>= (length record) 3)
@@ -610,17 +610,17 @@ used (the origins used since the browser started stay as they are)."
                (when (eq (storage-kind storage) :local)
                  (push (cons (car key) (storage-items storage)) origins)))
              *storages*)
-    (clairn.net:write-records
+    (clairn/net:write-records
      (concat dir "local-storage") *local-storage-header*
      ;; (the items of an origin in their order)
      (loop for (origin . items) in (sort origins #'string< :key #'car)
            append (loop for (name . value) in items collect (list origin name value))))))
 
-(clairn.net:register-profile-part "local-storage" 'save-local-storage)
+(clairn/net:register-profile-part "local-storage" 'save-local-storage)
 
 (defun storage-changed (storage)
   (when (eq (storage-kind storage) :local)
-    (clairn.net:profile-changed "local-storage")))
+    (clairn/net:profile-changed "local-storage")))
 
 (defun window-storage (kind)
   (let* ((origin (window-origin))
@@ -689,7 +689,7 @@ used (the origins used since the browser started stay as they are)."
 
 (defun device-pixel-ratio (window)
   "devicePixelRatio of WINDOW: its host's, or else the zoom of the page."
-  (or (host-device-pixel-ratio (window-host window)) clairn.css:*device-pixel-ratio*))
+  (or (host-device-pixel-ratio (window-host window)) clairn/css:*device-pixel-ratio*))
 
 (defun scroll-position ()
   (funcall (host-scroll-position (window-host *window*))))
@@ -794,12 +794,12 @@ NIL for one that is not given."
                     (funcall callback)
                     ;; a callback that had to be stopped is not called again
                     (unless (eql before (wdata :terminations w))
-                      (clairn.loop:clear-timer (window-loop w) id))))
+                      (clairn/loop:clear-timer (window-loop w) id))))
                 delay (max 4 delay) w))))
   (:method "clearTimeout" :void (w &optional id)
-    (unless (nullish id) (clairn.loop:clear-timer (window-loop w) (int id))))
+    (unless (nullish id) (clairn/loop:clear-timer (window-loop w) (int id))))
   (:method "clearInterval" :void (w &optional id)
-    (unless (nullish id) (clairn.loop:clear-timer (window-loop w) (int id))))
+    (unless (nullish id) (clairn/loop:clear-timer (window-loop w) (int id))))
   (:method "requestAnimationFrame" :num (w (callback :fn))
     (unless callback (js-type-error "requestAnimationFrame: the callback is not a function"))
     (let ((id (incf (gethash :animation-frame-id (window-data w) 0))))
@@ -887,9 +887,9 @@ NIL for one that is not given."
 
 ;;; ---- natives used by the prelude
 
-(defnative "clipboardRead" () (js-string (clairn.platform:clipboard-text)))
+(defnative "clipboardRead" () (js-string (clairn/platform:clipboard-text)))
 (defnative "clipboardWrite" ((text :str))
-  (clairn.platform:set-clipboard-text text)
+  (clairn/platform:set-clipboard-text text)
   :undefined)
 
 (defnative "now" () (js-number (- (now-ms) (window-start-time *window*))))
@@ -903,17 +903,17 @@ NIL for one that is not given."
     (let ((clairn/css/media::*media-width* (coerce width 'double-float))
           (clairn/css/media::*media-height* (coerce height 'double-float)))
       (jbool (handler-case
-              (clairn.css:media-matches-p (clairn.css:component-values-from-string query)) (error () nil))))))
+              (clairn/css:media-matches-p (clairn/css:component-values-from-string query)) (error () nil))))))
 
 (defnative "cssSupports" ((property :str) &optional value)
   (jbool
    (handler-case
     (if (eq value :undefined)
-        (clairn.css:supports-condition-p (clairn.css:component-values-from-string property))
+        (clairn/css:supports-condition-p (clairn/css:component-values-from-string property))
         (or (string-prefix-p "--" property)
-            (clairn.css:parse-property-value
+            (clairn/css:parse-property-value
              (ascii-downcase property)
-             (clairn.css:component-values-from-string (str value))))) (error () nil))))
+             (clairn/css:component-values-from-string (str value))))) (error () nil))))
 
 (defnative "cssRegisterProperty" ((name :str) (syntax :str) (inherits :bool) &optional initial)
   ;; CSS.registerProperty(): kept in the plist of the document, where
@@ -922,12 +922,12 @@ NIL for one that is not given."
     (unless (string-prefix-p "--" name)
       (dom-throw "SyntaxError" "The name provided is not a custom property name."))
     (when (find name (getf (node-plist document) :registered-properties)
-                :key #'clairn.css:registered-name :test #'string=)
+                :key #'clairn/css:registered-name :test #'string=)
       (dom-throw "InvalidModificationError" "The name provided has already been registered."))
-    (let ((registered (clairn.css:build-registered-property
+    (let ((registered (clairn/css:build-registered-property
                        name syntax inherits
                        (and (not (eq initial :undefined))
-                            (clairn.css:component-values-from-string (str initial))))))
+                            (clairn/css:component-values-from-string (str initial))))))
       (case registered
         (:syntax (dom-throw "SyntaxError" "The syntax provided is not a valid custom property syntax."))
         (:initial (dom-throw "SyntaxError"
@@ -942,7 +942,7 @@ NIL for one that is not given."
       :undefined)))
 
 (defnative "cssEscape" ((ident :str))
-  (js-string (with-output-to-string (out) (clairn.css:css-escape-ident ident out))))
+  (js-string (with-output-to-string (out) (clairn/css:css-escape-ident ident out))))
 
 (defnative "setHandlers" (prototype types)
   ;; give a class of the prelude its on* properties
@@ -969,14 +969,14 @@ NIL for one that is not given."
                      :undefined))))
 
 (defnative "randomBytes" ((n :int))
-  (clairn.js:make-uint8-array (clairn.platform:random-octets (max 0 (min n 65536)))))
+  (clairn/js:make-uint8-array (clairn/platform:random-octets (max 0 (min n 65536)))))
 
 (defnative "parseURL" ((string :str) &optional base)
   ;; -> [href, protocol, username, password, host, hostname, port, pathname, search, hash, origin]
   (let* ((base-url (and (not (nullish base))
-                        (or (handler-case (clairn.url:parse-url (str base)) (error () nil))
+                        (or (handler-case (clairn/url:parse-url (str base)) (error () nil))
                             (return-from %native :null))))
-         (url (handler-case (clairn.url:parse-url string base-url) (error () nil))))
+         (url (handler-case (clairn/url:parse-url string base-url) (error () nil))))
     (if url
         (js-list (mapcar (lambda (part) (js-string (url-component url part)))
                          '(:href :protocol :username :password :host :hostname :port
@@ -984,7 +984,7 @@ NIL for one that is not given."
         :null)))
 
 (defnative "setURLPart" ((href :str) (part :str) (value :str))
-  (let* ((url (clairn.url:parse-url href))
+  (let* ((url (clairn/url:parse-url href))
          (key (cdr (assoc part *url-parts* :test #'string=)))
          (new (and url key (handler-case (url-with-component url key value) (error () nil)))))
     (if new (js-string new) :null)))
@@ -998,7 +998,7 @@ NIL for one that is not given."
     (let ((first t))
       (flet ((component (string)
                ;; the form set leaves no space; a space is written as +
-               (let ((encoded (clairn.url:percent-encode string :form)) (i 0))
+               (let ((encoded (clairn/url:percent-encode string :form)) (i 0))
                  (loop while (< i (length encoded))
                        do (cond ((and (char= (char encoded i) #\%) (< (+ i 2) (length encoded))
                                       (char= (char encoded (+ i 1)) #\2)
@@ -1048,13 +1048,13 @@ NIL for one that is not given."
          collect (let* ((eq (position #\= part))
                         (name (substitute #\Space #\+ (subseq part 0 eq)))
                         (value (if eq (substitute #\Space #\+ (subseq part (1+ eq))) "")))
-                   (js-list (list (js-string (clairn.url:percent-decode-to-string name))
-                                  (js-string (clairn.url:percent-decode-to-string value))))))))
+                   (js-list (list (js-string (clairn/url:percent-decode-to-string name))
+                                  (js-string (clairn/url:percent-decode-to-string value))))))))
 
 (defnative "parseHTML" ((markup :str) (type :str))
   (let* ((window *window*)
          (xml (not (string= type "text/html")))
-         (document (clairn.html:parse-html markup :url (document-url (window-document window))
+         (document (clairn/html:parse-html markup :url (document-url (window-document window))
                                                 :shadow-roots nil)))
     (setf (document-content-type document) type)
     (when xml (setf (getf (node-plist document) :xml) t))
@@ -1109,7 +1109,7 @@ about:blank).")
 id that the window takes as a client (the resultingClientId of the fetch
 event), or NIL.")
 
-(defun make-window (document &key (host (make-host)) (loop (clairn.loop:make-event-loop)) url
+(defun make-window (document &key (host (make-host)) (loop (clairn/loop:make-event-loop)) url
                                parent worker (scripts t))
   "A window for DOCUMENT: a new realm with the DOM and the Web APIs.
 PARENT: the window of which this one is a frame.  WORKER: the window is the
@@ -1169,7 +1169,7 @@ URLs; what the user does goes through the window all the same."
                    (define-property global "parent" value :enumerable t
                                                           :writable t :configurable t))))))
           (t
-           (setf (clairn.loop::event-loop-after-task loop)
+           (setf (clairn/loop::event-loop-after-task loop)
                  (lambda ()
                    (unless (window-closed window)
                      (with-window (window) (microtask-checkpoint window)))))))
@@ -1279,7 +1279,7 @@ of DOCUMENT (APPLY-DOCUMENT-POLICIES)."
                                (if (and (eq kind :traverse) (null target)) :replace kind)
                                target)))
       (setf (wdata :frame-entry window)
-            (list (clairn.url:url-string (document-url document))
+            (list (clairn/url:url-string (document-url document))
                   (or (wdata :history-state window) :null)
                   (window-nav-entry window)))
       (funcall (host-window-created host) window)
@@ -1365,7 +1365,7 @@ list of (serialized origin . origin key), from the parent up."
   (or (getf (node-plist element) :content-window)
       (let ((document (build-html-document nil)))
         ;; (of the origin of the parent, as the about:blank of a src)
-        (setf (document-url document) (clairn.url:parse-url "about:blank")
+        (setf (document-url document) (clairn/url:parse-url "about:blank")
               (getf (node-plist document) :fallback-base) (document-base (window-document *window*))
               (getf (node-plist document) :creator-origin) (window-origin *window*)
               (getf (node-plist document) :creator-key) (window-origin-key *window*)
@@ -1398,7 +1398,7 @@ click, also a script's: LocalFrame::NavigationShouldReplaceCurrentHistoryEntry
 leaves out kAnchorClick; WPT joint-session-history-only-fully-active)."
   (let ((old (getf (node-plist element) :content-window)))
     (cond ((or (null history) (null old) (window-closed old)) nil)
-          ((or (string= (clairn.url:url-string (document-url (window-document old)))
+          ((or (string= (clairn/url:url-string (document-url (window-document old)))
                         "about:blank")
                (and (not (wdata :load-event-finished old))
                     (not *following-hyperlink*)
@@ -1423,7 +1423,7 @@ response (its Content-Security-Policy sandbox, Origin-Agent-Cluster)."
                    ;; (a JSON document is in no-quirks mode, as Chrome's; so is
                    ;; an iframe srcdoc document, whatever its doctype)
                    (when (or content-type
-                             (string= (clairn.url:url-string url) "about:srcdoc"))
+                             (string= (clairn/url:url-string url) "about:srcdoc"))
                      (setf (getf (node-plist document) :parser-cannot-change-mode) t))
                    ;; relative URLs of about:srcdoc go by the base URL of the parent
                    (setf (getf (node-plist document) :fallback-base)
@@ -1435,7 +1435,7 @@ response (its Content-Security-Policy sandbox, Origin-Agent-Cluster)."
     (when (and history old-entry)
       ;; (before its scripts run: their pushState comes after)
       (funcall (host-frame-history (window-host parent))
-               element (clairn.url:url-string url) (eq history :replace) :null
+               element (clairn/url:url-string url) (eq history :replace) :null
                (getf (node-plist element) :frame-key)
                (first old-entry) (second old-entry) old-key
                (window-nav-entry window) old-nav))
@@ -1523,7 +1523,7 @@ after the script whatever it gives."
 
 (defparameter *frame-request-headers*
   '(("Sec-Fetch-Dest" . "iframe") ("Sec-Fetch-Mode" . "navigate")
-    ;; (that of clairn.net for an iframe; the fetch event of a service
+    ;; (that of clairn/net for an iframe; the fetch event of a service
     ;; worker sees it)
     ("Accept" . "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"))
   "The headers of the request for the document of an iframe.")
@@ -1532,7 +1532,7 @@ after the script whatever it gives."
   "The URL of the document of the response at FINAL (or URL-STRING, the
 URL asked, parsed as URL): as Fetch, the fragment of the URL asked when
 FINAL has none (a reload of page.html#foo stays at #foo)."
-  (let ((fragment (clairn.url:url-fragment url)))
+  (let ((fragment (clairn/url:url-fragment url)))
     (cond ((null final) url-string)
           ;; (not redirected: the URL asked, also when the response is
           ;; that of the same URL with another fragment, from a cache)
@@ -1552,7 +1552,7 @@ or :replace, the document loaded goes into the session history.  REQUEST:
 a plist, :method, :body and :content-type of a form submission, :reload
 (location.reload()) or :traverse (a history traversal)."
   (let ((parent *window*)
-         (url (handler-case (clairn.url:parse-url url-string) (error () nil)))
+         (url (handler-case (clairn/url:parse-url url-string) (error () nil)))
          (history (frame-navigation-history element history))
          (generation (progn (snapshot-frame-referrer-policy element)
                             (incf (getf (node-plist element) :frame-generation 0)))))
@@ -1566,7 +1566,7 @@ a plist, :method, :body and :content-type of a form submission, :reload
     (cond
       ((or (null url) (string= url-string "about:blank") (string= url-string ""))
        (let ((document (build-html-document nil)))
-         (setf (document-url document) (clairn.url:parse-url "about:blank")
+         (setf (document-url document) (clairn/url:parse-url "about:blank")
                (getf (node-plist document) :fallback-base) (document-base (window-document parent))
                (getf (node-plist document) :creator-origin) (window-origin parent)
                (getf (node-plist document) :creator-key) (window-origin-key parent)
@@ -1576,7 +1576,7 @@ a plist, :method, :body and :content-type of a form submission, :reload
        (if initial
            (fire-frame-load element)
            (queue-task (lambda () (fire-frame-load element)))))
-      ((string= (clairn.url:url-scheme url) "javascript")
+      ((string= (clairn/url:url-scheme url) "javascript")
        (navigate-to-javascript-url (frame-window element) url-string initial))
       ((or (not *load-frames*)
            (>= (window-depth-in-frames parent) *frame-depth-limit*))
@@ -1626,7 +1626,7 @@ a plist, :method, :body and :content-type of a form submission, :reload
                               (*navigation-client-id* client-id))
                           (load-frame-document
                            element html
-                           (or (handler-case (clairn.url:parse-url
+                           (or (handler-case (clairn/url:parse-url
                                               (with-request-fragment final url-string url))
                                  (error () nil))
                                url)
@@ -1649,13 +1649,13 @@ a plist, :method, :body and :content-type of a form submission, :reload
   "The FRAME-RESPONSE of a host without a browser: an HTML (or XML)
 response is parsed as HTML; plain text is a text document (in a <pre>, its
 contentType text/plain); anything else shows nothing."
-  (let ((type (clairn.net:content-type-mime
+  (let ((type (clairn/net:content-type-mime
                (cdr (assoc "content-type" headers :test #'string=)))))
     (cond ((equal type "text/plain")
            (values :document
                    (with-output-to-string (out)
                      (write-string "<pre>" out)
-                     (clairn.dom:escape-html-text (decode-script body headers nil) out)
+                     (clairn/dom:escape-html-text (decode-script body headers nil) out)
                      (write-string "</pre>" out))
                    "text/plain"))
           ((or (null type) (search "html" type) (search "xml" type))
@@ -1731,7 +1731,7 @@ it, or reloaded it), each frame goes to its entry as it was."
               (lambda ()
                 (when (in-main-document-p element)
                   (load-frame-document element srcdoc
-                                       (clairn.url:parse-url "about:srcdoc"))))))
+                                       (clairn/url:parse-url "about:srcdoc"))))))
             ((and src (plusp (length (strip-ascii-whitespace src))))
              (let* ((url (resolve-url src (node-owner element)))
                     (load (list (or url "about:blank") (and url initial)
@@ -1849,7 +1849,7 @@ its workers and frames."
     ;; the top-level window would keep them, when this is a frame)
     (let ((element (wdata :frame-element frame)))
       (when element (forget-frame-window-proxy element window))))
-  (clairn.js:forget-finished-calls)
+  (clairn/js:forget-finished-calls)
   (when (window-document window)
     (setf (document-mutation-hook (window-document window)) nil)))
 
@@ -1889,12 +1889,12 @@ timers and the work that finishes wait until THAW-WINDOW."
             (fire-event (window-document window) "freeze"))
           (microtask-checkpoint window))
       (js-condition (c) (report-js-condition c))))
-  (setf (clairn.loop:event-loop-frozen (window-loop window)) t))
+  (setf (clairn/loop:event-loop-frozen (window-loop window)) t))
 
 (defun thaw-window (window)
   "The page of WINDOW comes back from the back/forward cache: resume on
 the document, then pageshow (persisted); then what waited runs."
-  (setf (clairn.loop:event-loop-frozen (window-loop window)) nil)
+  (setf (clairn/loop:event-loop-frozen (window-loop window)) nil)
   (with-window (window)
     (handler-case
         (progn
@@ -1904,7 +1904,7 @@ the document, then pageshow (persisted); then what waited runs."
                                         :fields (list "persisted" t))
           (microtask-checkpoint window))
       (js-condition (c) (report-js-condition c))))
-  (clairn.platform:schedule-tick 0))
+  (clairn/platform:schedule-tick 0))
 
 (defun install-realm-hooks (window)
   (let ((realm (window-realm window)))
@@ -1927,7 +1927,7 @@ the document, then pageshow (persisted); then what waited runs."
                                                         caller
                                                         *accessing-window*))
                                 (*window* window)
-                                (clairn.loop:*loop* (window-loop window)))
+                                (clairn/loop:*loop* (window-loop window)))
                             (funcall thunk))))
               (cond ((or (not native) (null caller) (eq caller window)) value)
                     ((eq value (window-js window)) (window-js-for window caller))

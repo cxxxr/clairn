@@ -271,19 +271,19 @@ Clairn は Chrome と同じ結果になるように作られていますが、CS
 
 | 関数 | すること |
 |---|---|
-| `(clairn.platform:run-in-background function)` | `function` を別のスレッドで呼び、ハンドルを返す |
-| `(clairn.platform:background-result handle)` | 3つの値: 終わったか、`function` の値、エラー。終わっていなければ `nil`。終わっていれば `t` と値と `nil`。エラーで終わったときは `t`、`nil`、そのコンディション |
+| `(clairn/platform:run-in-background function)` | `function` を別のスレッドで呼び、ハンドルを返す |
+| `(clairn/platform:background-result handle)` | 3つの値: 終わったか、`function` の値、エラー。終わっていなければ `nil`。終わっていれば `t` と値と `nil`。エラーで終わったときは `t`、`nil`、そのコンディション |
 | `(stele/window:poll-while function &optional (interval 16))` | `function` を、真を返す間、フレームの前に（`interval` ミリ秒ごとに）呼ぶ |
 
 ```lisp
 (defun count-matches (text)
   (let* ((lines (copy-list *lines*))          ; いまの値を渡す
-         (handle (clairn.platform:run-in-background
+         (handle (clairn/platform:run-in-background
                   (lambda () (count-if (lambda (line) (search text line)) lines)))))
     (setf *matches* :running)
     (stele/window:poll-while
      (lambda ()
-       (multiple-value-bind (done n error) (clairn.platform:background-result handle)
+       (multiple-value-bind (done n error) (clairn/platform:background-result handle)
          (cond ((not done) t)                  ; まだ: また呼ばれる
                (error (setf *matches* (format nil "検索できません: ~A" error)) nil)
                (t (setf *matches* n) nil)))))))
@@ -295,26 +295,26 @@ Clairn は Chrome と同じ結果になるように作られていますが、CS
 
 ### 自分で描く要素（ネイティブ要素）
 
-エディタの本文のように、DOM の要素を何千も作るより自分で描くほうが速いところは、要素を1つ置いて、その中を Lisp で描けます。描くのは Clairn の `clairn.native-element` パッケージの関数です。
+エディタの本文のように、DOM の要素を何千も作るより自分で描くほうが速いところは、要素を1つ置いて、その中を Lisp で描けます。描くのは Clairn の `clairn/native-element` パッケージの関数です。
 
 ```lisp
 (defstruct view element (top 0))
 
-(defmethod clairn.native-element:native-paint ((view view) width height)
+(defmethod clairn/native-element:native-paint ((view view) width height)
   ;; 要素の中を描く（座標は要素の左上から）
-  (let ((font (clairn.native-element:native-font '(:monospace) 13)))
-    (clairn.native-element:native-rect 0 0 width height '(#x20 #x22 #x26))
-    (clairn.native-element:native-text 8 20 "hello" font '(#xd8 #xd8 #xd4))))
+  (let ((font (clairn/native-element:native-font '(:monospace) 13)))
+    (clairn/native-element:native-rect 0 0 width height '(#x20 #x22 #x26))
+    (clairn/native-element:native-text 8 20 "hello" font '(#xd8 #xd8 #xd4))))
 
-(defmethod clairn.native-element:native-event ((view view) event)
+(defmethod clairn/native-element:native-event ((view view) event)
   ;; 真を返すと、イベントはここで使われたことになる
   (case (first event)
     (:wheel (incf (view-top view) (third event))
-            (clairn.native-element:native-invalidate (view-element view))
+            (clairn/native-element:native-invalidate (view-element view))
             t)))
 
 (defun mounted (node)
-  (clairn.native-element:attach-native-element node (make-view :element node)))
+  (clairn/native-element:attach-native-element node (make-view :element node)))
 
 ;; マークアップの中で
 (:div :class "body" :on-mount #'mounted)
@@ -328,7 +328,7 @@ Clairn は Chrome と同じ結果になるように作られていますが、CS
 | `native-rect`、`native-rrect`、`native-border`、`native-text`、`native-image`、`native-clip` | 描く関数 |
 | `native-invalidate (element)` | 描き直させる |
 | `native-size-changed (element)` | 中身の大きさが変わったことを知らせる |
-| `native-font (families size &key weight italic)` | フォント。幅は `clairn.platform:text-width`、`font-ascent`、`font-descent` |
+| `native-font (families size &key weight italic)` | フォント。幅は `clairn/platform:text-width`、`font-ascent`、`font-descent` |
 | `native-element-font (element)` | 要素の CSS（`font-family`、`font-size` など）のフォント。スタイルがまだなければ `nil` |
 
 `(:key name ctrl alt shift)` の `name` はキーワードです。文字を打つキーは、Shift を当てない文字で名前を付けます（`:A`、`:|1|`、`:|,|`、`:/`）。Shift を押した `<` は `:|,|` で、`shift` が真になります（Emacs の `M-<` は `(:key :|,| nil t t)`）。ほかのキーは `:return`、`:escape`、`:backspace`、`:tab`、`:space`、`:delete`、`:left`、`:right`、`:up`、`:down`、`:home`、`:end`、`:page-up`、`:page-down`、`:f1`〜`:f12` です。英字はいつも `:key` で来ます（打った文字の `:text` も来ます）。数字と記号は、Ctrl か Alt を押しているときだけ `:key` で来て、押していないときは `:text` だけが来ます。
@@ -337,13 +337,13 @@ Clairn は Chrome と同じ結果になるように作られていますが、CS
 
 ```lisp
 (defun mounted (node)
-  (clairn.native-element:attach-native-element node (make-view :element node))
+  (clairn/native-element:attach-native-element node (make-view :element node))
   (node-call *backend* node "focus"))
 ```
 
-Stele の外から（Clairn のブラウザを直接使うとき）は `(setf (clairn.browser:native-focused-element browser) element)` です（`nil` で外します）。
+Stele の外から（Clairn のブラウザを直接使うとき）は `(setf (clairn/browser:native-focused-element browser) element)` です（`nil` で外します）。
 
-ネイティブ要素のパッケージ `clairn.native-element` と `clairn.platform`（`run-in-background`、`text-width` など）は Clairn のシステムにあり、`stele` には入っていません。これらを使うプロジェクトは、`.asd` の依存に `"clairn/native-element"` も書きます。
+ネイティブ要素のパッケージ `clairn/native-element` と `clairn/platform`（`run-in-background`、`text-width` など）は Clairn のシステムにあり、`stele` には入っていません。これらを使うプロジェクトは、`.asd` の依存に `"clairn/native-element"` も書きます。
 
 ```lisp
 (defsystem "notes"
@@ -351,7 +351,7 @@ Stele の外から（Clairn のブラウザを直接使うとき）は `(setf (c
   ...)
 ```
 
-`"stele"` だけだと、`stele run` では動いても（先に Clairn を読むため）、REPL からプロジェクトを先に読むときや、プロジェクトのテストのシステムでは `Package CLAIRN.NATIVE-ELEMENT does not exist` になります。`"clairn/native-element"` はブラウザ全体ではなく、DOM、CSS、プラットフォームの層と、要素の CSS からフォントを作る部分（レイアウトの箱の定義）だけを読みます。`native-element-font` もこの依存で使えます（`clairn.browser` は読まれないので、`clairn.native-element:native-element-font` と書きます）。`stele build` も、Clairn のシステムのあとにプロジェクトを読むので、この依存のまま作れます。
+`"stele"` だけだと、`stele run` では動いても（先に Clairn を読むため）、REPL からプロジェクトを先に読むときや、プロジェクトのテストのシステムでは `Package CLAIRN/NATIVE-ELEMENT does not exist` になります。`"clairn/native-element"` はブラウザ全体ではなく、DOM、CSS、プラットフォームの層と、要素の CSS からフォントを作る部分（レイアウトの箱の定義）だけを読みます。`native-element-font` もこの依存で使えます（`clairn/browser` は読まれないので、`clairn/native-element:native-element-font` と書きます）。`stele build` も、Clairn のシステムのあとにプロジェクトを読むので、この依存のまま作れます。
 
 使った例は Clairn の `stele/examples/editor.lisp`（`CLAIRN_NATIVE_BODY=1` のとき本文をこの方法で描きます）です。同じエディタで、要素で描く本文とネイティブ要素の本文を比べると、最初のフレームが 595 ms から 14 ms に、1文字の入力が 4 ms から 1 ms になりました。
 

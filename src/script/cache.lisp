@@ -4,11 +4,11 @@
 ;;;; The prelude matches requests (URL, method, Vary) and makes Request and
 ;;;; Response objects; here are the entries, shared by the windows and the
 ;;;; workers of the origin.  They are kept in the profile
-;;;; (clairn.net:save-profile), in the file caches: a record per entry, and
+;;;; (clairn/net:save-profile), in the file caches: a record per entry, and
 ;;;; a record for an empty cache.
 
 (defpackage :clairn/script/cache
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/binding #:int #:js-list #:str)
   (:import-from :clairn/script/context #:window-origin)
   (:import-from :clairn/script/window #:defnative)
@@ -72,10 +72,10 @@ order they were made; entries in the order they were put.")
 
 (defun ensure-caches-loaded ()
   "Add the caches of the profile to *CACHES* the first time they are used."
-  (let ((dir (clairn.net:profile-directory)))
+  (let ((dir (clairn/net:profile-directory)))
     (when (and dir (not (equal dir *caches-loaded-from*)))
       (setf *caches-loaded-from* dir)
-      (dolist (record (handler-case (clairn.net:read-records (concat dir "caches")
+      (dolist (record (handler-case (clairn/net:read-records (concat dir "caches")
                                                              *caches-header*)
                         (error () nil)))
         ;; origin name [url method request-headers status status-text
@@ -103,7 +103,7 @@ order they were made; entries in the order they were put.")
                                      :response-url response-url :type type))))))))))))
 
 (defun save-caches (dir)
-  (clairn.net:write-records
+  (clairn/net:write-records
    (concat dir "caches") *caches-header*
    (loop for (origin . caches) in *caches*
          unless (string= origin "null")
@@ -119,10 +119,10 @@ order they were made; entries in the order they were put.")
                                                      (entry-response-url e) (entry-type e)))
                         else collect (list origin name)))))
 
-(clairn.net:register-profile-part "caches" 'save-caches)
+(clairn/net:register-profile-part "caches" 'save-caches)
 
 (defun caches-changed ()
-  (clairn.net:profile-changed "caches"))
+  (clairn/net:profile-changed "caches"))
 
 ;;; ---- natives
 ;;;
@@ -223,7 +223,7 @@ when there are none and CREATE is NIL."
                                    :request-headers (list-headers (svref v 2))
                                    :status (int (svref v 3)) :status-text (str (svref v 4))
                                    :headers (list-headers (svref v 5))
-                                   :body (copy-seq (or (clairn.js:buffer-source-bytes (svref v 6))
+                                   :body (copy-seq (or (clairn/js:buffer-source-bytes (svref v 6))
                                                        (make-octets 0)))
                                    :response-url (str (svref v 7)) :type (str (svref v 8)))))
                               (js-array-to-list add)))))

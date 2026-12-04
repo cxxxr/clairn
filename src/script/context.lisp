@@ -10,7 +10,7 @@
 ;;;; opens nothing.
 
 (defpackage :clairn/script/context
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*window* #:host-history-length #:wdata
                 #:window #:window-closed #:window-document #:window-host #:window-js #:window-p
                 #:window-url)
@@ -224,8 +224,8 @@ its scripts run."
              (url (or (document-url document) (window-url window))))
         ;; (not about:srcdoc: a top-level one is an error page, of an
         ;; opaque origin)
-        (when (and url (not (stringp url)) (string= (clairn.url:url-scheme url) "about")
-                   (string/= (clairn.url:url-path-string url) "srcdoc")
+        (when (and url (not (stringp url)) (string= (clairn/url:url-scheme url) "about")
+                   (string/= (clairn/url:url-path-string url) "srcdoc")
                    (not (window-closed opener)))
           (setf (getf (node-plist document) :creator-origin) (window-origin opener)
                 (getf (node-plist document) :creator-key) (window-origin-key opener)

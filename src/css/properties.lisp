@@ -6,7 +6,7 @@
 ;;;; cascade's own use.
 
 (defpackage :clairn/css/properties
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/css/syntax #:ident-p #:ident-name #:ident-is #:fn-p #:fn-name #:fn-args
                 #:token-number-p #:token-percentage-p #:token-dimension-p #:split-on-comma
                 #:split-on-ws #:decl #:decl-name #:decl-value #:decl-parsed)

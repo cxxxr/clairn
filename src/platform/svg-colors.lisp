@@ -3,7 +3,7 @@
 ;;;; Portable: only ANSI Common Lisp.
 
 (defpackage :clairn/platform/svg-colors
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:export #:svg-with-hex-colors))
 
 (in-package :clairn/platform/svg-colors)

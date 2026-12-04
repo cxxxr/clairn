@@ -13,7 +13,7 @@
 ;;;; a scroll-state container, style() any element.
 
 (defpackage :clairn/css/container
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/css/syntax #:css-whitespace-p #:ident-p #:ident-name #:ident-is #:fn-p
                 #:fn-name #:fn-args #:strip-ws #:split-on-ws)
   (:import-from :clairn/css/values #:value-keyword)

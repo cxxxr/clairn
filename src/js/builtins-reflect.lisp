@@ -2,7 +2,7 @@
 ;;;; constructor, Iterator.from, Iterator.prototype.map ...).
 
 (defpackage :clairn/js/builtins-reflect
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:finite-p #:nan-p)
   (:import-from :clairn/js/types #:*realm* #:*symbol-iterator* #:*symbol-to-string-tag*
                 #:+attr-accessor+ #:+attr-configurable+ #:+attr-enumerable+ #:+attr-none+

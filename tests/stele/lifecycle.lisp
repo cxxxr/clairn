@@ -4,7 +4,7 @@
 ;;;; lays out, so they run without fonts (and on SBCL: scripts/ui-sbcl --main).
 
 (defpackage :clairn-tests/stele/lifecycle
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :stele/backend #:backend-ended #:backend-main-interface)
   (:import-from :stele/window #:application-backend #:application-flush #:make-application
                              #:with-application)
@@ -94,17 +94,17 @@
   ;; UTF-8): DESKTOP-FILE-ERROR, or NIL with :IF-CANNOT-READ NIL (#304)
   (let* ((application (make-application :width 300 :height 200))
          (directory (format nil "/var/tmp/stele-test-~D/" (random 1000000)))
-         (latin1 (clairn.util:concat directory "latin1.txt")))
+         (latin1 (clairn/util:concat directory "latin1.txt")))
     (with-application (application)
-      (clairn.platform:ensure-directory directory)
+      (clairn/platform:ensure-directory directory)
       (unwind-protect
            (progn
-             (is (null (stele/ui:read-file (clairn.util:concat directory "none.txt"))))
-             (is (not (stele/ui:file-exists-p (clairn.util:concat directory "none.txt"))))
+             (is (null (stele/ui:read-file (clairn/util:concat directory "none.txt"))))
+             (is (not (stele/ui:file-exists-p (clairn/util:concat directory "none.txt"))))
              (is (stele/ui:file-exists-p directory))
              (is (file-error-of (lambda () (stele/ui:read-file directory))))
              (is (null (stele/ui:read-file directory :if-cannot-read nil)))
-             (clairn.platform:write-file-octets
+             (clairn/platform:write-file-octets
               latin1 (make-array 4 :element-type '(unsigned-byte 8)
                                    :initial-contents '(#xE9 #x74 #xE9 #x0A)))
              (is (stele/ui:file-exists-p latin1))
@@ -112,37 +112,37 @@
                (is e)
                (is-equal latin1 (and e (stele/ui:desktop-file-error-path e))))
              (is (null (stele/ui:read-file latin1 :if-cannot-read nil))))
-        (handler-case (clairn.platform:remove-file latin1) (error () nil))
+        (handler-case (clairn/platform:remove-file latin1) (error () nil))
         #+sbcl (handler-case (sb-ext:delete-directory directory) (error () nil))))))
 
 (deftest ui-files-with-wildcard-characters-in-their-names
   ;; * ? [ are characters of a name, not wildcards of Lisp (#305)
   (let ((application (make-application :width 300 :height 200))
-         (directory (format nil "/var/tmp/stele-test-~D-~D/" (clairn.platform:current-time-ms)
+         (directory (format nil "/var/tmp/stele-test-~D-~D/" (clairn/platform:current-time-ms)
                             (random 1000000)))
          (names '("a[1].txt" "x*.txt" "q?.txt" "*")))
     (with-application (application)
-      (clairn.platform:ensure-directory directory)
+      (clairn/platform:ensure-directory directory)
       (unwind-protect
            (progn
              (dolist (name names)
-               (let ((path (clairn.util:concat directory name)))
+               (let ((path (clairn/util:concat directory name)))
                  (is (null (stele/ui:read-file path)))
                  (is (not (stele/ui:file-exists-p path)))
                  (is-equal path (stele/ui:write-file path name))
                  (is (stele/ui:file-exists-p path))
                  (is-equal name (stele/ui:read-file path))))
              ;; the other names were not touched by the one with *
-             (is-equal "a[1].txt" (stele/ui:read-file (clairn.util:concat directory "a[1].txt")))
-             (let ((from (clairn.util:concat directory "x*.txt"))
-                   (to (clairn.util:concat directory "y[*].txt")))
-               (clairn.platform:move-file from to)
-               (is (not (clairn.platform:file-exists-p from)))
+             (is-equal "a[1].txt" (stele/ui:read-file (clairn/util:concat directory "a[1].txt")))
+             (let ((from (clairn/util:concat directory "x*.txt"))
+                   (to (clairn/util:concat directory "y[*].txt")))
+               (clairn/platform:move-file from to)
+               (is (not (clairn/platform:file-exists-p from)))
                (is-equal "x*.txt" (stele/ui:read-file to))
-               (clairn.platform:remove-file to)
-               (is (not (clairn.platform:file-exists-p to)))))
+               (clairn/platform:remove-file to)
+               (is (not (clairn/platform:file-exists-p to)))))
         (dolist (name (cons "y[*].txt" names))
-          (handler-case (clairn.platform:remove-file (clairn.util:concat directory name))
+          (handler-case (clairn/platform:remove-file (clairn/util:concat directory name))
             (error () nil)))
         #+sbcl (handler-case (sb-ext:delete-directory directory) (error () nil))))))
 
@@ -157,11 +157,11 @@
                                         :continuation (lambda (path) (push path answers)))))
       (is-equal 1 (length stele/ui::*dialogs*)))
     (application-flush application)
-    (let ((input (first (clairn.css:query-selector-all
+    (let ((input (first (clairn/css:query-selector-all
                          (stele/backend:backend-document (application-backend application))
                          "input"))))
       (is input)
-      (is-equal "/var/tmp/a.txt" (and input (clairn.script:control-value input))))
+      (is-equal "/var/tmp/a.txt" (and input (clairn/script:control-value input))))
     (with-application (application)
       (stele/ui:abort-dialog)
       (is (null stele/ui::*dialogs*))

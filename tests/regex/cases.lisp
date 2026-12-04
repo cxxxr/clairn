@@ -1,8 +1,8 @@
-;;;; clairn.regex against V8: tests/data/regex-cases.json, made by
+;;;; clairn/regex against V8: tests/data/regex-cases.json, made by
 ;;;; scripts/gen-regex-tests.js.
 
 (defpackage :clairn-tests/regex/cases
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn/regex #:compile-regex #:regex #:regex-match #:regex-syntax-error)
   (:import-from :clairn/encoding)
   (:import-from :clairn/json)
@@ -28,14 +28,14 @@
         (buffer-string out))))
 
 (defun v8-cases (&optional (file "tests/data/regex-cases.json"))
-  (let ((json (clairn.json:parse-json
-               (clairn.encoding:decode-utf8
-                (clairn.platform:read-file-octets file)))))
-    (values (map 'vector #'utf16 (clairn.json:json-get json "inputs"))
-            (clairn.json:json-get json "cases"))))
+  (let ((json (clairn/json:parse-json
+               (clairn/encoding:decode-utf8
+                (clairn/platform:read-file-octets file)))))
+    (values (map 'vector #'utf16 (clairn/json:json-get json "inputs"))
+            (clairn/json:json-get json "cases"))))
 
 (defun run-case (pattern flags input last-index)
-  "What clairn.regex answers, in the form of the file."
+  "What clairn/regex answers, in the form of the file."
   (handler-case
       (let ((regex (compile-regex pattern flags)))
         (if (null input)
@@ -53,7 +53,7 @@
     ;; V8 13.6: inside (?i:) of a pattern with u or v and without i, the
     ;; characters U+017F, U+212A and U+1E9E match only themselves.
     "(?i:\\u017f)")
-  "Patterns of the corpus on which V8 does not follow ECMA-262; clairn.regex
+  "Patterns of the corpus on which V8 does not follow ECMA-262; clairn/regex
 does.  They are compared only when the flags have no i (first group) or
 never (second).
 

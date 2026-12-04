@@ -169,7 +169,7 @@
 ;;;;   (:export-declaration stmt)     stmt: :var, :function-declaration, :class-declaration
 
 (defpackage :clairn/js/ast
-  (:use :cl :clairn.util))
+  (:use :cl :clairn/util))
 (in-package :clairn/js/ast)
 
 (defmacro node-type (node) `(car ,node))

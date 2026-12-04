@@ -11,7 +11,7 @@
 ;;;; change it (NAVIGATION-COMMIT).
 
 (defpackage :clairn/script/navigation
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*window* #:host-history-go #:host-history-go-to
                 #:host-history-push #:host-navigate #:wdata #:window #:window-closed
                 #:window-document #:window-host #:window-js)
@@ -55,7 +55,7 @@
 
 (defun nav-uuid ()
   "A random UUID (version 4), the key or id of an entry."
-  (let ((bytes (clairn.platform:random-octets 16)))
+  (let ((bytes (clairn/platform:random-octets 16)))
     (setf (aref bytes 6) (logior #x40 (logand (aref bytes 6) #x0f))
           (aref bytes 8) (logior #x80 (logand (aref bytes 8) #x3f)))
     (string-downcase
@@ -68,7 +68,7 @@
   (let ((url (current-url window)))
     (cond ((null url) "about:blank")
           ((stringp url) url)
-          (t (clairn.url:url-string url)))))
+          (t (clairn/url:url-string url)))))
 
 (defun nav-history-current (history)
   (let ((v (nav-history-entries history))
@@ -326,10 +326,10 @@ canceled."
 
 (defun traverse-hash-change-p (window target)
   (let ((old (current-url window))
-        (new (clairn.url:parse-url (nav-entry-url target))))
+        (new (clairn/url:parse-url (nav-entry-url target))))
     (and old new (not (stringp old))
-         (clairn.url:url-equal old new :fragment nil)
-         (not (equal (clairn.url:url-fragment old) (clairn.url:url-fragment new))))))
+         (clairn/url:url-equal old new :fragment nil)
+         (not (equal (clairn/url:url-fragment old) (clairn/url:url-fragment new))))))
 
 (defun navigation-traverse-commit (window target)
   "WINDOW is now at TARGET, an entry of its document (before popstate)."
@@ -404,7 +404,7 @@ the navigate event (it cannot be canceled nor intercepted)."
                        (jbool (eq (nav-entry-document entry) (nav-document-token window))))))))
 
 (defun nav-clone (value)
-  (let ((clairn.js:*structured-clone-for-storage* t))
+  (let ((clairn/js:*structured-clone-for-storage* t))
     (call-function (property (window-js *window*) "structuredClone") :undefined value)))
 
 (defnative "navGetState" ((id :str))
@@ -527,9 +527,9 @@ the navigate event (it cannot be canceled nor intercepted)."
   ;; the scroll after an intercepted navigation (HTML, process scroll
   ;; behavior): to the fragment, or the top; a reload or traversal stays
   (when (member type '("push" "replace") :test #'string=)
-    (let ((parsed (clairn.url:parse-url url)))
+    (let ((parsed (clairn/url:parse-url url)))
       (when parsed
-        (if (clairn.url:url-fragment parsed)
-            (scroll-to-fragment (clairn.url:url-fragment parsed))
+        (if (clairn/url:url-fragment parsed)
+            (scroll-to-fragment (clairn/url:url-fragment parsed))
             (scroll-viewport 0 0 :auto)))))
   :undefined)

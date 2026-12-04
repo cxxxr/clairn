@@ -1,10 +1,8 @@
 ;;;; The Unicode bidirectional algorithm and the data of Unicode it needs
 ;;;; (also for Arabic shaping): the entry of src/bidi/, which re-exports the
-;;;; names the other parts use.  The nickname clairn.bidi is the name the
-;;;; callers have used.
+;;;; names the other parts use.
 
 (defpackage :clairn/bidi
-  (:nicknames :clairn.bidi)
   (:use)
   (:import-from :clairn/bidi/bidi
                 #:bidi-class #:bidi-levels #:bidi-visual-order #:bidi-mirror

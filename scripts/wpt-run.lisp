@@ -1,5 +1,5 @@
 ;;;; The runner of scripts/wpt-run: testharness.js tests of web-platform-tests
-;;;; in a browsing context of the core (clairn.browser: session history,
+;;;; in a browsing context of the core (clairn/browser: session history,
 ;;;; layout), without a window, on SBCL.  The contexts that a test opens
 ;;;; (window.open) are made by the headless embedder of the core.  Every
 ;;;; request goes to SERVE (as *HTTP-TRANSPORT*), which answers as wptserve.
@@ -9,7 +9,7 @@
     (ql:quickload '("clairn" "clairn/wpt") :silent t)))
 
 (defpackage :clairn.wpt-run
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/wpt
                 #:*browser-host* #:wpt-host-p #:wpt-port-p #:sub-path-p
                 #:substitute-template #:parse-headers-file #:handler-response
@@ -74,18 +74,18 @@ table that testharness.js later fills).")
   (loop
     (when (clairn/script/host::window-closed window) (return))
     (let ((element (clairn/script/binding::unwrap-node
-                    (clairn.script:window-eval
+                    (clairn/script:window-eval
                      window "(window.__wptActions && window.__wptActions.length) ? window.__wptActions[0].element : null"))))
       (unless element (return))
-      (let ((keys (clairn.script:window-eval-string window "window.__wptActions[0].keys")))
-        (unless (eq (clairn.script:focused-element window) element)
-          (clairn.script:focus-element window element))
+      (let ((keys (clairn/script:window-eval-string window "window.__wptActions[0].keys")))
+        (unless (eq (clairn/script:focused-element window) element)
+          (clairn/script:focus-element window element))
         (loop for c across keys
               for key = (cdr (assoc c *webdriver-keys*))
               do (if key
-                     (clairn.script:user-key window key)
-                     (clairn.script:user-type-text window (string c))))
-        (clairn.script:window-eval window "window.__wptActions.shift().resolve()")))))
+                     (clairn/script:user-key window key)
+                     (clairn/script:user-type-text window (string c))))
+        (clairn/script:window-eval window "window.__wptActions.shift().resolve()")))))
 
 (defun content-type (path)
   (cond ((string-suffix-p ".js" path) "text/javascript")
@@ -100,7 +100,7 @@ table that testharness.js later fills).")
 (defvar *generated* nil "path -> text, for the wrappers of .window.js and .any.js tests")
 
 (defun read-text (file)
-  (clairn.encoding:decode (clairn.platform:read-file-octets file) "UTF-8"))
+  (clairn/encoding:decode (clairn/platform:read-file-octets file) "UTF-8"))
 
 (defun headers-file (file url request-headers)
   "The headers of FILE from its .headers (or .sub.headers) file and those of
@@ -138,15 +138,15 @@ __dir__ beside it, as wptserve reads them."
 of the checkout, as with wptserve.  .sub. files have their templates
 substituted."
   (declare (ignore cache))
-  (let ((parsed (and (not (string-prefix-p "data:" url)) (clairn.url:parse-url url))))
+  (let ((parsed (and (not (string-prefix-p "data:" url)) (clairn/url:parse-url url))))
     (cond
       ((string-prefix-p "data:" url) (clairn/script/net::default-fetch url))
       ((and parsed
-            (member (clairn.url:url-scheme parsed) '("http" "https") :test #'string=)
-            (wpt-host-p (clairn.url:url-host parsed))
-            (wpt-port-p (clairn.url:url-effective-port parsed)))
-       (let* ((path (subseq (clairn.url:url-path-string parsed) 1))
-              (query (clairn.url:url-query parsed))
+            (member (clairn/url:url-scheme parsed) '("http" "https") :test #'string=)
+            (wpt-host-p (clairn/url:url-host parsed))
+            (wpt-port-p (clairn/url:url-effective-port parsed)))
+       (let* ((path (subseq (clairn/url:url-path-string parsed) 1))
+              (query (clairn/url:url-query parsed))
               (type (list (cons "content-type" (content-type path)))))
          (flet ((text (string &optional (headers type))
                   (values 200 "OK" headers (string-to-utf8 string) url)))
@@ -210,17 +210,17 @@ substituted."
                                 (values status (if (< status 300) "OK" "Status") response-headers
                                         (if (= status 204)
                                             (make-array 0 :element-type '(unsigned-byte 8))
-                                            (clairn.platform:read-file-octets file))
+                                            (clairn/platform:read-file-octets file))
                                         url))))
                         (values 404 "Not Found" type (string-to-utf8 "not found") url))))))))
       (t nil))))
 
 (defun transport (url &key (method "GET") headers body)
   "The *HTTP-TRANSPORT* of the run: SERVE, for the browser's fetch."
-  (let ((string (if (stringp url) url (clairn.url:url-string url))))
+  (let ((string (if (stringp url) url (clairn/url:url-string url))))
     (multiple-value-bind (status reason response-headers octets)
         (serve string :method method :headers headers :body body)
-      (clairn.net:make-response
+      (clairn/net:make-response
        :status (or status 404) :reason (or reason "Not Found")
        :url string :headers (or response-headers '())
        :body (or octets (string-to-utf8 "unknown host"))))))
@@ -229,7 +229,7 @@ substituted."
   "The results that *REPORT-SCRIPT* left in WINDOW, or \"\"."
   (if (clairn/script/host::window-closed window)
       ""
-      (clairn.script:window-eval-string window "typeof __wpt === 'string' ? __wpt : ''")))
+      (clairn/script:window-eval-string window "typeof __wpt === 'string' ? __wpt : ''")))
 
 (defun js-wrapper (path)
   "The HTML that runs the .window.js / .any.js test at PATH."
@@ -259,16 +259,16 @@ and (status name message) for each subtest; or (:error message)."
                       (if query (subseq path query) "")))
          (html (if js (cdr *generated*) (read-text (concat *root* file))))
          ;; (WPT_CONSOLE=1: the console of the pages goes to stderr)
-         (clairn.script:*console-to-stderr* (and (sb-ext:posix-getenv "WPT_CONSOLE") t))
+         (clairn/script:*console-to-stderr* (and (sb-ext:posix-getenv "WPT_CONSOLE") t))
          ;; (as WPT runs browsers: window.open needs no user activation)
-         (clairn.script:*block-popups* nil)
+         (clairn/script:*block-popups* nil)
          (clairn/browser/scripting::*script-log* nil)
          ;; <meta name=timeout content=long>: WPT gives such a test 6 times as long
          (*long* (search "name=timeout content=long" html))
          (clairn/script/binding::*script-time-limit-ms* (if *long* 48000 8000))
-         (browser (clairn.browser:make-browser
+         (browser (clairn/browser:make-browser
                    :width 800 :height 600 :scripting t
-                   :embedder (clairn.browser:make-headless-embedder)))
+                   :embedder (clairn/browser:make-headless-embedder)))
          (window nil))
     ;; (set, not bound: frames load in other threads)
     ;; (testharnessreport.js differs with *NO-OUTPUT*: not from the cache of the session)
@@ -276,16 +276,16 @@ and (status name message) for each subtest; or (:error message)."
       (loop for key in (loop for k being the hash-keys of cache
                              when (search "/resources/testharnessreport.js" k) collect k)
             do (remhash key cache)))
-    (setf clairn.net:*http-transport* #'transport
+    (setf clairn/net:*http-transport* #'transport
           *no-output* (and (or *long* (search "/resources/testdriver.js" html)) t))
     (unwind-protect
          (progn
-           (clairn.browser:browser-navigate browser url)
+           (clairn/browser:browser-navigate browser url)
            (setf window (clairn/browser/window::browser-window browser))
            (unless window
              (return-from run-file
                (list :error (format nil "not loaded~@[ (~A)~]"
-                                    (clairn.browser::browser-error browser)))))
+                                    (clairn/browser::browser-error browser)))))
            ;; Wait for the results as long as testharness.js waits for the
            ;; tests (its own timeout then reports the unfinished ones), and a
            ;; little more: a fixed shorter wait made the results depend on
@@ -294,7 +294,7 @@ and (status name message) for each subtest; or (:error message)."
                  (start (get-internal-real-time))
                  (result ""))
              (loop
-               (clairn.browser:browser-wait browser 200)
+               (clairn/browser:browser-wait browser 200)
                (run-actions window)
                (setf result (read-results window))
                (when (or (plusp (length result))
@@ -305,7 +305,7 @@ and (status name message) for each subtest; or (:error message)."
                  (return)))
              (if (zerop (length result))
                  (list :error (format nil "no result~@[ (~A)~]"
-                                      (first (clairn.script:window-errors window))))
+                                      (first (clairn/script:window-errors window))))
                  (let ((lines (split-string result #\Newline)))
                    (cons (first (split-string (first lines) #\Tab))
                          (mapcar (lambda (line)
@@ -314,7 +314,7 @@ and (status name message) for each subtest; or (:error message)."
                                            (second parts) (or (third parts) ""))))
                                  (rest lines)))))))
       (dolist (b (clairn/browser/embedder::related-contexts browser))
-        (clairn.browser:browser-discard b)))))
+        (clairn/browser:browser-discard b)))))
 
 (defun test-file-p (path)
   (and (not (search "/support/" path)) (not (search "/resources/" path))

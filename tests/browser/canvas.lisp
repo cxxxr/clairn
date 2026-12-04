@@ -3,7 +3,7 @@
 ;;;; clysm the canvas is the Electron shell's, which the tests do not have.
 
 (defpackage :clairn-tests/browser/canvas
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn/platform #:canvas-draw-image #:canvas-draw-transformed
                                 #:canvas-fill-gradient #:canvas-fill-mask #:canvas-fill-rect
                                 #:canvas-fill-rounded-rect #:canvas-height #:canvas-pixels

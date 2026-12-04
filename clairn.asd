@@ -11,21 +11,9 @@
 ;;; src/encoding/decode.lisp).  The tests are the same, in the system
 ;;; clairn-tests (clairn-tests.asd, tests/): the systems clairn/*-tests below
 ;;; keep their names for the scripts and depend on the files in the order
-;;; they run.  register-system-packages names the system of the old names
-;;; of the packages (clairn.util, ...).  The package clairn (src/main.lisp,
-;;; clairn/main) is not registered: (:import-from :clairn) loads the whole
-;;; system clairn.
-
-(register-system-packages "clairn/util" '(:clairn.util))
-(register-system-packages "clairn/platform" '(:clairn.platform))
-(register-system-packages "clairn/dom" '(:clairn.dom))
-(register-system-packages "clairn/stages" '(:clairn.stages))
-(register-system-packages "clairn/loop" '(:clairn.loop))
-(register-system-packages "clairn/test" '(:clairn.test))
-(register-system-packages "clairn/css" '(:clairn.css))
-(register-system-packages "clairn/layout" '(:clairn.layout))
-(register-system-packages "clairn/paint" '(:clairn.paint))
-(register-system-packages "clairn/browser" '(:clairn.browser))
+;;; they run.  The package clairn (src/main.lisp, clairn/main; the nickname
+;;; clairn) is not registered: (:import-from :clairn) loads the whole system
+;;; clairn.
 
 ;;; The platform layer (package-inferred: src/platform.lisp, whose host files
 ;;; follow the features), the DOM, the event loop, the stages and the test

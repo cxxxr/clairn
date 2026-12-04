@@ -9,7 +9,7 @@
 ;;;; decoded the first time a string needs it.
 
 (defpackage :clairn/js/unicode
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/unicode-data #:*unicode-canonical-data* #:*unicode-compat-data*
                 #:*unicode-composition-data* #:*unicode-info-data* #:*unicode-lower-data*
                 #:*unicode-upper-data* #:*unicode-upper-special-data*)

@@ -8,7 +8,7 @@
 ;;;; SBCL (scripts/ui-sbcl --main) and the native program.
 
 (defpackage :clairn-tests/stele/menus
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :stele/backend #:backend-document #:backend-errors #:element-rect)
   (:import-from :stele/menus #:level-height #:level-kind #:level-width #:level-x #:level-y
                             #:state-bar #:state-levels)
@@ -78,13 +78,13 @@ then end it (its menus stop following the state)."
        (close-application ,application))))
 
 (defun select-all (application selector)
-  (clairn.css:query-selector-all (backend-document (application-backend application)) selector))
+  (clairn/css:query-selector-all (backend-document (application-backend application)) selector))
 
 (defun text-of (element)
   (with-output-to-string (out)
-    (clairn.dom:do-descendants (node element)
-      (when (clairn.dom:text-p node)
-        (write-string (clairn.dom:text-data node) out)))))
+    (clairn/dom:do-descendants (node element)
+      (when (clairn/dom:text-p node)
+        (write-string (clairn/dom:text-data node) out)))))
 
 (defun texts (application selector)
   (mapcar #'text-of (select-all application selector)))
@@ -98,12 +98,12 @@ then end it (its menus stop following the state)."
 (defun menu-items (application)
   "The texts of the items of the innermost menu open."
   (let ((menus (select-all application ".ui-native-menu")))
-    (and menus (mapcar #'text-of (clairn.css:query-selector-all (car (last menus))
+    (and menus (mapcar #'text-of (clairn/css:query-selector-all (car (last menus))
                                                                "li.ui-menu-item")))))
 
 (defun selected-item (application)
   (let ((menus (select-all application ".ui-native-menu")))
-    (and menus (mapcar #'text-of (clairn.css:query-selector-all (car (last menus))
+    (and menus (mapcar #'text-of (clairn/css:query-selector-all (car (last menus))
                                                                "li.selected")))))
 
 (defun key (application name &key ctrl alt shift)
@@ -119,7 +119,7 @@ then end it (its menus stop following the state)."
 
 (defun item (application text)
   (let ((menus (select-all application ".ui-native-menu")))
-    (find text (clairn.css:query-selector-all (car (last menus)) "li.ui-menu-item")
+    (find text (clairn/css:query-selector-all (car (last menus)) "li.ui-menu-item")
           :key #'text-of :test #'search)))
 
 (defun press (application element &key (button 1) (release t))
@@ -228,7 +228,7 @@ then end it (its menus stop following the state)."
   (with-menus (application)
     (press application (title application "File"))
     ;; Save is disabled while saved; choosing it does nothing
-    (is (member "disabled" (list (clairn.dom:get-attribute (item application "Save") "class"))
+    (is (member "disabled" (list (clairn/dom:get-attribute (item application "Save") "class"))
                 :test #'search))
     (point application (item application "Save"))
     (press application (item application "Save"))
@@ -238,20 +238,20 @@ then end it (its menus stop following the state)."
     (with-application (application)
       (setf *saved* nil))
     (application-event application '(:tick))
-    (is (not (search "disabled" (clairn.dom:get-attribute (item application "Save") "class"))))
+    (is (not (search "disabled" (clairn/dom:get-attribute (item application "Save") "class"))))
     (point application (item application "New"))
     (point application (item application "Save"))
     (press application (item application "Save"))
     (is-equal '(:save) *log*)
     ;; a check mark follows its place
     (press application (title application "Look"))
-    (is-equal "false" (clairn.dom:get-attribute (item application "Wrap") "aria-checked"))
+    (is-equal "false" (clairn/dom:get-attribute (item application "Wrap") "aria-checked"))
     (point application (item application "Wrap"))
     (press application (item application "Wrap"))
     (is *wrap*)
     (press application (title application "Look"))
-    (is-equal "true" (clairn.dom:get-attribute (item application "Wrap") "aria-checked"))
-    (is-equal "✓" (text-of (first (clairn.css:query-selector-all (item application "Wrap")
+    (is-equal "true" (clairn/dom:get-attribute (item application "Wrap") "aria-checked"))
+    (is-equal "✓" (text-of (first (clairn/css:query-selector-all (item application "Wrap")
                                                                  ".ui-menu-check"))))
     nil))
 
@@ -364,12 +364,12 @@ then end it (its menus stop following the state)."
     (press application (title application "View"))
     (point application (item application "Zoom In"))
     (press application (item application "Zoom In"))
-    (is (> (clairn.browser:browser-zoom (application-browser application)) 1))
+    (is (> (clairn/browser:browser-zoom (application-browser application)) 1))
     ;; its keys, which the page does not take
     (key application :|0| :ctrl t)
-    (is (= 1 (clairn.browser:browser-zoom (application-browser application))))
+    (is (= 1 (clairn/browser:browser-zoom (application-browser application))))
     (key application :- :ctrl t)
-    (is (< (clairn.browser:browser-zoom (application-browser application)) 1))
+    (is (< (clairn/browser:browser-zoom (application-browser application)) 1))
     (key application :|0| :ctrl t)
     ;; Quit
     (press application (title application "File"))

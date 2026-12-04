@@ -6,7 +6,7 @@
 ;;;; and the native program, not WebAssembly.
 
 (defpackage :clairn-tests/stele/drag
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :stele/backend #:backend-document)
   (:import-from :stele/window #:application-backend #:application-browser #:application-event
                              #:application-flush #:make-application #:with-application)
@@ -18,7 +18,7 @@
 (in-package :clairn-tests/stele/drag)
 
 (defun select-1 (application selector)
-  (first (clairn.css:query-selector-all (backend-document (application-backend application))
+  (first (clairn/css:query-selector-all (backend-document (application-backend application))
                                         selector)))
 
 (defun new-application ()
@@ -96,7 +96,7 @@ the next one its dragover), release."
     (let ((presentation (select-1 application ".desk .ui-presentation"))
           (bag (select-1 application ".bag h3")))
       (is presentation)
-      (is-equal "true" (clairn.dom:get-attribute presentation "draggable"))
+      (is-equal "true" (clairn/dom:get-attribute presentation "draggable"))
       (drag-to application presentation bag)
       (is-equal "bag" (thing-place key))
       ;; (UI:FLUSH: a test before may leave the framework's flush requested)
@@ -134,7 +134,7 @@ the next one its dragover), release."
         (application-event application (list :drop-files x y paths)))
       (is-equal paths (dropped interface))
       (setf (dropped interface) '())
-      (multiple-value-bind (x y) (center-of application (second (clairn.css:query-selector-all
+      (multiple-value-bind (x y) (center-of application (second (clairn/css:query-selector-all
                                                                  (backend-document
                                                                   (application-backend application))
                                                                  ".ui-title-pane")))

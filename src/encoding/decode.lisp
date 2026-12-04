@@ -4,7 +4,7 @@
 ;;;; as the standard's "replacement" error mode says.
 
 (defpackage :clairn/encoding/decode
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/encoding/tables
                 #:*single-byte-indexes* #:*index-jis0208-source* #:*index-jis0212-source*
                 #:*index-euc-kr-source* #:*index-big5-source* #:*index-gb18030-source*

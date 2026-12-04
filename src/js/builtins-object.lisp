@@ -1,7 +1,7 @@
 ;;;; Built-ins: Object.
 
 (defpackage :clairn/js/builtins-object
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/types #:*symbol-to-string-tag* #:+attr-enumerable+
                 #:accessor-descriptor-p #:data-descriptor-p #:desc-configurable #:desc-enumerable
                 #:desc-getter #:desc-setter #:desc-value #:desc-writable #:fn-call #:intrinsic

@@ -1,7 +1,7 @@
 ;;;; The compiler, part 2: expressions.
 
 (defpackage :clairn/js/compile-expr
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:nan-p)
   (:import-from :clairn/js/types #:%absent #:%make-array #:%make-object #:*realm*
                 #:*symbol-iterator* #:*vm* #:+attr-accessor+ #:+attr-configurable+ #:+attr-default+

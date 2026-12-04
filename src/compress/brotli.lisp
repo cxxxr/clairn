@@ -3,7 +3,7 @@
 ;;;; read in a few steps, then a command, each literal and each copy is one.
 
 (defpackage :clairn/compress/brotli
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/compress/common
                 #:corrupt #:decoder-phase #:decoder-out #:decoder-out-len #:decoder-window
                 #:decoder-remaining #:decoder-brotli

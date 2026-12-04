@@ -1,10 +1,10 @@
 ;;;; The natives under crypto.subtle (the prelude writes SubtleCrypto and
 ;;;; CryptoKey in JavaScript): each takes and gives octets (Uint8Arrays);
-;;;; the arithmetic is clairn.crypto's.  A key travels as its parts, as a
+;;;; the arithmetic is clairn/crypto's.  A key travels as its parts, as a
 ;;;; JWK names them: EC (d x y), OKP (d x), RSA (n e d p q dp dq qi).
 
 (defpackage :clairn/script/crypto
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/binding #:dom-throw #:jbool #:js-list #:nullish #:str)
   (:import-from :clairn/script/window #:defnative)
   (:import-from :clairn/script/net #:octets-object)
@@ -17,31 +17,31 @@
 
 (defun crypto-bytes (value)
   "The octets of the BufferSource VALUE (a copy), or an empty vector."
-  (let ((octets (and (not (nullish value)) (clairn.js:buffer-source-bytes value))))
+  (let ((octets (and (not (nullish value)) (clairn/js:buffer-source-bytes value))))
     (if octets (coerce octets 'octets) (make-octets 0))))
 
 (defun crypto-integer (value)
-  (and (not (nullish value)) (clairn.crypto:octets-integer (crypto-bytes value))))
+  (and (not (nullish value)) (clairn/crypto:octets-integer (crypto-bytes value))))
 
 (defun minimal-octets (n)
-  (clairn.crypto:integer-octets n (max 1 (ceiling (integer-length n) 8))))
+  (clairn/crypto:integer-octets n (max 1 (ceiling (integer-length n) 8))))
 
 (defun crypto-array (items)
   "A JavaScript array of the octet vectors ITEMS (NIL items are null)."
   (js-list (mapcar (lambda (o) (if o (octets-object o) :null)) items)))
 
 (defun crypto-curve (name)
-  (or (clairn.crypto:curve-by-name name) (dom-throw "NotSupportedError" "Unsupported curve")))
+  (or (clairn/crypto:curve-by-name name) (dom-throw "NotSupportedError" "Unsupported curve")))
 
 (defun curve-octets (curve n)
-  (clairn.crypto:integer-octets n (clairn.crypto:curve-size curve)))
+  (clairn/crypto:integer-octets n (clairn/crypto:curve-size curve)))
 
 (defun rsa-key-of (parts)
   "The key list (n e d p q dp dq qi) of the JavaScript array PARTS."
   (mapcar #'crypto-integer (js-array-to-list parts)))
 
 (defun crypto-key-parts (key)
-  "The parts of a clairn.crypto key plist, as the prelude has them:
+  "The parts of a clairn/crypto key plist, as the prelude has them:
 [kind, curve, parts...]."
   (ecase (getf key :kind)
     (:ec (let ((curve (crypto-curve (getf key :curve))))
@@ -62,19 +62,19 @@
      (error () (dom-throw "DataError" "The key data is not valid"))))
 
 (defnative "cryptoDigest" ((hash :str) data)
-  (octets-object (clairn.crypto:digest hash (crypto-bytes data))))
+  (octets-object (clairn/crypto:digest hash (crypto-bytes data))))
 
 (defnative "cryptoHmac" ((hash :str) key data)
-  (octets-object (clairn.crypto:hmac hash (crypto-bytes key) (crypto-bytes data))))
+  (octets-object (clairn/crypto:hmac hash (crypto-bytes key) (crypto-bytes data))))
 
 (defnative "cryptoPbkdf2" ((hash :str) password salt (iterations :int) (length :int))
-  (octets-object (clairn.crypto:pbkdf2 hash (crypto-bytes password) (crypto-bytes salt)
+  (octets-object (clairn/crypto:pbkdf2 hash (crypto-bytes password) (crypto-bytes salt)
                                        iterations length)))
 
 (defnative "cryptoHkdf" ((hash :str) ikm salt info (length :int))
-  (if (> length (* 255 (clairn.crypto:hash-length hash)))
+  (if (> length (* 255 (clairn/crypto:hash-length hash)))
       :null
-      (octets-object (clairn.crypto:hkdf hash (crypto-bytes ikm) (crypto-bytes salt)
+      (octets-object (clairn/crypto:hkdf hash (crypto-bytes ikm) (crypto-bytes salt)
                                          (crypto-bytes info) length))))
 
 (defnative "cryptoAes" ((mode :str) (encrypt :bool) key iv data &optional aad (n :int))
@@ -84,17 +84,17 @@
     (let ((result
             (cond ((string= mode "AES-CBC")
                    (if encrypt
-                       (clairn.crypto:aes-cbc-encrypt key iv data)
-                       (clairn.crypto:aes-cbc-decrypt key iv data)))
-                  ((string= mode "AES-CTR") (clairn.crypto:aes-ctr key iv n data))
+                       (clairn/crypto:aes-cbc-encrypt key iv data)
+                       (clairn/crypto:aes-cbc-decrypt key iv data)))
+                  ((string= mode "AES-CTR") (clairn/crypto:aes-ctr key iv n data))
                   ((string= mode "AES-GCM")
                    (if encrypt
-                       (clairn.crypto:aes-gcm-encrypt key iv (crypto-bytes aad) data n)
-                       (clairn.crypto:aes-gcm-decrypt key iv (crypto-bytes aad) data n)))
+                       (clairn/crypto:aes-gcm-encrypt key iv (crypto-bytes aad) data n)
+                       (clairn/crypto:aes-gcm-decrypt key iv (crypto-bytes aad) data n)))
                   ((string= mode "AES-KW")
                    (if encrypt
-                       (clairn.crypto:aes-kw-wrap key data)
-                       (clairn.crypto:aes-kw-unwrap key data))))))
+                       (clairn/crypto:aes-kw-wrap key data)
+                       (clairn/crypto:aes-kw-unwrap key data))))))
       (if result (octets-object result) :null))))
 
 (defnative "cryptoGenerate" ((kind :str) (curve :str) &optional (bits :int) exponent)
@@ -102,18 +102,18 @@
   (cond
     ((string= kind "EC")
      (let ((c (crypto-curve curve)))
-       (multiple-value-bind (d public) (clairn.crypto:ec-generate c)
+       (multiple-value-bind (d public) (clairn/crypto:ec-generate c)
          (crypto-array (list (curve-octets c d) (curve-octets c (first public))
                              (curve-octets c (second public)))))))
     ((string= kind "OKP")
-     (let ((seed (clairn.crypto:random-octets 32)))
+     (let ((seed (clairn/crypto:random-octets 32)))
        (crypto-array (list seed (if (string= curve "Ed25519")
-                                    (clairn.crypto:ed25519-public-key seed)
-                                    (clairn.crypto:x25519 seed (clairn.crypto:integer-octets
+                                    (clairn/crypto:ed25519-public-key seed)
+                                    (clairn/crypto:x25519 seed (clairn/crypto:integer-octets
                                                                 (ash 9 248) 32)))))))
     (t
      (crypto-array (mapcar #'minimal-octets
-                           (clairn.crypto:rsa-generate bits (crypto-integer exponent)))))))
+                           (clairn/crypto:rsa-generate bits (crypto-integer exponent)))))))
 
 (defnative "cryptoCompleteKey" ((kind :str) (curve :str) parts)
   ;; -> the parts of a private key checked and completed (the public point
@@ -128,10 +128,10 @@
                 (y (crypto-integer (third parts))))
            (when d
              (unless (< 0 d (clairn/crypto/pk::curve-n c)) (error "bad d"))
-             (destructuring-bind (px py) (clairn.crypto:ec-public-key c d)
+             (destructuring-bind (px py) (clairn/crypto:ec-public-key c d)
                (when (and x (or (/= x px) (/= y py))) (error "the key does not match"))
                (setf x px y py)))
-           (unless (and x y (clairn.crypto:ec-valid-point-p c x y)) (error "bad point"))
+           (unless (and x y (clairn/crypto:ec-valid-point-p c x y)) (error "bad point"))
            (crypto-array (list (and d (curve-octets c d)) (curve-octets c x) (curve-octets c y)))))
         ((string= kind "OKP")
          (let ((d (and (not (nullish (first parts))) (crypto-bytes (first parts))))
@@ -140,8 +140,8 @@
              (error "bad length"))
            (when d
              (let ((public (if (string= curve "Ed25519")
-                               (clairn.crypto:ed25519-public-key d)
-                               (clairn.crypto:x25519 d (clairn.crypto:integer-octets (ash 9 248) 32)))))
+                               (clairn/crypto:ed25519-public-key d)
+                               (clairn/crypto:x25519 d (clairn/crypto:integer-octets (ash 9 248) 32)))))
                (when (and x (not (equalp x public))) (error "the key does not match"))
                (setf x public)))
            (crypto-array (list d x))))
@@ -151,7 +151,7 @@
            (when d
              (unless (and p q) (error "no primes"))
              (unless (= n (* p q)) (error "bad primes"))
-             (let ((full (clairn.crypto:rsa-complete n e d p q)))
+             (let ((full (clairn/crypto:rsa-complete n e d p q)))
                (setf dp (or dp (sixth full)) dq (or dq (seventh full)) qi (or qi (eighth full)))))
            (crypto-array (mapcar (lambda (v) (and v (minimal-octets v)))
                                  (list n e d p q dp dq qi)))))))))
@@ -172,12 +172,12 @@
      (or (cond
            ((string= alg "ECDSA")
             (let ((parts (js-array-to-list key)))
-              (clairn.crypto:ecdsa-sign (crypto-curve (str (first parts))) hash
+              (clairn/crypto:ecdsa-sign (crypto-curve (str (first parts))) hash
                                         (crypto-integer (second parts)) data)))
-           ((string= alg "Ed25519") (clairn.crypto:ed25519-sign (crypto-bytes key) data))
+           ((string= alg "Ed25519") (clairn/crypto:ed25519-sign (crypto-bytes key) data))
            ((string= alg "RSA-PSS")
-            (clairn.crypto:rsa-pss-sign (rsa-key-of key) hash data salt))
-           (t (clairn.crypto:rsa-pkcs1-sign (rsa-key-of key) hash data)))
+            (clairn/crypto:rsa-pss-sign (rsa-key-of key) hash data salt))
+           (t (clairn/crypto:rsa-pkcs1-sign (rsa-key-of key) hash data)))
          (dom-throw "OperationError" "The key is too small")))))
 
 (defnative "cryptoVerify" ((alg :str) key signature data &optional (hash :str) (salt :int))
@@ -187,18 +187,18 @@
       (cond
         ((string= alg "ECDSA")
          (let ((parts (js-array-to-list key)))
-           (clairn.crypto:ecdsa-verify (crypto-curve (str (first parts))) hash
+           (clairn/crypto:ecdsa-verify (crypto-curve (str (first parts))) hash
                                        (crypto-integer (second parts)) (crypto-integer (third parts))
                                        signature data)))
-        ((string= alg "Ed25519") (clairn.crypto:ed25519-verify (crypto-bytes key) signature data))
+        ((string= alg "Ed25519") (clairn/crypto:ed25519-verify (crypto-bytes key) signature data))
         ((string= alg "RSA-PSS")
-         (clairn.crypto:rsa-pss-verify (rsa-key-of key) hash signature data salt))
-        (t (clairn.crypto:rsa-pkcs1-verify (rsa-key-of key) hash signature data)))
+         (clairn/crypto:rsa-pss-verify (rsa-key-of key) hash signature data salt))
+        (t (clairn/crypto:rsa-pkcs1-verify (rsa-key-of key) hash signature data)))
        (error () nil)))))
 
 (defnative "cryptoOaep" ((encrypt :bool) key (hash :str) label data)
   ;; -> the result, or null when it fails
-  (let ((result (funcall (if encrypt #'clairn.crypto:rsa-oaep-encrypt #'clairn.crypto:rsa-oaep-decrypt)
+  (let ((result (funcall (if encrypt #'clairn/crypto:rsa-oaep-encrypt #'clairn/crypto:rsa-oaep-decrypt)
                          (rsa-key-of key) hash (crypto-bytes label) (crypto-bytes data))))
     (if result (octets-object result) :null)))
 
@@ -206,15 +206,15 @@
   ;; ECDH: PRIVATE is d, PUBLIC [x, y]; X25519: the two keys.  -> the secret or null
   (let ((secret
           (if (string= alg "X25519")
-              (let ((s (clairn.crypto:x25519 (crypto-bytes private) (crypto-bytes public))))
+              (let ((s (clairn/crypto:x25519 (crypto-bytes private) (crypto-bytes public))))
                 (and (notevery #'zerop s) s))
               (let ((parts (js-array-to-list public)))
-                (clairn.crypto:ecdh (crypto-curve curve) (crypto-integer private)
+                (clairn/crypto:ecdh (crypto-curve curve) (crypto-integer private)
                                     (crypto-integer (first parts)) (crypto-integer (second parts)))))))
     (if secret (octets-object secret) :null)))
 
 (defun parts-key (kind curve parts)
-  "The clairn.crypto key plist of the parts that the prelude has."
+  "The clairn/crypto key plist of the parts that the prelude has."
   (let ((parts (js-array-to-list parts)))
     (cond ((string= kind "EC")
            (list :kind :ec :curve curve :d (crypto-integer (first parts))
@@ -226,15 +226,15 @@
           (t (list :kind :rsa :rsa (mapcar #'crypto-integer parts))))))
 
 (defnative "cryptoExportDer" ((format :str) (kind :str) (curve :str) parts)
-  (octets-object (funcall (if (string= format "spki") #'clairn.crypto:encode-spki
-                              #'clairn.crypto:encode-pkcs8)
+  (octets-object (funcall (if (string= format "spki") #'clairn/crypto:encode-spki
+                              #'clairn/crypto:encode-pkcs8)
                           (parts-key kind curve parts))))
 
 (defnative "cryptoImportDer" ((format :str) bytes)
   ;; -> [kind, curve, parts]; throws a DataError
   (crypto-guard
-    (crypto-key-parts (funcall (if (string= format "spki") #'clairn.crypto:decode-spki
-                                   #'clairn.crypto:decode-pkcs8)
+    (crypto-key-parts (funcall (if (string= format "spki") #'clairn/crypto:decode-spki
+                                   #'clairn/crypto:decode-pkcs8)
                                (crypto-bytes bytes)))))
 
 ;;; base64url, for JWK

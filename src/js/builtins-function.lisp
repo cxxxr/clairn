@@ -2,7 +2,7 @@
 ;;;; and async functions.
 
 (defpackage :clairn/js/builtins-function
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:infinite-p #:nan-p)
   (:import-from :clairn/js/types #:*realm* #:*symbol-has-instance* #:*symbol-to-string-tag*
                 #:+attr-configurable+ #:+attr-none+ #:+no-slots+ #:bound-args #:bound-target

@@ -14,7 +14,7 @@
 ;;;; %LAZY are internal markers that never escape to JavaScript code.
 
 (defpackage :clairn/js/types
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/parser #:make-offset-log)
   (:export #:%absent #:%make-array #:%make-code #:%make-object #:%make-pkey #:%make-realm
            #:%make-rope #:%make-shape #:*budget* #:*call-stack* #:*depth* #:*exception*

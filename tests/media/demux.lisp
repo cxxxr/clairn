@@ -2,7 +2,7 @@
 ;;;; The durations and sizes are what Chrome reports for them.
 
 (defpackage :clairn-tests/media/demux
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn/media #:frame-index-at #:frame-key #:frame-time #:media-audio-codec
                              #:media-duration #:media-frames #:media-height #:media-video-codec
                              #:media-width #:parse-media)

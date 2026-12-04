@@ -4,7 +4,7 @@
 ;;;; signatures, OAEP).
 
 (defpackage :clairn/crypto/pk
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/crypto/hash
                 #:random-octets #:octets-integer #:integer-octets #:concat-octets #:xor-octets
                 #:digest #:hash-length #:hmac)

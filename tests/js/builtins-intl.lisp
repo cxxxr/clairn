@@ -4,7 +4,7 @@
 ;;;; the local zone of the tests.
 
 (defpackage :clairn-tests/js/builtins-intl
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn-tests/js/builtins-json #:def-jdi-test)
   (:import-from :clairn-tests/js/unicode #:js)
   (:import-from :clairn/js/builtins-date)

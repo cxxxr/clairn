@@ -23,7 +23,7 @@
 ;;;; otherwise its variables live in the enclosing environment.
 
 (defpackage :clairn/js/scope
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/lexer #:js-syntax-error)
   (:import-from :clairn/js/types #:%make-code #:code #:code-uses-new-target #:intern-key #:key
                 #:pkey-name #:source)

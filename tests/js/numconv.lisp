@@ -10,7 +10,7 @@
 ;;;; than 53 bits in such a radix (V8 approximates both).
 
 (defpackage :clairn-tests/js/numconv
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn/js/float)
   (:import-from :clairn/js/numconv))
 

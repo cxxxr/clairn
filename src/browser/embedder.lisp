@@ -8,7 +8,7 @@
 ;;;; application gave the browser.
 
 (defpackage :clairn/browser/embedder
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:export #:*default-embedder* #:embedder #:embedder-p #:make-embedder #:note-url-changed
            #:related-contexts #:request-close #:request-download #:request-find #:request-focus
            #:request-key #:request-link-click #:request-open #:request-zoom)

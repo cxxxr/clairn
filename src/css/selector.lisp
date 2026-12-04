@@ -5,8 +5,8 @@
 ;;;; relates it to the compound on its right (NIL for the subject).
 
 (defpackage :clairn/css/selector
-  (:use :cl :clairn.util)
-  (:import-from :clairn.dom)
+  (:use :cl :clairn/util)
+  (:import-from :clairn/dom)
   (:import-from :clairn/bidi)
   (:import-from :clairn/css/syntax #:ident-p #:ident-name #:ident-is #:fn-p #:fn-name #:fn-args
                 #:parse-component-values #:component-values-from-string #:strip-ws
@@ -43,15 +43,15 @@
 (HTML: the indicated part of the document, set when the document scrolls
 to a fragment).  The elements whose state changed, for the caller to
 restyle."
-  (let ((old (getf (clairn.dom:node-plist document) :target-element)))
+  (let ((old (getf (clairn/dom:node-plist document) :target-element)))
     (unless (eq old element)
       (when old
-        (setf (clairn.dom:element-state old)
-              (logandc2 (clairn.dom:element-state old) +state-target+)))
+        (setf (clairn/dom:element-state old)
+              (logandc2 (clairn/dom:element-state old) +state-target+)))
       (when element
-        (setf (clairn.dom:element-state element)
-              (logior (clairn.dom:element-state element) +state-target+)))
-      (setf (getf (clairn.dom:node-plist document) :target-element) element)
+        (setf (clairn/dom:element-state element)
+              (logior (clairn/dom:element-state element) +state-target+)))
+      (setf (getf (clairn/dom:node-plist document) :target-element) element)
       (remove nil (list old element)))))
 
 (defvar *quirks-mode* nil
@@ -69,9 +69,9 @@ matches and whose children ::slotted() matches.")
 *SHADOW-HOST* the parent of a top-level element is the host, and the host
 has none."
   (cond ((eq element *shadow-host*) nil)
-        (t (let ((parent (clairn.dom:node-parent element)))
-             (if (and *shadow-host* parent (clairn.dom:document-fragment-p parent)
-                      (eq (clairn.dom:document-fragment-host parent) *shadow-host*))
+        (t (let ((parent (clairn/dom:node-parent element)))
+             (if (and *shadow-host* parent (clairn/dom:document-fragment-p parent)
+                      (eq (clairn/dom:document-fragment-host parent) *shadow-host*))
                  *shadow-host*
                  parent)))))
 
@@ -136,7 +136,7 @@ namespace is not put on compounds without a type in :is() and :not()).")
 (defparameter *namespace-uris*
   '(("http://www.w3.org/1999/xhtml" . :html) ("http://www.w3.org/2000/svg" . :svg)
     ("http://www.w3.org/1998/Math/MathML" . :mathml))
-  "The namespaces that CLAIRN.DOM names by a keyword.")
+  "The namespaces that CLAIRN/DOM names by a keyword.")
 
 (defun namespace-from-uri (uri)
   (cond ((string= uri "") nil)
@@ -206,16 +206,16 @@ Returns A, B and the rest (the values after \"of\", or NIL); NIL if invalid."
 
 (defun element-index (element &key from-end of-type selector)
   "1-based index of ELEMENT among its element siblings."
-  (let ((count 1) (name (clairn.dom:element-local-name element)))
+  (let ((count 1) (name (clairn/dom:element-local-name element)))
     (do ((sibling (if from-end
-                      (clairn.dom:node-next-sibling element)
-                      (clairn.dom:node-previous-sibling element))
+                      (clairn/dom:node-next-sibling element)
+                      (clairn/dom:node-previous-sibling element))
                   (if from-end
-                      (clairn.dom:node-next-sibling sibling)
-                      (clairn.dom:node-previous-sibling sibling))))
+                      (clairn/dom:node-next-sibling sibling)
+                      (clairn/dom:node-previous-sibling sibling))))
         ((null sibling) count)
-      (when (and (clairn.dom:element-p sibling)
-                 (or (not of-type) (eq (clairn.dom:element-local-name sibling) name))
+      (when (and (clairn/dom:element-p sibling)
+                 (or (not of-type) (eq (clairn/dom:element-local-name sibling) name))
                  (or (null selector) (matches-selector-list-p selector sibling)))
         (incf count)))))
 
@@ -224,18 +224,18 @@ Returns A, B and the rest (the values after \"of\", or NIL); NIL if invalid."
        (= 1 (element-index element :from-end t :of-type of-type))))
 
 (defun empty-element-p (element)
-  (clairn.dom:do-children (child element t)
-    (when (or (clairn.dom:element-p child)
-              (and (clairn.dom:text-p child) (plusp (length (clairn.dom:text-data child)))))
+  (clairn/dom:do-children (child element t)
+    (when (or (clairn/dom:element-p child)
+              (and (clairn/dom:text-p child) (plusp (length (clairn/dom:text-data child)))))
       (return nil))))
 
 (defun element-name-in (element names)
-  (and (eq (clairn.dom:element-namespace element) :html)
-       (clairn.dom:name-member (clairn.dom:element-local-name element) names)))
+  (and (eq (clairn/dom:element-namespace element) :html)
+       (clairn/dom:name-member (clairn/dom:element-local-name element) names)))
 
 (defun link-element-p (element)
   (and (element-name-in element '("a" "area"))
-       (clairn.dom:get-attribute element "href")))
+       (clairn/dom:get-attribute element "href")))
 
 (defun form-control-p (element)
   (element-name-in element '("input" "button" "select" "textarea" "optgroup" "option"
@@ -243,24 +243,24 @@ Returns A, B and the rest (the values after \"of\", or NIL); NIL if invalid."
 
 (defun disabled-p (element)
   (and (form-control-p element)
-       (or (clairn.dom:has-attribute element "disabled")
+       (or (clairn/dom:has-attribute element "disabled")
            ;; inside a disabled fieldset
-           (clairn.dom:do-ancestors (a element nil)
-             (when (and (clairn.dom:element-p a)
+           (clairn/dom:do-ancestors (a element nil)
+             (when (and (clairn/dom:element-p a)
                         (element-name-in a '("fieldset"))
-                        (clairn.dom:has-attribute a "disabled"))
+                        (clairn/dom:has-attribute a "disabled"))
                (return t))))))
 
 (defun checked-p (element)
-  (or (logtest (clairn.dom:element-state element) +state-checked+)
+  (or (logtest (clairn/dom:element-state element) +state-checked+)
       (and (element-name-in element '("option"))
-           (clairn.dom:has-attribute element "selected"))))
+           (clairn/dom:has-attribute element "selected"))))
 
 (defun element-language (element)
-  (do ((e element (clairn.dom:node-parent e)))
-      ((not (clairn.dom:element-p e)) "")
-    (let ((lang (or (clairn.dom:get-attribute e "lang")
-                    (clairn.dom:get-attribute e "xml:lang"))))
+  (do ((e element (clairn/dom:node-parent e)))
+      ((not (clairn/dom:element-p e)) "")
+    (let ((lang (or (clairn/dom:get-attribute e "lang")
+                    (clairn/dom:get-attribute e "xml:lang"))))
       (when lang (return lang)))))
 
 ;;; ---- parsing
@@ -275,16 +275,16 @@ Returns A, B and the rest (the values after \"of\", or NIL); NIL if invalid."
   "HTML attributes whose values match selectors case-insensitively.")
 
 (defun make-attribute-test (name operator value case-flag)
-  (let* ((name (clairn.dom:intern-name (ascii-downcase name)))
+  (let* ((name (clairn/dom:intern-name (ascii-downcase name)))
          (insensitive (or (eq case-flag :i)
                           (and (null case-flag)
                                (member name *case-insensitive-attribute-values*
                                        :test #'string=))))
          (value (if (and value insensitive) (ascii-downcase value) value)))
     (flet ((attr (element)
-             (let ((v (dolist (a (clairn.dom:element-attributes element))
-                        (when (eq (clairn.dom:attr-name a) name)
-                          (return (clairn.dom:attr-value a))))))
+             (let ((v (dolist (a (clairn/dom:element-attributes element))
+                        (when (eq (clairn/dom:attr-name a) name)
+                          (return (clairn/dom:attr-value a))))))
                (if (and v insensitive) (ascii-downcase v) v))))
       (declare (inline attr))
       (ecase operator
@@ -358,7 +358,7 @@ lowercase), or NIL."
                 (t (return-from parse-attribute-selector nil)))))
       (when (strip-ws values) (return-from parse-attribute-selector nil)))
     (values (make-attribute-test name operator value flag)
-            (and (not prefixed) (clairn.dom:intern-name (ascii-downcase name))))))
+            (and (not prefixed) (clairn/dom:intern-name (ascii-downcase name))))))
 
 (defparameter *structural-pseudo-classes*
   '("first-child" "last-child" "only-child" "nth-child" "nth-last-child"
@@ -547,7 +547,7 @@ NIL when it is not known or malformed."
            (incf (sp-b state))
            ;; (pure: the sharing compares the states of the elements)
            (setf *pseudo-class-pure* t)
-           (lambda (e) (logtest (clairn.dom:element-state e) bit)))
+           (lambda (e) (logtest (clairn/dom:element-state e) bit)))
          (pure (fn) (setf *pseudo-class-pure* t) fn))
     (cond
       (argsp
@@ -653,27 +653,27 @@ NIL when it is not known or malformed."
       ((string= name "visited") (pure (simple (constantly nil))))
       ((string= name "root")
        (setf (sp-keys state) (list :root))
-       (pure (simple (lambda (e) (clairn.dom:document-p (clairn.dom:node-parent e))))))
+       (pure (simple (lambda (e) (clairn/dom:document-p (clairn/dom:node-parent e))))))
       ((string= name "scope")
        (simple (lambda (e)
                  (if *scope-element*
                      (eq e *scope-element*)
-                     (clairn.dom:document-p (clairn.dom:node-parent e))))))
+                     (clairn/dom:document-p (clairn/dom:node-parent e))))))
       ((string= name "empty")
        (simple (lambda (e) (note-children-dependence e) (empty-element-p e))))
       ((string= name "first-child")
        (simple (lambda (e)
                  (note-sibling-dependence e)
-                 (null (clairn.dom:previous-element-sibling e)))))
+                 (null (clairn/dom:previous-element-sibling e)))))
       ((string= name "last-child")
        (simple (lambda (e)
                  (note-sibling-dependence e)
-                 (null (clairn.dom:next-element-sibling e)))))
+                 (null (clairn/dom:next-element-sibling e)))))
       ((string= name "only-child")
        (simple (lambda (e)
                  (note-sibling-dependence e)
-                 (and (null (clairn.dom:previous-element-sibling e))
-                      (null (clairn.dom:next-element-sibling e))))))
+                 (and (null (clairn/dom:previous-element-sibling e))
+                      (null (clairn/dom:next-element-sibling e))))))
       ((string= name "first-of-type")
        (simple (lambda (e) (note-sibling-dependence e) (= 1 (element-index e :of-type t)))))
       ((string= name "last-of-type")
@@ -688,38 +688,38 @@ NIL when it is not known or malformed."
        (simple (lambda (e) (and (form-control-p e) (not (disabled-p e))))))
       ((string= name "required")
        (simple (lambda (e) (and (element-name-in e '("input" "select" "textarea"))
-                                (clairn.dom:has-attribute e "required")))))
+                                (clairn/dom:has-attribute e "required")))))
       ((string= name "optional")
        (simple (lambda (e) (and (element-name-in e '("input" "select" "textarea"))
-                                (not (clairn.dom:has-attribute e "required"))))))
+                                (not (clairn/dom:has-attribute e "required"))))))
       ((string= name "read-only")
        (simple (lambda (e)
                  (not (and (element-name-in e '("input" "textarea"))
-                           (not (clairn.dom:has-attribute e "readonly"))
+                           (not (clairn/dom:has-attribute e "readonly"))
                            (not (disabled-p e)))))))
       ((string= name "read-write")
        (simple (lambda (e)
                  (and (element-name-in e '("input" "textarea"))
-                      (not (clairn.dom:has-attribute e "readonly"))
+                      (not (clairn/dom:has-attribute e "readonly"))
                       (not (disabled-p e))))))
       ((string= name "placeholder-shown")
        (simple (lambda (e)
                  (and (element-name-in e '("input" "textarea"))
-                      (clairn.dom:has-attribute e "placeholder")
-                      (zerop (length (or (clairn.dom:get-attribute e "value") "")))))))
+                      (clairn/dom:has-attribute e "placeholder")
+                      (zerop (length (or (clairn/dom:get-attribute e "value") "")))))))
       ((string= name "default")
-       (pure (simple (lambda (e) (or (clairn.dom:has-attribute e "checked")
-                                     (clairn.dom:has-attribute e "selected"))))))
+       (pure (simple (lambda (e) (or (clairn/dom:has-attribute e "checked")
+                                     (clairn/dom:has-attribute e "selected"))))))
       ((string= name "defined") (pure (simple (constantly t))))
       ((string= name "open")
-       (pure (simple (lambda (e) (clairn.dom:has-attribute e "open")))))
+       (pure (simple (lambda (e) (clairn/dom:has-attribute e "open")))))
       ((string= name "popover-open")
-       ;; a popover that is showing (clairn.script marks it)
+       ;; a popover that is showing (clairn/script marks it)
        ;; (pure: the sharing compares these marks)
-       (pure (simple (lambda (e) (and (getf (clairn.dom:node-plist e) :popover-open) t)))))
+       (pure (simple (lambda (e) (and (getf (clairn/dom:node-plist e) :popover-open) t)))))
       ((string= name "modal")
-       ;; a dialog opened with showModal() (clairn.script marks it)
-       (pure (simple (lambda (e) (and (getf (clairn.dom:node-plist e) :modal) t)))))
+       ;; a dialog opened with showModal() (clairn/script marks it)
+       (pure (simple (lambda (e) (and (getf (clairn/dom:node-plist e) :modal) t)))))
       ((member name '("indeterminate" "valid" "invalid" "in-range" "out-of-range"
                       "user-valid" "user-invalid" "autofill" "-webkit-autofill"
                       "fullscreen" "picture-in-picture"
@@ -763,8 +763,8 @@ Returns the compound and the remaining values; NIL when malformed."
         (cond ((ident-p (first values))
                (let ((name (ident-name (pop values))))
                  (setf (compound-tag compound)
-                       (clairn.dom:intern-name (ascii-downcase name))
-                       (compound-raw-tag compound) (clairn.dom:intern-name name)))
+                       (clairn/dom:intern-name (ascii-downcase name))
+                       (compound-raw-tag compound) (clairn/dom:intern-name name)))
                (incf (sp-c state))
                (setf seen t))
               ((eql (first values) #\*)
@@ -786,14 +786,14 @@ Returns the compound and the remaining values; NIL when malformed."
              (when (or (sp-pseudo-element state) (sp-slotted state)) (fail))
              (if (compound-id compound)
                  (let ((id (cdr v)))
-                   (add-test (lambda (e) (equal (clairn.dom:element-id e) id)) t))
+                   (add-test (lambda (e) (equal (clairn/dom:element-id e) id)) t))
                  (setf (compound-id compound) (cdr v)))
              (incf (sp-a state))
              (setf seen t))
             ((and (consp v) (eq (car v) :hash)) (fail))
             ((and (eql v #\.) (ident-p (second values)))
              (when (or (sp-pseudo-element state) (sp-slotted state)) (fail))
-             (push (clairn.dom:intern-name (ident-name (second values)))
+             (push (clairn/dom:intern-name (ident-name (second values)))
                    (compound-classes compound))
              (setf values (cddr values))
              (incf (sp-b state))
@@ -824,7 +824,7 @@ Returns the compound and the remaining values; NIL when malformed."
                      (t (add-test (lambda (e)
                                     (if *scope-element*
                                         (eq e *scope-element*)
-                                        (clairn.dom:document-p (clairn.dom:node-parent e))))))))
+                                        (clairn/dom:document-p (clairn/dom:node-parent e))))))))
              (setf seen t))
             ((eql v #\:)
              (pop values)
@@ -846,7 +846,7 @@ Returns the compound and the remaining values; NIL when malformed."
                       (incf (sp-c state))
                       (add-test (lambda (e)
                                   (and *shadow-host*
-                                       (eq (clairn.dom:node-parent e) *shadow-host*)
+                                       (eq (clairn/dom:node-parent e) *shadow-host*)
                                        (let ((*shadow-host* nil))
                                          (matches-selector-list-p list e)))))))
                    ((and double fn (string= name "part"))
@@ -1070,19 +1070,19 @@ to PARENT (CSS Nesting)."
 
 (defun xml-element-p (element)
   "True when ELEMENT is in an XML document (not an HTML document)."
-  (let ((document (clairn.dom:node-document element)))
-    (and document (getf (clairn.dom:node-plist document) :xml) t)))
+  (let ((document (clairn/dom:node-document element)))
+    (and document (getf (clairn/dom:node-plist document) :xml) t)))
 
 (defun matches-compound-p (compound element)
   (declare (optimize (speed 2)))
   (and (let ((namespace (compound-namespace compound)))
          (or (eq namespace :any)
-             (equal namespace (clairn.dom:element-namespace element))))
+             (equal namespace (clairn/dom:element-namespace element))))
        (let ((tag (compound-tag compound)))
          (or (null tag)
-             (let ((name (clairn.dom:element-local-name element))
+             (let ((name (clairn/dom:element-local-name element))
                    (raw (compound-raw-tag compound)))
-               (if (eq (clairn.dom:element-namespace element) :html)
+               (if (eq (clairn/dom:element-namespace element) :html)
                    ;; HTML documents: the selector is made lowercase; XML
                    ;; documents (XHTML) compare it as written
                    (and (eq tag name) (or (eq raw tag) (not (xml-element-p element))))
@@ -1092,11 +1092,11 @@ to PARENT (CSS Nesting)."
                        (and (ascii-equal tag name) (not (xml-element-p element))))))))
        (let ((id (compound-id compound)))
          (or (null id)
-             (let ((eid (clairn.dom:element-id element)))
+             (let ((eid (clairn/dom:element-id element)))
                (and eid (if *quirks-mode* (ascii-equal id eid) (string= id eid))))))
        (let ((classes (compound-classes compound)))
          (or (null classes)
-             (let ((element-classes (clairn.dom:element-class-list element)))
+             (let ((element-classes (clairn/dom:element-class-list element)))
                (and element-classes
                     (dolist (c classes t)
                       (unless (class-member-p c element-classes) (return nil)))))))
@@ -1123,13 +1123,13 @@ element looked at counts as :CONTEXT).")
 
 (defun note-structure (node element)
   (let ((level (if (and *matching-subject* (eq element *matching-subject*)) t :context))
-        (old (getf (clairn.dom:node-plist node) :children-structural)))
+        (old (getf (clairn/dom:node-plist node) :children-structural)))
     (unless (or (eq old :context) (eq old level))
-      (setf (getf (clairn.dom:node-plist node) :children-structural) level))))
+      (setf (getf (clairn/dom:node-plist node) :children-structural) level))))
 
 (defun note-sibling-dependence (element)
   "A selector looked at the siblings of ELEMENT."
-  (let ((parent (clairn.dom:node-parent element)))
+  (let ((parent (clairn/dom:node-parent element)))
     (when parent (note-structure parent element))))
 
 (defun note-children-dependence (element)
@@ -1141,7 +1141,7 @@ element looked at counts as :CONTEXT).")
   "True when a selector looked at the children of ELEMENT, or at the
 siblings of one of them (see above): :CONTEXT when that counted for an
 element other than the children."
-  (getf (clairn.dom:node-plist element) :children-structural))
+  (getf (clairn/dom:node-plist element) :children-structural))
 
 (defun match-rest (compounds element)
   "ELEMENT matched the compound before COMPOUNDS (to the right); match
@@ -1153,25 +1153,25 @@ the remaining compounds leftwards from ELEMENT."
         (ecase combinator
           (:child
            (let ((parent (selector-parent element)))
-             (and (clairn.dom:element-p parent)
+             (and (clairn/dom:element-p parent)
                   (matches-compound-p compound parent)
                   (match-rest (rest compounds) parent))))
           (:descendant
            (do ((ancestor (selector-parent element) (selector-parent ancestor)))
-               ((not (clairn.dom:element-p ancestor)) nil)
+               ((not (clairn/dom:element-p ancestor)) nil)
              (when (and (matches-compound-p compound ancestor)
                         (match-rest (rest compounds) ancestor))
                (return t))))
           (:next
            (note-sibling-dependence element)
-           (let ((previous (clairn.dom:previous-element-sibling element)))
+           (let ((previous (clairn/dom:previous-element-sibling element)))
              (and previous
                   (matches-compound-p compound previous)
                   (match-rest (rest compounds) previous))))
           (:subsequent
            (note-sibling-dependence element)
-           (do ((sibling (clairn.dom:previous-element-sibling element)
-                         (clairn.dom:previous-element-sibling sibling)))
+           (do ((sibling (clairn/dom:previous-element-sibling element)
+                         (clairn/dom:previous-element-sibling sibling)))
                ((null sibling) nil)
              (when (and (matches-compound-p compound sibling)
                         (match-rest (rest compounds) sibling))
@@ -1202,8 +1202,8 @@ to ANCHOR by COMBINATOR."
          (or (> n 1)
              (ecase combinator
                (:descendant t)
-               (:child (eq (clairn.dom:node-parent candidate) anchor))
-               (:next (eq (clairn.dom:previous-element-sibling candidate) anchor))
+               (:child (eq (clairn/dom:node-parent candidate) anchor))
+               (:next (eq (clairn/dom:previous-element-sibling candidate) anchor))
                (:subsequent t))))))
 
 (defun matches-has-p (relative-list anchor)
@@ -1211,20 +1211,20 @@ to ANCHOR by COMBINATOR."
     (let ((combinator (car entry)) (complex (cdr entry)))
       (ecase combinator
         ((:descendant :child)
-         (clairn.dom:do-descendants (d anchor)
-           (when (and (clairn.dom:element-p d)
+         (clairn/dom:do-descendants (d anchor)
+           (when (and (clairn/dom:element-p d)
                       (matches-relative-p combinator complex anchor d))
              (return-from matches-has-p t))))
         ((:next :subsequent)
-         (do ((sibling (clairn.dom:next-element-sibling anchor)
-                       (clairn.dom:next-element-sibling sibling)))
+         (do ((sibling (clairn/dom:next-element-sibling anchor)
+                       (clairn/dom:next-element-sibling sibling)))
              ((null sibling))
            (when (matches-relative-p combinator complex anchor sibling)
              (return-from matches-has-p t))
            ;; "+ a b": descendants of the sibling
            (when (> (length (csel-compounds complex)) 1)
-             (clairn.dom:do-descendants (d sibling)
-               (when (and (clairn.dom:element-p d) (matches-csel-p complex d))
+             (clairn/dom:do-descendants (d sibling)
+               (when (and (clairn/dom:element-p d) (matches-csel-p complex d))
                  (return-from matches-has-p t))))
            (when (eq combinator :next) (return))))))))
 
@@ -1287,12 +1287,12 @@ combinator; those only left of sibling combinators are siblings)."
            (multiple-value-bind (a b) (name-filter-bits name)
              (setf (aref filter (ash a -3)) (logior (aref filter (ash a -3)) (ash 1 (logand a 7)))
                    (aref filter (ash b -3)) (logior (aref filter (ash b -3)) (ash 1 (logand b 7)))))))
-    (let ((name (clairn.dom:element-local-name element)))
+    (let ((name (clairn/dom:element-local-name element)))
       ;; (selectors match the names of foreign elements ignoring case)
-      (add (if (eq (clairn.dom:element-namespace element) :html) name (ascii-downcase name))))
-    (let ((id (clairn.dom:element-id element)))
+      (add (if (eq (clairn/dom:element-namespace element) :html) name (ascii-downcase name))))
+    (let ((id (clairn/dom:element-id element)))
       (when id (add id)))
-    (dolist (c (clairn.dom:element-class-list element))
+    (dolist (c (clairn/dom:element-class-list element))
       (add c))))
 
 (defun ancestor-filter (element)
@@ -1306,7 +1306,7 @@ combinator; those only left of sibling combinators are siblings)."
             (when known (setf found known) (return)))
           (push node chain)
           (let ((parent (selector-parent node)))
-            (unless (clairn.dom:element-p parent) (setf node nil) (return))
+            (unless (clairn/dom:element-p parent) (setf node nil) (return))
             (setf node parent)))
         ;; and down: the filter of a child is that of its parent and the parent
         (let ((parent node) (filter found))
@@ -1360,34 +1360,34 @@ selector of LIST has; NIL when there are none (some selector has none)."
 (defun query-selector-all (root selector)
   "The descendant elements of ROOT matching SELECTOR (a string or list)."
   (let ((list (if (stringp selector) (selector-list-from-string selector) selector))
-        (*scope-element* (and (clairn.dom:element-p root) root))
+        (*scope-element* (and (clairn/dom:element-p root) root))
         (result '()))
     (when (eq list :invalid) (error "invalid selector ~S" selector))
-    (clairn.dom:do-descendants (d root)
-      (when (and (clairn.dom:element-p d) (matches-selector-list-p list d))
+    (clairn/dom:do-descendants (d root)
+      (when (and (clairn/dom:element-p d) (matches-selector-list-p list d))
         (push d result)))
     (nreverse result)))
 
 (defun query-selector (root selector)
   (let ((list (if (stringp selector) (selector-list-from-string selector) selector))
-        (*scope-element* (and (clairn.dom:element-p root) root)))
+        (*scope-element* (and (clairn/dom:element-p root) root)))
     (when (eq list :invalid) (error "invalid selector ~S" selector))
-    (clairn.dom:do-descendants (d root nil)
-      (when (and (clairn.dom:element-p d) (matches-selector-list-p list d))
+    (clairn/dom:do-descendants (d root nil)
+      (when (and (clairn/dom:element-p d) (matches-selector-list-p list d))
         (return d)))))
 
 (defun element-closest (element selector)
   (let ((list (if (stringp selector) (selector-list-from-string selector) selector)))
     (when (eq list :invalid) (error "invalid selector ~S" selector))
-    (do ((e element (clairn.dom:node-parent e)))
-        ((not (clairn.dom:element-p e)) nil)
+    (do ((e element (clairn/dom:node-parent e)))
+        ((not (clairn/dom:element-p e)) nil)
       (when (matches-selector-list-p list e) (return e)))))
 
 ;;; ---- directionality (HTML: the dir attribute)
 
 (defun dir-attribute-state (element)
   "The state of ELEMENT's dir attribute: :LTR, :RTL, :AUTO or NIL."
-  (let ((v (clairn.dom:get-attribute element "dir")))
+  (let ((v (clairn/dom:get-attribute element "dir")))
     (and v
          (let ((v (ascii-downcase v)))
            (cond ((string= v "ltr") :ltr)
@@ -1398,12 +1398,12 @@ selector of LIST has; NIL when there are none (some selector has none)."
 (defun string-strong-direction (string)
   "The direction of the first strong character of STRING, or NIL."
   (dotimes (i (length string) nil)
-    (let ((d (clairn.bidi:strong-direction (char-code (char string i)))))
+    (let ((d (clairn/bidi:strong-direction (char-code (char string i)))))
       (when d (return d)))))
 
 (defun html-named-p (element &rest names)
-  (and (eq (clairn.dom:element-namespace element) :html)
-       (clairn.dom:name-member (clairn.dom:element-local-name element) names)))
+  (and (eq (clairn/dom:element-namespace element) :html)
+       (clairn/dom:name-member (clairn/dom:element-local-name element) names)))
 
 (defun auto-directionality (element)
   "The direction of the first strong character of ELEMENT's text (its
@@ -1411,27 +1411,27 @@ value for a text control), skipping the descendants whose direction is
 their own, or NIL."
   (cond
     ((html-named-p element "input")
-     (string-strong-direction (or (clairn.dom:get-attribute element "value") "")))
+     (string-strong-direction (or (clairn/dom:get-attribute element "value") "")))
     ((html-named-p element "textarea")
-     (string-strong-direction (clairn.dom:text-content element)))
+     (string-strong-direction (clairn/dom:text-content element)))
     (t
-     (let ((node (clairn.dom:node-first-child element)))
+     (let ((node (clairn/dom:node-first-child element)))
        (loop
          (when (null node) (return nil))
-         (cond ((and (clairn.dom:element-p node)
+         (cond ((and (clairn/dom:element-p node)
                      (or (html-named-p node "bdi" "script" "style" "textarea")
                          (dir-attribute-state node)))
-                (setf node (clairn.dom:next-skipping-children node element)))
+                (setf node (clairn/dom:next-skipping-children node element)))
                (t
-                (when (clairn.dom:text-p node)
-                  (let ((d (string-strong-direction (clairn.dom:text-data node))))
+                (when (clairn/dom:text-p node)
+                  (let ((d (string-strong-direction (clairn/dom:text-data node))))
                     (when d (return d))))
-                (setf node (clairn.dom:next-in-tree node element)))))))))
+                (setf node (clairn/dom:next-in-tree node element)))))))))
 
 (defun element-directionality (element)
   "The directionality of ELEMENT: :LTR or :RTL."
-  (do ((e element (clairn.dom:node-parent e)))
-      ((not (clairn.dom:element-p e)) :ltr)
+  (do ((e element (clairn/dom:node-parent e)))
+      ((not (clairn/dom:element-p e)) :ltr)
     (let ((state (dir-attribute-state e)))
       (cond ((member state '(:ltr :rtl)) (return state))
             ((or (eq state :auto) (html-named-p e "bdi"))

@@ -1,7 +1,7 @@
 ;;;; Building the box tree from the styled DOM.
 
 (defpackage :clairn/layout/tree
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/layout/box #:%make-box #:box #:box-children #:box-fragments #:box-image
                 #:box-kind #:box-max-content #:box-min-content #:box-node #:box-parent #:box-plist
                 #:box-pseudo #:box-style #:box-text #:copy-box #:inline-level-p #:sref #:style-font)
@@ -19,13 +19,13 @@
                 #:container-size-type #:css-url-p #:css-url-resolution #:css-url-string
                 #:engine-anonymous-styles #:engine-scripting #:initial-style #:make-color
                 #:pseudo-may-have-content-p #:pseudo-style #:vertical-writing-mode-p)
-  (:import-from :clairn.dom #:child-elements #:children #:do-descendants #:document-element
+  (:import-from :clairn/dom #:child-elements #:children #:do-descendants #:document-element
                 #:document-fragment-host #:document-fragment-p #:element-box #:element-local-name
                 #:element-namespace #:element-p #:element-state #:element-style
                 #:element-template-content #:get-attribute #:has-attribute #:name-member
                 #:node-document #:node-parent #:node-plist #:node-root #:text-content #:text-data
                 #:text-p #:top-layer)
-  (:import-from :clairn.platform)
+  (:import-from :clairn/platform)
   (:import-from :clairn/css/cascade)
   (:import-from :clairn/native-element)
   (:export #:*anonymous-styles* #:*counters-used* #:*cv-forced* #:*cv-stacking* #:*engine*
@@ -45,7 +45,7 @@
 
 (defvar *image-source* nil
   "A function of an element (img, input type=image ...) that returns its
-decoded CLAIRN.PLATFORM:IMAGE, or NIL when it has none (yet).")
+decoded CLAIRN/PLATFORM:IMAGE, or NIL when it has none (yet).")
 
 (defvar *focused-field* nil
   "The box of the one-line text field or the textarea that has the focus:
@@ -61,8 +61,8 @@ style is a new vector), so the anonymous style of a style stays right.
 Emptied when it grows large (the styles of elements that went or were
 restyled stay in it until then)."
   (if *engine*
-      (let ((table (or (clairn.css:engine-anonymous-styles *engine*)
-                       (setf (clairn.css:engine-anonymous-styles *engine*)
+      (let ((table (or (clairn/css:engine-anonymous-styles *engine*)
+                       (setf (clairn/css:engine-anonymous-styles *engine*)
                              (make-hash-table :test 'eq)))))
         (when (> (hash-table-count table) 20000)
           (clrhash table))
@@ -85,26 +85,26 @@ restyled stay in it until then)."
 
 (defun html-element-named (node &rest names)
   (and (element-p node)
-       (eq (clairn.dom:element-namespace node) :html)
-       (clairn.dom:name-member (element-local-name node) names)))
+       (eq (clairn/dom:element-namespace node) :html)
+       (clairn/dom:name-member (element-local-name node) names)))
 
 (defun replaced-element-p (element)
-  (or (clairn.native-element:native-element-p element)  ; (docs/gui-engine.md 5.6)
+  (or (clairn/native-element:native-element-p element)  ; (docs/gui-engine.md 5.6)
       (html-element-named element "img" "video" "iframe" "embed" "object" "audio")
       ;; (when scripting is disabled a canvas is its fallback content, as
       ;; Chrome: an ordinary element)
       (and (html-element-named element "canvas")
-           (or (null *engine*) (clairn.css:engine-scripting *engine*)))
-      (and (eq (clairn.dom:element-namespace element) :svg)
+           (or (null *engine*) (clairn/css:engine-scripting *engine*)))
+      (and (eq (clairn/dom:element-namespace element) :svg)
            (string= (element-local-name element) "svg"))
       (and (html-element-named element "input")
            (ascii-equal (or (get-attribute element "type") "") "image"))))
 
 (defun script-control-value (element default)
-  "The value of a text control: what scripts or the user set (clairn.script
+  "The value of a text control: what scripts or the user set (clairn/script
 keeps it in the plist of the element), else DEFAULT.  (The caret is drawn
 by the browser over the text: CONTROL-CARET-RECT.)"
-  (let ((plist (clairn.dom:node-plist element)))
+  (let ((plist (clairn/dom:node-plist element)))
     (if (getf plist :dirty-value) (getf plist :value) default)))
 
 (defun control-input-type (element)
@@ -113,16 +113,16 @@ by the browser over the text: CONTROL-CARET-RECT.)"
 
 (defun control-checked-p (element)
   "True when the checkbox or radio button ELEMENT is checked: the state
-that scripts and the user set (clairn.script), else the attribute."
-  (let ((state (getf (clairn.dom:node-plist element) :checked :default)))
+that scripts and the user set (clairn/script), else the attribute."
+  (let ((state (getf (clairn/dom:node-plist element) :checked :default)))
     (if (eq state :default)
-        (clairn.dom:has-attribute element "checked")
+        (clairn/dom:has-attribute element "checked")
         (eq state :yes))))
 
 (defun control-value-string (element)
   "The value of the input ELEMENT: what scripts or the user set, else the
 value attribute (or NIL)."
-  (let ((plist (clairn.dom:node-plist element)))
+  (let ((plist (clairn/dom:node-plist element)))
     (if (getf plist :dirty-value) (getf plist :value) (get-attribute element "value"))))
 
 (defun listbox-rows (element)
@@ -132,15 +132,15 @@ above 1): the number of rows it shows.  Else NIL."
     (let* ((attr (get-attribute element "size"))
            (size (and attr (parse-integer attr :junk-allowed t))))
       (cond ((and size (> size 1)) size)
-            ((clairn.dom:has-attribute element "multiple") 4)
+            ((clairn/dom:has-attribute element "multiple") 4)
             (t nil)))))
 
 (defun option-chosen-p (option)
   "True when OPTION is selected (as scripts and the user left it, else its
 selected attribute)."
-  (let ((state (getf (clairn.dom:node-plist option) :selected :default)))
+  (let ((state (getf (clairn/dom:node-plist option) :selected :default)))
     (if (eq state :default)
-        (clairn.dom:has-attribute option "selected")
+        (clairn/dom:has-attribute option "selected")
         (eq state :yes))))
 
 ;;; ---- date and time inputs
@@ -245,9 +245,9 @@ digits, then the icon)."
                                        (+ 2 (length (date-input-fields type nil)))))
                            (list ":" "--"))))
          (width (+ (loop for (field separator) on fields by #'cddr
-                         sum (+ (clairn.platform:text-width font field) 2d0)
-                         when separator sum (clairn.platform:text-width font separator))
-                   (if (string= type "time") 0d0 (clairn.platform:text-width font "00")))))
+                         sum (+ (clairn/platform:text-width font field) 2d0)
+                         when separator sum (clairn/platform:text-width font separator))
+                   (if (string= type "time") 0d0 (clairn/platform:text-width font "00")))))
     (+ (fceiling (- width 0.001d0)) (date-input-indicator-width type font-size))))
 
 (defun build-date-input-fields (box element style)
@@ -276,7 +276,7 @@ Second value: true when it is the placeholder."
               (date-input-text element))
              ((member type '("checkbox" "radio" "range" "color" "hidden" "image" "file")
                       :test #'string=)
-              ;; (painted by clairn.paint; a file input gets a button and a status)
+              ;; (painted by clairn/paint; a file input gets a button and a status)
               "")
              ((member type '("submit" "reset" "button") :test #'string=)
               (or (get-attribute element "value")
@@ -289,31 +289,31 @@ Second value: true when it is the placeholder."
                           value)
                       (values (or (get-attribute element "placeholder") "") t)))))))
     ((html-element-named element "textarea")
-     (let ((text (script-control-value element (clairn.dom:text-content element))))
+     (let ((text (script-control-value element (clairn/dom:text-content element))))
        (if (plusp (length text))
            text
            (values (or (get-attribute element "placeholder") "") t))))
     ((html-element-named element "progress" "meter")
-     ;; (painted by clairn.paint: the contents are not shown)
+     ;; (painted by clairn/paint: the contents are not shown)
      "")
     ((listbox-rows element)
      ;; a list box shows its options
      nil)
     ((html-element-named element "select")
      (let ((selected nil) (first nil))
-       (clairn.dom:do-descendants (d element)
+       (clairn/dom:do-descendants (d element)
          (when (html-element-named d "option")
            (unless first (setf first d))
            (when (and (null selected)
-                      (let ((state (getf (clairn.dom:node-plist d) :selected :default)))
+                      (let ((state (getf (clairn/dom:node-plist d) :selected :default)))
                         (if (eq state :default)
-                            (clairn.dom:has-attribute d "selected")
+                            (clairn/dom:has-attribute d "selected")
                             (eq state :yes))))
              (setf selected d))))
        (let ((option (or selected first)))
          (if option
              (collapse-ascii-whitespace
-              (or (get-attribute option "label") (clairn.dom:text-content option)))
+              (or (get-attribute option "label") (clairn/dom:text-content option)))
              ""))))
     (t nil)))
 
@@ -409,13 +409,13 @@ the items of the list (each item scanning those before it is quadratic).")
   "A hash table: the list items of LIST (the children whose display is
 list-item) -> their numbers."
   (let* ((reversed (and (html-element-named list "ol")
-                        (clairn.dom:has-attribute list "reversed")))
+                        (clairn/dom:has-attribute list "reversed")))
          (items (and (element-p list)
                      (remove-if-not
                       (lambda (c)
                         (and (element-style c)
                              (eq (sref (element-style c) +display+) :list-item)))
-                      (clairn.dom:child-elements list))))
+                      (clairn/dom:child-elements list))))
          (start (let ((v (and (html-element-named list "ol") (get-attribute list "start"))))
                   (or (and v (parse-integer v :junk-allowed t))
                       (if reversed (length items) 1))))
@@ -483,10 +483,10 @@ counter-increment of the elements before it, in tree order)."
   (if (string= name "list-item")
       (list-item-ordinal element)
       (let ((value 0)
-            (document (clairn.dom:node-document element)))
+            (document (clairn/dom:node-document element)))
         (setf *counters-used* t)
         ;; a simple scan from the start of the document
-        (clairn.dom:do-descendants (d document)
+        (clairn/dom:do-descendants (d document)
           (when (and (element-p d) (element-style d))
             (let ((style (element-style d)))
               (let ((reset (sref style +counter-reset+)))
@@ -507,7 +507,7 @@ counter-increment of the elements before it, in tree order)."
 
 (defun make-pseudo-box (element pseudo)
   "The box of the ::before or ::after pseudo-element of ELEMENT, or NIL."
-  (let ((style (and (getf (clairn.dom:node-plist element) :pseudo-entries)
+  (let ((style (and (getf (clairn/dom:node-plist element) :pseudo-entries)
                     (pseudo-may-have-content-p element pseudo)
                     (pseudo-style *engine* element pseudo))))
     (when style
@@ -622,28 +622,28 @@ become anonymous block items; whitespace is dropped."
 
 (defun flat-tree-children (node)
   "The children of NODE in the flat tree: those of its shadow root when it
-has one (clairn.script keeps it in the plist of the host); for a slot of a
+has one (clairn/script keeps it in the plist of the host); for a slot of a
 shadow tree, the children of the host that are assigned to it."
-  (let ((plist (and (element-p node) (clairn.dom:node-plist node))))
+  (let ((plist (and (element-p node) (clairn/dom:node-plist node))))
     (cond
       ((and plist (getf plist :shadow-root))
-       (clairn.dom:children (getf plist :shadow-root)))
-      ((and (element-p node) (string= (clairn.dom:element-local-name node) "slot"))
-       (let ((root (clairn.dom:node-root node)))
-         (or (and (clairn.dom:document-fragment-p root)
-                  (clairn.dom:document-fragment-host root)
+       (clairn/dom:children (getf plist :shadow-root)))
+      ((and (element-p node) (string= (clairn/dom:element-local-name node) "slot"))
+       (let ((root (clairn/dom:node-root node)))
+         (or (and (clairn/dom:document-fragment-p root)
+                  (clairn/dom:document-fragment-host root)
                   (let ((name (or (get-attribute node "name") "")))
                     (remove-if-not
                      (lambda (child)
                        (string= name (or (and (element-p child) (get-attribute child "slot"))
                                          "")))
-                     (clairn.dom:children (clairn.dom:document-fragment-host root)))))
-             (clairn.dom:children node))))
-      (t (clairn.dom:children node)))))
+                     (clairn/dom:children (clairn/dom:document-fragment-host root)))))
+             (clairn/dom:children node))))
+      (t (clairn/dom:children node)))))
 
 (defun build-children (box node)
   "Make the boxes of NODE's children and add them to BOX (in reverse)."
-  (let ((source (or (and (element-p node) (clairn.dom:element-template-content node)
+  (let ((source (or (and (element-p node) (clairn/dom:element-template-content node)
                          nil)
                     node)))
     ;; content-visibility: hidden: the contents are not rendered
@@ -659,7 +659,7 @@ shadow tree, the children of the host that are assigned to it."
   (dolist (child nodes)
     (cond
       ((text-p child)
-       (let ((data (clairn.dom:text-data child)))
+       (let ((data (clairn/dom:text-data child)))
          (when (plusp (length data))
            (add-child box (make-text-box data
                                          (if (eq (box-kind box) :inline)
@@ -677,8 +677,8 @@ shadow tree, the children of the host that are assigned to it."
          (summary (find-if (lambda (c) (html-element-named c "summary")) children))
          (rest (remove summary children)))
     (when summary (build-element box summary))
-    (let* ((open (clairn.dom:has-attribute details "open"))
-           (style (and (getf (clairn.dom:node-plist details) :pseudo-entries)
+    (let* ((open (clairn/dom:has-attribute details "open"))
+           (style (and (getf (clairn/dom:node-plist details) :pseudo-entries)
                        (pseudo-style *engine* details :details-content)))
            (display (and style (sref style +display+))))
       (cond
@@ -713,10 +713,10 @@ than its content-visibility.")
 (defun cv-auto-elements (document &optional create)
   "The table of the elements of DOCUMENT that were seen with
 content-visibility: auto, or NIL."
-  (let ((plist (clairn.dom:node-plist document)))
+  (let ((plist (clairn/dom:node-plist document)))
     (or (getf plist :cv-auto-elements)
         (and create
-             (setf (getf (clairn.dom:node-plist document) :cv-auto-elements)
+             (setf (getf (clairn/dom:node-plist document) :cv-auto-elements)
                    (make-hash-table :test 'eq))))))
 
 (defun cv-skip-contents-p (element style kind)
@@ -728,7 +728,7 @@ skipped for content-visibility."
     (when (and (eq cv :visible)
                (or (consp (sref style +contain-intrinsic-width+))
                    (consp (sref style +contain-intrinsic-height+))))
-      (let ((document (clairn.dom:node-document element)))
+      (let ((document (clairn/dom:node-document element)))
         (when document
           (setf (gethash element (cv-auto-elements document t)) t))))
     (and (not (eq cv :visible))
@@ -736,13 +736,13 @@ skipped for content-visibility."
          (case cv
            (:hidden t)
            (:auto
-            (let ((document (clairn.dom:node-document element)))
+            (let ((document (clairn/dom:node-document element)))
               (when document
                 (setf (gethash element (cv-auto-elements document t)) t)))
             ;; (not yet judged: skipped, as Chrome starts.  No longer
             ;; relevant but laid out with its contents, and nothing in it
             ;; changed since: its layout is kept, as Chrome)
-            (let ((plist (clairn.dom:node-plist element)))
+            (let ((plist (clairn/dom:node-plist element)))
               (not (or (eq (getf plist :cv-state) :relevant)
                        (getf plist :cv-kept)))))))))
 
@@ -784,7 +784,7 @@ not be loaded, or NIL when the platform cannot make images (no canvas)."
                       do (setf (aref octets i) (parse-integer row :start at :end (+ at 2)
                                                                   :radix 16))
                          (incf i)))
-              (handler-case (clairn.platform:make-image-from-rgba 16 16 octets)
+              (handler-case (clairn/platform:make-image-from-rgba 16 16 octets)
                 (error () nil))))))
 
 (defun image-alt-text (element)
@@ -863,9 +863,9 @@ of their own (a line break, replaced elements, form controls).")
   "True when ELEMENT is an HTML element that BUILD-ELEMENT builds as any
 other: not a native element, nor one of *BUILD-SPECIAL-NAMES*.  (Its name
 is checked once, not by each of the special cases.)"
-  (and (eq (clairn.dom:element-namespace element) :html)
-       (not (clairn.native-element:native-element-p element))
-       (not (clairn.dom:name-member (element-local-name element) *build-special-names*))))
+  (and (eq (clairn/dom:element-namespace element) :html)
+       (not (clairn/native-element:native-element-p element))
+       (not (clairn/dom:name-member (element-local-name element) *build-special-names*))))
 
 (defun build-element (parent element)
   "Make the box of ELEMENT (if it has one) with its descendants and add it
@@ -897,7 +897,7 @@ to PARENT."
                 (null (and *image-source* (funcall *image-source* element)))
                 (plusp (length (image-alt-text element)))
                 ;; (as Chrome: a lazy image that is not fetched yet shows nothing)
-                (not (getf (clairn.dom:node-plist element) :lazy-deferred)))
+                (not (getf (clairn/dom:node-plist element) :lazy-deferred)))
            ;; an image that could not be loaded is shown as its alt text
            (build-image-alt parent element style
                             (and *quirks* (not (and (eq (sref style +width+) :auto)
@@ -929,7 +929,7 @@ to PARENT."
                    ;; the style of the text: that of ::placeholder for the placeholder
                    (text-style (anonymous-style
                                 (or (and placeholder (plusp (length control-text))
-                                         (getf (clairn.dom:node-plist element) :pseudo-entries)
+                                         (getf (clairn/dom:node-plist element) :pseudo-entries)
                                          (pseudo-style *engine* element :placeholder))
                                     style))))
              (setf (element-box element) box)
@@ -937,7 +937,7 @@ to PARENT."
              (when skip (setf (getf (box-plist box) :cv-skipped) t))
              ;; the marker of a list item
              (when (and (eq display :list-item) contents)
-               (let ((marker-style (or (and (getf (clairn.dom:node-plist element)
+               (let ((marker-style (or (and (getf (clairn/dom:node-plist element)
                                                    :pseudo-entries)
                                              (pseudo-style *engine* element :marker))
                                         (anonymous-style style)))
@@ -964,7 +964,7 @@ to PARENT."
                              (and s (parse-integer s :junk-allowed t)))))
                  (setf (getf (box-plist box) :field-size)
                        (if (and size (plusp size)) size 20))
-                 (when (logtest (clairn.dom:element-state element) clairn.css:+state-focus+)
+                 (when (logtest (clairn/dom:element-state element) clairn/css:+state-focus+)
                    (setf *focused-field* box))))
              (when (and (not plain) (html-element-named element "textarea"))
                ;; as wide as COLS characters
@@ -972,7 +972,7 @@ to PARENT."
                              (and c (parse-integer c :junk-allowed t)))))
                  (setf (getf (box-plist box) :field-size) (if (and cols (plusp cols)) cols 20)
                        (getf (box-plist box) :field-area) t))
-               (when (logtest (clairn.dom:element-state element) clairn.css:+state-focus+)
+               (when (logtest (clairn/dom:element-state element) clairn/css:+state-focus+)
                  (setf *focused-field* box)))
              (cond
                ((and control-text (html-element-named element "input")
@@ -1006,14 +1006,14 @@ to PARENT."
                 (when (html-element-named element "select")
                   ;; as wide as its widest option, with room for the arrow
                   (let ((font (style-font style)) (widest 0d0))
-                    (clairn.dom:do-descendants (d element)
+                    (clairn/dom:do-descendants (d element)
                       (when (html-element-named d "option")
                         (setf widest
                               (max widest
-                                   (clairn.platform:text-width
+                                   (clairn/platform:text-width
                                     font (collapse-ascii-whitespace
                                           (or (get-attribute d "label")
-                                              (clairn.dom:text-content d))))))))
+                                              (clairn/dom:text-content d))))))))
                     ;; (under size containment: as if it had no options)
                     (when (size-contained-p box) (setf widest 0d0))
                     ;; (as Chrome: the width of the text rounded up)
@@ -1036,10 +1036,10 @@ to PARENT."
   "The contents of <input type=file>, as Chrome draws them (in Japanese):
 its ::file-selector-button, then what was chosen (the names of the files
 the script side keeps in :file-names)."
-  (let ((button-style (and (getf (clairn.dom:node-plist element) :pseudo-entries)
+  (let ((button-style (and (getf (clairn/dom:node-plist element) :pseudo-entries)
                            (pseudo-style *engine* element :file-selector-button)))
-        (multiple (clairn.dom:has-attribute element "multiple"))
-        (names (getf (clairn.dom:node-plist element) :file-names)))
+        (multiple (clairn/dom:has-attribute element "multiple"))
+        (names (getf (clairn/dom:node-plist element) :file-names)))
     (when (and button-style (not (eq (sref button-style +display+) :none)))
       (let ((button (make-box :inline-block element button-style :file-selector-button)))
         (add-child button (make-text-box (if multiple "ファイル選択" "ファイルを選択")
@@ -1069,17 +1069,17 @@ the script side keeps in :file-names)."
 (defun build-box-tree (document)
   "The box tree of DOCUMENT: a :viewport box whose child is the box of the
 root element.  Called by LAYOUT-DOCUMENT, which binds the engine."
-  (let* ((root (clairn.dom:document-element document))
+  (let* ((root (clairn/dom:document-element document))
          (viewport (make-box :viewport nil
                              (if (and root (element-style root))
                                  (anonymous-style (element-style root))
                                  (initial-style)))))
     ;; the elements that get no box this time (display: none and what is
     ;; inside it) must not keep the box of an earlier layout
-    (clairn.dom:do-descendants (node document)
+    (clairn/dom:do-descendants (node document)
       (when (element-p node) (setf (element-box node) nil)))
     (when (and root (element-style root))
-      (let ((*top-layer* (clairn.dom:top-layer document)))
+      (let ((*top-layer* (clairn/dom:top-layer document)))
         ;; (RELAYOUT-PARTS lays out parts with the same top layer only)
         (setf (getf (box-plist viewport) :top-layer-elements) (copy-list *top-layer*))
         (build-element viewport root)
@@ -1090,7 +1090,7 @@ root element.  Called by LAYOUT-DOCUMENT, which binds the engine."
 
 (defun rendered-ancestors-p (element)
   "True when no ancestor of ELEMENT is display: none (or without a style)."
-  (do ((n (clairn.dom:node-parent element) (clairn.dom:node-parent n)))
+  (do ((n (clairn/dom:node-parent element) (clairn/dom:node-parent n)))
       ((not (element-p n)) t)
     (let ((style (element-style n)))
       (unless (and style (not (eq (sref style +display+) :none)))
@@ -1101,7 +1101,7 @@ root element.  Called by LAYOUT-DOCUMENT, which binds the engine."
 then its own box.  Both are marked :top-layer (they are painted last)."
   (when (rendered-ancestors-p element)
     (let ((before (box-children viewport))
-          (style (and (getf (clairn.dom:node-plist element) :pseudo-entries)
+          (style (and (getf (clairn/dom:node-plist element) :pseudo-entries)
                       (element-style element)
                       (not (eq (sref (element-style element) +display+) :none))
                       (pseudo-style *engine* element :backdrop))))

@@ -4,7 +4,7 @@
 ;;;; canvas, and Node (scripts/test-clysm) has none.
 
 (defpackage :clairn-tests/browser/bidi
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/browser/window #:browser-js #:open-test-browser))
 
 (in-package :clairn-tests/browser/bidi)

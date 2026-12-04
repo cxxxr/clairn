@@ -26,7 +26,7 @@
 ;;;;   settles the variables), PS-PARSE-ASSIGN-RAW one that still may.
 
 (defpackage :clairn/js/parser
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/lexer #:*js-s-arguments* #:*js-s-async* #:*js-s-eval* #:*js-s-in*
                 #:*js-s-proto* #:*lx-last-end* #:*lx-regex-flags* #:*lx-src* #:*lx-tend*
                 #:*lx-tesc* #:*lx-tk* #:*lx-tline* #:*lx-tnl* #:*lx-toctal* #:*lx-tpl-cooked*

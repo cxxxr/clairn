@@ -1,8 +1,8 @@
-;;;; The adapter to the regular expression engine (clairn.regex).
+;;;; The adapter to the regular expression engine (clairn/regex).
 ;;;; Everything the engine needs from it goes through this file.
 
 (defpackage :clairn/js/regex-adapter
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/regex)
   (:import-from :clairn/js/lexer #:js-syntax-error)
   (:import-from :clairn/js/function #:throw-range-error #:throw-syntax-error)
@@ -13,9 +13,9 @@
 (defun regex-compile (pattern flags)
   "Compile PATTERN with FLAGS (strings).  Two values: the compiled regex or
 NIL, and the error message when the pattern or the flags are invalid."
-  (handler-case (values (clairn.regex:compile-regex pattern flags) nil)
-    (clairn.regex:regex-syntax-error (c)
-      (values nil (clairn.regex:regex-error-message c)))))
+  (handler-case (values (clairn/regex:compile-regex pattern flags) nil)
+    (clairn/regex:regex-syntax-error (c)
+      (values nil (clairn/regex:regex-error-message c)))))
 
 (defun regex-compile-or-syntax-error (pattern flags)
   "For regular expression literals: a compiled regex, or a JS-SYNTAX-ERROR."
@@ -34,9 +34,9 @@ NIL, and the error message when the pattern or the flags are invalid."
 (defun regex-exec (regex string start sticky)
   "Match REGEX against the simple string STRING from START.  NIL, or a
 simple vector with the start and end of each group (-1 when unmatched)."
-  (handler-case (clairn.regex:regex-match regex string start :sticky sticky)
-    (clairn.regex:regex-backtrack-limit-exceeded ()
+  (handler-case (clairn/regex:regex-match regex string start :sticky sticky)
+    (clairn/regex:regex-backtrack-limit-exceeded ()
       (throw-range-error "Regular expression too complex: backtracking limit exceeded"))))
 
-(defun regex-group-count (regex) (clairn.regex:regex-group-count regex))
-(defun regex-group-names (regex) (clairn.regex:regex-group-names regex))
+(defun regex-group-count (regex) (clairn/regex:regex-group-count regex))
+(defun regex-group-names (regex) (clairn/regex:regex-group-names regex))

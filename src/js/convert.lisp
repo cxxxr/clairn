@@ -1,7 +1,7 @@
 ;;;; Strings (ropes), type conversions, equality and typeof.
 
 (defpackage :clairn/js/convert
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:+nan+ #:finite-p #:infinite-p #:minus-zero-p #:nan-p)
   (:import-from :clairn/js/numconv #:integer-to-double #:number-to-js-string #:string-to-js-bigint
                 #:string-to-js-number)

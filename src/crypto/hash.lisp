@@ -3,15 +3,15 @@
 ;;;; 2^32 or 2^64 with LOGAND: on clysm (31-bit fixnums) they are boxed.
 
 (defpackage :clairn/crypto/hash
-  (:use :cl :clairn.util)
-  (:import-from :clairn.platform)
+  (:use :cl :clairn/util)
+  (:import-from :clairn/platform)
   (:export #:random-octets #:octets-integer #:integer-octets #:concat-octets #:xor-octets
            #:digest #:hash-length #:hmac #:pbkdf2 #:hkdf))
 (in-package :clairn/crypto/hash)
 
 (defun random-octets (n)
   "N octets from the host's source of randomness."
-  (clairn.platform:random-octets n))
+  (clairn/platform:random-octets n))
 
 (defun octets-integer (octets &key (start 0) (end (length octets)))
   "The big-endian unsigned integer of OCTETS."

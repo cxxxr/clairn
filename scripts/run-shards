@@ -1,7 +1,7 @@
 #!/bin/sh
 # Run a program of the tests in JOBS processes side by side:
 #   scripts/run-shards JOBS COMMAND...
-# Each gets CLAIRN_TEST_SHARD=I/JOBS (clairn.test:run-tests-and-exit then
+# Each gets CLAIRN_TEST_SHARD=I/JOBS (clairn/test:run-tests-and-exit then
 # runs every JOBS-th test from the I-th) and a TMPDIR of its own (the
 # processes start from the same random state, and the tests name their
 # temporary files with it).  The output is theirs one after the other; the

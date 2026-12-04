@@ -26,7 +26,7 @@
 //       WIDTH HEIGHT is the page area (Clairn's window less its toolbar).
 //
 // styles, rects, screenshot and eval show the animations as Clairn's commands
-// without a window do (clairn.css:anim-sample-time): one that ends at its end,
+// without a window do (clairn/css:anim-sample-time): one that ends at its end,
 // one that repeats forever not at all (cancelled), so that the result does not
 // depend on when it is taken.  --live-animations leaves them running.
 //
@@ -109,7 +109,7 @@ const chrome = spawn(process.env.CHROME || 'google-chrome', [
   // the reference says it is an ordinary Chrome)
   '--user-agent=Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36',
   // headless Chrome ignores the locale's minimum font size (10 in Japanese),
-  // which Clairn applies (clairn.layout:*minimum-font-size*)
+  // which Clairn applies (clairn/layout:*minimum-font-size*)
   `--window-size=${width},${height}`, 'about:blank',
 ], {
   stdio: ['ignore', 'ignore', 'pipe'],

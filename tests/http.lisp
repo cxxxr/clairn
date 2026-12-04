@@ -1,5 +1,5 @@
 (defpackage :clairn-tests/http
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn/net #:*cookie-jar* #:*http-transport* #:*profile-directory*
                            #:blob-url-entry #:clear-preflight-cache #:content-type-charset
                            #:cookie-header-for #:fetch #:frame-site-for-cookies #:http-error
@@ -25,7 +25,7 @@
        (write-char #\Newline out)))))
 
 (defun body-string (response)
-  (clairn.encoding:decode-utf8 (response-body response)))
+  (clairn/encoding:decode-utf8 (response-body response)))
 
 (deftest content-length
   (let ((r (parse-response
@@ -73,7 +73,7 @@
   (is-equal "UTF-8" (prescan-meta-charset (string-to-utf8 "<!doctype html><meta charset=utf-8>")))
   (is-equal nil (prescan-meta-charset (string-to-utf8 "<!-- <meta charset=utf-8> --><p>"))))
 
-(defun cookie-url (string) (clairn.url:parse-url string))
+(defun cookie-url (string) (clairn/url:parse-url string))
 
 (deftest cookies
   (let ((*cookie-jar* '())
@@ -196,7 +196,7 @@
 . headers); LOG, a cons whose car collects (URL-string method . headers)."
   (lambda (url &key (method "GET") headers body)
     (declare (ignore body))
-    (let* ((key (clairn.url:url-string url :fragment nil))
+    (let* ((key (clairn/url:url-string url :fragment nil))
            (route (or (assoc key routes :test #'string=) (list key 200))))
       (push (list* key method headers) (car log))
       (make-response :status (second route) :reason "OK" :url url
@@ -440,12 +440,12 @@
 
 (defun temporary-profile ()
   (format nil "~A/clairn-profile-~D-~D/"
-          (or (clairn.platform:getenv "TMPDIR") "/tmp")
+          (or (clairn/platform:getenv "TMPDIR") "/tmp")
           ;; (a new directory each run: RANDOM starts the same each time)
-          (clairn.platform:current-time-ms) (random 1000000000)))
+          (clairn/platform:current-time-ms) (random 1000000000)))
 
 (deftest profile-records
-  (let ((path (concat (clairn.platform:ensure-directory (temporary-profile)) "records")))
+  (let ((path (concat (clairn/platform:ensure-directory (temporary-profile)) "records")))
     (write-records path "test 1" '(("a" "b\tc") ("x	y" "1
 2") ("日本" "")))
     (is-equal '(("a" "b\tc") ("x	y" "1
@@ -458,7 +458,7 @@
          (*profile-directory* dir)
          (clairn/net/fetch::*cookies-loaded-from* nil)
          (*cookie-jar* '())
-         (url (clairn.url:parse-url "https://www.example.com/a/b")))
+         (url (clairn/url:parse-url "https://www.example.com/a/b")))
     (store-cookie url "sid=abc; Path=/; Secure; HttpOnly; SameSite=Strict; Max-Age=3600")
     (store-cookie url "x=1; Domain=example.com; Expires=Wed, 21 Oct 2099 07:28:00 GMT")
     (store-cookie url "session=1; Path=/")
@@ -467,10 +467,10 @@
     (setf *cookie-jar* '() clairn/net/fetch::*cookies-loaded-from* nil)
     (is-equal "x=1; sid=abc" (cookie-header-for url))
     ;; (Secure, HttpOnly and SameSite were kept)
-    (is-equal "x=1" (cookie-header-for (clairn.url:parse-url "http://www.example.com/a/c")))
+    (is-equal "x=1" (cookie-header-for (clairn/url:parse-url "http://www.example.com/a/c")))
     (is-equal "x=1" (cookie-header-for url :from-script t))
     (is-equal nil (cookie-header-for url :site-for-cookies
-                                     (clairn.url:parse-url "https://other.org/")))
+                                     (clairn/url:parse-url "https://other.org/")))
     (let ((sid (find "sid" *cookie-jar* :key #'clairn/net/fetch::cookie-name :test #'string=)))
       (is-equal :strict (clairn/net/fetch::cookie-same-site sid))
       (is (<= (- (clairn/net/fetch::cookie-expiry sid) (clairn/net/fetch::cookie-now)) 3600)))

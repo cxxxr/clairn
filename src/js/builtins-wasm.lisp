@@ -14,7 +14,7 @@
 ;;;; detach key is :wasm-memory), and that grow() detaches and replaces.
 
 (defpackage :clairn/js/builtins-wasm
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:infinite-p #:nan-p)
   (:import-from :clairn/js/types #:*symbol-to-string-tag* #:+attr-accessor+ #:+attr-configurable+
                 #:+attr-default+ #:+attr-enumerable+ #:+no-slots+ #:accessor-p #:descriptor

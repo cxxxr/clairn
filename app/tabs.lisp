@@ -1,14 +1,14 @@
 ;;;; The tabs of the window.  A tab has a browsing context of the core
-;;;; (CLAIRN.BROWSER:BROWSER) and what the toolbar shows of it: the text of
+;;;; (CLAIRN/BROWSER:BROWSER) and what the toolbar shows of it: the text of
 ;;;; the URL field, the downloads.  The tabs answer what the pages ask of
-;;;; the application (CLAIRN.BROWSER:EMBEDDER): window.open, a link to
+;;;; the application (CLAIRN/BROWSER:EMBEDDER): window.open, a link to
 ;;;; another target, window.close, a file to save, a link clicked with
 ;;;; Ctrl or the middle button.
 
 (defpackage :clairn-app/tabs
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/platform) (:import-from :clairn/script)
-  (:import-from :clairn.browser
+  (:import-from :clairn/browser
                 #:make-browser #:make-embedder #:browser-width #:browser-height
                 #:browser-scripting #:browser-live-animations #:browser-navigate
                 #:browser-navigate-soon #:browser-url #:browser-script-context #:browser-discard
@@ -32,7 +32,7 @@
   (quit nil))                ; true: the last tab was closed (the window closes)
 
 (defstruct tab
-  (browser nil)              ; its browsing context (CLAIRN.BROWSER:BROWSER)
+  (browser nil)              ; its browsing context (CLAIRN/BROWSER:BROWSER)
   (set nil)                  ; the TAB-SET it is in
   (opener nil)               ; the tab that opened it, or NIL
   (url-text "")              ; the text of the URL field
@@ -114,7 +114,7 @@ Shift (also with them) in a tab in front (Chrome: a new window)."
   (let ((set (tab-set tab)))
     (when (member tab (tab-set-tabs set))
       (setf (tab-set-current set) tab)
-      (clairn.platform:schedule-tick 0))))
+      (clairn/platform:schedule-tick 0))))
 
 (defun open-tab (tab &key background (opener tab))
   "A new empty tab next to TAB (after those it opened before, as Chrome);
@@ -136,7 +136,7 @@ it is shown unless BACKGROUND."
 (defun open-tab-for-page (tab url &rest request
                           &key (name "") opener background referrer &allow-other-keys)
   "A page of TAB opens URL in a new tab (a link, a form, window.open).
-NAME: its window.name; OPENER: the clairn.script window that opened it
+NAME: its window.name; OPENER: the clairn/script window that opened it
 (NIL: noopener); REQUEST: the method, body and content type of a form.
 As Chrome, the tab first has an empty document (about:blank, which a
 script that opened it may use at once), then goes to URL."
@@ -146,8 +146,8 @@ script that opened it may use at once), then goes to URL."
          (request (loop for (k v) on request by #'cddr
                         unless (member k '(:name :opener :background :referrer))
                           append (list k v))))
-    (setf (clairn.script:context-name context) name
-          (clairn.script:context-opener context) opener)
+    (setf (clairn/script:context-name context) name
+          (clairn/script:context-opener context) opener)
     (cond ((not (browser-scripting browser))
            (apply #'browser-navigate browser url :referrer referrer request))
           (t

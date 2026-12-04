@@ -4,7 +4,7 @@
 ;;;; Response, Request, Blob and fetch as streams.
 
 (defpackage :clairn-tests/script/streams
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/script/support #:js-all))
 
 (in-package :clairn-tests/script/streams)

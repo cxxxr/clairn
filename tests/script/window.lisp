@@ -1,7 +1,7 @@
 ;;;; The window: timers, location, storage, URL, fetch, observers, scripts.
 
 (defpackage :clairn-tests/script/window
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/script/dom #:fonts-available-p)
   (:import-from :clairn-tests/script/support #:js #:js-all #:make-test-window)
   (:import-from :clairn/css)
@@ -38,22 +38,22 @@
 
 (deftest local-storage-is-kept-in-the-profile
   (let* ((dir (format nil "~A/clairn-profile-~D-~D/"
-                      (or (clairn.platform:getenv "TMPDIR") "/tmp")
+                      (or (clairn/platform:getenv "TMPDIR") "/tmp")
                       ;; (a new directory each run: RANDOM starts the same each time)
-                      (clairn.platform:current-time-ms) (random 1000000000)))
-         (clairn.net:*profile-directory* dir)
+                      (clairn/platform:current-time-ms) (random 1000000000)))
+         (clairn/net:*profile-directory* dir)
          (clairn/script/window::*storages* (make-hash-table :test 'equal))
          (clairn/script/window::*local-storage-loaded-from* nil))
     (js-all "<!doctype html><body></body>"
       "localStorage.setItem('k', 'v\\n\\tw'); localStorage.setItem('a', '1'); localStorage.b = '日本'; sessionStorage.setItem('s', '1'); localStorage.length" "3")
-    (clairn.net:save-profile)
+    (clairn/net:save-profile)
     ;; a new run
     (setf clairn/script/window::*storages* (make-hash-table :test 'equal)
           clairn/script/window::*local-storage-loaded-from* nil)
     (js-all "<!doctype html><body></body>"
       "Object.keys(localStorage).join() + ',' + JSON.stringify(localStorage.getItem('k')) + ',' + localStorage.b + ',' + sessionStorage.length" "k,a,b,\"v\\n\\tw\",日本,0"
       "localStorage.removeItem('a'); localStorage.length" "2")
-    (clairn.net:save-profile)
+    (clairn/net:save-profile)
     (setf clairn/script/window::*storages* (make-hash-table :test 'equal)
           clairn/script/window::*local-storage-loaded-from* nil)
     (js-all "<!doctype html><body></body>"
@@ -136,7 +136,7 @@
     (is-equal "head,externaltrue,body1loading,after-writetrue,still running,rs-interactive,defer-interactive,moduletrueinteractive,DCL,rs-complete,load"
               (js w "order.join()"))
     (is-equal "null" (js w "String(document.getElementById('ns'))"))
-    (is-equal 1 (length (clairn.script:window-errors w)))
+    (is-equal 1 (length (clairn/script:window-errors w)))
     (is-equal "dyn" (progn
                       (js w "var s = document.createElement('script'); s.textContent = 'window.dyn = \"dyn\"'; document.body.appendChild(s);")
                       (js w "dyn")))
@@ -183,7 +183,7 @@
   ;; pagehide then unload, the parent before its frames; document.open
   ;; does nothing while the document unloads
   (let ((w (make-test-window "<!doctype html><body><p id=p>kept</p><script>var log = []; addEventListener('pagehide', e => log.push('pagehide' + e.persisted)); addEventListener('unload', () => { document.open(); log.push('unload') })</script><iframe srcdoc=\"<script>addEventListener('unload', () => parent.log.push('child'))</script>\"></iframe>")))
-    (clairn.script:unload-window w)
+    (clairn/script:unload-window w)
     (is-equal "pagehidefalse,unload,child|kept"
               (js w "log.join() + '|' + document.getElementById('p').textContent"))))
 
@@ -284,16 +284,16 @@
   ;; documents and windows of the frame, as long as the page (#286).  A
   ;; frame put back has a new browsing context and WindowProxy.
   (let* ((w (make-test-window "<!doctype html><body><iframe id=a></iframe><iframe id=b></iframe></body>"))
-         (a (clairn.dom:get-element-by-id (clairn.script:window-document w) "a")))
+         (a (clairn/dom:get-element-by-id (clairn/script:window-document w) "a")))
     (flet ((proxies ()
-             (let ((table (gethash :window-proxies (clairn.script:window-data w))))
+             (let ((table (gethash :window-proxies (clairn/script:window-data w))))
                (if table (hash-table-count table) 0))))
       (is-equal "true,true" (js w "var a = document.getElementById('a'), b = document.getElementById('b'); var pa = a.contentWindow; String(pa === frames[0]) + ',' + String(b.contentWindow === frames[1])"))
       (is-equal 2 (proxies))
       (is-equal "null,1" (js w "a.remove(); String(a.contentWindow) + ',' + frames.length"))
       (is-equal 1 (proxies))
       ;; (nor does the element keep the window of the frame)
-      (is-equal nil (getf (clairn.dom:node-plist a) :content-window))
+      (is-equal nil (getf (clairn/dom:node-plist a) :content-window))
       (is-equal "true,true,2,true,true" (js w "document.body.appendChild(a); [a.contentWindow !== null, a.contentWindow !== pa, frames.length, a.contentWindow === frames[1], a.contentWindow.frameElement === a].join()"))
       (is-equal 2 (proxies))
       (is-equal "0" (js w "document.body.textContent = ''; String(frames.length)"))
@@ -523,9 +523,9 @@ f.src = \"data:text/html,<script>parent.postMessage([String(frameElement), (() =
 
 (deftest send-beacon
   ;; the beacon goes through the fetch of the host, as a POST
-  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/a/")))
+  (let* ((document (clairn/dom:make-document :url (clairn/url:parse-url "https://example.com/a/")))
          (requests '())
-         (host (clairn.script:make-host
+         (host (clairn/script:make-host
                 :fetch (lambda (url &key method headers body cache referrer destination
                                   &allow-other-keys)
                          (declare (ignore cache referrer destination))
@@ -534,30 +534,30 @@ f.src = \"data:text/html,<script>parent.postMessage([String(frameElement), (() =
                                requests)
                          (values 204 "No Content" '() (make-array 0 :element-type '(unsigned-byte 8))
                                  url))))
-         (window (clairn.script:make-window document :host host)))
-    (clairn.script:load-document-with-scripts window "<!doctype html><body></body>")
+         (window (clairn/script:make-window document :host host)))
+    (clairn/script:load-document-with-scripts window "<!doctype html><body></body>")
     (is-equal "true" (js window "String(navigator.sendBeacon('/log?x=1', 'abc'))"))
-    (clairn.loop:run-until-idle (clairn.script:window-loop window) :max-ms 2000)
+    (clairn/loop:run-until-idle (clairn/script:window-loop window) :max-ms 2000)
     (is-equal '(("https://example.com/log?x=1" "POST" "text/plain;charset=UTF-8" 3)) requests)))
 
 (deftest iframe-request-says-its-destination
   ;; Sec-Fetch-Dest: iframe and the referrer (MDN's runner.html is a warning
   ;; page without the one and forbidden without the other)
-  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/a/")))
+  (let* ((document (clairn/dom:make-document :url (clairn/url:parse-url "https://example.com/a/")))
          (requests '())
-         (host (clairn.script:make-host
+         (host (clairn/script:make-host
                 :fetch (lambda (url &key method headers body cache referrer destination
                                   &allow-other-keys)
                          (declare (ignore method body cache))
                          (push (list url (cdr (assoc "Sec-Fetch-Dest" headers :test #'string=))
-                                     (clairn.url:url-string referrer) destination)
+                                     (clairn/url:url-string referrer) destination)
                                requests)
                          (values 200 "OK" '(("content-type" . "text/html"))
-                                 (clairn.util:string-to-utf8 "<!doctype html><p>in frame")
+                                 (clairn/util:string-to-utf8 "<!doctype html><p>in frame")
                                  url))))
-         (window (clairn.script:make-window document :host host)))
-    (clairn.script:load-document-with-scripts window "<!doctype html><body><iframe src=f.html></iframe></body>")
-    (clairn.loop:run-until-idle (clairn.script:window-loop window) :max-ms 2000)
+         (window (clairn/script:make-window document :host host)))
+    (clairn/script:load-document-with-scripts window "<!doctype html><body><iframe src=f.html></iframe></body>")
+    (clairn/loop:run-until-idle (clairn/script:window-loop window) :max-ms 2000)
     (is-equal '(("https://example.com/a/f.html" "iframe" "https://example.com/a/" :iframe)) requests)
     (is-equal "in frame" (js window "document.querySelector('iframe').contentDocument.body.textContent"))))
 
@@ -565,10 +565,10 @@ f.src = \"data:text/html,<script>parent.postMessage([String(frameElement), (() =
   ;; as Chrome: a javascript: URL that gives a string makes a document of
   ;; it at the URL of the document it replaces; one that gives none fires
   ;; load only for a frame just inserted; pushState to javascript: throws
-  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/a/")))
-         (window (clairn.script:make-window document :host (clairn.script:make-host)))
-         (clairn.script:*console-to-stderr* nil))
-    (clairn.script:load-document-with-scripts
+  (let* ((document (clairn/dom:make-document :url (clairn/url:parse-url "https://example.com/a/")))
+         (window (clairn/script:make-window document :host (clairn/script:make-host)))
+         (clairn/script:*console-to-stderr* nil))
+    (clairn/script:load-document-with-scripts
      window "<!doctype html><body><script>var log = [];
 function make(src, name) { var f = document.createElement('iframe'); f.src = src;
   f.onload = () => log.push(name + ':' + f.contentWindow.location.href + ':' + f.contentDocument.body.textContent);
@@ -576,7 +576,7 @@ function make(src, name) { var f = document.createElement('iframe'); f.src = src
 make(\"javascript:'foo'\", 'a'); make('javascript:void 0', 'b');
 var c = make('about:blank', 'c'); c.contentWindow.location.href = \"javascript:'<b>bar</b>'\";
 </script></body>")
-    (clairn.loop:run-until-idle (clairn.script:window-loop window) :max-ms 2000)
+    (clairn/loop:run-until-idle (clairn/script:window-loop window) :max-ms 2000)
     (is-equal "a:about:blank:foo,b:about:blank:,c:about:blank:,c:about:blank:bar"
               (js window "log.slice().sort().join()"))
     (is-equal "SecurityError"
@@ -585,20 +585,20 @@ var c = make('about:blank', 'c'); c.contentWindow.location.href = \"javascript:'
 (deftest form-submission-sends-crlf-line-breaks
   ;; HTML: the line breaks of the names and values of a form are CR LF when
   ;; it is sent, in each encoding; a textarea's value has LF
-  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/a/")))
+  (let* ((document (clairn/dom:make-document :url (clairn/url:parse-url "https://example.com/a/")))
          (requests '())
-         (host (clairn.script:make-host
+         (host (clairn/script:make-host
                 :navigate (lambda (url &key replace method body content-type)
                             (declare (ignore replace))
                             (push (list url method
                                         (and content-type
                                              (subseq content-type 0 (position #\; content-type)))
-                                        (and body (clairn.encoding:decode-utf8 body)))
+                                        (and body (clairn/encoding:decode-utf8 body)))
                                   requests))))
-         (window (clairn.script:make-window document :host host))
-         (clairn.script:*console-to-stderr* nil)
+         (window (clairn/script:make-window document :host host))
+         (clairn/script:*console-to-stderr* nil)
          (crlf (format nil "~C~C" #\Return #\Newline)))
-    (clairn.script:load-document-with-scripts
+    (clairn/script:load-document-with-scripts
      window "<!doctype html><body><form action=/s><textarea name=t></textarea><input type=hidden name=h></form></body>")
     (is-equal "a\\nb\\nc,e\\r\\nf"
               (js window "var f = document.forms[0]; f.t.value = 'a\\nb\\r\\nc'; f.h.value = 'e\\r\\nf'; f.h.name = 'h\\r'; JSON.stringify(f.t.value).slice(1, -1) + ',' + JSON.stringify(new FormData(f).get('h\\r')).slice(1, -1)"))
@@ -624,20 +624,20 @@ var c = make('about:blank', 'c'); c.contentWindow.location.href = \"javascript:'
   ;; HTML: a file input without files is an entry with an empty file (no
   ;; name, application/octet-stream); multipart/form-data sends it as a
   ;; part with filename, the other encodings as its name
-  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/a/")))
+  (let* ((document (clairn/dom:make-document :url (clairn/url:parse-url "https://example.com/a/")))
          (requests '())
-         (host (clairn.script:make-host
+         (host (clairn/script:make-host
                 :navigate (lambda (url &key replace method body content-type)
                             (declare (ignore replace))
                             (push (list url method
                                         (and content-type
                                              (subseq content-type 0 (position #\; content-type)))
-                                        (and body (clairn.encoding:decode-utf8 body)))
+                                        (and body (clairn/encoding:decode-utf8 body)))
                                   requests))))
-         (window (clairn.script:make-window document :host host))
-         (clairn.script:*console-to-stderr* nil)
+         (window (clairn/script:make-window document :host host))
+         (clairn/script:*console-to-stderr* nil)
          (crlf (format nil "~C~C" #\Return #\Newline)))
-    (clairn.script:load-document-with-scripts
+    (clairn/script:load-document-with-scripts
      window "<!doctype html><body><form action=/s><input name=a value=1><input type=file name=f><input type=file name=g disabled></form></body>")
     (is-equal "true,,application/octet-stream,0,false"
               (js window "var f = document.forms[0], d = new FormData(f), v = d.get('f'); [v instanceof File, v.name, v.type, v.size, d.has('g')].join()"))
@@ -660,7 +660,7 @@ var c = make('about:blank', 'c'); c.contentWindow.location.href = \"javascript:'
                     body))
         (is (not (search "name=\"g\"" body))))
       ;; (#138) the files the user chose are sent as they are
-      (is (clairn.script:user-choose-files window (clairn.css:query-selector document "[name=f]")
+      (is (clairn/script:user-choose-files window (clairn/css:query-selector document "[name=f]")
                                            '("tests/data/files/hello.txt")))
       (let ((body (fourth (submit "post" "multipart/form-data"))))
         (is (search (format nil "name=\"f\"; filename=\"hello.txt\"~AContent-Type: text/plain~A~Ahello~A~A--"
@@ -721,17 +721,17 @@ var c = make('about:blank', 'c'); c.contentWindow.location.href = \"javascript:'
   ;; CSSOM View: a point of the viewport where no box is hit gives the root
   ;; element (as Chrome does below a short page); one outside the viewport
   ;; gives null, and a non-finite coordinate is a TypeError
-  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/")))
+  (let* ((document (clairn/dom:make-document :url (clairn/url:parse-url "https://example.com/")))
          (window nil)
-         (host (clairn.script:make-host
+         (host (clairn/script:make-host
                 :viewport-size (lambda () (values 800 600))
                 :hit-test (lambda (x y)
                             (declare (ignore x))
                             (and (< y 50)
-                                 (clairn.dom:get-element-by-id
-                                  (clairn.script:window-document window) "d"))))))
-    (setf window (clairn.script:make-window document :host host))
-    (clairn.script:load-document-with-scripts window "<!doctype html><body><div id=d>a</div></body>")
+                                 (clairn/dom:get-element-by-id
+                                  (clairn/script:window-document window) "d"))))))
+    (setf window (clairn/script:make-window document :host host))
+    (clairn/script:load-document-with-scripts window "<!doctype html><body><div id=d>a</div></body>")
     (is-equal "DIV HTML HTML null null null null HTML"
               (js window "[[10, 10], [10, 300], [0, 599], [-1, 10], [10, -1], [800, 10], [10, 600]].map(([x, y]) => { var e = document.elementFromPoint(x, y); return e ? e.tagName : 'null' }).concat(document.elementsFromPoint(10, 300).map(e => e.tagName).join()).join(' ')"))
     (is-equal "TypeError" (js window "try { document.elementFromPoint(NaN, 0) } catch (e) { e.name }"))))
@@ -739,19 +739,19 @@ var c = make('about:blank', 'c'); c.contentWindow.location.href = \"javascript:'
 (defun make-opening-context (window opened)
   "A browsing context for WINDOW (a tab) whose window.open makes another
 test window for the URL and pushes it on the list in the cons OPENED."
-  (clairn.script:make-browsing-context
+  (clairn/script:make-browsing-context
    :current (lambda () window)
    :find-fn (lambda (name)
               (loop for w in (car opened)
                     for context = (clairn/script/context::window-context w)
-                    when (equal (clairn.script:context-name context) name)
+                    when (equal (clairn/script:context-name context) name)
                       return context))
    :open-fn (lambda (url &key name opener &allow-other-keys)
               (let* ((new (make-test-window "<p>two</p>" :url url))
                      (context (make-opening-context new opened)))
-                (setf (clairn.script:context-name context) name
-                      (clairn.script:context-opener context) opener)
-                (clairn.script:attach-context new context)
+                (setf (clairn/script:context-name context) name
+                      (clairn/script:context-opener context) opener)
+                (clairn/script:attach-context new context)
                 (push new (car opened))
                 context))))
 
@@ -762,7 +762,7 @@ test window for the URL and pushes it on the list in the cons OPENED."
   ;; shows only the cross-origin members
   (let ((w1 (make-test-window "<p>one</p>"))
          (opened (list '())))
-    (clairn.script:attach-context w1 (make-opening-context w1 opened))
+    (clairn/script:attach-context w1 (make-opening-context w1 opened))
     (is-equal "null" (js w1 "String(window.open('https://example.com/two'))"))
     (is-equal 0 (length (car opened)))
     (clairn/script/context::note-user-activation w1)
@@ -897,15 +897,15 @@ test window for the URL and pushes it on the list in the cons OPENED."
   ;; (HTML) Origin-Agent-Cluster: ?1 makes the origin origin-keyed in the
   ;; browsing context group, for the documents of that origin after it; an
   ;; origin-keyed document does not set document.domain (#298)
-  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://www.example.com/")))
-         (w (clairn.script:make-window document)))
-    (clairn.script:apply-document-policies w '(("origin-agent-cluster" . "?1")))
-    (clairn.script:load-document-with-scripts w "<!doctype html><body><iframe id=f></iframe>")
-    (clairn.loop:run-until-idle (clairn.script:window-loop w) :max-ms 2000)
+  (let* ((document (clairn/dom:make-document :url (clairn/url:parse-url "https://www.example.com/")))
+         (w (clairn/script:make-window document)))
+    (clairn/script:apply-document-policies w '(("origin-agent-cluster" . "?1")))
+    (clairn/script:load-document-with-scripts w "<!doctype html><body><iframe id=f></iframe>")
+    (clairn/loop:run-until-idle (clairn/script:window-loop w) :max-ms 2000)
     (is-equal "true true" (js w "originAgentCluster + ' ' + f.contentWindow.originAgentCluster"))
     (is-equal "www.example.com" (js w "document.domain = 'example.com'; document.domain")))
   ;; (not on http:, which is not a secure context)
-  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "http://www.example.com/")))
-         (w (clairn.script:make-window document)))
-    (clairn.script:apply-document-policies w '(("origin-agent-cluster" . "?1")))
+  (let* ((document (clairn/dom:make-document :url (clairn/url:parse-url "http://www.example.com/")))
+         (w (clairn/script:make-window document)))
+    (clairn/script:apply-document-policies w '(("origin-agent-cluster" . "?1")))
     (is-equal "false" (js w "originAgentCluster"))))

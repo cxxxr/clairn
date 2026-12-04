@@ -6,8 +6,8 @@
 ;;;; Stele (tests/stele/) are here too: nothing of the core's tests refers
 ;;;; to them (scripts/lint).
 
-;;; clairn.asd names the systems of the packages of the core (clairn.util,
-;;; clairn.test...) that the files use.
+;;; clairn.asd names the systems of the packages of the core (clairn/util,
+;;; clairn/test...) that the files use.
 (find-system "clairn" nil)
 
 (defsystem "clairn-tests"

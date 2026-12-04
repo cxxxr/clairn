@@ -5,7 +5,7 @@
 ;;;; tests are for SBCL only.
 
 (defpackage :clairn-tests/browser/window
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn/browser)
   (:import-from :clairn/browser/embedder)
   (:import-from :clairn/browser/loader)
@@ -45,50 +45,50 @@ toolbar of the application).")
 (defun test-data-url (html)
   ;; (a "#" would start the fragment of the data: URL; a "?" is part of
   ;; the body, as in browsers)
-  (format nil "data:text/html,~{~A~^%23~}" (clairn.util:split-string html #\#)))
+  (format nil "data:text/html,~{~A~^%23~}" (clairn/util:split-string html #\#)))
 
 (defun open-test-browser (html)
-  (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting t))
-        (clairn.script:*console-to-stderr* nil))
-    (clairn.browser:browser-navigate browser (test-data-url html))
-    (is-equal nil (clairn.browser::browser-error browser))
-    (clairn.browser::browser-run-loop browser)
+  (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting t))
+        (clairn/script:*console-to-stderr* nil))
+    (clairn/browser:browser-navigate browser (test-data-url html))
+    (is-equal nil (clairn/browser::browser-error browser))
+    (clairn/browser::browser-run-loop browser)
     browser))
 
 (defun open-live-test-browser (html)
   "A browser whose animations run as time passes (as in a window), not
 shown as they end."
-  (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting t))
-        (clairn.script:*console-to-stderr* nil))
-    (setf (clairn.browser::browser-live-animations browser) t)
-    (clairn.browser:browser-navigate browser (test-data-url html))
-    (is-equal nil (clairn.browser::browser-error browser))
-    (clairn.browser::browser-run-loop browser)
+  (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting t))
+        (clairn/script:*console-to-stderr* nil))
+    (setf (clairn/browser::browser-live-animations browser) t)
+    (clairn/browser:browser-navigate browser (test-data-url html))
+    (is-equal nil (clairn/browser::browser-error browser))
+    (clairn/browser::browser-run-loop browser)
     browser))
 
 (defun window-pixel (browser x y)
   "The color #xRRGGBB that the window draws at X, Y of the page area."
-  (let ((canvas (clairn.platform:make-canvas (clairn.browser:browser-width browser)
-                                             (clairn.browser:browser-height browser))))
-    (clairn.browser:browser-draw browser canvas)
-    (aref (clairn.platform:canvas-pixels canvas)
-          (+ (* (+ y +view-top+) (clairn.platform:canvas-width canvas))
+  (let ((canvas (clairn/platform:make-canvas (clairn/browser:browser-width browser)
+                                             (clairn/browser:browser-height browser))))
+    (clairn/browser:browser-draw browser canvas)
+    (aref (clairn/platform:canvas-pixels canvas)
+          (+ (* (+ y +view-top+) (clairn/platform:canvas-width canvas))
              x))))
 
 (defun browser-js (browser source)
-  (clairn.browser:page-eval (clairn.browser:browser-page browser) source))
+  (clairn/browser:page-eval (clairn/browser:browser-page browser) source))
 
 (defun frame-js (browser ids source)
   "Run SOURCE in the frame of the iframe of id IDS (or of a list: the
 frame of a frame...), as its own script: its document is of another origin
 than the page when it is a data: URL."
-  (let ((window (clairn.browser::page-window (clairn.browser:browser-page browser))))
+  (let ((window (clairn/browser::page-window (clairn/browser:browser-page browser))))
     (dolist (id (if (listp ids) ids (list ids)))
       (let ((element (and window
-                          (clairn.dom:get-element-by-id (clairn.script:window-document window) id))))
-        (setf window (and element (getf (clairn.dom:node-plist element) :content-window)))))
+                          (clairn/dom:get-element-by-id (clairn/script:window-document window) id))))
+        (setf window (and element (getf (clairn/dom:node-plist element) :content-window)))))
     (if window
-        (handler-case (clairn.script:window-eval-string window source)
+        (handler-case (clairn/script:window-eval-string window source)
           (error (e) (format nil "error: ~A" e)))
         "-")))
 
@@ -107,8 +107,8 @@ than the page when it is a data: URL."
   ;; sticky box stays where it sticks (it did go back to the top)
   (let ((browser (open-test-browser
                   "<body style='margin:0'><div style='height:3000px'><nav id=side style='position:sticky;top:0;height:50px'>side</nav><p id=mark></p></div><script>addEventListener('scroll', () => { mark.textContent = 'y' + scrollY })</script>")))
-    (clairn.browser:browser-event browser '(:wheel 0 500))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-event browser '(:wheel 0 500))
+    (clairn/browser::browser-run-loop browser)
     (is-equal "y500 side 0"
               (browser-js browser "mark.textContent + ' ' + document.elementFromPoint(10, 10).id + ' ' + side.getBoundingClientRect().top"))))
 
@@ -119,13 +119,13 @@ than the page when it is a data: URL."
   ;; the page)
   (let ((browser (open-test-browser
                   "<body style='margin:0'><div id=bar style='position:fixed;top:100px;left:0;width:300px;height:50px'><span id=label>bar</span></div><div style='height:3000px'></div>")))
-    (clairn.browser:browser-event browser '(:wheel 0 500))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-event browser '(:wheel 0 500))
+    (clairn/browser::browser-run-loop browser)
     (is-equal "500 100 100 bar null"
               (browser-js browser "[scrollY, bar.getBoundingClientRect().top, bar.offsetTop, document.elementFromPoint(250, 120).id, String(bar.offsetParent)].join(' ')"))
     ;; a click in the window at the box
     (is-equal "bar"
-              (clairn.dom:get-attribute
+              (clairn/dom:get-attribute
                (clairn/browser/window::node-at browser 250 (+ +view-top+ 120))
                "id"))))
 
@@ -138,8 +138,8 @@ than the page when it is a data: URL."
   ;; hit nothing)
   (let ((browser (open-test-browser
                   "<body style='margin:0'><aside id=a style='position:fixed;left:50%;top:400px;bottom:20px;width:100px;height:0;transform:matrix(1,0,0,1,-360,5)'><a id=l href=#top style='position:absolute;display:block;top:-44px;left:10px;width:40px;height:44px;overflow:hidden'>top</a></aside><div id=s style='position:fixed;top:100px;left:100px;width:100px;height:100px;transform:scale(2)'><div id=sc style='position:absolute;top:10px;left:10px;width:10px;height:10px'></div></div><div style='height:3000px'></div>")))
-    (clairn.browser:browser-event browser '(:wheel 0 400))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-event browser '(:wheel 0 400))
+    (clairn/browser::browser-run-loop browser)
     (is-equal "400 405 361 50 50 70 70 l sc"
               (browser-js browser "[scrollY, a.getBoundingClientRect().top, l.getBoundingClientRect().top, l.getBoundingClientRect().left, s.getBoundingClientRect().top, sc.getBoundingClientRect().top, sc.getBoundingClientRect().left, document.elementFromPoint(65, 380).id, document.elementFromPoint(85, 75).id].join(' ')"))
     (is-equal '("l" "sc")
@@ -147,9 +147,9 @@ than the page when it is a data: URL."
                         (let ((node (clairn/browser/window::node-at
                                      browser (first point)
                                      (+ +view-top+ (second point)))))
-                          (unless (or (null node) (clairn.dom:element-p node))
-                            (setf node (clairn.dom:node-parent node)))
-                          (and node (clairn.dom:get-attribute node "id"))))
+                          (unless (or (null node) (clairn/dom:element-p node))
+                            (setf node (clairn/dom:node-parent node)))
+                          (and node (clairn/dom:get-attribute node "id"))))
                       '((65 380) (85 75))))))
 
 #-(and clysm (not clysm-native))
@@ -160,14 +160,14 @@ than the page when it is a data: URL."
   ;; viewport).  Its offsetParent is that ancestor, as in Chrome.
   (let ((browser (open-test-browser
                   "<body style='margin:0'><div style='height:300px'></div><div id=t style='transform:translateX(0);height:100px'><div id=f style='position:fixed;top:10px;left:20px;width:50px;height:30px;background:red'></div></div><div id=g style='filter:blur(0);height:100px'><div id=gf style='position:fixed;bottom:0;left:0;width:50px;height:30px'></div></div><div id=c style='contain:paint;height:100px'><div id=cf style='position:fixed;top:0;left:0;width:50px;height:30px'></div></div><div id=w style='will-change:transform;height:100px'><div id=wf style='position:fixed;top:0;left:0;width:50px;height:30px'></div></div><div id=p style='perspective:100px;height:100px'><div id=pf style='position:fixed;top:0;left:0;width:50px;height:30px'></div></div><div style='height:3000px'></div>")))
-    (clairn.browser:browser-event browser '(:wheel 0 200))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-event browser '(:wheel 0 200))
+    (clairn/browser::browser-run-loop browser)
     (is-equal "200 110 20 270 300 400 500 f t 10"
               (browser-js browser "[scrollY, f.getBoundingClientRect().top, f.getBoundingClientRect().left, gf.getBoundingClientRect().top, cf.getBoundingClientRect().top, wf.getBoundingClientRect().top, pf.getBoundingClientRect().top, document.elementFromPoint(30, 115).id, f.offsetParent.id, f.offsetTop].join(' ')"))
     ;; a click in the window, and the painting: the red box is where
     ;; the page has it
     (is-equal "f"
-              (clairn.dom:get-attribute
+              (clairn/dom:get-attribute
                (clairn/browser/window::node-at browser 30 (+ +view-top+ 115))
                "id"))
     (is-equal #xFF0000 (window-pixel browser 30 115))))
@@ -179,15 +179,15 @@ than the page when it is a data: URL."
   ;; document is passive: it cannot stop the scroll.
   (let ((browser (open-test-browser
                   "<body style='margin:0'><div id=a style='height:100px'>a</div><div id=b style='height:100px'>b</div><div style='height:3000px'></div><script>log = []; document.body.addEventListener('wheel', e => log.push(e.type + ':' + e.target.id + ':' + e.deltaY + ':' + e.clientY + ':' + e.cancelable)); b.addEventListener('wheel', e => e.preventDefault()); document.addEventListener('wheel', e => e.preventDefault())</script>")))
-    (clairn.browser:browser-event browser (list :mouse-move 10 (+ +view-top+ 50)))
-    (clairn.browser:browser-event browser '(:wheel 0 100))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-event browser (list :mouse-move 10 (+ +view-top+ 50)))
+    (clairn/browser:browser-event browser '(:wheel 0 100))
+    (clairn/browser::browser-run-loop browser)
     (is-equal "wheel:a:100:50:true 100"
               (browser-js browser "log.splice(0).join(' ') + ' ' + scrollY"))
     (browser-js browser "scrollTo(0, 0)")
-    (clairn.browser:browser-event browser (list :mouse-move 10 (+ +view-top+ 150)))
-    (clairn.browser:browser-event browser '(:wheel 0 100))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-event browser (list :mouse-move 10 (+ +view-top+ 150)))
+    (clairn/browser:browser-event browser '(:wheel 0 100))
+    (clairn/browser::browser-run-loop browser)
     (is-equal "wheel:b:100:150:true 0"
               (browser-js browser "log.splice(0).join(' ') + ' ' + scrollY"))))
 
@@ -199,15 +199,15 @@ than the page when it is a data: URL."
   (let ((browser (open-test-browser
                   "<body style='margin:0'><div style='height:100px'></div><div id=s style='overflow:auto;height:200px;width:300px'><div style='height:50px'></div><div id=f style='position:fixed;top:400px;left:400px;width:50px;height:30px;background:red'><div id=fa style='position:absolute;top:5px;left:5px;width:10px;height:10px'></div></div><div id=r style='position:relative'><div id=rf style='position:fixed;top:450px;left:500px;width:50px;height:30px;background:blue'></div></div><div style='height:2000px'></div></div><div style='height:3000px'></div>")))
     ;; the wheel over the container scrolls it, then the page
-    (clairn.browser:browser-event browser (list :mouse-move 100 (+ +view-top+ 150)))
-    (clairn.browser:browser-event browser '(:wheel 0 100))
-    (clairn.browser:browser-event browser (list :mouse-move 700 (+ +view-top+ 550)))
-    (clairn.browser:browser-event browser '(:wheel 0 150))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-event browser (list :mouse-move 100 (+ +view-top+ 150)))
+    (clairn/browser:browser-event browser '(:wheel 0 100))
+    (clairn/browser:browser-event browser (list :mouse-move 700 (+ +view-top+ 550)))
+    (clairn/browser:browser-event browser '(:wheel 0 150))
+    (clairn/browser::browser-run-loop browser)
     (is-equal "150 400 405 450 f rf 400 3300"
               (browser-js browser "[scrollY, f.getBoundingClientRect().top, fa.getBoundingClientRect().top, rf.getBoundingClientRect().top, document.elementFromPoint(420, 420).id, document.elementFromPoint(510, 460).id, f.offsetTop, document.documentElement.scrollHeight].join(' ')"))
     (is-equal "f"
-              (clairn.dom:get-attribute
+              (clairn/dom:get-attribute
                (clairn/browser/window::node-at browser 440 (+ +view-top+ 420))
                "id"))
     (is-equal '(#xFF0000 #x0000FF)
@@ -255,13 +255,13 @@ than the page when it is a data: URL."
   (let ((browser (open-test-browser
                   "<!doctype html><body style='margin:0'><div id=row style='width:3000px;height:100px;position:relative'><div id=st style='position:sticky;left:10px;width:80px;height:50px;background:green'></div><div id=n style='position:absolute;left:500px;top:60px;width:100px;height:30px;background:blue'></div></div><div id=fx style='position:fixed;left:100px;top:200px;width:60px;height:40px;background:red'></div><div style='width:2000px;height:2000px'></div>"))
         (expression "[scrollX, pageXOffset, scrollY, document.documentElement.scrollLeft, n.getBoundingClientRect().left, fx.getBoundingClientRect().left, st.getBoundingClientRect().left, document.elementFromPoint(250, 70).id, document.elementFromPoint(120, 210).id, document.elementFromPoint(20, 20).id, fx.offsetLeft, n.offsetLeft].join(' ')"))
-    (clairn.browser:browser-event browser '(:wheel 300 0))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-event browser '(:wheel 300 0))
+    (clairn/browser::browser-run-loop browser)
     ;; (as in Chrome)
     (is-equal "300 300 0 300 200 100 10 n fx st 100 500" (browser-js browser expression))
     (is-equal '("n" "fx" "st")
               (mapcar (lambda (point)
-                        (clairn.dom:get-attribute
+                        (clairn/dom:get-attribute
                          (clairn/browser/window::node-at browser (first point)
                                                   (+ +view-top+
                                                      (second point)))
@@ -270,13 +270,13 @@ than the page when it is a data: URL."
     (is-equal '(#x0000FF #xFF0000 #x008000)
               (list (window-pixel browser 250 70) (window-pixel browser 120 210)
                     (window-pixel browser 20 20)))
-    (clairn.browser:browser-event browser '(:key :right))
+    (clairn/browser:browser-event browser '(:key :right))
     (clairn/browser/window::finish-user-scrolls browser)
-    (is-equal 340 (round (clairn.browser::browser-scroll-x browser)))
+    (is-equal 340 (round (clairn/browser::browser-scroll-x browser)))
     (browser-js browser "scrollTo(310, 50)")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "310 310 50 310 190 100 10  fx row 100 500" (browser-js browser expression))
-    (is-equal 310 (round (clairn.browser::browser-scroll-x browser)))
+    (is-equal 310 (round (clairn/browser::browser-scroll-x browser)))
     ;; not further than the page goes
     (browser-js browser "scrollBy(5000, 0)")
     (is-equal "2200" (browser-js browser "String(scrollX)")))
@@ -284,7 +284,7 @@ than the page when it is a data: URL."
   ;; script does (as in Chrome)
   (let ((browser (open-test-browser
                   "<!doctype html><body style='margin:0;overflow-x:hidden'><div style='width:3000px;height:2000px'></div>")))
-    (clairn.browser:browser-event browser '(:wheel 300 0))
+    (clairn/browser:browser-event browser '(:wheel 300 0))
     (is-equal "0 200" (browser-js browser "[scrollX, (scrollTo(200, 0), scrollX)].join(' ')"))))
 
 #-(and clysm (not clysm-native))
@@ -293,12 +293,12 @@ than the page when it is a data: URL."
   (let ((browser (open-test-browser
                   "<meta charset=utf-8><body style='margin:0'><a id=go href='#意味'>go</a><a id=up href='#top'>top</a><div style='height:2000px'></div><h2 id=意味 style='margin:0'>x</h2><div style='height:2000px'></div>")))
     (browser-js browser "go.click()")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "0" (browser-js browser "String(document.getElementById('意味').getBoundingClientRect().top)"))
-    (clairn.browser:browser-back browser)
+    (clairn/browser:browser-back browser)
     (is-equal "0" (browser-js browser "String(scrollY)"))
     (browser-js browser "scrollTo(0, 500); up.click()")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "0" (browser-js browser "String(scrollY)"))))
 
 #-(and clysm (not clysm-native))
@@ -307,15 +307,15 @@ than the page when it is a data: URL."
   ;; innermost inline box there that does (the link, not the sup around it)
   (let* ((browser (open-test-browser
                    "<body style='margin:0'><p>see <sup id=s><a id=go href='#x'><span style='pointer-events:none'><span>[</span>1<span>]</span></span></a></sup> here</p><div style='height:2000px'></div><p id=x>x</p><div style='height:2000px'></div>"))
-         (link (first (clairn.css:query-selector-all
-                       (clairn.browser::page-document (clairn.browser:browser-page browser))
+         (link (first (clairn/css:query-selector-all
+                       (clairn/browser::page-document (clairn/browser:browser-page browser))
                        "#go"))))
     (multiple-value-bind (x y) (clairn/browser/window::element-center browser link)
       (is-equal "go" (browser-js browser (format nil "document.elementFromPoint(~D, ~D).id"
                                                  x (- y +view-top+))))
-      (clairn.browser:browser-event browser (list :mouse-down x y 1))
-      (clairn.browser:browser-event browser (list :mouse-up x y 1)))
-    (clairn.browser::browser-run-loop browser)
+      (clairn/browser:browser-event browser (list :mouse-down x y 1))
+      (clairn/browser:browser-event browser (list :mouse-up x y 1)))
+    (clairn/browser::browser-run-loop browser)
     (is-equal "#x" (browser-js browser "location.hash"))))
 
 #-(and clysm (not clysm-native))
@@ -328,40 +328,40 @@ than the page when it is a data: URL."
     (flet ((top (id)
              (browser-js browser (format nil "String(document.getElementById('~A').getBoundingClientRect().top)" id))))
       (browser-js browser "a1.click()")
-      (clairn.browser::browser-run-loop browser)
+      (clairn/browser::browser-run-loop browser)
       (is-equal "0" (top "t1"))
       (browser-js browser "scrollTo(0, scrollY + 300); a2.click()")
-      (clairn.browser::browser-run-loop browser)
+      (clairn/browser::browser-run-loop browser)
       (is-equal "0" (top "t2"))
-      (clairn.browser:browser-back browser)
+      (clairn/browser:browser-back browser)
       (is-equal "#t1" (browser-js browser "location.hash"))
       (is-equal "0" (top "t1"))
       (browser-js browser "scrollTo(0, scrollY + 300)")
-      (clairn.browser:browser-forward browser)
+      (clairn/browser:browser-forward browser)
       (is-equal "0" (top "t2"))
       (browser-js browser "history.scrollRestoration = 'manual'")
-      (clairn.browser:browser-back browser)
+      (clairn/browser:browser-back browser)
       (is-equal "#t1" (browser-js browser "location.hash"))
       (is-equal "0" (top "t2")))))
 
 (defun run-test-script (url commands &key (scripting t))
   "Go to URL in a browser 800 x 600 and run COMMANDS in it, as the `open`
 command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
-  (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600
+  (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600
                                               :scripting scripting)))
-    (clairn.browser:browser-navigate browser url)
-    (clairn.browser:browser-run-loop browser :max-ms 8000)
+    (clairn/browser:browser-navigate browser url)
+    (clairn/browser:browser-run-loop browser :max-ms 8000)
     (dolist (command commands)
-      (let ((page-before (clairn.browser:browser-page browser)))
-        (unless (clairn.browser:browser-script-command browser command)
+      (let ((page-before (clairn/browser:browser-page browser)))
+        (unless (clairn/browser:browser-script-command browser command)
           (format t "unknown command ~A~%" command))
-        (clairn.browser:browser-run-loop
-         browser :max-ms (if (eq page-before (clairn.browser:browser-page browser)) 3000 8000))))
+        (clairn/browser:browser-run-loop
+         browser :max-ms (if (eq page-before (clairn/browser:browser-page browser)) 3000 8000))))
     browser))
 
 (defun script-output (url commands &key (scripting t))
-  (let ((clairn.script:*console-to-stderr* nil))
-    (clairn.util:split-string
+  (let ((clairn/script:*console-to-stderr* nil))
+    (clairn/util:split-string
      (with-output-to-string (*standard-output*)
        (run-test-script url commands :scripting scripting))
      #\Newline)))
@@ -374,16 +374,16 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   (let ((browser (open-test-browser
                   "<script>history.replaceState({page: 'first'}, '', '#a'); history.pushState({page: 'load'}, '', '#b'); addEventListener('popstate', e => { document.title = 'pop:' + JSON.stringify(e.state) })</script>")))
     (is-equal "2" (browser-js browser "history.length"))
-    (is (clairn.util:string-suffix-p "#b" (clairn.browser:browser-url browser)))
+    (is (clairn/util:string-suffix-p "#b" (clairn/browser:browser-url browser)))
     (browser-js browser "history.pushState({page: 'second'}, ''); 1")
     (is-equal "3" (browser-js browser "history.length"))
-    (clairn.browser:browser-back browser)
+    (clairn/browser:browser-back browser)
     (is-equal "pop:{\"page\":\"load\"} #b"
               (browser-js browser "document.title + ' ' + location.hash"))
-    (clairn.browser:browser-back browser)
+    (clairn/browser:browser-back browser)
     (is-equal "pop:{\"page\":\"first\"} #a {\"page\":\"first\"}"
               (browser-js browser "document.title + ' ' + location.hash + ' ' + JSON.stringify(history.state)"))
-    (is (clairn.util:string-suffix-p "#a" (clairn.browser:browser-url browser)))))
+    (is (clairn/util:string-suffix-p "#a" (clairn/browser:browser-url browser)))))
 
 #-(and clysm (not clysm-native))
 (deftest history-back-while-the-page-loads
@@ -391,7 +391,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; the page has its entries (WPT history_back.html); it was dropped
   (let ((browser (open-test-browser
                   "<script>history.pushState(1, '', '#x1'); history.pushState(2, '', '#x2'); addEventListener('popstate', e => { document.title = 'pop:' + e.state }); history.back()</script>")))
-    (clairn.browser:browser-wait browser 100)
+    (clairn/browser:browser-wait browser 100)
     (is-equal "pop:1 #x1" (browser-js browser "document.title + ' ' + location.hash"))
     (is-equal "3" (browser-js browser "history.length"))))
 
@@ -403,7 +403,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   (let ((browser (open-test-browser
                   "<script>history.pushState(1, '', '#x1'); history.pushState(2, '', '#x2'); history.pushState(3, '', '#x3')</script>")))
     (is-equal "#x3" (browser-js browser "history.go(-1); history.go(-2); location.hash"))
-    (clairn.browser:browser-wait browser 100)
+    (clairn/browser:browser-wait browser 100)
     ;; #x3 -> #x2 -> the first entry
     (is-equal "null|" (browser-js browser "String(history.state) + '|' + location.hash"))))
 
@@ -412,19 +412,19 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; without a window, window.open makes a browsing context shown nowhere:
   ;; it has about:blank at once, then loads its URL; its name finds it.
   ;; (Without the popup blocker, as scripts/wpt-run: no user acts here.)
-  (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600
+  (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600
                                               :scripting t
-                                              :embedder (clairn.browser:make-headless-embedder)))
-        (clairn.script:*console-to-stderr* nil)
-        (clairn.script:*block-popups* nil))
-    (clairn.browser:browser-navigate
+                                              :embedder (clairn/browser:make-headless-embedder)))
+        (clairn/script:*console-to-stderr* nil)
+        (clairn/script:*block-popups* nil))
+    (clairn/browser:browser-navigate
      browser (test-data-url "<script>var w = window.open('data:text/html,<title>t</title>', 'n'); var early = w.document.URL</script>"))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "about:blank" (browser-js browser "early"))
     (is-equal "true" (browser-js browser "window.open('', 'n') === w && w.opener === window"))
     (let ((contexts (clairn/browser/embedder::related-contexts browser)))
       (is-equal 2 (length contexts))
-      (is-equal "t" (clairn.browser:browser-title (second contexts))))))
+      (is-equal "t" (clairn/browser:browser-title (second contexts))))))
 
 #-(and clysm (not clysm-native))
 (deftest scroll-by-scripts-while-the-page-loads-is-shown
@@ -432,7 +432,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; scrolled there (it showed the top while scrollY said 1000)
   (let ((browser (open-test-browser
                   "<body style='margin:0'><div style='height:5000px'>x</div><script>scrollTo(0, 1000)</script>")))
-    (is (= 1000 (clairn.browser:browser-scroll-y browser)))
+    (is (= 1000 (clairn/browser:browser-scroll-y browser)))
     (is-equal "1000" (browser-js browser "scrollY"))))
 
 #-(and clysm (not clysm-native))
@@ -442,22 +442,22 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; (Without the back/forward cache.)
   (let* ((clairn/browser/window::*page-cache-limit* 0)
          (browser (open-test-browser "<p>first</p>"))
-        (clairn.script:*console-to-stderr* nil)
+        (clairn/script:*console-to-stderr* nil)
         (lengths "[L1, L2, L3, history.length].join(' ')"))
-    (clairn.browser:browser-navigate
+    (clairn/browser:browser-navigate
      browser (test-data-url "<script>L1 = history.length; history.pushState(null, '', '#p'); L2 = history.length; setTimeout(() => { L3 = history.length }, 0)</script>"))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "2 3 3 3" (browser-js browser lengths))
-    (clairn.browser:browser-back browser)
-    (clairn.browser:browser-back browser)
+    (clairn/browser:browser-back browser)
+    (clairn/browser:browser-back browser)
     (is-equal "first" (browser-js browser "document.body.textContent"))
     ;; going forward loads the page again: its pushState replaces the
     ;; entries after it
-    (clairn.browser:browser-forward browser)
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-forward browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "3 3 3 3" (browser-js browser lengths))
-    (clairn.browser:browser-reload browser)
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-reload browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "3 4 4 4" (browser-js browser lengths))))
 
 #-(and clysm (not clysm-native))
@@ -465,24 +465,24 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; as Chrome: the page is scrolled to the fragment of its URL after the
   ;; scripts that ran while it loaded, not to that of the URL requested
   (flet ((open-at-x (script)
-           (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting t))
-                 (clairn.script:*console-to-stderr* nil))
-             (clairn.browser:browser-navigate
+           (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting t))
+                 (clairn/script:*console-to-stderr* nil))
+             (clairn/browser:browser-navigate
               browser
-              (clairn.util:concat
+              (clairn/util:concat
                (test-data-url
-                (clairn.util:concat
+                (clairn/util:concat
                  "<body style='margin:0'><div style='height:2000px'></div><div id=x style='height:2000px'>x</div><div id=y style='height:4000px'>y</div><script>"
                  script "</script>"))
                "#x"))
-             (clairn.browser::browser-run-loop browser)
+             (clairn/browser::browser-run-loop browser)
              browser)))
-    (is (= 2000 (clairn.browser:browser-scroll-y (open-at-x ""))))
+    (is (= 2000 (clairn/browser:browser-scroll-y (open-at-x ""))))
     (let ((browser (open-at-x "history.replaceState(null, '', '#y')")))
-      (is (= 4000 (clairn.browser:browser-scroll-y browser)))
+      (is (= 4000 (clairn/browser:browser-scroll-y browser)))
       (is-equal "#y" (browser-js browser "location.hash")))
     (let ((browser (open-at-x "history.replaceState(null, '', location.href.split('#')[0])")))
-      (is (= 0 (clairn.browser:browser-scroll-y browser)))
+      (is (= 0 (clairn/browser:browser-scroll-y browser)))
       (is-equal "" (browser-js browser "location.hash")))))
 
 #-(and clysm (not clysm-native))
@@ -492,18 +492,18 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; document (popstate), not a new load
   (let* ((browser (open-test-browser
                    "<script>n = 0; setInterval(() => { n++ }, 1); addEventListener('popstate', () => { document.title = 'pop' })</script>"))
-         (old (clairn.browser:browser-page browser)))
+         (old (clairn/browser:browser-page browser)))
     (browser-js browser "history.pushState(null, '', '#a'); 1")
-    (clairn.browser:browser-reload browser)
-    (clairn.browser::browser-run-loop browser :max-ms 50)
-    (is (not (eq old (clairn.browser:browser-page browser))))
-    (is (clairn/script/host::window-closed (clairn.browser:page-window old)))
-    (let ((count (clairn.browser:page-eval old "n")))
-      (clairn.browser:run-page-loop old :max-ms 50)
-      (is-equal count (clairn.browser:page-eval old "n")))
+    (clairn/browser:browser-reload browser)
+    (clairn/browser::browser-run-loop browser :max-ms 50)
+    (is (not (eq old (clairn/browser:browser-page browser))))
+    (is (clairn/script/host::window-closed (clairn/browser:page-window old)))
+    (let ((count (clairn/browser:page-eval old "n")))
+      (clairn/browser:run-page-loop old :max-ms 50)
+      (is-equal count (clairn/browser:page-eval old "n")))
     (browser-js browser "marker = 'new'")
-    (clairn.browser:browser-back browser)
-    (clairn.browser::browser-run-loop browser :max-ms 50)
+    (clairn/browser:browser-back browser)
+    (clairn/browser::browser-run-loop browser :max-ms 50)
     (is-equal "pop new " (browser-js browser "document.title + ' ' + marker + ' ' + location.hash"))))
 
 #-(and clysm (not clysm-native))
@@ -513,18 +513,18 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   (let ((browser (open-test-browser
                   "<body style='margin:0'><div style='height:1000px'></div><div id=a style='height:2000px'>a</div><div id=b style='height:4000px'>b</div><script>L = []; addEventListener('popstate', () => { L.push('pop ' + scrollY + ' ' + location.hash); setTimeout(() => L.push('timeout ' + scrollY), 0); Promise.resolve().then(() => L.push('micro ' + scrollY)) }); addEventListener('hashchange', () => L.push('hash ' + scrollY + ' ' + location.hash))</script>")))
     (browser-js browser "location.hash = 'a'")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (browser-js browser "location.hash = 'b'")
-    (clairn.browser::browser-run-loop browser)
-    (is (= 3000 (clairn.browser:browser-scroll-y browser)))
+    (clairn/browser::browser-run-loop browser)
+    (is (= 3000 (clairn/browser:browser-scroll-y browser)))
     (browser-js browser "L.length = 0")
-    (clairn.browser:browser-back browser)
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-back browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "pop 3000 #a, micro 3000, hash 1000 #a, timeout 1000"
               (browser-js browser "L.join(', ')"))
     (browser-js browser "L.length = 0")
-    (clairn.browser:browser-back browser)
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-back browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "pop 1000 , micro 1000, hash 0 , timeout 0"
               (browser-js browser "L.join(', ')"))))
 
@@ -536,19 +536,19 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; closes it
   (let ((browser (open-test-browser
                   "<style>body { margin: 0 } #wrap { position: relative; z-index: 1; overflow: hidden; width: 10px; height: 10px; opacity: 0.5 } #cover { position: fixed; z-index: 9999; top: 0; left: 0; right: 0; bottom: 0; background: red } dialog { width: 200px; height: 100px; padding: 0; border: 0; background: lime } dialog::backdrop { background: blue }</style><div id=wrap><dialog id=d><button id=in>in</button></dialog></div><div id=cover><button id=behind style='margin: 100px'>behind</button></div><div style='height: 3000px'></div><script>var log = []; behind.onclick = () => log.push('behind')</script>"))
-        (canvas (clairn.platform:make-canvas 800 600)))
+        (canvas (clairn/platform:make-canvas 800 600)))
     (flet ((color-at (x y)
-             (clairn.browser:browser-draw browser canvas)
-             (logand #xFFFFFF (aref (clairn.platform:canvas-pixels canvas)
+             (clairn/browser:browser-draw browser canvas)
+             (logand #xFFFFFF (aref (clairn/platform:canvas-pixels canvas)
                                     (+ (* (+ y +view-top+) 800) x)))))
       (multiple-value-bind (bx by)
           (clairn/browser/window::element-center
-           browser (clairn.dom:get-element-by-id
-                    (clairn.browser::page-document (clairn.browser:browser-page browser))
+           browser (clairn/dom:get-element-by-id
+                    (clairn/browser::page-document (clairn/browser:browser-page browser))
                     "behind"))
-        (clairn.browser:browser-event browser '(:wheel 0 200))
+        (clairn/browser:browser-event browser '(:wheel 0 200))
         (browser-js browser "d.showModal()")
-        (clairn.browser::browser-run-loop browser)
+        (clairn/browser::browser-run-loop browser)
         (let ((height (- 600 +view-top+)))
           (is-equal (format nil "300 ~D d d in" (round (- height 100) 2))
                     (browser-js browser (format nil "[d.getBoundingClientRect().left, d.getBoundingClientRect().top, document.elementFromPoint(400, ~D).id, document.elementFromPoint(5, 5).id, document.activeElement.id].join(' ')" (round height 2))))
@@ -556,12 +556,12 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
           (is-equal #x0000FF (color-at 5 5)))
         ;; the button behind gets no click (the backdrop does: as in
         ;; Chrome, the dialog takes the focus)
-        (clairn.browser:browser-event browser (list :mouse-down bx by 1))
-        (clairn.browser:browser-event browser (list :mouse-up bx by 1))
-        (clairn.browser::browser-run-loop browser)
+        (clairn/browser:browser-event browser (list :mouse-down bx by 1))
+        (clairn/browser:browser-event browser (list :mouse-up bx by 1))
+        (clairn/browser::browser-run-loop browser)
         (is-equal "d" (browser-js browser "log.join() + document.activeElement.id"))
-        (clairn.browser:browser-event browser '(:key :escape))
-        (clairn.browser::browser-run-loop browser)
+        (clairn/browser:browser-event browser '(:key :escape))
+        (clairn/browser::browser-run-loop browser)
         (is-equal "false" (browser-js browser "String(d.open)"))
         (is-equal #xFF0000 (color-at 5 5))))))
 
@@ -572,14 +572,14 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; the button behind (and closes the popover)
   (let ((browser (open-test-browser
                   "<style>body { margin: 0 } #p { width: 200px; height: 100px; padding: 0; border: 0; background: lime } #p::backdrop { background: blue }</style><button id=behind style='margin: 100px'>behind</button><div id=p popover></div><script>var log = []; behind.onclick = () => log.push('behind')</script>"))
-        (canvas (clairn.platform:make-canvas 800 600)))
+        (canvas (clairn/platform:make-canvas 800 600)))
     (flet ((color-at (x y)
-             (clairn.browser:browser-draw browser canvas)
-             (logand #xFFFFFF (aref (clairn.platform:canvas-pixels canvas)
+             (clairn/browser:browser-draw browser canvas)
+             (logand #xFFFFFF (aref (clairn/platform:canvas-pixels canvas)
                                     (+ (* (+ y +view-top+) 800) x)))))
       (is-equal #xFFFFFF (color-at 5 5))
       (browser-js browser "p.showPopover()")
-      (clairn.browser::browser-run-loop browser)
+      (clairn/browser::browser-run-loop browser)
       (let ((height (- 600 +view-top+)))
         (is-equal #x00FF00 (color-at 400 (round height 2))))
       (is-equal #x0000FF (color-at 5 5))
@@ -596,7 +596,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   (let ((browser (open-test-browser
                   "<!doctype html><div id=d>x</div><dialog id=o open>open</dialog><dialog id=m>modal</dialog><div id=p popover>pop</div><div id=q popover>pop2</div><style>#q::backdrop{width:10px;background:red}</style>")))
     (browser-js browser "m.showModal(); p.showPopover()")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "d absolute block rgba(0, 0, 0, 0) auto|o absolute block rgba(0, 0, 0, 0) auto|m fixed block rgba(0, 0, 0, 0.1) 0px|p fixed block rgba(0, 0, 0, 0) 0px|q absolute block rgb(255, 0, 0) 10px|true true"
               (browser-js browser "[...'dompq'].map(i => { const s = getComputedStyle(document.getElementById(i), '::backdrop'); return i + ' ' + s.position + ' ' + s.display + ' ' + s.backgroundColor + ' ' + (i == 'q' ? s.width : s.top) }).join('|') + '|' + ['m', 'p'].map(i => getComputedStyle(document.getElementById(i), '::backdrop').width == innerWidth + 'px').join(' ')"))))
 
@@ -606,14 +606,14 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   "Click the middle of the element SELECTOR with the mouse, as the user does."
   (let ((element (clairn/browser/window::shown-element browser selector)))
     (multiple-value-bind (x y) (clairn/browser/window::element-center browser element)
-      (clairn.browser:browser-event browser (list :mouse-move x y))
-      (clairn.browser:browser-event browser (list :mouse-down x y 1))
-      (clairn.browser:browser-event browser (list :mouse-up x y 1)))
-    (clairn.browser::browser-run-loop browser)))
+      (clairn/browser:browser-event browser (list :mouse-move x y))
+      (clairn/browser:browser-event browser (list :mouse-down x y 1))
+      (clairn/browser:browser-event browser (list :mouse-up x y 1)))
+    (clairn/browser::browser-run-loop browser)))
 
 (defun press-key (browser name &key ctrl alt shift)
-  (clairn.browser:browser-event browser (list :key name ctrl alt shift))
-  (clairn.browser::browser-run-loop browser))
+  (clairn/browser:browser-event browser (list :key name ctrl alt shift))
+  (clairn/browser::browser-run-loop browser))
 
 (defun active-id (browser)
   (browser-js browser "document.activeElement.id"))
@@ -746,7 +746,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (press-key browser :tab)
       (is-equal "c true" (state))
       (browser-js browser "l.focus()")
-      (clairn.browser::browser-run-loop browser)
+      (clairn/browser::browser-run-loop browser)
       (is-equal "l true" (state))
       ;; the ring around the link: dark, outside its box
       (multiple-value-bind (x y) (clairn/browser/window::element-center browser (clairn/browser/window::selected-element browser "#l"))
@@ -769,7 +769,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal '(40 533 1026 533 493)
               (loop for (key shift) in '((:down) (:page-down) (:space) (:space t) (:up))
                     collect (progn (press-key browser key :shift shift)
-                                   (round (clairn.browser:browser-scroll-y browser)))))))
+                                   (round (clairn/browser:browser-scroll-y browser)))))))
 
 #-(and clysm (not clysm-native))
 (deftest arrow-keys-check-the-next-radio-button
@@ -811,7 +811,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (press-key browser :page-down)
       (is-equal "612 0" (state))
       (click-element browser "#out")
-      (let ((y (round (clairn.browser:browser-scroll-y browser))))
+      (let ((y (round (clairn/browser:browser-scroll-y browser))))
         (press-key browser :page-down)
         (is-equal (format nil "612 ~D" (+ y 493)) (state))))))
 
@@ -842,8 +842,8 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
 <form id=f8 onsubmit='sub(event)'><input id=a8><fieldset disabled><button>x</button></fieldset></form>")))
     (flet ((enter (id)
              (browser-js browser (format nil "L = ''; ~A.focus(); 1" id))
-             (clairn.browser:browser-event browser '(:key :return))
-             (clairn.browser::browser-run-loop browser :max-ms 50)
+             (clairn/browser:browser-event browser '(:key :return))
+             (clairn/browser::browser-run-loop browser :max-ms 50)
              (browser-js browser "L")))
       (is-equal "" (enter "a1"))
       (is-equal "" (enter "a2"))
@@ -863,9 +863,9 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal "aaaa bbbb cccc dddd\\nee"
               (browser-js browser "JSON.stringify(document.forms[0].t.value).slice(1, -1)"))
     (browser-js browser "document.forms[0].submit(); 1")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "data:text/html,r?t=aaaa+bbbb+%0D%0Acccc+dddd%0D%0Aee"
-              (clairn.browser::browser-url browser))))
+              (clairn/browser::browser-url browser))))
 
 #-(and clysm (not clysm-native))
 (deftest going-back-gives-the-form-controls-their-values
@@ -877,10 +877,10 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
          (browser (open-test-browser
                   "<form><input name=q id=q value=ab><input type=password id=pw><input id=ac autocomplete=off><input type=checkbox id=c><input type=radio name=r id=r1 checked><input type=radio name=r id=r2><select id=s><option>a<option>b</select><select id=m multiple><option selected>x<option>y</select><textarea id=t>t</textarea><input type=hidden id=h value=h0></form><form autocomplete=off><input id=fo></form><script>V = () => [q.value, pw.value, ac.value, c.checked, r2.checked, s.value, [...m.selectedOptions].map(o => o.value).join('+'), t.value, h.value, fo.value].join('|'); document.addEventListener('DOMContentLoaded', () => { D = V() }); q.oninput = q.onchange = () => { E = 1 }; E = 0</script>")))
     (browser-js browser "q.value = 'zz'; pw.value = 'p'; ac.value = 'a'; c.checked = true; r2.checked = true; s.value = 'b'; m.options[1].selected = true; t.value = 'l1\\nl2'; h.value = 'h1'; fo.value = 'f'; 1")
-    (clairn.browser:browser-navigate browser "data:text/html,other")
-    (clairn.browser::browser-run-loop browser)
-    (clairn.browser:browser-back browser)
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-navigate browser "data:text/html,other")
+    (clairn/browser::browser-run-loop browser)
+    (clairn/browser:browser-back browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "ab|||false|false|a|x|t|h0|" (browser-js browser "D"))
     (is-equal "zz|||true|true|b|x+y|l1\\nl2|h0|"
               (browser-js browser "JSON.stringify(V()).slice(1, -1)"))
@@ -895,10 +895,10 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   (let ((browser (open-test-browser
                   "<input id=ac autocomplete=off><a id=l href='data:text/html,b'>b</a><script>L = 0; E = []; onload = () => L++; onpagehide = e => { E.push('hide ' + e.persisted); if (e.persisted) setTimeout(() => { T = 1 }, 0) }; onpageshow = e => E.push('show ' + e.persisted + ' ' + typeof T); document.addEventListener('freeze', () => E.push('freeze')); document.addEventListener('resume', () => E.push('resume'))</script>")))
     (browser-js browser "ac.value = 'typed'; l.focus(); X = {k: 1}; 1")
-    (clairn.browser:browser-navigate browser "data:text/html,other")
-    (clairn.browser::browser-wait browser 100)
-    (clairn.browser:browser-back browser)
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-navigate browser "data:text/html,other")
+    (clairn/browser::browser-wait browser 100)
+    (clairn/browser:browser-back browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "typed l 1 1 1" (browser-js browser "[ac.value, document.activeElement.id, X.k, L, T].join(' ')"))
     ;; (the timer set as the page was left ran only when it came back)
     (is-equal "show false undefined,hide true,freeze,resume,show true undefined"
@@ -907,8 +907,8 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal 0 (clairn/browser/window::browser-index browser))
     ;; forward: the other page also comes from the cache
     (let ((other (clairn/browser/window::browser-cached browser)))
-      (clairn.browser:browser-forward browser)
-      (is (eq (first other) (clairn.browser:browser-page browser))))))
+      (clairn/browser:browser-forward browser)
+      (is (eq (first other) (clairn/browser:browser-page browser))))))
 
 #-(and clysm (not clysm-native))
 (deftest the-back-forward-cache-keeps-a-few-pages
@@ -916,17 +916,17 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; history, a replacing one) are let go of, and those beyond the limit
   (let ((browser (open-test-browser "<p>0</p>")))
     (loop for i from 1 to 5
-          do (clairn.browser:browser-navigate browser (test-data-url (format nil "<p>~D</p>" i))))
+          do (clairn/browser:browser-navigate browser (test-data-url (format nil "<p>~D</p>" i))))
     (is-equal clairn/browser/window::*page-cache-limit* (length (clairn/browser/window::browser-cached browser)))
     (is-equal nil (fourth (aref (clairn/browser/window::browser-history browser) 0)))
-    (clairn.browser:browser-back browser)
-    (clairn.browser:browser-back browser)
-    (clairn.browser:browser-navigate browser (test-data-url "<p>n</p>"))
+    (clairn/browser:browser-back browser)
+    (clairn/browser:browser-back browser)
+    (clairn/browser:browser-navigate browser (test-data-url "<p>n</p>"))
     (is-equal 5 (length (clairn/browser/window::browser-history browser)))
     (is (every (lambda (page) (find page (clairn/browser/window::browser-history browser) :key #'fourth))
                (clairn/browser/window::browser-cached browser)))
     (let ((before (length (clairn/browser/window::browser-cached browser))))
-      (clairn.browser:browser-navigate browser (test-data-url "<p>r</p>") :replace t)
+      (clairn/browser:browser-navigate browser (test-data-url "<p>r</p>") :replace t)
       (is-equal before (length (clairn/browser/window::browser-cached browser))))))
 
 #-(and clysm (not clysm-native))
@@ -936,15 +936,15 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; scrolls to the fragment): its pushState comes after the page's entry,
   ;; not after the entry that was left
   (let ((browser (open-test-browser "<p>a</p>")))
-    (clairn.browser:browser-navigate
-     browser (clairn.util:concat (test-data-url "<body style='margin:0'><div style='height:2000px'></div><p id=t style='height:2000px'>b</p><script>addEventListener('scroll', () => { if (!window.done) { done = 1; history.pushState(null, '', '#s') } })</script>") "#t"))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-navigate
+     browser (clairn/util:concat (test-data-url "<body style='margin:0'><div style='height:2000px'></div><p id=t style='height:2000px'>b</p><script>addEventListener('scroll', () => { if (!window.done) { done = 1; history.pushState(null, '', '#s') } })</script>") "#t"))
+    (clairn/browser::browser-run-loop browser)
     (let ((history (clairn/browser/window::browser-history browser)))
       (is-equal 3 (length history))
       (is-equal 2 (clairn/browser/window::browser-index browser))
       (is (search "<p>a" (first (aref history 0))))
-      (is (clairn.util:string-suffix-p "#t" (first (aref history 1))))
-      (is (clairn.util:string-suffix-p "#s" (first (aref history 2))))
+      (is (clairn/util:string-suffix-p "#t" (first (aref history 1))))
+      (is (clairn/util:string-suffix-p "#s" (first (aref history 2))))
       (is-equal "3 #s" (browser-js browser "history.length + ' ' + location.hash")))))
 
 #-(and clysm (not clysm-native))
@@ -952,9 +952,9 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; as Chrome: history.length in a frame is that of the joint session
   ;; history, also while the frame loads (it was 1)
   (let ((browser (open-test-browser "<p>a</p>")))
-    (clairn.browser:browser-navigate
+    (clairn/browser:browser-navigate
      browser (test-data-url "<iframe id=f srcdoc=\"<script>parent.FL = history.length</script>\"></iframe>"))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "2 2 2" (browser-js browser "history.length + ' ' + FL + ' ' + f.contentWindow.history.length"))
     (is-equal "3" (browser-js browser "history.pushState(null, '', '#p'); String(f.contentWindow.history.length)"))))
 
@@ -971,7 +971,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; as Chrome: a srcdoc document is in no-quirks mode, so its root's
   ;; clientHeight is the frame's viewport, also read from the parent
   (let ((browser (open-test-browser "<!doctype html><iframe id=f style='height:100px' srcdoc=\"<body style='margin:0'><p style='margin:0;height:600px'>x</p>\"></iframe>")))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "CSS1Compat,100,600"
               (browser-js browser "[f.contentDocument.compatMode, f.contentDocument.documentElement.clientHeight, f.contentDocument.scrollingElement.scrollHeight].join()"))))
 
@@ -983,18 +983,18 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   (let ((browser (open-test-browser
                   "<style>#c::placeholder { color: red }</style><input id=a placeholder=ph><input id=b value=v placeholder=ph><input id=c placeholder=ph><textarea id=d placeholder=ph></textarea>")))
     (flet ((text-color (id)
-             (let* ((e (clairn.dom:get-element-by-id
-                        (clairn.browser:page-document (clairn.browser:browser-page browser)) id))
-                    (text (find :text (clairn.layout:box-children (clairn.dom:element-box e))
-                                :key #'clairn.layout:box-kind))
-                    (color (svref (clairn.layout:box-style text) clairn.css:+color+)))
-               (list (clairn.css:color-r color) (clairn.css:color-g color) (clairn.css:color-b color)))))
+             (let* ((e (clairn/dom:get-element-by-id
+                        (clairn/browser:page-document (clairn/browser:browser-page browser)) id))
+                    (text (find :text (clairn/layout:box-children (clairn/dom:element-box e))
+                                :key #'clairn/layout:box-kind))
+                    (color (svref (clairn/layout:box-style text) clairn/css:+color+)))
+               (list (clairn/css:color-r color) (clairn/css:color-g color) (clairn/css:color-b color)))))
       (is-equal '(117 117 117) (text-color "a"))
       (is-equal '(0 0 0) (text-color "b"))
       (is-equal '(255 0 0) (text-color "c"))
       (is-equal '(117 117 117) (text-color "d"))
       (browser-js browser "a.value = 'x'; 1")
-      (clairn.browser::browser-run-loop browser)
+      (clairn/browser::browser-run-loop browser)
       (is-equal '(0 0 0) (text-color "a")))))
 
 #-(and clysm (not clysm-native))
@@ -1009,7 +1009,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
               (browser-js browser "[d.offsetHeight == s.offsetHeight, document.elementFromPoint(20, s.offsetHeight + 12) != c, c2.getBoundingClientRect().left].join(' ')"))
     (is-equal "true" (browser-js browser "String(o.offsetHeight == s.offsetHeight + c2.offsetHeight + 10)"))
     (browser-js browser "d.open = true; 1")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "true" (browser-js browser "String(d.offsetHeight > s.offsetHeight + c.offsetHeight)"))))
 
 #-(and clysm (not clysm-native))
@@ -1022,12 +1022,12 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
                   "<body style='margin:0'><div style='position:relative;z-index:10;height:3000px;background:#ff0000'><div id=p popover style='width:200px;height:100px'>pop</div></div>")))
     (is-equal "0" (browser-js browser "String(p.offsetHeight)"))
     (browser-js browser "p.showPopover(); 1")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "{\"x\":293,\"y\":225,\"width\":214,\"height\":114} solid 3px 4px p"
               (browser-js browser "var r = p.getBoundingClientRect(); var cs = getComputedStyle(p); JSON.stringify({x: r.x, y: r.y, width: r.width, height: r.height}) + ' ' + cs.borderTopStyle + ' ' + cs.borderTopWidth + ' ' + cs.paddingTop + ' ' + document.elementFromPoint(400, 300).id"))
     (is-equal #xFFFFFF (window-pixel browser 300 300))
-    (clairn.browser:browser-event browser '(:wheel 0 500))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-event browser '(:wheel 0 500))
+    (clairn/browser::browser-run-loop browser)
     (is-equal "225 p" (browser-js browser "p.getBoundingClientRect().y + ' ' + document.elementFromPoint(400, 300).id"))))
 
 #-(and clysm (not clysm-native))
@@ -1055,17 +1055,17 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; the frame goes: the frame is removed, or navigates to another document
   (let* ((browser (open-test-browser
                    "<iframe id=f srcdoc=\"<script>var w = new Worker('data:text/javascript,setInterval(() => postMessage(1), 1)'); w.onmessage = () => parent.n = (parent.n || 0) + 1</script>\"></iframe><iframe id=g srcdoc=\"<script>var w = new Worker('data:text/javascript,1')</script>\"></iframe>"))
-         (window (clairn.browser::page-window (clairn.browser:browser-page browser))))
+         (window (clairn/browser::page-window (clairn/browser:browser-page browser))))
     (flet ((frame-workers (id)
-             (let* ((e (clairn.dom:get-element-by-id (clairn.script:window-document window) id))
-                    (w (getf (clairn.dom:node-plist e) :content-window)))
-               (gethash :workers (clairn.script:window-data w)))))
+             (let* ((e (clairn/dom:get-element-by-id (clairn/script:window-document window) id))
+                    (w (getf (clairn/dom:node-plist e) :content-window)))
+               (gethash :workers (clairn/script:window-data w)))))
       (let ((wf (frame-workers "f")) (wg (frame-workers "g")))
         (is-equal 1 (length wf))
         (is-equal 1 (length wg))
         (is-equal "true" (browser-js browser "String(n > 0)"))
         (browser-js browser "f.remove(); g.srcdoc = 'other'; 1")
-        (clairn.browser::browser-run-loop browser)
+        (clairn/browser::browser-run-loop browser)
         (is (clairn/script/worker::worker-terminated (first wf)))
         (is (clairn/script/worker::worker-terminated (first wg)))))))
 
@@ -1085,7 +1085,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (is-equal "" (browser-js browser "log.join()"))
     ;; offsetTop is as if the box were not scrolled
     (is-equal "600" (browser-js browser "String(inner.offsetTop)"))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "s1800,e1800" (browser-js browser "log.join()"))
     ;; across: the content of a flex box that overflows
     (is-equal "900 600" (browser-js browser "track.scrollBy({left: 600}), track.scrollWidth + ' ' + track.scrollLeft"))
@@ -1100,9 +1100,9 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   (let ((browser (open-test-browser
                   "<body style='margin:0'><div style='height:5000px'></div><script>var log = []; onscroll = () => log.push('s'); document.onscrollend = () => log.push('e' + scrollY)</script>")))
     (is-equal "0" (browser-js browser "scrollTo({top: 1000, behavior: 'smooth'}), String(scrollY)"))
-    (clairn.browser::browser-wait browser 150)
+    (clairn/browser::browser-wait browser 150)
     (is (< 0 (parse-integer (browser-js browser "String(scrollY)")) 1000))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "1000" (browser-js browser "String(scrollY)"))
     (let ((log (browser-js browser "log.join('')")))
       (is (> (length log) 5))
@@ -1111,19 +1111,19 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     ;; scroll-behavior: smooth on the root element: scrollTo(x, y), scrollBy
     ;; and scrollTop too
     (is-equal "1000" (browser-js browser "document.documentElement.style.scrollBehavior = 'smooth', scrollTo(0, 3000), String(scrollY)"))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "3000" (browser-js browser "String(scrollY)"))
     (is-equal "3000" (browser-js browser "document.documentElement.scrollTop = 2000, String(scrollY)"))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "2000" (browser-js browser "String(scrollY)"))
     ;; as far as it goes
     (browser-js browser "scrollBy(0, 1e6)")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "true" (browser-js browser "String(scrollY == document.documentElement.scrollHeight - innerHeight)"))
     ;; an instant scroll stops it
     (browser-js browser "scrollTo({top: 0}); scrollTo({top: 100, behavior: 'instant'})")
     (is-equal "100" (browser-js browser "String(scrollY)"))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "100" (browser-js browser "String(scrollY)"))))
 
 #-(and clysm (not clysm-native))
@@ -1133,16 +1133,16 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   (let ((browser (open-test-browser
                   "<body style='margin:0'><div id=box style='height:200px;overflow:auto'><div style='height:3000px'></div></div><script>var log = []; box.onscroll = () => log.push('s'); box.onscrollend = () => log.push('e' + box.scrollTop)</script>")))
     (is-equal "0" (browser-js browser "box.scrollTo({top: 800, behavior: 'smooth'}), String(box.scrollTop)"))
-    (clairn.browser::browser-wait browser 150)
+    (clairn/browser::browser-wait browser 150)
     (is (< 0 (parse-integer (browser-js browser "String(box.scrollTop)")) 800))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "800" (browser-js browser "String(box.scrollTop)"))
     (let ((log (browser-js browser "log.join('')")))
       (is (> (length log) 5))
       (is-equal "se800" (subseq log (- (length log) 5)))
       (is-equal 1 (count #\e log)))
     (is-equal "800" (browser-js browser "box.style.scrollBehavior = 'smooth', box.scrollTop = 100, String(box.scrollTop)"))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "100" (browser-js browser "String(box.scrollTop)"))
     (is-equal "50" (browser-js browser "box.scrollBy({top: -50, behavior: 'instant'}), String(box.scrollTop)"))))
 
@@ -1156,13 +1156,13 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (flet ((state () (browser-js browser "box.scrollTop + ',' + scrollY")))
       (browser-js browser "item.scrollIntoView({behavior: 'smooth'})")
       (is-equal "0,0" (state))
-      (clairn.browser::browser-run-loop browser)
+      (clairn/browser::browser-run-loop browser)
       (is-equal "1000,1000" (state))
       (browser-js browser "scrollTo(0, 0); box.scrollTop = 0; item.scrollIntoView()")
       (is-equal "1000,1000" (state))
       (browser-js browser "scrollTo(0, 0); document.documentElement.style.scrollBehavior = 'smooth'; location.hash = '#far'")
       (is-equal "0,0" (browser-js browser "box.scrollTop = 0, state = box.scrollTop + ',' + scrollY"))
-      (clairn.browser::browser-run-loop browser)
+      (clairn/browser::browser-run-loop browser)
       (is-equal "0,3200" (state)))))
 
 #-(and clysm (not clysm-native))
@@ -1230,17 +1230,17 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   (let ((browser (open-test-browser
                   "<body style='margin:0'><div id=tp></div><div id=wrap><div id=c></div></div><div style='height:5000px'></div><script>for (let i = 0; i < 50; i++) { const p = document.createElement('p'); p.id = 'q' + i; p.style.cssText = 'height:100px;margin:0'; c.append(p) }</script>")))
     (flet ((js (source) (browser-js browser source))
-           (scroll () (round (clairn.browser:browser-scroll-y browser))))
+           (scroll () (round (clairn/browser:browser-scroll-y browser))))
       (is-equal "0" (js "tp.style.height = '100px', String(scrollY)"))
-      (clairn.browser:browser-event browser '(:wheel 0 900))
+      (clairn/browser:browser-event browser '(:wheel 0 900))
       (clairn/browser/window::finish-user-scrolls browser)
       (is-equal 900 (scroll))
       (is-equal "1000" (js "tp.style.height = '200px', String(scrollY)"))
-      (clairn.browser::browser-run-loop browser)
+      (clairn/browser::browser-run-loop browser)
       (is-equal 1000 (scroll))
       ;; a timer: the window follows
       (js "setTimeout(() => { tp.style.height = '50px' }, 10)")
-      (clairn.browser::browser-run-loop browser)
+      (clairn/browser::browser-run-loop browser)
       (is-equal 850 (scroll))
       (is-equal "850 100" (js "scrollY + ' ' + q9.getBoundingClientRect().top"))
       ;; content removed above
@@ -1248,7 +1248,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       ;; the margin of an element around the anchor changes: no adjustment
       (is-equal "750" (js "wrap.style.marginTop = '50px', String(scrollY)"))
       (is-equal "750" (js "document.body.style.overflowAnchor = 'none', tp.style.height = '150px', String(scrollY)"))
-      (clairn.browser::browser-run-loop browser)
+      (clairn/browser::browser-run-loop browser)
       (is-equal 750 (scroll)))))
 
 #-(and clysm (not clysm-native))
@@ -1260,14 +1260,14 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
                   (format nil "<body style='margin:8px;font:16px sans-serif'>~{<p id=p~D>~A</p>~}"
                           (loop for i below 60
                                 append (list i (format nil "Paragraph ~D~A" i
-                                                       (apply (function clairn.util:concat)
+                                                       (apply (function clairn/util:concat)
                                                         (make-list 30 :initial-element " lorem ipsum")))))))))
-    (clairn.browser:browser-event browser '(:wheel 0 3000))
+    (clairn/browser:browser-event browser '(:wheel 0 3000))
     (clairn/browser/window::finish-user-scrolls browser)
     (let ((anchor (browser-js browser "(() => { for (const p of document.querySelectorAll('p')) if (p.getBoundingClientRect().bottom > 0) return p.id + ' ' + Math.round(p.getBoundingClientRect().top) })()")))
-      (clairn.browser:browser-event browser '(:resize 500 600))
-      (clairn.browser::browser-run-loop browser)
-      (is (> (clairn.browser:browser-scroll-y browser) 3500))
+      (clairn/browser:browser-event browser '(:resize 500 600))
+      (clairn/browser::browser-run-loop browser)
+      (is (> (clairn/browser:browser-scroll-y browser) 3500))
       (is-equal anchor (browser-js browser (format nil "(p => p.id + ' ' + Math.round(p.getBoundingClientRect().top))(document.getElementById('~A'))"
                                                    (subseq anchor 0 (position #\Space anchor))))))))
 #-(and clysm (not clysm-native))
@@ -1291,7 +1291,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (is-equal "1100" (js "box.style.overflowAnchor = '', box.offsetTop, c.style.overflowAnchor = 'none', tp.style.height = '50px', String(box.scrollTop)"))
       ;; the adjustment is a scroll of the container: a scroll event
       (js "c.style.overflowAnchor = '', box.offsetTop, window.n = 0, box.onscroll = () => n++, tp.style.height = '150px', box.offsetTop")
-      (clairn.browser::browser-run-loop browser)
+      (clairn/browser::browser-run-loop browser)
       (is-equal "1 1200" (js "n + ' ' + box.scrollTop")))))
 
 (defparameter *png-20x20*
@@ -1318,7 +1318,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (is (< (search "m-err" log) (search "win:" log))))
     (is-equal "20 20 0" (browser-js browser "a.naturalWidth + ' ' + a.naturalHeight + ' ' + m.naturalWidth"))
     (browser-js browser "var r = []; a.decode().then(() => r.push('ok')); m.decode().catch(e => r.push(e.name)); 1")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "ok,EncodingError" (browser-js browser "r.join()"))))
 
 #-(and clysm (not clysm-native))
@@ -1331,20 +1331,20 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   (let ((browser (open-test-browser
                   (format nil "<img id=a loading=lazy src='~A' onload=\"L('a')\"><div style='height:5000px'></div><img id=b loading=lazy alt='some words' src='~A' onload=\"L('b')\"><div style='height:5000px'></div><img id=c loading=lazy src='~A' onload=\"L('c')\"><div style='height:5000px'></div><script>var log = []; function L(s) { log.push(s) } var n = new Image(); n.loading = 'lazy'; n.onload = () => L('n'); n.src = a.src</script>"
                           *png-20x20* *png-20x20* *png-20x20*))))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "a|true false false false|20 0 0"
               (browser-js browser "log.join() + '|' + [a, b, c, n].map(i => i.complete).join(' ') + '|' + [a, b, c].map(i => i.getBoundingClientRect().width).join(' ')"))
     ;; decode() of a lazy image waits for it to load (it is not rejected)
     (browser-js browser "var d = []; b.decode().then(() => d.push('ok'), e => d.push(e.name)); 1")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "" (browser-js browser "d.join()"))
-    (clairn.browser:browser-event browser '(:wheel 0 4000))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-event browser '(:wheel 0 4000))
+    (clairn/browser::browser-run-loop browser)
     (is-equal "ok" (browser-js browser "d.join()"))
     (is-equal "a,b|true true false|20 20 0"
               (browser-js browser "log.join() + '|' + [a, b, c].map(i => i.complete).join(' ') + '|' + [a, b, c].map(i => i.getBoundingClientRect().width).join(' ')"))
     (browser-js browser "c.loading = 'eager'; 1")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "a,b,c 20" (browser-js browser "log.join() + ' ' + c.getBoundingClientRect().width"))))
 
 #-(and clysm (not clysm-native))
@@ -1355,13 +1355,13 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; with display:none does not load; one made eager loads
   (let ((browser (open-test-browser
                   "<body style='margin:0;height:20000px'><script>var log = []; function L(s) { log.push(s) }</script><iframe id=a loading=lazy src='data:text/html,a' onload=\"L('a')\"></iframe><iframe id=n loading=lazy src='data:text/html,n' style='display:none' onload=\"L('n')\"></iframe><iframe id=b loading=lazy src='data:text/html,b' style='position:absolute;top:6000px' onload=\"L('b')\"></iframe><iframe id=c loading=lazy src='data:text/html,c' style='position:absolute;top:15000px' onload=\"L('c')\"></iframe><script>L('len' + frames.length + ':' + b.contentWindow.location.href); addEventListener('load', () => L('load'))</script></body>")))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "len4:about:blank,a|true" (browser-js browser "log.filter(s => s != 'load').join() + '|' + log.includes('load')"))
-    (clairn.browser:browser-event browser '(:wheel 0 4000))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-event browser '(:wheel 0 4000))
+    (clairn/browser::browser-run-loop browser)
     (is-equal "len4:about:blank,a,b" (browser-js browser "log.filter(s => s != 'load').join()"))
     (browser-js browser "c.loading = 'eager'; 1")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "len4:about:blank,a,b,c" (browser-js browser "log.filter(s => s != 'load').join()"))
     (is-equal "b" (frame-js browser "b" "document.body.textContent"))))
 
@@ -1371,15 +1371,15 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; were parsed as HTML), and an image alone in the middle of the
   ;; viewport (its bytes were shown as text)
   (let ((browser (open-test-browser "<p>a</p>")))
-    (clairn.browser:browser-navigate browser "data:text/plain,line1 <b>not bold</b>")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-navigate browser "data:text/plain,line1 <b>not bold</b>")
+    (clairn/browser::browser-run-loop browser)
     (is-equal "<pre style=\"word-wrap: break-word; white-space: pre-wrap;\">line1 &lt;b&gt;not bold&lt;/b&gt;</pre> 0"
               (browser-js browser "document.body.innerHTML + ' ' + document.getElementsByTagName('b').length"))
-    (clairn.browser:browser-navigate browser "data:application/json,{\"a\":1}")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-navigate browser "data:application/json,{\"a\":1}")
+    (clairn/browser::browser-run-loop browser)
     (is-equal "{\"a\":1}" (browser-js browser "document.querySelector('pre').textContent"))
-    (clairn.browser:browser-navigate browser *png-20x20*)
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-navigate browser *png-20x20*)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "20 390 272"
               (browser-js browser "var i = document.images[0], r = i.getBoundingClientRect(); i.naturalWidth + ' ' + r.left + ' ' + r.top"))))
 
@@ -1402,9 +1402,9 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   (let ((browser (open-test-browser "<body style='margin:0'><input type=range id=r min=0 max=100 value=50 style='margin:0'><script>var log = []; r.oninput = () => log.push('input'); r.onchange = () => log.push('change');</script>")))
     (flet ((click-at (fraction)
              (let ((y (+ +view-top+ 8)))
-               (clairn.browser:browser-event browser (list :mouse-down (round (* 129 fraction)) y 1))
-               (clairn.browser:browser-event browser (list :mouse-up (round (* 129 fraction)) y 1))
-               (clairn.browser::browser-run-loop browser))))
+               (clairn/browser:browser-event browser (list :mouse-down (round (* 129 fraction)) y 1))
+               (clairn/browser:browser-event browser (list :mouse-up (round (* 129 fraction)) y 1))
+               (clairn/browser::browser-run-loop browser))))
       (is-equal "129" (browser-js browser "String(r.getBoundingClientRect().width)"))
       (click-at 1/4)
       (is-equal "21 input,change" (browser-js browser "r.value + ' ' + log.join()"))
@@ -1498,18 +1498,18 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
               (remove-if (lambda (l) (or (string= l "") (search "screenshot" l))) lines))
     ;; the highlight
     (is-equal #xFFFFFF (window-pixel browser 60 2))
-    (clairn.browser:browser-event browser (list :mouse-down 2 46 1 1))
-    (clairn.browser:browser-event browser (list :mouse-move 200 46))
-    (clairn.browser:browser-event browser (list :mouse-up 200 46 1))
+    (clairn/browser:browser-event browser (list :mouse-down 2 46 1 1))
+    (clairn/browser:browser-event browser (list :mouse-move 200 46))
+    (clairn/browser:browser-event browser (list :mouse-up 200 46 1))
     (is (/= #xFFFFFF (window-pixel browser 60 2)))))
 
 (deftest dragging-over-text-asks-for-a-frame
   ;; each move that changes the selection asks for a frame (its highlight)
   (let ((browser (open-test-browser
                   "<body style='margin:0;font:16px sans-serif'><p style='margin:0'>hello world and more text</p>")))
-    (clairn.browser:browser-event browser (list :mouse-down 2 (+ 6 (clairn.browser::browser-view-top browser)) 1))
-    (is (clairn.browser:browser-event browser (list :mouse-move 60 (+ 6 (clairn.browser::browser-view-top browser)))))
-    (is (clairn.browser:browser-event browser (list :mouse-move 120 (+ 6 (clairn.browser::browser-view-top browser)))))))
+    (clairn/browser:browser-event browser (list :mouse-down 2 (+ 6 (clairn/browser::browser-view-top browser)) 1))
+    (is (clairn/browser:browser-event browser (list :mouse-move 60 (+ 6 (clairn/browser::browser-view-top browser)))))
+    (is (clairn/browser:browser-event browser (list :mouse-move 120 (+ 6 (clairn/browser::browser-view-top browser)))))))
 
 #-(and clysm (not clysm-native))
 (deftest dragging-a-range-sets-its-value
@@ -1627,9 +1627,9 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
               (remove "" lines :test #'string=)))
   (let ((browser (open-test-browser
                   "<body style='margin:0;font:16px sans-serif'><input id=t value='hello world' style='margin:0;width:300px;font:16px sans-serif'>")))
-    (clairn.browser:browser-event browser '(:mouse-down 4 46 1 1))
-    (clairn.browser:browser-event browser '(:mouse-move 70 46))
-    (clairn.browser:browser-event browser '(:mouse-up 70 46 1))
+    (clairn/browser:browser-event browser '(:mouse-down 4 46 1 1))
+    (clairn/browser:browser-event browser '(:mouse-move 70 46))
+    (clairn/browser:browser-event browser '(:mouse-up 70 46 1))
     (is (/= #xFFFFFF (window-pixel browser 30 4)))))
 
 #-(and clysm (not clysm-native))
@@ -1668,18 +1668,18 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
               (remove "" lines :test #'string=)))
   (let* ((browser (open-test-browser
                    "<body style='margin:0'><textarea id=t cols=10 style='margin:0;border:0;padding:0;font:16px monospace'>aaaa bbbb cccc dd%0A%0Aeeeeee ffffff gg</textarea>"))
-         (field (clairn.dom:get-element-by-id
-                 (clairn.browser::page-document (clairn.browser:browser-page browser)) "t")))
+         (field (clairn/dom:get-element-by-id
+                 (clairn/browser::page-document (clairn/browser:browser-page browser)) "t")))
     (browser-js browser "t.focus(); t.setSelectionRange(35, 35)")
-    (clairn.browser:browser-event browser '(:key :up))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-event browser '(:key :up))
+    (clairn/browser::browser-run-loop browser)
     (is-equal "26" (browser-js browser "String(t.selectionStart)"))
     ;; (at the end of the row of "eeeeee ", not at the start of the next)
     (destructuring-bind (x y w h)
-        (clairn.layout:control-caret-rect field (clairn.script:control-value field) 26)
+        (clairn/layout:control-caret-rect field (clairn/script:control-value field) 26)
       (declare (ignore w h))
       (destructuring-bind (x5 y5 w5 h5)
-          (clairn.layout:control-caret-rect field (clairn.script:control-value field) 35)
+          (clairn/layout:control-caret-rect field (clairn/script:control-value field) 35)
         (declare (ignore w5 h5))
         (is (> x (/ x5 2)))
         (is (< y y5))))))
@@ -1759,20 +1759,20 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   (let ((browser (open-test-browser
                   "<body style='margin:0'><div id=e contenteditable style='width:100px;font:16px monospace;outline:none;color:blue;caret-color:red'>aaaa bbbb cccc</div><div id=f contenteditable style='margin-top:10px;font:16px monospace;outline:none;caret-color:red;height:30px'></div>")))
     (browser-js browser "e.focus(); getSelection().collapse(e.firstChild, 0)")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal #xFF0000 (window-pixel browser 0 8))
-    (clairn.browser:browser-event browser '(:key :end))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-event browser '(:key :end))
+    (clairn/browser::browser-run-loop browser)
     (is-equal "10" (browser-js browser "String(getSelection().focusOffset)"))
     (is-equal #xFF0000 (window-pixel browser 72 8))
     (is (/= #xFF0000 (window-pixel browser 0 27)))
-    (clairn.browser:browser-event browser '(:key :right))
-    (clairn.browser:browser-event browser '(:key :left))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-event browser '(:key :right))
+    (clairn/browser:browser-event browser '(:key :left))
+    (clairn/browser::browser-run-loop browser)
     (is (/= #xFF0000 (window-pixel browser 72 8)))
     (is-equal #xFF0000 (window-pixel browser 0 27))
     (browser-js browser "f.focus(); getSelection().collapse(f, 0)")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal #xFF0000 (window-pixel browser 0 66)))
   (let ((lines (script-output
                 "data:text/html,<body style='margin:0'><div id=e contenteditable>x</div><div id=f contenteditable style='height:30px'></div>"
@@ -1786,33 +1786,33 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; in the text
   (let* ((browser (open-test-browser
                    "<body style='margin:0'><input id=t style='margin:0;border:0;padding:0 4px;font:16px sans-serif;width:100px;outline:none;color:blue'>"))
-         (field (clairn.dom:get-element-by-id
-                 (clairn.browser::page-document (clairn.browser:browser-page browser)) "t")))
+         (field (clairn/dom:get-element-by-id
+                 (clairn/browser::page-document (clairn/browser:browser-page browser)) "t")))
     (browser-js browser "t.focus()")
     (is-equal #x0000FF (window-pixel browser 4 9))
     (is-equal #xFFFFFF (window-pixel browser 6 9))
     (browser-js browser "t.value = 'ab'; t.style.caretColor = 'red'; t.setSelectionRange(0, 0)")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal #xFF0000 (window-pixel browser 4 9))
     (is-equal "ab" (clairn/layout/box::box-text
-                    (first (clairn/layout/box::box-children (clairn.dom:element-box field)))))
+                    (first (clairn/layout/box::box-children (clairn/dom:element-box field)))))
     ;; (at the right edge of a field without padding: inside it)
     (browser-js browser "t.style.padding = '0'; t.value = 'x'.repeat(40); t.setSelectionRange(40, 40)")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal #xFF0000 (window-pixel browser 99 9)))
   ;; in a textarea: before a line break at the end of the line, on an
   ;; empty line (and after the last line break) at the start of the line
   (let* ((browser (open-test-browser
                    "<body style='margin:0'><textarea id=t style='margin:0;border:0;padding:0;font:16px/30px sans-serif'></textarea>"))
-         (field (clairn.dom:get-element-by-id
-                 (clairn.browser::page-document (clairn.browser:browser-page browser)) "t"))
+         (field (clairn/dom:get-element-by-id
+                 (clairn/browser::page-document (clairn/browser:browser-page browser)) "t"))
          (value (format nil "a~%~%b~%")))
     (browser-js browser "t.value = 'a\\n\\nb\\n'")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal '((0 0) (t 0) (0 1) (0 2) (t 2) (0 3))
               (loop for i from 0 to 5
                     collect (destructuring-bind (x y w h)
-                                (clairn.layout:control-caret-rect field value i)
+                                (clairn/layout:control-caret-rect field value i)
                               (declare (ignore w h))
                               (list (if (zerop x) 0 t) (floor y 30)))))))
 
@@ -1852,7 +1852,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; transitionend fire with the elapsed time
   (let ((browser (open-test-browser
                   "<style>#b{width:100px;transition:width .1s}#b.on{width:300px}</style><div id=b>b</div><script>var log=[];b.addEventListener('transitionrun',e=>log.push('run '+e.propertyName));b.addEventListener('transitionend',e=>log.push('end '+e.propertyName+' '+e.elapsedTime));requestAnimationFrame(()=>requestAnimationFrame(()=>b.classList.add('on')))</script>")))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "300px|run width,end width 0.1"
               (browser-js browser "getComputedStyle(b).width + '|' + log.join()"))))
 #-(and clysm (not clysm-native))
@@ -1862,7 +1862,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; after its animationend has no animationcancel
   (let ((browser (open-test-browser
                   "<style>@keyframes k{from{opacity:0}to{opacity:1}}#e{animation:k 1s}#f{animation:k .1s}</style><div id=e>e</div><div id=f>f</div><script>var log=[];document.addEventListener('animationend',e=>log.push('end '+e.target.id));document.addEventListener('animationcancel',e=>log.push('cancel '+e.target.id+' '+(e.elapsedTime>0.2&&e.elapsedTime<0.6)));e.addEventListener('animationstart',()=>setTimeout(()=>{e.style.animation='none'},300));f.addEventListener('animationend',()=>{f.style.animation='none'})</script>")))
-    (clairn.browser::browser-wait browser 1300)
+    (clairn/browser::browser-wait browser 1300)
     (is-equal "end f,cancel e true" (browser-js browser "log.join()"))))
 
 #-(and clysm (not clysm-native))
@@ -1903,12 +1903,12 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; pause() is pending too.  The values are Chrome's
   (let ((browser (open-live-test-browser
                   "<div id=b>b</div><script>var log=[];var a=b.animate([{opacity:0},{opacity:1}],{duration:200});log.push(a.pending,a.startTime,a.currentTime,a.playState);a.ready.then(x=>log.push('ready',x===a,a.pending,a.startTime!==null));a.finished.then(()=>log.push('fin'));var c=b.animate([{color:'red'},{color:'blue'}],1000);c.ready.catch(e=>log.push('rej '+e.name));c.cancel();</script>")))
-    (clairn.browser::browser-wait browser 500)
+    (clairn/browser::browser-wait browser 500)
     (is-equal "true,,0,running,rej AbortError,ready,true,false,true,fin"
               (browser-js browser "log.join()")))
   (let ((browser (open-live-test-browser
                   "<div id=b>b</div><script>var log=[];var a=b.animate([{opacity:0},{opacity:1}],{duration:1000});a.ready.then(()=>{a.pause();log.push(a.pending,a.playState);var r=a.ready;r.then(()=>log.push('paused-ready',a.pending))})</script>")))
-    (clairn.browser::browser-wait browser 300)
+    (clairn/browser::browser-wait browser 300)
     (is-equal "true,paused,paused-ready,false" (browser-js browser "log.join()"))))
 
 #-(and clysm (not clysm-native))
@@ -1918,12 +1918,12 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; of its own stays; persist() keeps a removed one.  As in Chrome
   (let ((browser (open-live-test-browser
                   "<div id=b>b</div><script>var log=[];var a1=b.animate({opacity:0.5},{duration:50,fill:'forwards'});var a2=b.animate({opacity:0.2},{duration:50,fill:'forwards'});var a3=b.animate({color:'red'},{duration:50,fill:'forwards'});a1.onremove=e=>log.push('remove1 '+e.type+' '+a1.replaceState);a3.onremove=()=>log.push('remove3');a2.finished.then(()=>log.push('fin2 '+a1.replaceState))</script>")))
-    (clairn.browser::browser-wait browser 300)
+    (clairn/browser::browser-wait browser 300)
     (is-equal "fin2 removed,remove1 remove removed|2 0.2 removed active"
               (browser-js browser "log.join()+'|'+document.getAnimations().length+' '+getComputedStyle(b).opacity+' '+a1.replaceState+' '+a2.replaceState")))
   (let ((browser (open-live-test-browser
                   "<div id=b>b</div><script>var log=[];var a1=b.animate({marginLeft:'100px'},{duration:50,fill:'forwards'});var a2=b.animate({marginLeft:'50px'},{duration:50,fill:'forwards',composite:'add'});a1.onremove=()=>{log.push('removed');a1.persist();log.push(a1.replaceState)}</script>")))
-    (clairn.browser::browser-wait browser 300)
+    (clairn/browser::browser-wait browser 300)
     (is-equal "removed,persisted|2 150px"
               (browser-js browser "log.join()+'|'+document.getAnimations().length+' '+getComputedStyle(b).marginLeft"))))
 
@@ -1934,7 +1934,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; InvalidStateError: The animation is gone).  As in Chrome
   (let ((browser (open-live-test-browser
                   "<style>#b{width:100px;transition:width .1s}</style><div id=b>b</div><script>var log=[];window.onerror=e=>log.push('err '+e);addEventListener('unhandledrejection',e=>log.push('rej '+e.reason));requestAnimationFrame(()=>requestAnimationFrame(()=>{b.style.width='300px';var t=b.getAnimations()[0];t.finished.then(()=>log.push('fin '+t.playState+' '+b.getAnimations().length));b.addEventListener('transitionend',()=>setTimeout(()=>log.push('end '+t.playState+' '+t.currentTime+' '+t.replaceState),0))}))</script>")))
-    (clairn.browser::browser-wait browser 500)
+    (clairn/browser::browser-wait browser 500)
     (is-equal "fin finished 0,end finished 100 active" (browser-js browser "log.join()"))))
 
 #-(and clysm (not clysm-native))
@@ -1949,9 +1949,9 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; the animations end when the clock is moved on, not as the time passes
   (let* ((browser (open-live-test-browser
                    "<style>@keyframes k{to{opacity:.5}}#c::before{content:'x';animation:k 10s}#c{animation:k 1ms forwards;transition:color 1ms}</style><div id=c>c</div><script>var log=[]</script>"))
-         (engine (clairn.browser:page-engine (clairn.browser:browser-page browser)))
+         (engine (clairn/browser:page-engine (clairn/browser:browser-page browser)))
          (now (clairn/css/animation::timeline-time engine)))
-    (setf (clairn.css:engine-clock engine) (lambda () now))
+    (setf (clairn/css:engine-clock engine) (lambda () now))
     (browser-js browser "
 log.push(c.getAnimations().length+' '+c.getAnimations({pseudoElement:'::before'}).length+' '+c.getAnimations({pseudoElement:':before'})[0].effect.pseudoElement+' '+c.getAnimations({pseudoElement:'::after'}).length);
 try{c.getAnimations({pseudoElement:''})}catch(e){log.push(e.name)}
@@ -1962,11 +1962,11 @@ var s=c.animate({opacity:1,color:'blue'},{duration:1,fill:'forwards'});
 s.finished.then(()=>requestAnimationFrame(()=>requestAnimationFrame(()=>{log.push('fin '+a.replaceState+' '+t.replaceState+' '+s.replaceState+' '+n.pending+' '+n.currentTime+' '+c.getAnimations().length);
 n.timeline=document.timeline;log.push('back '+n.pending)})));0")
     ;; the frames start the animations at NOW; then they all end
-    (clairn.browser::browser-wait browser 50)
+    (clairn/browser::browser-wait browser 50)
     (incf now 100)
     (loop repeat 100
           until (search "back" (browser-js browser "log.join()"))
-          do (clairn.browser::browser-wait browser 50))
+          do (clairn/browser::browser-wait browser 50))
     (is-equal "1 1 ::before 0,SyntaxError,null null true running 0,css idle,tr forwards,tr idle,fin removed removed active true 0 2,back true"
               (browser-js browser "log.join()"))))
 
@@ -1984,7 +1984,7 @@ log.push('new '+d.getAnimations().length+' '+d.getAnimations()[0].transitionProp
 h.classList.add('on');log.push('shown '+h.getAnimations().length);
 var e=document.createElement('div');document.body.append(e);getComputedStyle(e).opacity;e.className='x';log.push('later '+e.getAnimations().length);
 }));</script>")))
-    (clairn.browser::browser-wait browser 300)
+    (clairn/browser::browser-wait browser 300)
     (is-equal "static 1,new 1 opacity 2,shown 1,later 0"
               (browser-js browser "log.join()"))))
 
@@ -2001,7 +2001,7 @@ log.push('new '+d.getAnimations({subtree:true}).length+' '+o());
 setTimeout(()=>{log.push('moved '+!o());d.classList.add('n');getComputedStyle(d).display;d.classList.remove('n');log.push('shown '+d.getAnimations({subtree:true}).length+' '+o());
 var e=document.createElement('div');document.body.append(e);getComputedStyle(e,'::before').opacity;e.className='x';log.push('later '+e.getAnimations({subtree:true}).length);},1200);
 }));</script>")))
-    (clairn.browser::browser-wait browser 1500)
+    (clairn/browser::browser-wait browser 1500)
     (is-equal "new 1 true,moved true,shown 1 true,later 1"
               (browser-js browser "log.join()"))))
 
@@ -2013,7 +2013,7 @@ var e=document.createElement('div');document.body.append(e);getComputedStyle(e,'
                   "<div id=q style='opacity:0;transition:opacity 10s linear'>x</div><script>var log=[];
 requestAnimationFrame(()=>{q.style.opacity=1;log.push(getComputedStyle(q).opacity);
 requestAnimationFrame(()=>requestAnimationFrame(()=>log.push(getComputedStyle(q).opacity<0.05)))});</script>")))
-    (clairn.browser::browser-wait browser 300)
+    (clairn/browser::browser-wait browser 300)
     (is-equal "0,true" (browser-js browser "log.join()"))))
 
 #-(and clysm (not clysm-native))
@@ -2039,7 +2039,7 @@ const a=d.animate({opacity:0.5},{duration:50,fill:'forwards'});
 log.push(a.timeline===doc.timeline,a.timeline===document.timeline,Object.getPrototypeOf(a)===i.contentWindow.Animation.prototype);
 const b=d.animate({opacity:0.2},{duration:50,fill:'forwards'});
 a.onremove=()=>log.push('removed '+a.replaceState);})();</script>")))
-    (clairn.browser::browser-wait browser 500)
+    (clairn/browser::browser-wait browser 500)
     (is-equal "true,false,true,removed removed" (browser-js browser "log.join()"))))
 
 #-(and clysm (not clysm-native))
@@ -2054,7 +2054,7 @@ var c=b.animate({marginTop:'20px'},{duration:50,fill:'forwards'});
 var e=b.animate({marginLeft:'5px'},{duration:50,fill:'forwards'});
 var f=b.animate({marginBlockStart:'7px'},{duration:50,fill:'forwards'});
 c.finished.then(()=>setTimeout(()=>log.push(a.replaceState,e.replaceState),50));</script>")))
-    (clairn.browser::browser-wait browser 400)
+    (clairn/browser::browser-wait browser 400)
     (is-equal "removed,removed" (browser-js browser "log.join()"))))
 
 #-(and clysm (not clysm-native))
@@ -2063,14 +2063,14 @@ c.finished.then(()=>setTimeout(()=>log.push(a.replaceState,e.replaceState),50));
   ;; loop is idle at once, not at the next boundary of its iterations
   ;; (a spinner made each screenshot wait about 4 s); its
   ;; animationiteration still fires when the page runs on
-  (let* ((start (clairn.platform:current-time-ms))
+  (let* ((start (clairn/platform:current-time-ms))
          (browser (open-test-browser
                    "<style>@keyframes spin{to{transform:rotate(360deg)}}#s{animation:spin .5s linear infinite}</style><div id=s>s</div><script>var n=0;s.addEventListener('animationiteration',()=>n++)</script>"))
-         (loop (clairn.browser::page-loop (clairn.browser:browser-page browser))))
-    (is (< (- (clairn.platform:current-time-ms) start) 2500))
-    (is-equal nil (clairn.loop:next-delay loop t))
-    (is (clairn.loop:next-delay loop))
-    (clairn.browser::browser-wait browser 1200)
+         (loop (clairn/browser::page-loop (clairn/browser:browser-page browser))))
+    (is (< (- (clairn/platform:current-time-ms) start) 2500))
+    (is-equal nil (clairn/loop:next-delay loop t))
+    (is (clairn/loop:next-delay loop))
+    (clairn/browser::browser-wait browser 1200)
     (is (member (browser-js browser "String(n)") '("1" "2" "3") :test #'string=))))
 
 #-(and clysm (not clysm-native))
@@ -2081,14 +2081,14 @@ c.finished.then(()=>setTimeout(()=>log.push(a.replaceState,e.replaceState),50));
   ;; animations.  As in Chrome
   (let ((browser (open-live-test-browser
                   "<div id=b style='margin-left:10px;transform:translateX(10px)'>b</div><script>var a=b.animate([{marginLeft:'20px',transform:'translateX(20px)'},{marginLeft:'20px',transform:'translateX(20px)'}],{duration:1000,composite:'add'});a.pause();var c=b.animate([{transform:'scale(2)'},{transform:'scale(2)'}],{duration:1000,composite:'accumulate'});c.pause();</script>")))
-    (clairn.browser::browser-wait browser 50)
+    (clairn/browser::browser-wait browser 50)
     (is-equal "30px matrix(2, 0, 0, 2, 30, 0)"
               (browser-js browser "getComputedStyle(b).marginLeft+' '+getComputedStyle(b).transform"))
     (is-equal "accumulate replace"
               (browser-js browser "var e=new KeyframeEffect(b,[{marginLeft:'1px',composite:'replace'},{marginLeft:'2px'}],{composite:'accumulate'});e.composite+' '+e.getKeyframes()[0].composite")))
   (let ((browser (open-live-test-browser
                   "<style>@keyframes k{from{margin-left:5px}to{margin-left:5px}}#b{margin-left:10px;animation:k 10s;animation-composition:add}</style><div id=b>b</div>")))
-    (clairn.browser::browser-wait browser 50)
+    (clairn/browser::browser-wait browser 50)
     (is-equal "15px add"
               (browser-js browser "getComputedStyle(b).marginLeft+' '+getComputedStyle(b).animationComposition"))))
 
@@ -2149,14 +2149,14 @@ c.finished.then(()=>setTimeout(()=>log.push(a.replaceState,e.replaceState),50));
   ;; as its animation goes on
   (let ((browser (open-live-test-browser
                   "<iframe id=f srcdoc=\"<style>@keyframes k{from{margin-left:0}to{margin-left:100px}}.c{animation:k 4s linear}</style><div id=d class=c>x</div><script>var log=[];var d=document.getElementById('d');var a=d.animate([{opacity:0},{opacity:1}],{duration:200});a.ready.then(()=>log.push('ready'));a.finished.then(()=>log.push('fin'));d.addEventListener('animationstart',()=>log.push('start'));setTimeout(()=>log.push(parseFloat(getComputedStyle(d).marginLeft)>5,document.getAnimations().length,a.playState),400)</script>\"></iframe>")))
-    (clairn.browser::browser-wait browser 700)
+    (clairn/browser::browser-wait browser 700)
     (is-equal "ready,start,fin,true,1,finished|0"
               (browser-js browser "f.contentWindow.log.join()+'|'+document.getAnimations().length")))
   (let ((browser (open-live-test-browser
                   "<body style=margin:0><iframe style='border:0;display:block' srcdoc=\"<body style=margin:0><div id=d style='height:100px;background:red'></div><script>document.getElementById('d').animate([{background:'red'},{background:'blue'}],{duration:1500,fill:'forwards'})</script>\"></iframe>")))
     (let ((first (window-pixel browser 20 20)))
       (is (and (/= first #x0000FF) (/= first #xFF0000))))
-    (clairn.browser::browser-wait browser 1700)
+    (clairn/browser::browser-wait browser 1700)
     (is-equal #x0000FF (window-pixel browser 20 20))))
 
 #-(and clysm (not clysm-native))
@@ -2167,19 +2167,19 @@ c.finished.then(()=>setTimeout(()=>log.push(a.replaceState,e.replaceState),50));
   ;; As in Chrome
   (let ((browser (open-live-test-browser
                   "<style>@keyframes k{from{margin-left:0px}to{margin-left:100px}}#b::before{content:'x';animation:k 4s linear}#b::after{content:'y';transition:color 2s linear;color:red}#b.on::after{color:blue}</style><div id=b>b</div><script>var log=[];b.addEventListener('animationstart',e=>log.push(e.type+' '+e.animationName+' '+e.pseudoElement));b.addEventListener('transitionstart',e=>log.push(e.type+' '+e.propertyName+' '+e.pseudoElement));requestAnimationFrame(()=>requestAnimationFrame(()=>{getComputedStyle(b,'::after').color;b.classList.add('on');getComputedStyle(b,'::after').color}));setTimeout(()=>{var m=parseFloat(getComputedStyle(b,'::before').marginLeft);log.push(m>2&&m<40,getComputedStyle(b,'::after').color!='rgb(0, 0, 255)');var as=document.getAnimations();log.push(as.length,as.map(a=>a.constructor.name+':'+a.effect.pseudoElement+':'+(a.effect.target===b)).join(' '),b.getAnimations().length,b.getAnimations({subtree:true}).length)},500)</script>")))
-    (clairn.browser::browser-wait browser 800)
+    (clairn/browser::browser-wait browser 800)
     (is-equal "animationstart k ::before,transitionstart color ::after,true,true,2,CSSTransition:::after:true CSSAnimation:::before:true,0,2" (browser-js browser "log.join()")))
   (let ((browser (open-live-test-browser
                   "<style>#b::before{content:'x'}</style><div id=b>b</div><script>var log=[];var a=b.animate([{marginLeft:'0px'},{marginLeft:'100px'}],{duration:4000,pseudoElement:'::before'});log.push(a.effect.pseudoElement);var c=b.animate({opacity:[0,1]},{duration:4000,pseudoElement:':after'});log.push(c.effect.pseudoElement);try{b.animate({opacity:[0,1]},{duration:10,pseudoElement:'before'})}catch(e){log.push(e.name)}setTimeout(()=>{var m=parseFloat(getComputedStyle(b,'::before').marginLeft);log.push(m>2&&m<40,getComputedStyle(b).marginLeft,b.getAnimations().length,b.getAnimations({subtree:true}).length,document.getAnimations().length)},500)</script>")))
-    (clairn.browser::browser-wait browser 800)
+    (clairn/browser::browser-wait browser 800)
     (is-equal "::before,::after,SyntaxError,true,0px,0,1,2" (browser-js browser "log.join()")))
   (let ((browser (open-live-test-browser
                   "<style>@keyframes k{from{margin-left:0px}to{margin-left:100px}}#b::before{content:'x';animation:k 4s linear}#b.no::before{content:none}</style><div id=b>b</div><script>var log=[];b.addEventListener('animationcancel',e=>log.push('cancel '+e.pseudoElement));setTimeout(()=>{log.push(document.getAnimations().length);b.className='no';getComputedStyle(b,'::before').marginLeft;},300);setTimeout(()=>log.push(document.getAnimations().length),600)</script>")))
-    (clairn.browser::browser-wait browser 900)
+    (clairn/browser::browser-wait browser 900)
     (is-equal "1,cancel ::before,0" (browser-js browser "log.join()")))
   (let ((browser (open-live-test-browser
                   "<style>.before::before{content:'foo';display:inline-block}.pseudoa::before{margin-left:10px}</style><body><script>var log=[];var d=document.createElement('div');document.body.appendChild(d);d.classList.add('pseudoa');d.classList.add('before');var effect=new KeyframeEffect(null,{marginLeft:['0px','100px']},100000);var anim=new Animation(effect,document.timeline);anim.play();anim.currentTime=50000;log.push(getComputedStyle(d,'::before').marginLeft);effect.target=d;effect.pseudoElement='::before';log.push(getComputedStyle(d,'::before').marginLeft,getComputedStyle(d).marginLeft)</script>")))
-    (clairn.browser::browser-wait browser 100)
+    (clairn/browser::browser-wait browser 100)
     (is-equal "10px,50px,0px" (browser-js browser "log.join()"))))
 
 #-(and clysm (not clysm-native))
@@ -2215,7 +2215,7 @@ var q = r.getBoundingClientRect(), a = document.caretPositionFromPoint(1, q.top 
     (browser-js browser "getSelection().setBaseAndExtent(p.firstChild,0,p.firstChild,5)")
     (dolist (event '((:mouse-move 10 46) (:mouse-down 10 46 1 1) (:mouse-move 15 46)
                      (:mouse-move 36 66) (:mouse-up 36 66 1)))
-      (clairn.browser:browser-event browser event))
+      (clairn/browser:browser-event browser event))
     (is-equal "ab c hello d efghij" (browser-js browser "e.textContent"))))
 
 #-(and clysm (not clysm-native))
@@ -2284,18 +2284,18 @@ out.join('|')"))))
   ;; hit there and what is drawn (they stayed where they were), as Chrome
   (let ((browser (open-test-browser
                   "<body style='margin:0'><table style='border-collapse:collapse'><thead><tr><th id=h style='position:sticky;top:0;height:20px'>H</th></tr></thead><tbody><tr><td style='height:2000px'>x</td></tr></tbody></table><div id=w style='height:200px;overflow:auto;border:2px solid blue'><table><thead id=t style='position:sticky;top:0;background:rgb(255,0,0)'><tr><th id=a style='height:20px;width:100px'>A</th></tr></thead><tbody><tr><td style='height:1000px'>y</td></tr></tbody></table></div>")))
-    (clairn.browser:browser-event browser '(:wheel 0 800))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-event browser '(:wheel 0 800))
+    (clairn/browser::browser-run-loop browser)
     (is-equal "0 h" (browser-js browser "h.getBoundingClientRect().top + ' ' + document.elementFromPoint(5, 5).id"))
     (browser-js browser "w.scrollIntoView(); w.scrollTop = 500")
     (is-equal "2 a" (browser-js browser "var r = w.getBoundingClientRect(); t.getBoundingClientRect().top - r.top + ' ' + document.elementFromPoint(r.left + 10, r.top + 10).id"))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (let ((top (parse-integer (browser-js browser "String(Math.round(w.getBoundingClientRect().top))"))))
       (is-equal #xff0000 (logand #xffffff (window-pixel browser 80 (+ top 10))))
       ;; the wheel over the container scrolls it: the header stays
-      (clairn.browser:browser-event browser (list :mouse-move 50 (+ +view-top+ top 100)))
-      (clairn.browser:browser-event browser '(:wheel 0 -300))
-      (clairn.browser::browser-run-loop browser)
+      (clairn/browser:browser-event browser (list :mouse-move 50 (+ +view-top+ top 100)))
+      (clairn/browser:browser-event browser '(:wheel 0 -300))
+      (clairn/browser::browser-run-loop browser)
       (is-equal "200 2" (browser-js browser "w.scrollTop + ' ' + (t.getBoundingClientRect().top - w.getBoundingClientRect().top)"))
       (is-equal #xff0000 (logand #xffffff (window-pixel browser 80 (+ top 10)))))))
 
@@ -2323,9 +2323,9 @@ out.join('|')"))))
       (is-equal #xcecece (pixel 30 (+ 131 17 14)))
       (is-equal #xffffff (pixel 30 (+ 131 14)))
       (let ((y (+ +view-top+ 131 (* 2 17) 8)))
-        (clairn.browser:browser-event browser (list :mouse-down 10 y 1))
-        (clairn.browser:browser-event browser (list :mouse-up 10 y 1)))
-      (clairn.browser::browser-run-loop browser)
+        (clairn/browser:browser-event browser (list :mouse-down 10 y 1))
+        (clairn/browser:browser-event browser (list :mouse-up 10 y 1)))
+      (clairn/browser::browser-run-loop browser)
       (is-equal "2 1" (browser-js browser "s.selectedIndex + ' ' + changes"))
       (is-equal #xcecece (pixel 30 (+ 131 34 14)))
       (is-equal #xffffff (pixel 30 (+ 131 17 14))))))
@@ -2337,10 +2337,10 @@ out.join('|')"))))
   ;; the word is not broken there
   (let* ((browser (open-test-browser
                    "<body style='margin:0;font:20px/30px sans-serif'><div style='width:130px'><span id=s>extra&shy;ordinary&shy;ily</span></div><span id=e>extra</span><div style='width:130px;hyphens:none'><span id=n>extra&shy;ordinary</span></div>"))
-         (canvas (clairn.platform:make-canvas (clairn.browser:browser-width browser)
-                                              (clairn.browser:browser-height browser)))
-         (pixels (progn (clairn.browser:browser-draw browser canvas)
-                        (clairn.platform:canvas-pixels canvas)))
+         (canvas (clairn/platform:make-canvas (clairn/browser:browser-width browser)
+                                              (clairn/browser:browser-height browser)))
+         (pixels (progn (clairn/browser:browser-draw browser canvas)
+                        (clairn/platform:canvas-pixels canvas)))
          (dark nil))
     (is-equal "2 true 1"
               (browser-js browser "var r = s.getClientRects();
@@ -2350,7 +2350,7 @@ out.join('|')"))))
           do (loop for x from 50 below 130
                    do (when (< (ldb (byte 8 8)
                                     (aref pixels (+ (* (+ y +view-top+)
-                                                       (clairn.platform:canvas-width canvas))
+                                                       (clairn/platform:canvas-width canvas))
                                                     x)))
                                128)
                         (setf dark t))))
@@ -2419,7 +2419,7 @@ String(n)"))))
   ;; regional indicators pair into flags: a line may break after every
   ;; second one (and after a lone one at the end), not inside a flag
   (when (clairn/platform/sbcl-font::emoji-char
-         (clairn.platform::open-font '("sans-serif") 16d0 400 nil) #x1F1EF)
+         (clairn/platform::open-font '("sans-serif") 16d0 400 nil) #x1F1EF)
     (let ((browser (open-test-browser
                     (concatenate
                      'string
@@ -2440,31 +2440,31 @@ String(n)"))))
   ;; calendar (a clock for a time) drawn at the end
   (let* ((browser (open-test-browser
                    "<body style='margin:0'><input type=date id=a><input type=date id=b value=2024-03-05><input type=time id=c value='13:45'><input type=week id=d value=bad><br><select id=s><option>One</select>"))
-         (document (clairn.browser:page-document (clairn.browser:browser-page browser))))
-    (flet ((box (id) (clairn.dom:element-box (clairn.dom:get-element-by-id document id))))
-      (is-equal " 年 /月/日" (clairn/layout/tree::form-control-text (clairn.dom:get-element-by-id document "a")))
-      (is-equal "2024/03/05" (clairn/layout/tree::form-control-text (clairn.dom:get-element-by-id document "b")))
-      (is-equal "13:45" (clairn/layout/tree::form-control-text (clairn.dom:get-element-by-id document "c")))
-      (is-equal "----年第--週" (clairn/layout/tree::form-control-text (clairn.dom:get-element-by-id document "d")))
+         (document (clairn/browser:page-document (clairn/browser:browser-page browser))))
+    (flet ((box (id) (clairn/dom:element-box (clairn/dom:get-element-by-id document id))))
+      (is-equal " 年 /月/日" (clairn/layout/tree::form-control-text (clairn/dom:get-element-by-id document "a")))
+      (is-equal "2024/03/05" (clairn/layout/tree::form-control-text (clairn/dom:get-element-by-id document "b")))
+      (is-equal "13:45" (clairn/layout/tree::form-control-text (clairn/dom:get-element-by-id document "c")))
+      (is-equal "----年第--週" (clairn/layout/tree::form-control-text (clairn/dom:get-element-by-id document "d")))
       (is-equal '("2024" "/" "03" "/" "05" " " "07" ":" "08" ":" "09")
                 (clairn/layout/tree::date-input-fields "datetime-local" "2024-03-05T07:08:09"))
       (is-equal '("2024" "年" "12" "月") (clairn/layout/tree::date-input-fields "month" "2024-12"))
       (is-equal '("--" ":" "--") (clairn/layout/tree::date-input-fields "time" "25:00"))
       ;; Chrome: 108.33 px and 71 px with the same fonts
-      (is (< (abs (- (clairn.layout:box-width (box "a")) (clairn.layout:box-width (box "b")))) 0.01))
-      (is (< 90 (clairn.layout:box-width (box "a")) 130))
-      (is (< 55 (clairn.layout:box-width (box "c")) 90))
+      (is (< (abs (- (clairn/layout:box-width (box "a")) (clairn/layout:box-width (box "b")))) 0.01))
+      (is (< 90 (clairn/layout:box-width (box "a")) 130))
+      (is (< 55 (clairn/layout:box-width (box "c")) 90))
       ;; the calendar: its top is a dark band 2.5 px below the top of the
       ;; content box, at its right end
       (let* ((a (box "a"))
-             (x (round (- (clairn.layout:box-width a) 2 6.6)))
-             (y (+ 2 (round (/ (clairn.layout:box-height a) 2)) -5)))
+             (x (round (- (clairn/layout:box-width a) 2 6.6)))
+             (y (+ 2 (round (/ (clairn/layout:box-height a) 2)) -5)))
         (is (< (ldb (byte 8 8) (window-pixel browser x y)) 128)))
       ;; the arrow of a drop-down select
       (let* ((s (box "s"))
-             (top (+ (clairn.layout:box-y s)))
-             (x (round (- (clairn.layout:box-width s) 9.5)))
-             (y (round (+ top (/ (clairn.layout:box-height s) 2) 1))))
+             (top (+ (clairn/layout:box-y s)))
+             (x (round (- (clairn/layout:box-width s) 9.5)))
+             (y (round (+ top (/ (clairn/layout:box-height s) 2) 1))))
         (is (< (ldb (byte 8 8) (window-pixel browser x y)) 128))
         (is (> (ldb (byte 8 8) (window-pixel browser (- x 6) (- y 4))) 128))))))
 
@@ -2476,22 +2476,22 @@ String(n)"))))
   ;; has no picker icon
   (let* ((browser (open-test-browser
                    "<body style='margin:0'><input type=date id=a value=2024-03-05><br><input type=date id=b disabled value=2024-03-05>"))
-         (document (clairn.browser:page-document (clairn.browser:browser-page browser)))
-         (a (clairn.dom:element-box (clairn.dom:get-element-by-id document "a")))
-         (children (clairn.layout:box-children a))
+         (document (clairn/browser:page-document (clairn/browser:browser-page browser)))
+         (a (clairn/dom:element-box (clairn/dom:get-element-by-id document "a")))
+         (children (clairn/layout:box-children a))
          (year (first children)))
     (is-equal '(:inline :text :inline :text :inline)
-              (mapcar #'clairn.layout:box-kind children))
-    (is-equal '(1d0 1d0) (list (clairn.layout:box-padding-left year)
-                               (clairn.layout:box-padding-right year)))
-    (is-equal "2024" (clairn/layout/box::box-text (first (clairn.layout:box-children year))))
+              (mapcar #'clairn/layout:box-kind children))
+    (is-equal '(1d0 1d0) (list (clairn/layout:box-padding-left year)
+                               (clairn/layout:box-padding-right year)))
+    (is-equal "2024" (clairn/layout/box::box-text (first (clairn/layout:box-children year))))
     ;; the calendar of the enabled input is drawn, that of the disabled one not
-    (let ((b (clairn.dom:element-box (clairn.dom:get-element-by-id document "b")))
-           (x (round (- (clairn.layout:box-width a) 2 6.6))))
-      (is (< (ldb (byte 8 8) (window-pixel browser x (+ 2 (round (/ (clairn.layout:box-height a) 2)) -5)))
+    (let ((b (clairn/dom:element-box (clairn/dom:get-element-by-id document "b")))
+           (x (round (- (clairn/layout:box-width a) 2 6.6))))
+      (is (< (ldb (byte 8 8) (window-pixel browser x (+ 2 (round (/ (clairn/layout:box-height a) 2)) -5)))
              128))
-      (is (> (ldb (byte 8 8) (window-pixel browser x (round (+ (clairn.layout:box-y b) 2
-                                                                  (/ (clairn.layout:box-height b) 2) -5))))
+      (is (> (ldb (byte 8 8) (window-pixel browser x (round (+ (clairn/layout:box-y b) 2
+                                                                  (/ (clairn/layout:box-height b) 2) -5))))
              200)))))
 
 #-(and clysm (not clysm-native))
@@ -2514,18 +2514,18 @@ String(n)"))))
   ;; the piece of an indeterminate progress bar goes to and fro with the
   ;; time: where it is drawn follows *progress-phase*
   (let* ((browser (open-test-browser "<body style='margin:0'><progress></progress><progress value=1></progress>"))
-         (boxes (clairn.browser::page-boxes (clairn.browser:browser-page browser))))
+         (boxes (clairn/browser::page-boxes (clairn/browser:browser-page browser))))
     (flet ((piece-x (phase)
-             (let* ((clairn.paint:*progress-phase* phase)
-                    (clairn.paint:*painted-indeterminate-progress* nil)
-                    (items (clairn.paint:paint-document boxes))
+             (let* ((clairn/paint:*progress-phase* phase)
+                    (clairn/paint:*painted-indeterminate-progress* nil)
+                    (items (clairn/paint:paint-document boxes))
                     (piece (find-if (lambda (item)
                                       (and (eq (svref item 0) :rrect)
                                            (let ((c (svref item 5)))
-                                             (and (= (clairn.css:color-b c) 255)
-                                                  (= (clairn.css:color-g c) 117)))))
+                                             (and (= (clairn/css:color-b c) 255)
+                                                  (= (clairn/css:color-g c) 117)))))
                                     items)))
-               (is clairn.paint:*painted-indeterminate-progress*)
+               (is clairn/paint:*painted-indeterminate-progress*)
                (svref piece 1))))
       (is (< (piece-x 0) 1))
       (is (< 120 (piece-x 1) 130))       ; 0.8 of 160 px
@@ -2572,23 +2572,23 @@ String(n)"))))
   (dolist (html '("<body style='margin:0'><div style='overflow:auto;width:200px;height:100px'><div style='position:relative;height:300px;background:rgb(255,0,0)'></div><div style='position:relative;height:10px;background:rgb(0,0,255)'></div></div><div style='position:relative;height:10px;background:rgb(0,255,0)'></div>"
                   "<body style='margin:0'><div style='position:relative;overflow:auto;width:200px;height:100px'><div style='position:absolute;width:100px;height:300px;background:rgb(255,0,0)'></div><div style='position:relative;z-index:1;height:10px;background:rgb(0,0,255)'></div></div>"))
     (let* ((browser (open-test-browser html))
-           (boxes (clairn.browser::page-boxes (clairn.browser:browser-page browser)))
-           (items (clairn.paint:paint-document boxes)))
+           (boxes (clairn/browser::page-boxes (clairn/browser:browser-page browser)))
+           (items (clairn/paint:paint-document boxes)))
       (flet ((position-of (test)
                (position-if (lambda (item)
                               (some (lambda (v) (and (typep v 'clairn/css/values::color) (funcall test v)))
                                     item))
                             items)))
-        (let ((thumb (position-of (lambda (c) (= (clairn.css:color-r c) (clairn.css:color-g c) 120))))
-              (red (position-of (lambda (c) (= (clairn.css:color-r c) 255))))
-              (blue (position-of (lambda (c) (= (clairn.css:color-b c) 255))))
-              (green (position-of (lambda (c) (= (clairn.css:color-g c) 255)))))
+        (let ((thumb (position-of (lambda (c) (= (clairn/css:color-r c) (clairn/css:color-g c) 120))))
+              (red (position-of (lambda (c) (= (clairn/css:color-r c) 255))))
+              (blue (position-of (lambda (c) (= (clairn/css:color-b c) 255))))
+              (green (position-of (lambda (c) (= (clairn/css:color-g c) 255)))))
           (is (and thumb red blue (< red thumb) (< blue thumb)))
           ;; (and under what comes after the scroll container)
           (is (or (null green) (< thumb green)))
           (is (= 1 (count-if (lambda (item)
                                (and (eq (svref item 0) :rrect)
-                                    (= (clairn.css:color-r (svref item 5)) 120)))
+                                    (= (clairn/css:color-r (svref item 5)) 120)))
                              items))))))))
 
 #-(and clysm (not clysm-native))
@@ -2610,7 +2610,7 @@ String(n)"))))
 
 (defun page-layout-count (browser)
   "How many times the page of BROWSER has been laid out."
-  (let ((cell (getf (clairn/browser/scripting::page-timings (clairn.browser:browser-page browser)) :layout)))
+  (let ((cell (getf (clairn/browser/scripting::page-timings (clairn/browser:browser-page browser)) :layout)))
     (if cell (car cell) 0)))
 
 #-(and clysm (not clysm-native))
@@ -2626,12 +2626,12 @@ String(n)"))))
       (is-equal "40 40 40 0.5"
                 (browser-js browser "a.style.transform = 'translateX(40px)'; a.style.opacity = '0.5'; [a.getBoundingClientRect().left, s.getBoundingClientRect().left, b.getBoundingClientRect().left, getComputedStyle(a).opacity].join(' ')"))
       (is-equal before (page-layout-count browser))
-      (clairn.browser::browser-settle browser)
+      (clairn/browser::browser-settle browser)
       (let ((pixel (window-pixel browser 70 25)))
         (is-equal before (page-layout-count browser))
         ;; as the page with those styles from the start
         (let ((fresh (open-test-browser
-                      (clairn.util:concat html "<style>#a{transform:translateX(40px);opacity:.5}</style>"))))
+                      (clairn/util:concat html "<style>#a{transform:translateX(40px);opacity:.5}</style>"))))
           (is-equal (window-pixel fresh 70 25) pixel)
           (is-equal (window-pixel fresh 45 5) (window-pixel browser 45 5))))
       ;; from none to a transform: the fixed box is placed in it (laid out)
@@ -2646,10 +2646,10 @@ String(n)"))))
                   "<style>@keyframes k{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}}#e{animation:k .5s linear}#f::before{content:'b';animation:k .5s linear}</style><div id=e>e</div><div id=f>f</div>")))
     (let ((before (page-layout-count browser)))
       (dotimes (i 5)
-        (clairn.browser::browser-wait browser 60)
+        (clairn/browser::browser-wait browser 60)
         (window-pixel browser 0 0))
       (is (< (- (page-layout-count browser) before) 2))
-      (is (plusp (getf (clairn.browser::page-data (clairn.browser:browser-page browser))
+      (is (plusp (getf (clairn/browser::page-data (clairn/browser:browser-page browser))
                        :paint-only-restyles 0))))))
 
 #-(and clysm (not clysm-native))
@@ -2659,11 +2659,11 @@ String(n)"))))
   ;; commands waited until their time ran out); one that ends shows its end
   (let* ((browser (open-test-browser
                    "<style>@keyframes k{from{opacity:.2}to{opacity:.6}}#e{animation:k 2s infinite}#f{animation:k 10s forwards}</style><div id=e>e</div><div id=f>f</div>"))
-         (page (clairn.browser:browser-page browser)))
-    (setf (getf (clairn.browser::page-data page) :timings) nil)
-    (let ((start (clairn.platform:current-time-ms)))
-      (clairn.browser::browser-run-loop browser)
-      (is (< (- (clairn.platform:current-time-ms) start) 1000)))
+         (page (clairn/browser:browser-page browser)))
+    (setf (getf (clairn/browser::page-data page) :timings) nil)
+    (let ((start (clairn/platform:current-time-ms)))
+      (clairn/browser::browser-run-loop browser)
+      (is (< (- (clairn/platform:current-time-ms) start) 1000)))
     (is-equal nil (clairn/browser/scripting::page-timings page))
     (is-equal "1 0.6" (browser-js browser "getComputedStyle(e).opacity + ' ' + getComputedStyle(f).opacity"))))
 
@@ -2679,8 +2679,8 @@ String(n)"))))
               (browser-js browser "a.style.opacity = '0.5'; getComputedStyle(p).color + ' ' + getComputedStyle(a).opacity")))
   (let* ((browser (open-test-browser
                    "<style>body:has(#x) p{color:green}</style><div id=a>a</div><p id=p>p</p><div id=x></div>"))
-         (page (clairn.browser:browser-page browser)))
-    (setf (getf (clairn.browser::page-data page) :timings) nil)
+         (page (clairn/browser:browser-page browser)))
+    (setf (getf (clairn/browser::page-data page) :timings) nil)
     (is-equal "rgb(0, 128, 0) 0.5"
               (browser-js browser "a.style.opacity = '0.5'; getComputedStyle(p).color + ' ' + getComputedStyle(a).opacity"))
     (is-equal nil (getf (clairn/browser/scripting::page-timings page) :style))
@@ -2694,9 +2694,9 @@ String(n)"))))
   ;; <style> in a shadow tree do
   (let* ((browser (open-test-browser
                    "<style>p{color:green}</style><p id=p>p</p><div id=h></div>"))
-         (page (clairn.browser:browser-page browser)))
+         (page (clairn/browser:browser-page browser)))
     (flet ((full-restyles (js)
-             (setf (getf (clairn.browser::page-data page) :timings) nil)
+             (setf (getf (clairn/browser::page-data page) :timings) nil)
              (browser-js browser js)
              (car (getf (clairn/browser/scripting::page-timings page) :style '(0)))))
       (is-equal 0 (full-restyles "var l = document.createElement('link'); l.rel = 'preload'; l.href = 'x.js'; document.head.append(l); p.offsetWidth; l.remove(); p.offsetWidth"))
@@ -2721,10 +2721,10 @@ String(n)"))))
          (browser (open-test-browser
                   "<script>var k = history.length; if (k > 1) document.write('<form action=http://e.test/x><input name=q id=n></form><select name=s id=s0><option>a<option>b</select>')</script><form action='http://e.test/y?s=1'><input name=q id=q></form><form action='http://e.test/y?s=2'><input name=q id=q2></form><select name=s id=s multiple><option>a<option>b</select>")))
     (browser-js browser "q.value = 'A'; q2.value = 'B'; s.options[1].selected = true; 1")
-    (clairn.browser:browser-navigate browser "data:text/html,other")
-    (clairn.browser::browser-run-loop browser)
-    (clairn.browser:browser-back browser)
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-navigate browser "data:text/html,other")
+    (clairn/browser::browser-run-loop browser)
+    (clairn/browser:browser-back browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "2||A|B|a|true"
               (browser-js browser "[k, n.value, q.value, q2.value, s0.value, s.options[1].selected].join('|')"))))
 
@@ -2736,8 +2736,8 @@ String(n)"))))
   ;; back too.  (They were not in the history: back left the page.)
   (let ((browser (open-test-browser
                   "<iframe id=f srcdoc=\"<script>addEventListener('popstate', e => { parent.pops = (parent.pops || '') + JSON.stringify(e.state) })</script>\"></iframe>")))
-    (clairn.browser::browser-run-loop browser)
-    (let ((top (clairn.browser:browser-url browser)))
+    (clairn/browser::browser-run-loop browser)
+    (let ((top (clairn/browser:browser-url browser)))
       ;; (a fragment alone resolves against the base URL of the srcdoc
       ;; document, that of the page, a data: URL: it cannot replace
       ;; about:srcdoc, a SecurityError as in Chrome)
@@ -2745,22 +2745,22 @@ String(n)"))))
       (browser-js browser "f.contentWindow.history.pushState({n: 2}, '', 'about:srcdoc#two'); 1")
       (is-equal "3" (browser-js browser "history.length"))
       (is-equal "3" (browser-js browser "f.contentWindow.history.length"))
-      (clairn.browser:browser-back browser)
-      (clairn.browser::browser-run-loop browser)
-      (is-equal top (clairn.browser:browser-url browser))
+      (clairn/browser:browser-back browser)
+      (clairn/browser::browser-run-loop browser)
+      (is-equal top (clairn/browser:browser-url browser))
       (is-equal "{\"n\":1} #one {\"n\":1}"
                 (browser-js browser "pops + ' ' + f.contentWindow.location.hash + ' ' + JSON.stringify(f.contentWindow.history.state)"))
       (browser-js browser "f.contentWindow.history.back(); 1")
-      (clairn.browser::browser-settle browser)
-      (clairn.browser::browser-run-loop browser)
+      (clairn/browser::browser-settle browser)
+      (clairn/browser::browser-run-loop browser)
       (is-equal "{\"n\":1}null  null"
                 (browser-js browser "pops + ' ' + f.contentWindow.location.hash + ' ' + JSON.stringify(f.contentWindow.history.state)"))
-      (clairn.browser:browser-forward browser)
-      (clairn.browser:browser-forward browser)
-      (clairn.browser::browser-run-loop browser)
+      (clairn/browser:browser-forward browser)
+      (clairn/browser:browser-forward browser)
+      (clairn/browser::browser-run-loop browser)
       (is-equal "#two {\"n\":2}"
                 (browser-js browser "f.contentWindow.location.hash + ' ' + JSON.stringify(f.contentWindow.history.state)"))
-      (is-equal top (clairn.browser:browser-url browser)))))
+      (is-equal top (clairn/browser:browser-url browser)))))
 
 #-(and clysm (not clysm-native))
 (deftest frame-navigation-is-in-the-session-history
@@ -2768,25 +2768,25 @@ String(n)"))))
   ;; link in it) adds an entry; back loads the frame's document before, and
   ;; the page stays (it went to the page before)
   (let ((browser (open-test-browser "<p>first</p>")))
-    (clairn.browser:browser-navigate
+    (clairn/browser:browser-navigate
      browser (test-data-url "<iframe id=f src='data:text/html,<p>A'></iframe>"))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "A" (frame-js browser "f" "document.body.textContent"))
     (browser-js browser "f.src = 'data:text/html,<p>B'; 1")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "B" (frame-js browser "f" "document.body.textContent"))
     (is-equal "3" (browser-js browser "history.length"))
     (browser-js browser "window.mark = 1; 1")
-    (clairn.browser:browser-back browser)
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-back browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "A 1" (format nil "~A ~A" (frame-js browser "f" "document.body.textContent")
                             (browser-js browser "window.mark")))
-    (clairn.browser:browser-forward browser)
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-forward browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "B 3" (frame-js browser "f" "document.body.textContent + ' ' + history.length"))
-    (clairn.browser:browser-back browser)
-    (clairn.browser:browser-back browser)
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-back browser)
+    (clairn/browser:browser-back browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "first" (browser-js browser "document.body.textContent"))))
 
 #-(and clysm (not clysm-native))
@@ -2794,13 +2794,13 @@ String(n)"))))
   ;; as Chrome (#277): location.href set on the about:blank that a frame
   ;; has before its src loads navigates the frame; a relative URL is
   ;; resolved against the document of the script that sets it
-  (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600
+  (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600
                                               :scripting t))
-        (clairn.script:*console-to-stderr* nil))
-    (clairn.browser:browser-navigate
+        (clairn/script:*console-to-stderr* nil))
+    (clairn/browser:browser-navigate
      browser (concatenate 'string "file://"
                           (namestring (truename "tests/data/frames/blank-href.html"))))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "sub" (frame-js browser "f" "document.body.textContent.trim()"))))
 
 #-(and clysm (not clysm-native))
@@ -2830,14 +2830,14 @@ String(n)"))))
                   "<script>var u = URL.createObjectURL(new Blob(['<p>B</p>'], {type: 'text/html'}))</script><iframe id=f></iframe><script>f.src = u</script>")))
     (is-equal "B blob:null/" (frame-js browser "f" "document.body.textContent + ' ' + location.href.slice(0, 10)"))
     (frame-js browser "f" "fetch(location.href).then(r => r.text()).then(t => window.got = t); 1")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "<p>B</p>" (frame-js browser "f" "window.got"))
     (is-equal "#h" (frame-js browser "f" "history.pushState(null, '', location.href + '#h'); location.hash"))
     (browser-js browser "URL.revokeObjectURL(u); var g = document.createElement('iframe'); g.id = 'g'; g.src = u; document.body.append(g); 1")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "" (frame-js browser "g" "document.body ? document.body.textContent : ''"))
     (browser-js browser "location.href = URL.createObjectURL(new Blob(['<p>top</p>'], {type: 'text/html'})); 1")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "top blob:" (browser-js browser "document.body.textContent + ' ' + location.protocol"))))
 
 #-(and clysm (not clysm-native))
@@ -2848,10 +2848,10 @@ String(n)"))))
   ;; anew: Chrome gives it its last entry.)
   (let ((browser (open-test-browser
                   "<iframe id=f src=\"data:text/html,<a id=l href='data:text/html,<p>F2'>x</a><iframe id=g src='data:text/html,<a id=m href=data:text/html,G2>y</a><script>if (history.length == 1) onload = () => setTimeout(() => m.click(), 10)</script>'></iframe><script>if (history.length == 1) setTimeout(() => l.click(), 500)</script>\"></iframe>")))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "3 F2" (frame-js browser "f" "history.length + ' ' + document.body.textContent"))
-    (clairn.browser:browser-back browser)
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-back browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "3 x" (frame-js browser "f" "history.length + ' ' + document.body.textContent.slice(0, 1)"))))
 
 #-(and clysm (not clysm-native))
@@ -2863,29 +2863,29 @@ String(n)"))))
          (browser (open-test-browser
                    "<iframe id=f src=\"data:text/html,<a id=l href='data:text/html,<p>F2'>x</a><iframe id=g src='data:text/html,<a id=m href=data:text/html,G2>y</a><script>if (history.length == 1) onload = () => setTimeout(() => m.click(), 10)</script>'></iframe><script>if (history.length == 1) setTimeout(() => l.click(), 500)</script>\"></iframe>")))
     (flet ((frames ()
-             (clairn.browser::browser-run-loop browser)
+             (clairn/browser::browser-run-loop browser)
              (format nil "~A ~A"
                      (frame-js browser "f" "history.length + ' ' + document.body.textContent.slice(0, 1)")
                      (frame-js browser '("f" "g") "document.body.firstChild.textContent"))))
       (is-equal "3 F -" (frames))
-      (clairn.browser:browser-back browser)
+      (clairn/browser:browser-back browser)
       (is-equal "3 x G2" (frames))
-      (clairn.browser:browser-back browser)
+      (clairn/browser:browser-back browser)
       (is-equal "3 x y" (frames))
-      (clairn.browser:browser-forward browser)
+      (clairn/browser:browser-forward browser)
       (is-equal "3 x G2" (frames))
-      (clairn.browser:browser-reload browser)
+      (clairn/browser:browser-reload browser)
       (is-equal "3 x y" (frames))
-      (clairn.browser:browser-forward browser)
+      (clairn/browser:browser-forward browser)
       (is-equal "3 F -" (frames))
       ;; (the page is left and loaded again: entry 1)
-      (clairn.browser:browser-back browser)
+      (clairn/browser:browser-back browser)
       (frames)
-      (clairn.browser:browser-navigate browser "data:text/html,other")
-      (clairn.browser::browser-run-loop browser)
-      (clairn.browser:browser-back browser)
+      (clairn/browser:browser-navigate browser "data:text/html,other")
+      (clairn/browser::browser-run-loop browser)
+      (clairn/browser:browser-back browser)
       (is-equal "3 x G2" (frames))
-      (clairn.browser:browser-back browser)
+      (clairn/browser:browser-back browser)
       (is-equal "3 x y" (frames)))))
 
 ;;; ---- the device pixel ratio (srcset, image-set)
@@ -2902,7 +2902,7 @@ String(n)"))))
   ;; candidate when there is none; a data: URL keeps its comma
   (let ((clairn/browser/media::*viewport-for-images* (cons 800d0 600d0)))
     (flet ((pick (ratio srcset &optional sizes src)
-             (let ((clairn.css:*device-pixel-ratio* ratio))
+             (let ((clairn/css:*device-pixel-ratio* ratio))
                (multiple-value-list
                 (clairn/browser/media::best-srcset-candidate srcset sizes src)))))
       (is-equal '("a" 1d0) (pick 1d0 "a 1x, b 1.5x, c 2x"))
@@ -2920,27 +2920,27 @@ String(n)"))))
 
 (deftest image-set-follows-the-device-pixel-ratio
   ;; image-set(): the candidate for devicePixelRatio, with its resolution
-  (let ((url (clairn.css:parse-image
-              (first (clairn.css:component-values-from-string
+  (let ((url (clairn/css:parse-image
+              (first (clairn/css:component-values-from-string
                       "image-set('a.png' 1x, url(b.png) 2x, 'c.png' type('image/x') 3x)")))))
-    (let ((clairn.css:*device-pixel-ratio* 1d0))
-      (is (search "a.png" (clairn.css:css-url-string url)))
-      (is-equal 1d0 (clairn.css:css-url-resolution url)))
-    (let ((clairn.css:*device-pixel-ratio* 1.25d0))
-      (is (search "b.png" (clairn.css:css-url-string url)))
-      (is-equal 2d0 (clairn.css:css-url-resolution url)))
-    (let ((clairn.css:*device-pixel-ratio* 4d0))
-      (is (search "b.png" (clairn.css:css-url-string url))))))
+    (let ((clairn/css:*device-pixel-ratio* 1d0))
+      (is (search "a.png" (clairn/css:css-url-string url)))
+      (is-equal 1d0 (clairn/css:css-url-resolution url)))
+    (let ((clairn/css:*device-pixel-ratio* 1.25d0))
+      (is (search "b.png" (clairn/css:css-url-string url)))
+      (is-equal 2d0 (clairn/css:css-url-resolution url)))
+    (let ((clairn/css:*device-pixel-ratio* 4d0))
+      (is (search "b.png" (clairn/css:css-url-string url))))))
 
 (defun drawn-image-widths (browser)
   "The widths in px of the images that the display list of BROWSER's page
 draws (those of :image and :mask items, and of masks of :layer items)."
   (let ((widths '()))
-    (loop for item across (clairn.browser::page-display-list (clairn.browser::browser-page browser))
+    (loop for item across (clairn/browser::page-display-list (clairn/browser::browser-page browser))
           do (loop for slot across item
                    do (dolist (value (if (consp slot) slot (list slot)))
-                        (when (clairn.platform:image-p value)
-                          (pushnew (clairn.platform:image-width value) widths)))))
+                        (when (clairn/platform:image-p value)
+                          (pushnew (clairn/platform:image-width value) widths)))))
     (sort widths #'<)))
 
 #-(and clysm (not clysm-native))
@@ -3235,11 +3235,11 @@ MODE.NODRAG mousedown.")
   ;; as Chrome with JavaScript off (#211): the documents of iframes (srcdoc
   ;; and src, and those in them) are loaded and drawn; their scripts do
   ;; not run, and their noscript is shown
-  (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting nil)))
-    (clairn.browser:browser-navigate
+  (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting nil)))
+    (clairn/browser:browser-navigate
      browser
      (test-data-url "<body style='margin:0'><iframe style='border:0;width:300px;height:150px;display:block' srcdoc=\"<body style='margin:0;background:rgb(0,0,255)'><iframe style='border:0;width:100px;height:60px;display:block' src='data:text/html,<body style=margin:0;background:rgb(255,255,0)>'></iframe><noscript><div style='width:40px;height:40px;background:rgb(0,255,255)'></div></noscript><script>document.body.style.background = 'red'</script>\"></iframe>"))
-    (is-equal nil (clairn.browser::browser-error browser))
+    (is-equal nil (clairn/browser::browser-error browser))
     (is-equal '(#xFFFF00 #x00FFFF #x0000FF #xFFFFFF)
               (list (page-pixel browser 10 10) (page-pixel browser 10 70)
                     (page-pixel browser 200 100) (page-pixel browser 400 100)))))
@@ -3450,27 +3450,27 @@ r.push(document.getAnimations().map(a => a.transitionProperty).join(' '), getCom
 ;;; ---- requests: Referer, Origin and SameSite cookies (a fake network)
 
 (defun fake-site-transport (routes log)
-  "A clairn.net:*http-transport* that answers from ROUTES, a list of
+  "A clairn/net:*http-transport* that answers from ROUTES, a list of
 (URL-string content-type body-string . headers), and pushes each request,
 (URL-string method . headers), on the car of LOG."
   (lambda (url &key (method "GET") headers body)
     (declare (ignore body))
-    (let* ((key (clairn.url:url-string url :fragment nil))
+    (let* ((key (clairn/url:url-string url :fragment nil))
            (route (assoc key routes :test #'string=)))
       ;; (frames and scripts fetch in other threads at the same time)
-      (clairn.platform:with-global-lock
+      (clairn/platform:with-global-lock
         (push (list* key method headers) (car log)))
       (if route
-          (clairn.net:make-response
+          (clairn/net:make-response
            :status 200 :reason "OK" :url url
            :headers (list* (cons "content-type" (second route)) (cdddr route))
-           :body (clairn.util:string-to-utf8 (third route)))
-          (clairn.net:make-response :status 404 :reason "Not Found" :url url
-                                    :body (clairn.util:make-octets 0))))))
+           :body (clairn/util:string-to-utf8 (third route)))
+          (clairn/net:make-response :status 404 :reason "Not Found" :url url
+                                    :body (clairn/util:make-octets 0))))))
 
 (defun requests-for (log url)
   "The requests for URL in LOG, the latest first."
-  (remove url (clairn.platform:with-global-lock (car log)) :key #'first :test-not #'string=))
+  (remove url (clairn/platform:with-global-lock (car log)) :key #'first :test-not #'string=))
 
 (defun request-header (request name)
   (cdr (assoc name (cddr request) :test #'string=)))
@@ -3478,23 +3478,23 @@ r.push(document.getAnimations().map(a => a.transitionProperty).join(' '), getCom
 (defmacro with-fake-sites ((log routes) &body body)
   "Run BODY with the network of ROUTES (FAKE-SITE-TRANSPORT) and an empty
 cookie jar.  The variables are set, not bound: frames load in other threads."
-  (let ((symbols '(clairn.net:*http-transport* clairn.net:*cookie-jar*
-                   clairn/net/fetch::*cookies-loaded-from* clairn.net::*profile-directory*))
+  (let ((symbols '(clairn/net:*http-transport* clairn/net:*cookie-jar*
+                   clairn/net/fetch::*cookies-loaded-from* clairn/net::*profile-directory*))
         (saved (gensym)))
     `(let* ((,log (list '()))
             (,saved (mapcar #'symbol-value ',symbols))
-            (clairn.script:*console-to-stderr* nil))
+            (clairn/script:*console-to-stderr* nil))
        (unwind-protect
             (progn
-              (setf clairn.net:*http-transport* (fake-site-transport ,routes ,log)
-                    clairn.net:*cookie-jar* '()
+              (setf clairn/net:*http-transport* (fake-site-transport ,routes ,log)
+                    clairn/net:*cookie-jar* '()
                     clairn/net/fetch::*cookies-loaded-from* t
-                    clairn.net::*profile-directory* nil)
-              (clairn.browser:clear-resource-cache)
+                    clairn/net::*profile-directory* nil)
+              (clairn/browser:clear-resource-cache)
               (clrhash clairn/browser/loader::*image-cache*)
               ,@body)
          (mapc #'set ',symbols ,saved)
-         (clairn.browser:clear-resource-cache)
+         (clairn/browser:clear-resource-cache)
          (clrhash clairn/browser/loader::*image-cache*)))))
 
 #-(and clysm (not clysm-native))
@@ -3520,12 +3520,12 @@ self.addEventListener('fetch', e => {
       (setf clairn/script/worker::*service-worker-registrations* '()
             clairn/script/worker::*service-workers-loaded-from* nil)
       (unwind-protect
-           (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600
+           (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600
                                                        :scripting t)))
-             (clairn.browser:browser-navigate browser "https://a.test/r.html")
-             (clairn.browser::browser-run-loop browser)
-             (clairn.browser:browser-navigate browser "https://a.test/p.html")
-             (clairn.browser::browser-run-loop browser)
+             (clairn/browser:browser-navigate browser "https://a.test/r.html")
+             (clairn/browser::browser-run-loop browser)
+             (clairn/browser:browser-navigate browser "https://a.test/p.html")
+             (clairn/browser::browser-run-loop browser)
              (is-equal "\"style no-cors include\",\"style no-cors include\",\"style cors same-origin\",\"network\""
                        (browser-js browser "['ps', 'pi', 'pc', 'pn'].map(n => getComputedStyle(document.querySelector(n)).getPropertyValue('--d')).join()"))
              (is (null (requests-for log "https://a.test/s.css")))
@@ -3544,11 +3544,11 @@ self.addEventListener('fetch', e => {
                            "<link rel=stylesheet href='https://cdn.test/css/s.css'><p>text</p><img src='https://cdn.test/i.png'>")
                           ("https://cdn.test/css/s.css" "text/css"
                            "@font-face { font-family: F; src: url(f.woff2) format('woff2') } p { font-family: F; background-image: url(bg.png) }")))
-    (clairn.net:store-cookie (clairn.url:parse-url "https://cdn.test/") "lax=1")
-    (clairn.net:store-cookie (clairn.url:parse-url "https://cdn.test/") "none=1; SameSite=None; Secure")
-    (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting t)))
-      (clairn.browser:browser-navigate browser "https://a.test/p.html")
-      (clairn.browser::browser-run-loop browser)
+    (clairn/net:store-cookie (clairn/url:parse-url "https://cdn.test/") "lax=1")
+    (clairn/net:store-cookie (clairn/url:parse-url "https://cdn.test/") "none=1; SameSite=None; Secure")
+    (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting t)))
+      (clairn/browser:browser-navigate browser "https://a.test/p.html")
+      (clairn/browser::browser-run-loop browser)
       (flet ((referer (url) (request-header (first (requests-for log url)) "Referer"))
              (cookie (url) (request-header (first (requests-for log url)) "Cookie")))
         (is-equal "https://cdn.test/css/s.css" (referer "https://cdn.test/css/bg.png"))
@@ -3569,9 +3569,9 @@ self.addEventListener('fetch', e => {
                            "<link rel=stylesheet href='/css/v.css'><style>:root { --x: url(x.png) } .b { background-image: var(--u) }</style><div class=b>b</div><div class=i>i</div><div class=e>e</div><div class=f>f</div><script>onload = function () { document.styleSheets[0].insertRule('.e { background-image: url(e.png) }', 0); var c = new CSSStyleSheet(); c.replaceSync('.f { background-image: url(f.png) }'); document.adoptedStyleSheets = [c] }</script>")
                           ("https://a.test/css/v.css" "text/css"
                            ":root { --u: url(u.png) } .i { background-image: var(--x) }")))
-    (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting t)))
-      (clairn.browser:browser-navigate browser "https://a.test/dir/p.html")
-      (clairn.browser::browser-run-loop browser)
+    (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting t)))
+      (clairn/browser:browser-navigate browser "https://a.test/dir/p.html")
+      (clairn/browser::browser-run-loop browser)
       (flet ((referer (url)
                (let ((request (first (requests-for log url))))
                  (if request (request-header request "Referer") :none))))
@@ -3587,16 +3587,16 @@ self.addEventListener('fetch', e => {
   (with-fake-sites (log '(("https://a.test/a.html" "text/html" "<a href='https://b.test/b.html'>b</a>")
                           ("https://b.test/b.html" "text/html" "<p>b</p>")
                           ("https://c.test/c.html" "text/html" "<p>c</p>")))
-    (clairn.net:store-cookie (clairn.url:parse-url "https://b.test/") "lax=1")
-    (clairn.net:store-cookie (clairn.url:parse-url "https://b.test/") "strict=1; SameSite=Strict")
-    (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting t))
+    (clairn/net:store-cookie (clairn/url:parse-url "https://b.test/") "lax=1")
+    (clairn/net:store-cookie (clairn/url:parse-url "https://b.test/") "strict=1; SameSite=Strict")
+    (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting t))
           (clairn/browser/window::*page-cache-limit* 0))
-      (clairn.browser:browser-navigate browser "https://a.test/a.html")
-      (clairn.browser:browser-navigate browser "https://b.test/b.html"
-                                       :referrer (clairn.url:parse-url "https://a.test/a.html"))
-      (clairn.browser:browser-navigate browser "https://c.test/c.html")
-      (clairn.browser:browser-back browser)
-      (clairn.browser:browser-reload browser)
+      (clairn/browser:browser-navigate browser "https://a.test/a.html")
+      (clairn/browser:browser-navigate browser "https://b.test/b.html"
+                                       :referrer (clairn/url:parse-url "https://a.test/a.html"))
+      (clairn/browser:browser-navigate browser "https://c.test/c.html")
+      (clairn/browser:browser-back browser)
+      (clairn/browser:browser-reload browser)
       (let ((requests (requests-for log "https://b.test/b.html")))
         (is-equal 3 (length requests))
         (is-equal '("https://a.test/" "https://a.test/" "https://a.test/")
@@ -3604,8 +3604,8 @@ self.addEventListener('fetch', e => {
         (is-equal '("lax=1" "lax=1" "lax=1")
                   (mapcar (lambda (r) (request-header r "Cookie")) requests)))
       ;; a typed URL: no Referer, all the cookies
-      (clairn.browser:browser-navigate browser "https://b.test/b.html")
-      (clairn.browser:browser-reload browser)
+      (clairn/browser:browser-navigate browser "https://b.test/b.html")
+      (clairn/browser:browser-reload browser)
       (is-equal '((nil "lax=1; strict=1") (nil "lax=1; strict=1"))
                 (mapcar (lambda (r) (list (request-header r "Referer") (request-header r "Cookie")))
                         (subseq (requests-for log "https://b.test/b.html") 0 2))))))
@@ -3632,13 +3632,13 @@ self.addEventListener('fetch', e => {
                            "<a id=l href='b.html'>x</a><iframe id=g src='g.html'></iframe>")
                           ("https://a.test/g.html" "text/html" "<p>G")
                           ("https://a.test/b.html" "text/html" "<p>B")))
-    (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting t)))
-      (clairn.browser:browser-navigate browser "https://a.test/top.html")
-      (clairn.browser::browser-run-loop browser)
+    (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting t)))
+      (clairn/browser:browser-navigate browser "https://a.test/top.html")
+      (clairn/browser::browser-run-loop browser)
       (is-equal "https://a.test/g.html https://a.test/g.html true G"
                 (browser-js browser "var g = f.contentDocument.getElementById('g'); [f.contentWindow.frames[0].location.href, g.contentWindow.location.href, g.contentWindow === f.contentWindow.frames[0], g.contentDocument.body.textContent].join(' ')"))
       (browser-js browser "f.contentDocument.getElementById('l').click(); 1")
-      (clairn.browser::browser-run-loop browser)
+      (clairn/browser::browser-run-loop browser)
       (is-equal "https://a.test/top.html https://a.test/b.html B"
                 (browser-js browser "[location.href, f.contentWindow.location.href, f.contentDocument.body.textContent].join(' ')")))))
 
@@ -3651,15 +3651,15 @@ self.addEventListener('fetch', e => {
   (with-fake-sites (log '(("https://a.test/j" "application/json" "{\"a\":\"<b>\"}")
                           ("https://a.test/f.html" "text/html" "<iframe id=f src='/l'></iframe>")
                           ("https://a.test/l" "application/ld+json" "[1]")))
-    (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting t)))
-      (clairn.browser:browser-navigate browser "https://a.test/j")
-      (clairn.browser::browser-run-loop browser)
+    (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting t)))
+      (clairn/browser:browser-navigate browser "https://a.test/j")
+      (clairn/browser::browser-run-loop browser)
       (is-equal "<html><head><meta name=\"color-scheme\" content=\"light dark\"><meta charset=\"utf-8\"></head><body><pre>{\"a\":\"&lt;b&gt;\"}</pre><div class=\"json-formatter-container\"></div></body></html> CSS1Compat application/json"
                 (browser-js browser "document.documentElement.outerHTML + ' ' + document.compatMode + ' ' + document.contentType"))
       (is-equal "0 13 pre-wrap break-word 0 0 800 20 fixed"
                 (browser-js browser "var p = document.querySelector('pre').getBoundingClientRect(), d = document.querySelector('div'), r = d.getBoundingClientRect(), s = getComputedStyle(document.querySelector('pre')); [p.left, p.top, s.whiteSpace.split(' ')[0], s.overflowWrap, r.left, r.top, r.width, r.height, getComputedStyle(d).position].join(' ')"))
-      (clairn.browser:browser-navigate browser "https://a.test/f.html")
-      (clairn.browser::browser-run-loop browser)
+      (clairn/browser:browser-navigate browser "https://a.test/f.html")
+      (clairn/browser::browser-run-loop browser)
       (is-equal "<pre>[1]</pre><div class=\"json-formatter-container\"></div> CSS1Compat application/ld+json"
                 (browser-js browser "var d = f.contentDocument; d.body.innerHTML + ' ' + d.compatMode + ' ' + d.contentType")))))
 
@@ -3672,9 +3672,9 @@ self.addEventListener('fetch', e => {
   (let ((browser (open-test-browser
                   "<body style='margin:0'><div id=d><template shadowrootmode=open><input type=checkbox style='margin:0;width:20px;height:20px'></template></div><script>var log = []; d.addEventListener('click', e => log.push(e.type)); d.addEventListener('input', e => log.push(e.type)); d.addEventListener('change', e => log.push(e.type));</script>"))
         (y (+ 10 +view-top+)))
-    (clairn.browser:browser-event browser (list :mouse-down 10 y 1))
-    (clairn.browser:browser-event browser (list :mouse-up 10 y 1))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-event browser (list :mouse-down 10 y 1))
+    (clairn/browser:browser-event browser (list :mouse-up 10 y 1))
+    (clairn/browser::browser-run-loop browser)
     (is-equal "click,input true" (browser-js browser "log + ' ' + d.shadowRoot.firstChild.checked"))))
 
 #-(and clysm (not clysm-native))
@@ -3686,21 +3686,21 @@ self.addEventListener('fetch', e => {
   (with-fake-sites (log '(("https://a.test/j" "application/json"
                            "{\"a\":1,\"b\":[true,null,\"x\"],\"c\":{\"d\":{},\"e\":[]},\"b\":[1,2e18]}")
                           ("https://a.test/bad" "application/json" "[1,]")))
-    (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting t)))
-      (clairn.browser:browser-navigate browser "https://a.test/j")
-      (clairn.browser::browser-run-loop browser)
+    (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting t)))
+      (clairn/browser:browser-navigate browser "https://a.test/j")
+      (clairn/browser::browser-run-loop browser)
       (flet ((click ()
-               (clairn.browser:browser-event browser (list :mouse-down 81 45 1 1))
-               (clairn.browser:browser-event browser (list :mouse-up 81 45 1))
-               (clairn.browser::browser-run-loop browser))
+               (clairn/browser:browser-event browser (list :mouse-down 81 45 1 1))
+               (clairn/browser:browser-event browser (list :mouse-up 81 45 1))
+               (clairn/browser::browser-run-loop browser))
              (text () (browser-js browser "document.querySelector('pre').textContent")))
         (click)
         (is-equal (format nil "{~%  \"a\": 1,~%  \"b\": [1, 2e+18],~%  \"c\": {~%    \"d\": {~%~%    },~%    \"e\": []~%  }~%}~%")
                   (text))
         (click)
         (is-equal "{\"a\":1,\"b\":[true,null,\"x\"],\"c\":{\"d\":{},\"e\":[]},\"b\":[1,2e18]}" (text))
-        (clairn.browser:browser-navigate browser "https://a.test/bad")
-        (clairn.browser::browser-run-loop browser)
+        (clairn/browser:browser-navigate browser "https://a.test/bad")
+        (clairn/browser::browser-run-loop browser)
         (click)
         (is-equal "[1,]" (text))))))
 
@@ -3790,22 +3790,22 @@ self.addEventListener('fetch', e => {
   ;; text, translucent) moves with the pointer, and over an editing host a
   ;; caret shows where the text would go; both go when the drag ends
   (let ((browser (open-test-browser "<body style='margin:0;font:16px/20px sans-serif'><p id=p style='margin:0;background:yellow'>hello world</p><div style='height:100px'></div><div id=e contenteditable style='caret-color:red'>ab cd</div>"))
-        (canvas (clairn.platform:make-canvas 800 600)))
+        (canvas (clairn/platform:make-canvas 800 600)))
     (flet ((count-in (x0 y0 x1 y1 test)
-             (clairn.browser:browser-draw browser canvas)
+             (clairn/browser:browser-draw browser canvas)
              (loop for y from y0 below y1
                    sum (loop for x from x0 below x1
-                             count (let ((c (aref (clairn.platform:canvas-pixels canvas)
+                             count (let ((c (aref (clairn/platform:canvas-pixels canvas)
                                                   (+ (* (+ y +view-top+) 800)
                                                      x))))
                                      (funcall test (ldb (byte 8 16) c) (ldb (byte 8 8) c)
                                               (ldb (byte 8 0) c))))))
            (drag-to (x y)
              (browser-js browser "getSelection().setBaseAndExtent(p.firstChild,0,p.firstChild,5)")
-             (clairn.browser:browser-event browser '(:mouse-move 10 46))
-             (clairn.browser:browser-event browser '(:mouse-down 10 46 1 1))
-             (clairn.browser:browser-event browser '(:mouse-move 15 46))
-             (clairn.browser:browser-event browser (list :mouse-move x y))))
+             (clairn/browser:browser-event browser '(:mouse-move 10 46))
+             (clairn/browser:browser-event browser '(:mouse-down 10 46 1 1))
+             (clairn/browser:browser-event browser '(:mouse-move 15 46))
+             (clairn/browser:browser-event browser (list :mouse-move x y))))
       (flet ((ink (r g b) (< (+ r g b) 600))
              (yellow (r g b) (and (> r 200) (> g 200) (< b 100)))
              (red (r g b) (and (> r 200) (< g 80) (< b 80))))
@@ -3815,13 +3815,13 @@ self.addEventListener('fetch', e => {
         (is (plusp (count-in 0 50 80 70 #'ink)))
         (is-equal 0 (count-in 0 50 80 70 #'yellow))
         (is-equal 0 (count-in 0 120 200 140 #'red))
-        (clairn.browser:browser-event browser '(:key :escape))
-        (clairn.browser:browser-event browser '(:mouse-up 10 96 1))
+        (clairn/browser:browser-event browser '(:key :escape))
+        (clairn/browser:browser-event browser '(:mouse-up 10 96 1))
         (is-equal 0 (count-in 0 50 80 70 #'ink))
         ;; over the editing host: the caret, in its caret-color
         (drag-to 22 166)
         (is (plusp (count-in 0 120 200 140 #'red)))
-        (clairn.browser:browser-event browser '(:mouse-up 22 166 1))
+        (clairn/browser:browser-event browser '(:mouse-up 22 166 1))
         (is-equal 0 (count-in 0 120 200 140 #'red))
         (is-equal "ab hello cd" (browser-js browser "e.textContent"))))))
 
@@ -4108,7 +4108,7 @@ self.addEventListener('fetch', e => {
   ;; as Chrome: scrollIntoView() of an element in a frame scrolls the frame,
   ;; then the page around it so that the element is in view there too
   (let ((browser (open-test-browser "<!doctype html><body style='margin:0;height:2000px'><div style='height:50px'>top</div><iframe id=f style='border:0;width:300px;height:200px;display:block' srcdoc=\"<body style='margin:0;height:1000px'><div style='height:30px'></div><div id=b style='height:30px'>bbb</div>\"></iframe>")))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "30,50"
               (browser-js browser "f.contentDocument.documentElement.scrollTop = 20; f.contentDocument.getElementById('b').scrollIntoView(); [f.contentWindow.scrollY, scrollY].join()"))
     ;; (block: 'nearest' when it is in view: neither moves)
@@ -4134,12 +4134,12 @@ self.addEventListener('fetch', e => {
   ;; as Chrome: scrollTo of a page that no window shows (the eval command)
   ;; goes as far as the document does, and scroll then scrollend come at
   ;; the document (they did not come)
-  (let* ((clairn.script:*console-to-stderr* nil)
-         (page (clairn.browser:load-page-settled
+  (let* ((clairn/script:*console-to-stderr* nil)
+         (page (clairn/browser:load-page-settled
                 (test-data-url "<!doctype html><body style='margin:0;height:3000px'><script>var log = ''; document.onscroll = () => log += 's'; document.onscrollend = () => log += 'e'; onscrollend = () => log += 'w'; scrollTo(0, 500); scrollTo(0, 1e6)</script>")
                 :width 800 :height 600)))
-    (is-equal "sew" (clairn.browser:page-eval page "log"))
-    (is-equal "2400" (clairn.browser:page-eval page "String(scrollY)"))))
+    (is-equal "sew" (clairn/browser:page-eval page "log"))
+    (is-equal "2400" (clairn/browser:page-eval page "String(scrollY)"))))
 
 #-(and clysm (not clysm-native))
 (deftest wheel-and-scroll-into-view-follow-containing-blocks
@@ -4150,9 +4150,9 @@ self.addEventListener('fetch', e => {
   ;; whose containing block is inside the container scrolls it.
   (let ((browser (open-test-browser
                   "<!doctype html><body style='margin:0;height:3000px'><div id=cb style='position:relative'><div id=s style='overflow:auto;height:100px;width:200px;margin-top:20px'><div style='height:30px'></div><div id=a style='position:absolute;top:10px;left:300px;width:50px;height:60px'><div id=c style='height:10px'></div></div><div id=r style='position:relative;height:80px'><div id=b style='position:absolute;top:5px;left:5px;width:20px;height:20px'></div></div><div style='height:400px'></div><div id=a2 style='position:absolute;top:10px;left:10px;width:30px;height:30px'></div></div></div>")))
-    (clairn.browser:browser-event browser (list :mouse-move 320 (+ +view-top+ 44)))
-    (clairn.browser:browser-event browser '(:wheel 0 100))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-event browser (list :mouse-move 320 (+ +view-top+ 44)))
+    (clairn/browser:browser-event browser '(:wheel 0 100))
+    (clairn/browser::browser-run-loop browser)
     (is-equal "0,100" (browser-js browser "[s.scrollTop, scrollY].join()"))
     (is-equal "0,30" (browser-js browser "scrollTo(0, 0), c.scrollIntoView(), [s.scrollTop, scrollY].join()"))
     (is-equal "0,30" (browser-js browser "a2.scrollIntoView(), [s.scrollTop, scrollY].join()"))
@@ -4171,12 +4171,12 @@ self.addEventListener('fetch', e => {
 <div style='height:30px'><span id=d style='float:left'>neg</span></div>
 <div style='text-indent:30px;position:relative;height:20px'><span id=e style='position:absolute'>e</span></div>
 <div style='text-indent:30px;position:relative;height:20px'><div id=f style='position:absolute'>f</div></div>"))
-         (document (clairn.browser:page-document (clairn.browser:browser-page browser))))
-    (flet ((box (id) (clairn.dom:element-box (clairn.dom:get-element-by-id document id))))
-      (is (< (abs (- (clairn.layout:box-width (box "a")) (clairn.layout:box-width (box "b")) 20)) 0.01))
-      (is (< (abs (- (clairn.layout:box-width (box "d")) (clairn.layout:box-width (box "c")) 10)) 0.01))
-      (is (< (abs (- (clairn.layout:box-x (box "e")) 30)) 0.01))
-      (is (< (abs (clairn.layout:box-x (box "f"))) 0.01)))))
+         (document (clairn/browser:page-document (clairn/browser:browser-page browser))))
+    (flet ((box (id) (clairn/dom:element-box (clairn/dom:get-element-by-id document id))))
+      (is (< (abs (- (clairn/layout:box-width (box "a")) (clairn/layout:box-width (box "b")) 20)) 0.01))
+      (is (< (abs (- (clairn/layout:box-width (box "d")) (clairn/layout:box-width (box "c")) 10)) 0.01))
+      (is (< (abs (- (clairn/layout:box-x (box "e")) 30)) 0.01))
+      (is (< (abs (clairn/layout:box-x (box "f"))) 0.01)))))
 
 #-(and clysm (not clysm-native))
 (deftest rtl-text-indent-on-the-right
@@ -4187,13 +4187,13 @@ self.addEventListener('fetch', e => {
                    "<body style='margin:0;font:16px sans-serif'>
 <div dir=rtl style='text-indent:30px;position:relative;width:300px;height:20px'><span id=a style='position:absolute'>abs</span><span id=t style='display:inline-block'>text</span></div>
 <div dir=rtl style='text-indent:30px;width:300px;text-align:left'><span id=l style='display:inline-block'>text</span></div>"))
-         (document (clairn.browser:page-document (clairn.browser:browser-page browser))))
-    (flet ((box (id) (clairn.dom:element-box (clairn.dom:get-element-by-id document id))))
+         (document (clairn/browser:page-document (clairn/browser:browser-page browser))))
+    (flet ((box (id) (clairn/dom:element-box (clairn/dom:get-element-by-id document id))))
       (let ((tb (box "t")))
-        (is (< (abs (- (+ (clairn.layout:box-x tb) (clairn.layout:box-width tb)) 270)) 0.01)))
+        (is (< (abs (- (+ (clairn/layout:box-x tb) (clairn/layout:box-width tb)) 270)) 0.01)))
       (let ((ab (box "a")))
-        (is (< (abs (- (+ (clairn.layout:box-x ab) (clairn.layout:box-width ab)) 270)) 0.01)))
-      (is (< (abs (clairn.layout:box-x (box "l"))) 0.01)))))
+        (is (< (abs (- (+ (clairn/layout:box-x ab) (clairn/layout:box-width ab)) 270)) 0.01)))
+      (is (< (abs (clairn/layout:box-x (box "l"))) 0.01)))))
 
 #-(and clysm (not clysm-native))
 (deftest block-form-controls-shrink-to-fit
@@ -4206,14 +4206,14 @@ self.addEventListener('fetch', e => {
 <button id=c style='display:block;margin:0 auto'>blk</button>
 <select id=s style='display:block'><option>abc</select>
 <div style='display:flex;flex-direction:column'><button id=f>blk</button></div>"))
-         (document (clairn.browser:page-document (clairn.browser:browser-page browser))))
-    (flet ((box (id) (clairn.dom:element-box (clairn.dom:get-element-by-id document id))))
-      (let ((width (clairn.layout:box-width (box "b"))))
+         (document (clairn/browser:page-document (clairn/browser:browser-page browser))))
+    (flet ((box (id) (clairn/dom:element-box (clairn/dom:get-element-by-id document id))))
+      (let ((width (clairn/layout:box-width (box "b"))))
         (is (< 20 width 100))
-        (is (< (abs (- (clairn.layout:box-width (box "a")) width)) 0.01))
-        (is (< (abs (- (clairn.layout:box-x (box "c")) (/ (- 800 width) 2))) 0.01)))
-      (is (< (clairn.layout:box-width (box "s")) 100))
-      (is (< (abs (- (clairn.layout:box-width (box "f")) 800)) 0.01)))))
+        (is (< (abs (- (clairn/layout:box-width (box "a")) width)) 0.01))
+        (is (< (abs (- (clairn/layout:box-x (box "c")) (/ (- 800 width) 2))) 0.01)))
+      (is (< (clairn/layout:box-width (box "s")) 100))
+      (is (< (abs (- (clairn/layout:box-width (box "f")) 800)) 0.01)))))
 
 #-(and clysm (not clysm-native))
 (deftest legend-align-and-justify-self
@@ -4228,18 +4228,18 @@ self.addEventListener('fetch', e => {
 <legend id=d style='display:block;width:400px;text-align:right'>t</legend>
 <div id=e style='justify-self:end'>end</div>
 <fieldset style='margin:0;border:2px solid;padding:0 10px'><legend id=f align=right style='width:100px'>x</legend></fieldset>"))
-         (document (clairn.browser:page-document (clairn.browser:browser-page browser))))
-    (flet ((box (id) (clairn.dom:element-box (clairn.dom:get-element-by-id document id))))
-      (let ((width (clairn.layout:box-width (box "a"))))
-        (is (< (abs (- (clairn.layout:box-x (box "a")) (- 800 width))) 0.01))
-        (is (< (abs (- (clairn.layout:box-x (box "b")) (/ (- 800 width) 2))) 0.01)))
-      (is (< (abs (clairn.layout:box-x (box "c"))) 0.01))
-      (is (< (abs (clairn.layout:box-x (box "d"))) 0.01))
+         (document (clairn/browser:page-document (clairn/browser:browser-page browser))))
+    (flet ((box (id) (clairn/dom:element-box (clairn/dom:get-element-by-id document id))))
+      (let ((width (clairn/layout:box-width (box "a"))))
+        (is (< (abs (- (clairn/layout:box-x (box "a")) (- 800 width))) 0.01))
+        (is (< (abs (- (clairn/layout:box-x (box "b")) (/ (- 800 width) 2))) 0.01)))
+      (is (< (abs (clairn/layout:box-x (box "c"))) 0.01))
+      (is (< (abs (clairn/layout:box-x (box "d"))) 0.01))
       (let ((e (box "e")))
-        (is (< (clairn.layout:box-width e) 100))
-        (is (< (abs (- (+ (clairn.layout:box-x e) (clairn.layout:box-width e)) 800)) 0.01)))
+        (is (< (clairn/layout:box-width e) 100))
+        (is (< (abs (- (+ (clairn/layout:box-x e) (clairn/layout:box-width e)) 800)) 0.01)))
       (let ((f (box "f")))
-        (is (< (abs (- (+ (clairn.layout:box-x f) (clairn.layout:box-width f)) 788)) 0.01))))))
+        (is (< (abs (- (+ (clairn/layout:box-x f) (clairn/layout:box-width f)) 788)) 0.01))))))
 
 #-(and clysm (not clysm-native))
 (deftest text-field-client-area-is-the-inner-editor
@@ -4262,12 +4262,12 @@ self.addEventListener('fetch', e => {
   ;; list of three of them is 71px wide (49px of text), not 70
   (let* ((browser (open-test-browser
                    "<meta charset=utf-8><body style='margin:0'><select id=s style='font:16px sans-serif'><option>日本語</select>"))
-         (document (clairn.browser:page-document (clairn.browser:browser-page browser)))
-         (box (clairn.dom:element-box (clairn.dom:get-element-by-id document "s")))
-         (width (clairn.platform:text-width (clairn/layout/box::style-font (clairn.layout:box-style box))
+         (document (clairn/browser:page-document (clairn/browser:browser-page browser)))
+         (box (clairn/dom:element-box (clairn/dom:get-element-by-id document "s")))
+         (width (clairn/platform:text-width (clairn/layout/box::style-font (clairn/layout:box-style box))
                                             "日本語")))
     (is (< 48d0 width 48.001d0))
-    (is-equal 71d0 (clairn.layout:box-width box))))
+    (is-equal 71d0 (clairn/layout:box-width box))))
 
 #-(and clysm (not clysm-native))
 (deftest textarea-columns-and-select-lines
@@ -4279,17 +4279,17 @@ self.addEventListener('fetch', e => {
                    "<body style='margin:0;font:16px sans-serif'>
 <textarea id=a style='font:16px sans-serif'></textarea><textarea id=b style='font:16px sans-serif' cols=10></textarea><br>
 <select id=s><option>日本語</select><select id=e><option>English</select>"))
-         (document (clairn.browser:page-document (clairn.browser:browser-page browser))))
-    (flet ((box (id) (clairn.dom:element-box (clairn.dom:get-element-by-id document id))))
-      (let ((width (clairn.platform:text-area-width (clairn/layout/box::style-font
-                                                     (clairn.layout:box-style (box "a")))
+         (document (clairn/browser:page-document (clairn/browser:browser-page browser))))
+    (flet ((box (id) (clairn/dom:element-box (clairn/dom:get-element-by-id document id))))
+      (let ((width (clairn/platform:text-area-width (clairn/layout/box::style-font
+                                                     (clairn/layout:box-style (box "a")))
                                                     20)))
         ;; (Chrome: 193 px; half an em a character would be 175)
         (is (< 185 width 200))
-        (is (< (abs (- (clairn.layout:box-width (box "a")) width 6)) 0.01)))
-      (is (< (clairn.layout:box-width (box "b")) (clairn.layout:box-width (box "a"))))
-      (is (< (abs (- (clairn.layout:box-y (box "s")) (clairn.layout:box-y (box "e")))) 0.01))
-      (is-equal (clairn.layout:box-width (box "s")) (fround (clairn.layout:box-width (box "s")))))))
+        (is (< (abs (- (clairn/layout:box-width (box "a")) width 6)) 0.01)))
+      (is (< (clairn/layout:box-width (box "b")) (clairn/layout:box-width (box "a"))))
+      (is (< (abs (- (clairn/layout:box-y (box "s")) (clairn/layout:box-y (box "e")))) 0.01))
+      (is-equal (clairn/layout:box-width (box "s")) (fround (clairn/layout:box-width (box "s")))))))
 
 #-(and clysm (not clysm-native))
 (deftest list-symbol-markers-are-shapes
@@ -4298,13 +4298,13 @@ self.addEventListener('fetch', e => {
   (dolist (position '("outside" "inside"))
     (let* ((browser (open-test-browser
                      (format nil "<body style='margin:0;font:16px sans-serif;color:rgb(255,0,0)'><ul style='list-style-position:~A'><li>a<li style='list-style-type:circle'>b<li style='list-style-type:square'>c</ul>" position)))
-           (boxes (clairn.browser::page-boxes (clairn.browser:browser-page browser)))
-           (items (clairn.paint:paint-document boxes)))
+           (boxes (clairn/browser::page-boxes (clairn/browser:browser-page browser)))
+           (items (clairn/paint:paint-document boxes)))
       (flet ((shape (kind)
                (find-if (lambda (item)
                           (and (eq (svref item 0) kind)
                                (typep (svref item 5) 'clairn/css/values::color)
-                               (= (clairn.css:color-r (svref item 5)) 255)))
+                               (= (clairn/css:color-r (svref item 5)) 255)))
                         items)))
         (let ((disc (shape :rrect)) (circle (shape :ring)) (square (shape :rect)))
           (is (and disc circle square))
@@ -4328,15 +4328,15 @@ self.addEventListener('fetch', e => {
   ;; key meanwhile goes on from where the first was going
   (let ((browser (open-test-browser
                   "<!doctype html><body style='margin:0;height:5000px'><div id=s style='overflow:auto;width:300px;height:200px'><div style='height:2000px'></div></div><script>var log = ''; onscroll = () => log += 's'; onscrollend = () => log += 'E'; s.onscroll = () => log += 'c'; s.onscrollend = () => log += 'C'</script>")))
-    (clairn.browser:browser-event browser '(:key :down))
-    (is-equal 0 (round (clairn.browser:browser-scroll-y browser)))
+    (clairn/browser:browser-event browser '(:key :down))
+    (is-equal 0 (round (clairn/browser:browser-scroll-y browser)))
     (sleep 0.08)
     (clairn/browser/window::step-user-scrolls browser)
-    (let ((y (clairn.browser:browser-scroll-y browser)))
+    (let ((y (clairn/browser:browser-scroll-y browser)))
       (is (< 0 y 40)))
-    (clairn.browser:browser-event browser '(:key :down))
-    (clairn.browser::browser-run-loop browser)
-    (is-equal 80 (round (clairn.browser:browser-scroll-y browser)))
+    (clairn/browser:browser-event browser '(:key :down))
+    (clairn/browser::browser-run-loop browser)
+    (is-equal 80 (round (clairn/browser:browser-scroll-y browser)))
     (let ((log (browser-js browser "log")))
       (is (> (length log) 3))
       (is-equal "E" (subseq log (1- (length log))))
@@ -4344,10 +4344,10 @@ self.addEventListener('fetch', e => {
       (is-equal 0 (count #\c log)))
     (browser-js browser "log = ''")
     ;; the wheel over the scroll container
-    (clairn.browser:browser-event browser (list :mouse-move 100 (+ +view-top+ 50)))
-    (clairn.browser:browser-event browser '(:wheel 0 100))
+    (clairn/browser:browser-event browser (list :mouse-move 100 (+ +view-top+ 50)))
+    (clairn/browser:browser-event browser '(:wheel 0 100))
     (is-equal "0" (browser-js browser "String(s.scrollTop)"))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "100 80" (browser-js browser "s.scrollTop + ' ' + scrollY"))
     (let ((log (browser-js browser "log")))
       (is (> (length log) 3))
@@ -4360,19 +4360,19 @@ self.addEventListener('fetch', e => {
   ;; smooth, a link to a fragment of it goes there in the frames after
   ;; (it jumped); a page whose scroll-behavior is auto jumps
   (dolist (behavior '("smooth" "auto"))
-    (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting nil))
+    (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600 :scripting nil))
           (url (test-data-url (format nil "<!doctype html><html style='scroll-behavior:~A'><body style='margin:0'><div style='height:3000px'></div><p id=far style='margin:0'>far</p><div style='height:3000px'></div>" behavior))))
-      (clairn.browser:browser-navigate browser url)
-      (clairn.browser:browser-navigate browser (clairn.util:concat url "#far"))
+      (clairn/browser:browser-navigate browser url)
+      (clairn/browser:browser-navigate browser (clairn/util:concat url "#far"))
       (if (string= behavior "smooth")
           (progn
-            (is-equal 0 (round (clairn.browser:browser-scroll-y browser)))
+            (is-equal 0 (round (clairn/browser:browser-scroll-y browser)))
             (sleep 0.2)
             (clairn/browser/window::step-user-scrolls browser)
-            (is (< 0 (clairn.browser:browser-scroll-y browser) 3000))
-            (clairn.browser::browser-run-loop browser))
+            (is (< 0 (clairn/browser:browser-scroll-y browser) 3000))
+            (clairn/browser::browser-run-loop browser))
           (is-equal nil (clairn/browser/window::browser-user-scrolls browser)))
-      (is-equal 3000 (round (clairn.browser:browser-scroll-y browser))))))
+      (is-equal 3000 (round (clairn/browser:browser-scroll-y browser))))))
 
 #-(and clysm (not clysm-native))
 (deftest computed-relative-offset-percentages
@@ -4403,7 +4403,7 @@ self.addEventListener('fetch', e => {
     (flet ((type-in (id events)
              (click-element browser (format nil "#~A" id))
              (dolist (event events)
-               (clairn.browser:browser-event browser event))
+               (clairn/browser:browser-event browser event))
              (browser-js browser (format nil "JSON.stringify(~A.value ?? ~A.innerHTML)" id id))))
       (let ((sdl '((:text "a") (:key :space nil nil nil) (:text " ") (:text "b")
                    (:key :return nil nil nil) (:text "c"))))
@@ -4424,7 +4424,7 @@ self.addEventListener('fetch', e => {
     (flet ((type-in (id events)
              (click-element browser (format nil "#~A" id))
              (dolist (event events)
-               (clairn.browser:browser-event browser event))
+               (clairn/browser:browser-event browser event))
              (browser-js browser (format nil "JSON.stringify(~A.value ?? ~A.innerHTML)" id id))))
       (let ((ime '((:text "a") (:text-editing "か" 1 0) (:text-editing "かん" 2 0)
                    (:key :space nil nil nil) (:text-editing "漢" 0 1) (:text "漢")
@@ -4442,9 +4442,9 @@ self.addEventListener('fetch', e => {
     ;; converted), and the input method is told where the caret is
     (click-element browser "#i")
     (browser-js browser "i.value = ''")
-    (clairn.browser:browser-event browser '(:text-editing "漢字" 0 1))
-    (clairn.browser:browser-settle browser)
-    (let* ((canvas (clairn.platform:make-canvas 800 600))
+    (clairn/browser:browser-event browser '(:text-editing "漢字" 0 1))
+    (clairn/browser:browser-settle browser)
+    (let* ((canvas (clairn/platform:make-canvas 800 600))
            ;; (the caret is drawn too)
            (marks (remove-if (lambda (m) (> (fourth m) 2))
                              (cdr (clairn/browser/window::overlay-signature browser canvas))))
@@ -4463,7 +4463,7 @@ self.addEventListener('fetch', e => {
           (is (<= +view-top+ y (+ +view-top+ 6)))
           (is (= w 1))
           (is (<= 14 h 24)))))
-    (clairn.browser:browser-event browser '(:text "漢字"))
+    (clairn/browser:browser-event browser '(:text "漢字"))
     (is-equal "漢字" (browser-js browser "i.value"))))
 
 #-(and clysm (not clysm-native))

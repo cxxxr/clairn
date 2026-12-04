@@ -33,7 +33,7 @@
 
 (defun read-file-text (path)
   "The contents of the UTF-8 file PATH as a UTF-16 string of the engine."
-  (clairn/js/unicode::utf8-decode-to-utf16-lenient (clairn.platform:read-file-octets path)))
+  (clairn/js/unicode::utf8-decode-to-utf16-lenient (clairn/platform:read-file-octets path)))
 
 (defun split-string (string separator)
   (let ((result '()) (start 0))
@@ -332,7 +332,7 @@ failure and a line RESULT for each file run:
 (defun main-from-list-file ()
   "The entry on clysm: the last command line argument names a file with
 the test files, one per line; the one before it is the root of test262."
-  (let* ((args (clairn.platform:command-line-arguments))
+  (let* ((args (clairn/platform:command-line-arguments))
          (list-file (first (last args)))
          (root (first (last args 2)))
          (text (clairn/js/unicode::utf16-to-lisp-string (read-file-text list-file))))

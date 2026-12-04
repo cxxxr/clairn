@@ -2,7 +2,7 @@
 ;;;; with SDL3_image, and PNG output with zlib.
 
 (defpackage :clairn/platform/sbcl-canvas
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/platform/common #:canvas #:canvas-clear #:canvas-coverage
                                         #:canvas-draw-image #:canvas-draw-text
                                         #:canvas-draw-transformed #:canvas-fill-gradient
@@ -1548,7 +1548,7 @@ needs them (SPACED-ARC-FLAGS), and its color keywords as #rrggbb
 \(a frame may draw again only what changed): not while it is recorded."
   (null (canvas-recording canvas)))
 
-;;; ---- pixels for the 2D context of <canvas> (clairn.canvas)
+;;; ---- pixels for the 2D context of <canvas> (clairn/canvas)
 
 (defun canvas-coverage (canvas)
   "How dark each pixel of CANVAS is (255 - blue): what was drawn in black

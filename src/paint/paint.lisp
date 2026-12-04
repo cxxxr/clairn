@@ -39,7 +39,7 @@
 ;;;; RENDER draws a display list on a canvas of the platform.
 
 (defpackage :clairn/paint/paint
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/paint/gradient-color #:expand-gradient-stops)
   (:import-from :clairn/layout #:*box-styles-generation* #:*layer-piece* #:box
                 #:box-absolute-position #:box-backface-hidden-p #:box-baseline #:box-border-bottom
@@ -82,10 +82,10 @@
                 #:make-gradient #:make-pct #:origin-x #:origin-y #:pct-p #:pct-value #:resolve-lp
                 #:used-color #:vertical-writing-mode-p)
   (:import-from :clairn/bidi #:reversed-run #:rtl-runs #:visual-string)
-  (:import-from :clairn.dom #:do-children #:element-local-name #:element-namespace #:element-p
+  (:import-from :clairn/dom #:do-children #:element-local-name #:element-namespace #:element-p
                 #:get-attribute #:has-attribute #:name-member #:node-parent #:node-plist)
-  (:import-from :clairn.platform)
-  (:import-from :clairn.stages)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/stages)
   (:import-from :clairn/native-element)
   (:import-from :clairn/layout/dump)
   (:import-from :clairn/layout/inline)
@@ -377,13 +377,13 @@ image that is not decoded)."
          (gradient-tile-spec image +black+ size position repeat 1d0 1d0 ax ay aw ah))
         ((css-url-p image)
          (let ((decoded (and *image-for-url* (funcall *image-for-url* (css-url-string image)))))
-           (when (and decoded (plusp (clairn.platform:image-width decoded))
-                      (plusp (clairn.platform:image-height decoded)))
+           (when (and decoded (plusp (clairn/platform:image-width decoded))
+                      (plusp (clairn/platform:image-height decoded)))
              (multiple-value-bind (tw th)
                  (background-image-size
-                  (/ (coerce (clairn.platform:image-width decoded) 'double-float)
+                  (/ (coerce (clairn/platform:image-width decoded) 'double-float)
                      (css-url-resolution image))
-                  (/ (coerce (clairn.platform:image-height decoded) 'double-float)
+                  (/ (coerce (clairn/platform:image-height decoded) 'double-float)
                      (css-url-resolution image))
                   size aw ah)
                (multiple-value-bind (tw th tx ty period-x period-y)
@@ -408,7 +408,7 @@ is match-source.  (When there is no such <mask>: no mask.)"
       (let ((svg-masks
               (loop for image in images
                     collect (and (svg-mask-url-p image)
-                                 (let ((found (and *svg-mask* (clairn.dom:element-p element)
+                                 (let ((found (and *svg-mask* (clairn/dom:element-p element)
                                                    (multiple-value-list
                                                     (funcall *svg-mask* element
                                                              (subseq (css-url-string image) 1)
@@ -560,8 +560,8 @@ url() mask that is loaded is not painted here (a :layer masks the box)."
        ;; an icon: the background shows through the mask image
        (when (and mask (not (transparent-p color)))
          (let* ((resolution (css-url-resolution (first (sref style +mask-image+))))
-                (iw (/ (coerce (clairn.platform:image-width mask) 'double-float) resolution))
-                (ih (/ (coerce (clairn.platform:image-height mask) 'double-float) resolution)))
+                (iw (/ (coerce (clairn/platform:image-width mask) 'double-float) resolution))
+                (ih (/ (coerce (clairn/platform:image-height mask) 'double-float) resolution)))
            (multiple-value-bind (dw dh)
                (background-image-size iw ih (first (sref style +mask-size+)) w h)
              (let ((position (first (sref style +mask-position+))))
@@ -603,8 +603,8 @@ url() mask that is loaded is not painted here (a :layer masks the box)."
 (defun paint-background-image (image x y w h bx by bw bh position size repeat
                                &optional (resolution 1d0))
   "RESOLUTION: image px per CSS px (of an image-set() candidate)."
-  (let ((iw (/ (coerce (clairn.platform:image-width image) 'double-float) resolution))
-        (ih (/ (coerce (clairn.platform:image-height image) 'double-float) resolution)))
+  (let ((iw (/ (coerce (clairn/platform:image-width image) 'double-float) resolution))
+        (ih (/ (coerce (clairn/platform:image-height image) 'double-float) resolution)))
     (when (and (plusp iw) (plusp ih))
       (multiple-value-bind (dw dh) (background-image-size iw ih size bw bh)
         (when (and (>= dw 0.5d0) (>= dh 0.5d0))
@@ -776,14 +776,14 @@ content (CSS: outlines are drawn last)."
 (defun control-element (box)
   "The element of BOX when BOX is its own box (not a pseudo-element)."
   (let ((node (box-node box)))
-    (and node (null (box-pseudo box)) (clairn.dom:element-p node)
-         (eq (clairn.dom:element-namespace node) :html)
+    (and node (null (box-pseudo box)) (clairn/dom:element-p node)
+         (eq (clairn/dom:element-namespace node) :html)
          node)))
 
 (defun html-named (node &rest names)
-  (and node (clairn.dom:element-p node)
-       (eq (clairn.dom:element-namespace node) :html)
-       (clairn.dom:name-member (clairn.dom:element-local-name node) names)))
+  (and node (clairn/dom:element-p node)
+       (eq (clairn/dom:element-namespace node) :html)
+       (clairn/dom:name-member (clairn/dom:element-local-name node) names)))
 
 (defun native-appearance-p (style)
   (not (eq (sref style +appearance+) :none)))
@@ -813,7 +813,7 @@ instead of the 2px inset border."
   "The look of NativeThemeBase::PaintTextField: the background in a
 rounded rectangle and a 1px line around it (fainter when disabled)."
   (when (and (> w 2) (> h 2))
-    (let ((disabled (clairn.dom:has-attribute (control-element box) "disabled"))
+    (let ((disabled (clairn/dom:has-attribute (control-element box) "disabled"))
           (background (used-color style +background-color+)))
       (emit :rrect x y w h background (list 2d0 2d0 2d0 2d0))
       (emit :ring x y w h (if disabled (make-color 118 118 118 0.3d0) (gray 118))
@@ -838,7 +838,7 @@ line instead of the 2px outset border."
 rectangle inside a 1px rounded line.  A disabled button is fainter (the
 colors are those that Chrome's pixels show over black and over white)."
   (when (and (> w 2) (> h 2))
-    (let ((disabled (clairn.dom:has-attribute (control-element box) "disabled")))
+    (let ((disabled (clairn/dom:has-attribute (control-element box) "disabled")))
       (emit :rrect (+ x 1) (+ y 1) (- w 2) (- h 2)
             (if disabled (make-color 216 216 216 0.44d0) (used-color style +background-color+))
             (list 1d0 1d0 1d0 1d0))
@@ -970,7 +970,7 @@ as a double-float, or NIL."
 
 (defun attribute-number (element name default)
   "The attribute NAME of ELEMENT as a number, else DEFAULT."
-  (let ((text (clairn.dom:get-attribute element name)))
+  (let ((text (clairn/dom:get-attribute element name)))
     (or (and text (control-number-text text)) default)))
 
 (defun hex-color (text)
@@ -1037,7 +1037,7 @@ region, yellow in the suboptimal one, red beyond (HTML, 4.10.14)."
               (value (min max (max min (attribute-number element "value" 0d0))))
               (fraction (if (> max min) (/ (- value min) (- max min)) 0d0)))
          (pill (+ x 1) (+ by 1) (* (- w 2) fraction) (- bar 2) (meter-color element))))
-      ((clairn.dom:has-attribute element "value")
+      ((clairn/dom:has-attribute element "value")
        (let* ((max (attribute-number element "max" 1d0))
               (max (if (plusp max) max 1d0))
               (value (min max (max 0d0 (attribute-number element "value" 0d0)))))
@@ -1060,7 +1060,7 @@ of a color input, the bars of progress and meter."
       (cond
         ((html-named element "input")
          (let* ((type (control-input-type element))
-                (disabled (clairn.dom:has-attribute element "disabled"))
+                (disabled (clairn/dom:has-attribute element "disabled"))
                 (dark (dark-controls-p style))
                 ;; the colors of Chrome's light and dark controls
                 (face (if dark (gray 59) (if disabled (gray 248) (gray 255))))
@@ -1117,8 +1117,8 @@ when the list box does not have the focus)."
   (let ((option (control-element box)))
     (when (and option (html-named option "option") (option-chosen-p option)
                (visible-p (box-style box))
-               (let ((select (do ((p (clairn.dom:node-parent option) (clairn.dom:node-parent p)))
-                                 ((not (clairn.dom:element-p p)) nil)
+               (let ((select (do ((p (clairn/dom:node-parent option) (clairn/dom:node-parent p)))
+                                 ((not (clairn/dom:element-p p)) nil)
                                (when (html-named p "select") (return p)))))
                  (and select (listbox-rows select))))
       (emit :rect x y (box-width box) (box-height box) (gray 206)))))
@@ -1209,14 +1209,14 @@ are reversed and mirrored here."
   (let ((text (box-text box))
         (right (+ x (frag-width frag)))
         (letter-spacing (let ((v (sref (box-style box) +letter-spacing+))) (if (realp v) (float v 0d0) 0d0))))
-    (dolist (run (clairn.bidi:rtl-runs text (frag-start frag) (frag-end frag)))
+    (dolist (run (clairn/bidi:rtl-runs text (frag-start frag) (frag-end frag)))
       (destructuring-bind (start end strong) run
-        (let ((w (+ (clairn.platform:text-width font text start end)
+        (let ((w (+ (clairn/platform:text-width font text start end)
                     (* letter-spacing (- end start)))))
           (decf right w)
           (if strong
               (emit :text right y w (frag-height frag) text start end font color baseline)
-              (let ((reversed (clairn.bidi:reversed-run text start end)))
+              (let ((reversed (clairn/bidi:reversed-run text start end)))
                 (emit :text right y w (frag-height frag)
                       reversed 0 (length reversed) font color baseline))))))))
 
@@ -1256,7 +1256,7 @@ others are turned clockwise."
          (letter-spacing (let ((v (sref style +letter-spacing+)))
                            (if (realp v) (float v 0d0) 0d0)))
          (w (frag-width frag))
-         (size (clairn.platform:font-size font))
+         (size (clairn/platform:font-size font))
          (top y)
          (i start))
     (when (and (eq (sref style +text-combine-upright+) :all)
@@ -1264,7 +1264,7 @@ others are turned clockwise."
       ;; text-combine-upright: the text set across the column in 1em,
       ;; narrowed when it is wider
       (let* ((s (string-trim " " (subseq text start end)))
-             (gw (clairn.platform:text-width font s))
+             (gw (clairn/platform:text-width font s))
              (scale (if (> gw size) (/ size gw) 1d0))
              (left (+ x (/ (- w (* gw scale)) 2)))
              (base (+ top (/ (frag-height frag) 2) (* 0.38d0 size))))
@@ -1282,7 +1282,7 @@ others are turned clockwise."
                            (or (position-if (lambda (c) (upright-char-p c orientation))
                                             text :start i :end end)
                                end)))
-                    (glyph (clairn.platform:text-width font text i j))
+                    (glyph (clairn/platform:text-width font text i j))
                     ;; text-orientation: upright advances each character
                     ;; 1em (as the layout)
                     (length (+ (if (eq orientation :upright) (* size (- j i)) glyph)
@@ -1311,12 +1311,12 @@ others are turned clockwise."
 ancestor that has one) is Japanese, Korean or Chinese."
   (let ((node (do ((b box (box-parent b)))
                   ((null b) nil)
-                (when (and (box-node b) (clairn.dom:element-p (box-node b)))
+                (when (and (box-node b) (clairn/dom:element-p (box-node b)))
                   (return (box-node b))))))
-    (do ((e node (clairn.dom:node-parent e)))
-        ((not (clairn.dom:element-p e)) nil)
-      (let ((lang (or (clairn.dom:get-attribute e "lang")
-                      (clairn.dom:get-attribute e "xml:lang"))))
+    (do ((e node (clairn/dom:node-parent e)))
+        ((not (clairn/dom:element-p e)) nil)
+      (let ((lang (or (clairn/dom:get-attribute e "lang")
+                      (clairn/dom:get-attribute e "xml:lang"))))
         (when lang
           (let ((l (ascii-downcase lang)))
             (return (and (>= (length l) 2)
@@ -1331,7 +1331,7 @@ and Chinese and on its left otherwise, the overline on the other side,
 and the line-through in the middle."
   (let ((decorations (decoration-lines box)))
     (when decorations
-      (let* ((size (clairn.platform:font-size font))
+      (let* ((size (clairn/platform:font-size font))
              (thickness (max 1d0 (fround (/ size 16d0))))
              (center (+ x (/ (frag-width frag) 2)))
              (right (+ center (* 0.55d0 size)))
@@ -1372,7 +1372,7 @@ and the line-through in the middle."
             (if (eq (frag-trim frag) :open)
                 ;; an opening bracket set half-width: the glyph (in the
                 ;; right half of its em) is drawn half its width to the left
-                (let ((w (clairn.platform:char-width font (char (box-text box)
+                (let ((w (clairn/platform:char-width font (char (box-text box)
                                                                 (frag-start frag)))))
                   (emit :text (- x (- w (frag-width frag))) y w (frag-height frag)
                         (box-text box) (frag-start frag) (frag-end frag) font color baseline))
@@ -1384,13 +1384,13 @@ and the line-through in the middle."
         (dolist (decoration (decoration-lines box))
           (destructuring-bind (line decoration-color line-style) decoration
             (declare (ignorable line-style))
-            (let ((thickness (max 1d0 (fround (/ (clairn.platform:font-size font) 16d0))))
+            (let ((thickness (max 1d0 (fround (/ (clairn/platform:font-size font) 16d0))))
                    (ly (ecase line
-                         (:underline (+ baseline (max 1d0 (clairn.platform:font-underline-offset
+                         (:underline (+ baseline (max 1d0 (clairn/platform:font-underline-offset
                                                            font))))
-                         (:overline (- baseline (clairn.platform:font-ascent font)))
+                         (:overline (- baseline (clairn/platform:font-ascent font)))
                          (:line-through (- baseline
-                                           (* 0.55d0 (clairn.platform:font-x-height font)))))))
+                                           (* 0.55d0 (clairn/platform:font-x-height font)))))))
               (emit :rect x (ffloor ly) (frag-width frag) thickness
                     (if (color-p decoration-color) decoration-color color)))))))))
 
@@ -1399,7 +1399,7 @@ and the line-through in the middle."
 (values SIZE TOP OFFSET), where SIZE is its width and height, TOP its top
 below the top of the ascent and OFFSET the room of an outside marker
 (all whole pixels)."
-  (let* ((ascent (round (clairn.platform:font-ascent font)))
+  (let* ((ascent (round (clairn/platform:font-ascent font)))
          (offset (floor (* ascent 2) 3)))
     (values (floor (+ offset 1) 2) (floor (* 3 (- ascent offset)) 2) offset)))
 
@@ -1410,7 +1410,7 @@ below the top of the ascent and OFFSET the room of an outside marker
          (color (sref style +color+))
          (type (sref (box-style (box-parent box)) +list-style-type+)))
     (multiple-value-bind (size top) (symbol-marker-metrics font)
-      (let ((y (+ (- (fround baseline) (round (clairn.platform:font-ascent font))) top))
+      (let ((y (+ (- (fround baseline) (round (clairn/platform:font-ascent font))) top))
             (x (fround x))
             (d (coerce size 'double-float)))
         (when (plusp size)
@@ -1451,7 +1451,7 @@ bullet is 1px in it)."
     (when (and (box-font box) (box-text box) (visible-p style))
       (let ((text (if (eq (sref style +direction+) :rtl)
                       ;; ("1. " is drawn " .1")
-                      (clairn.bidi:visual-string (box-text box) 1)
+                      (clairn/bidi:visual-string (box-text box) 1)
                       (box-text box))))
         (emit :text x y (box-width box) (box-height box)
               text 0 (length text) (box-font box) (sref style +color+)
@@ -1466,28 +1466,28 @@ bullet is 1px in it)."
          (cw (box-content-width box))
          (ch (box-content-height box))
          (image (box-image box)))
-    (when (and (null (box-pseudo box)) (clairn.native-element:native-element-p (box-node box)))
+    (when (and (null (box-pseudo box)) (clairn/native-element:native-element-p (box-node box)))
       ;; a native element: the items of its object, in its content box
       (when (visible-p style)
-        (clairn.native-element:paint-native-element
+        (clairn/native-element:paint-native-element
          (box-node box) cx cy cw ch (lambda (item) (vector-push-extend item *items*))))
       (return-from paint-replaced nil))
     ;; (what a canvas, a video or a frame shows changes by itself: not kept)
-    (when (and (clairn.dom:element-p (box-node box))
-               (member (clairn.dom:element-local-name (box-node box))
+    (when (and (clairn/dom:element-p (box-node box))
+               (member (clairn/dom:element-local-name (box-node box))
                        '("canvas" "video" "iframe" "object" "embed") :test #'string=))
       (setf *uncacheable* t))
     (when (and (null image) *svg-image* (> cw 0) (> ch 0)
-               (clairn.dom:element-p (box-node box)) (null (box-pseudo box))
-               (eq (clairn.dom:element-namespace (box-node box)) :svg))
+               (clairn/dom:element-p (box-node box)) (null (box-pseudo box))
+               (eq (clairn/dom:element-namespace (box-node box)) :svg))
       ;; inline SVG is rasterized at the size of the box
       (setf image (funcall *svg-image* (box-node box) style cw ch)))
     (when (and (null image) *canvas-image*
-               (clairn.dom:element-p (box-node box)) (null (box-pseudo box))
-               (eq (clairn.dom:element-namespace (box-node box)) :html)
-               (string= (clairn.dom:element-local-name (box-node box)) "canvas"))
+               (clairn/dom:element-p (box-node box)) (null (box-pseudo box))
+               (eq (clairn/dom:element-namespace (box-node box)) :html)
+               (string= (clairn/dom:element-local-name (box-node box)) "canvas"))
       (setf image (funcall *canvas-image* (box-node box))))
-    (when (and *video-image* (clairn.dom:element-p (box-node box)) (null (box-pseudo box))
+    (when (and *video-image* (clairn/dom:element-p (box-node box)) (null (box-pseudo box))
                (html-named (box-node box) "video"))
       ;; the frame at the current position, in place of the poster
       (let ((frame (funcall *video-image* (box-node box))))
@@ -1501,8 +1501,8 @@ bullet is 1px in it)."
     (when (visible-p style)
       (cond
         ((and (null image) *frame-items* (> cw 0) (> ch 0)
-              (clairn.dom:element-p (box-node box)) (null (box-pseudo box))
-              (string= (clairn.dom:element-local-name (box-node box)) "iframe")
+              (clairn/dom:element-p (box-node box)) (null (box-pseudo box))
+              (string= (clairn/dom:element-local-name (box-node box)) "iframe")
               (multiple-value-bind (items sx sy) (funcall *frame-items* (box-node box))
                 (when items
                   ;; the document of the frame, in the content box, scrolled
@@ -1515,8 +1515,8 @@ bullet is 1px in it)."
                   t))))
         (image
          (let* ((density (getf (box-plist box) :image-density 1d0))
-                (iw (/ (coerce (clairn.platform:image-width image) 'double-float) density))
-                (ih (/ (coerce (clairn.platform:image-height image) 'double-float) density))
+                (iw (/ (coerce (clairn/platform:image-width image) 'double-float) density))
+                (ih (/ (coerce (clairn/platform:image-height image) 'double-float) density))
                 (fit (sref style +object-fit+)))
            (if (or (eq fit :fill) (zerop iw) (zerop ih))
                (emit :image cx cy cw ch (sharp-image image cw ch))
@@ -1535,19 +1535,19 @@ bullet is 1px in it)."
         (t
          ;; no image: the alt text
          (let* ((node (box-node box))
-                (alt (and (clairn.dom:element-p node) (null (box-pseudo box))
+                (alt (and (clairn/dom:element-p node) (null (box-pseudo box))
                           ;; (a lazy image that is not fetched yet: nothing)
-                          (not (getf (clairn.dom:node-plist node) :lazy-deferred))
-                          (clairn.dom:get-attribute node "alt"))))
+                          (not (getf (clairn/dom:node-plist node) :lazy-deferred))
+                          (clairn/dom:get-attribute node "alt"))))
            (when (and alt (plusp (length alt)) (> cw 4) (> ch 4))
              (let ((font (style-font style)))
                (emit :clip cx cy cw ch)
                (emit :text cx cy cw ch alt 0 (length alt) font (sref style +color+)
-                     (+ cy (clairn.platform:font-ascent font)))
+                     (+ cy (clairn/platform:font-ascent font)))
                (emit :unclip))))))
       (let ((element (control-element box)))
         (when (and (html-named element "video" "audio")
-                   (clairn.dom:get-attribute element "controls")
+                   (clairn/dom:get-attribute element "controls")
                    (> cw 0) (> ch 0))
           (emit :clip cx cy cw ch)
           (paint-media-controls (html-named element "audio") cx cy cw ch)
@@ -1558,10 +1558,10 @@ bullet is 1px in it)."
 (defun media-source-p (element)
   "True when the media ELEMENT has a source (a src attribute or a <source> child)."
   (flet ((has-src (node)
-           (let ((src (clairn.dom:get-attribute node "src")))
+           (let ((src (clairn/dom:get-attribute node "src")))
              (and src (plusp (length (strip-ascii-whitespace src)))))))
     (or (has-src element)
-        (clairn.dom:do-children (child element nil)
+        (clairn/dom:do-children (child element nil)
           (when (and (html-named child "source") (has-src child))
             (return t))))))
 
@@ -1584,11 +1584,11 @@ rows of 1 px), its left side at X."
   "Chrome's controls of a media element that is not playing, in the
 content box X, Y, W, H: for AUDIO a gray pill, for a video a bar over
 the bottom of the frame (play, the time, the timeline, the menu)."
-  (let ((font (clairn.platform:open-font '(:sans-serif) 13d0 400 nil)))
+  (let ((font (clairn/platform:open-font '(:sans-serif) 13d0 400 nil)))
     (flet ((time-text (string tx center-y color)
-             (let ((ascent (clairn.platform:font-ascent font))
-                   (descent (clairn.platform:font-descent font))
-                   (tw (clairn.platform:text-width font string)))
+             (let ((ascent (clairn/platform:font-ascent font))
+                   (descent (clairn/platform:font-descent font))
+                   (tw (clairn/platform:text-width font string)))
                (emit :text tx (- center-y (/ (+ ascent descent) 2)) tw (+ ascent descent)
                      string 0 (length string) font color
                      (+ (- center-y (/ (+ ascent descent) 2)) ascent))
@@ -1624,7 +1624,7 @@ the bottom of the frame (play, the time, the timeline, the menu)."
 
 ;;; ---- the traversal
 
-;;; The order is that of CSS 2.1 Appendix E: see clairn.layout's
+;;; The order is that of CSS 2.1 Appendix E: see clairn/layout's
 ;;; STACKING-LAYERS.  A box that makes a stacking context paints its
 ;;; layers; any other box painted as a whole (a float, an inline block, a
 ;;; positioned box with z-index auto) leaves them to its stacking context.
@@ -1874,7 +1874,7 @@ of them along a side)."
                  (when (> (hash-table-count *polygon-masks*) 64)
                    (clrhash *polygon-masks*))
                  (setf (gethash key *polygon-masks*)
-                       (clairn.platform:make-image-from-rgba iw ih octets))))))
+                       (clairn/platform:make-image-from-rgba iw ih octets))))))
     (list (mask-layers-in-frame
            (list (list :add :alpha nil (list :image nil nil 0d0 0d0 w h image)))
            0d0 0d0 0d0 0d0 w h))))
@@ -2148,7 +2148,7 @@ layers, can be seen."
 ;;; phase (and the outlines it left), with where it was and the generation
 ;;; of the styles.  When the page lays out only parts of itself, the boxes
 ;;; of the parts are new and their ancestors forget what they kept
-;;; (CLAIRN.LAYOUT::FORGET-COMPUTED-AROUND): the others paint the same.
+;;; (CLAIRN/LAYOUT::FORGET-COMPUTED-AROUND): the others paint the same.
 
 (defun inside-cull-p (box x y)
   "True when nothing of BOX (at X, Y) is left out by *PAINT-CULL*."
@@ -2294,8 +2294,8 @@ when the root has none.  Returns the color and the box it came from."
               (t
                (let ((body (find-if (lambda (b)
                                       (let ((node (box-node b)))
-                                        (and (clairn.dom:element-p node)
-                                             (string= (clairn.dom:element-local-name node)
+                                        (and (clairn/dom:element-p node)
+                                             (string= (clairn/dom:element-local-name node)
                                                       "body"))))
                                     (box-children root))))
                  (and body (has-background body) (values (box-style body) body)))))))))
@@ -2427,10 +2427,10 @@ where the page is on the canvas."
         (:text
          (let ((font (svref item 8)))
            (setf (svref new 8)
-                 (clairn.platform:open-font (clairn.platform:font-families font)
-                                            (* sy (clairn.platform:font-size font))
-                                            (clairn.platform:font-weight font)
-                                            (clairn.platform:font-italic font)))
+                 (clairn/platform:open-font (clairn/platform:font-families font)
+                                            (* sy (clairn/platform:font-size font))
+                                            (clairn/platform:font-weight font)
+                                            (clairn/platform:font-italic font)))
            (setf (svref new 10) (nth-value 1 (place (svref item 1) (svref item 10))))))
         (:layer (setf (svref new 5) (radii (svref item 5))))
         (:rrect (setf (svref new 6) (radii (svref item 6))))
@@ -2451,7 +2451,7 @@ where the page is on the canvas."
   "Draw the display list ITEMS on CANVAS, the page scrolled by SCROLL-X,
 SCROLL-Y and its top left corner at ORIGIN-X, ORIGIN-Y of the canvas.
 ZOOM: canvas px per px of the page (the zoom of the page)."
-  (clairn.stages:with-stage (:render)
+  (clairn/stages:with-stage (:render)
     (apply #'render-display-list-1 items canvas args)))
 
 (defun render-display-list-1 (items canvas &key (scroll-x 0d0) (scroll-y 0d0)
@@ -2502,8 +2502,8 @@ fixed boxes (FIXED-DEPTH: how many :fixed are open at START).  ZOOM: the
 canvas coordinates are then multiplied by it (a group drawn larger, to
 be transformed).  BOUNDS: NIL, or x0 y0 x1 y1 (a list) that the canvas is
 clipped to."
-  (let ((width (clairn.platform:canvas-width canvas))
-        (height (clairn.platform:canvas-height canvas))
+  (let ((width (clairn/platform:canvas-width canvas))
+        (height (clairn/platform:canvas-height canvas))
         (origins '())            ; what was outside the :origin items open
         ;; (ox oy sx sy) of the :scale items open, innermost first
         (scales (if (= zoom 1) '() (list (list 0d0 0d0 zoom zoom))))
@@ -2511,8 +2511,8 @@ clipped to."
         ;; the bounds of the :clip items open (and of the canvas): nothing
         ;; is drawn outside them
         (cx0 0d0) (cy0 0d0)
-        (cx1 (coerce (clairn.platform:canvas-width canvas) 'double-float))
-        (cy1 (coerce (clairn.platform:canvas-height canvas) 'double-float))
+        (cx1 (coerce (clairn/platform:canvas-width canvas) 'double-float))
+        (cy1 (coerce (clairn/platform:canvas-height canvas) 'double-float))
         (clips '())              ; the bounds outside the :clip items open
         (index start))
     (declare (double-float dx dy cx0 cy0 cx1 cy1))
@@ -2545,12 +2545,12 @@ clipped to."
                  (:unfixed (decf fixed-depth)
                   (when (zerop fixed-depth)
                     (setf dx scroll-dx dy scroll-dy)))
-                 (:unclip (clairn.platform:canvas-pop-clip canvas)
+                 (:unclip (clairn/platform:canvas-pop-clip canvas)
                   (let ((saved (pop clips)))
                     (when saved
                       (setf cx0 (svref saved 0) cy0 (svref saved 1)
                             cx1 (svref saved 2) cy1 (svref saved 3)))))
-                 (:unlayer (clairn.platform:canvas-pop-layer canvas))
+                 (:unlayer (clairn/platform:canvas-pop-layer canvas))
                  (:unscale (pop scales))
                  (:untransform)
                  ;; the display list of a frame: its coordinates start at
@@ -2584,7 +2584,7 @@ clipped to."
                              (depth fixed-depth) (first index))
                         (multiple-value-bind (sa sb sc sd se sf) (scales-matrix scales)
                           (declare (ignore sb sc))
-                          (clairn.platform:canvas-draw-transformed
+                          (clairn/platform:canvas-draw-transformed
                            canvas
                            (* sa a) (* sd b) (* sa c) (* sd d)
                            (+ (* sa e) se) (+ (* sd f) sf)
@@ -2608,7 +2608,7 @@ clipped to."
                         (w (svref item 3)) (h (svref item 4)))
                     (cond
                       ((eq kind :clip)
-                       (clairn.platform:canvas-push-clip canvas x y w h)
+                       (clairn/platform:canvas-push-clip canvas x y w h)
                        (push (vector cx0 cy0 cx1 cy1) clips)
                        (setf cx0 (max cx0 (coerce x 'double-float))
                              cy0 (max cy0 (coerce y 'double-float))
@@ -2616,7 +2616,7 @@ clipped to."
                              cy1 (min cy1 (coerce (+ y h) 'double-float))))
                       ((eq kind :layer)
                        (let ((mask (and (> (length item) 7) (svref item 7))))
-                         (clairn.platform:canvas-push-layer
+                         (clairn/platform:canvas-push-layer
                           canvas x y w h (svref item 5) (svref item 6)
                           (and mask (canvas-mask mask x y w h)))))
                       ;; nothing to draw outside the canvas
@@ -2639,26 +2639,26 @@ clipped to."
                        (ecase kind
                          (:rect
                           (let ((c (svref item 5)))
-                            (clairn.platform:canvas-fill-rect
+                            (clairn/platform:canvas-fill-rect
                              canvas x y w h (color-r c) (color-g c) (color-b c) (color-a c))))
                          (:text
                           (let ((c (svref item 9)))
                             (when (color-p c)
-                              (clairn.platform:canvas-draw-text
+                              (clairn/platform:canvas-draw-text
                                canvas (svref item 8) (svref item 5) (svref item 6) (svref item 7)
                                x (+ dy (svref item 10))
                                (color-r c) (color-g c) (color-b c) (color-a c)))))
                          (:image
-                          (clairn.platform:canvas-draw-image canvas (svref item 5) x y w h))
+                          (clairn/platform:canvas-draw-image canvas (svref item 5) x y w h))
                          (:rrect
                           (let ((c (svref item 5)))
-                            (clairn.platform:canvas-fill-rounded-rect
+                            (clairn/platform:canvas-fill-rounded-rect
                              canvas x y w h (svref item 6)
                              (color-r c) (color-g c) (color-b c) (color-a c))))
                          (:ring
                           (let ((c (svref item 5)) (inner (svref item 7)))
                             (when (plusp (color-a c))
-                              (clairn.platform:canvas-fill-rounded-rect
+                              (clairn/platform:canvas-fill-rounded-rect
                                canvas x y w h (svref item 6)
                                (color-r c) (color-g c) (color-b c) (color-a c) 0d0
                                (list (+ dx (first inner)) (+ dy (second inner))
@@ -2666,7 +2666,7 @@ clipped to."
                          (:shadow
                           (let ((c (svref item 5)) (inner (svref item 8))
                                 (blur (svref item 7)))
-                            (clairn.platform:canvas-fill-rounded-rect
+                            (clairn/platform:canvas-fill-rounded-rect
                              canvas x y w h (svref item 6)
                              (color-r c) (color-g c) (color-b c) (color-a c)
                              (max blur 0.01d0)
@@ -2674,11 +2674,11 @@ clipped to."
                                    (third inner) (fourth inner) (fifth inner)))))
                          (:mask
                           (let ((c (svref item 6)))
-                            (clairn.platform:canvas-fill-mask
+                            (clairn/platform:canvas-fill-mask
                              canvas (svref item 5) x y w h
                              (color-r c) (color-g c) (color-b c) (color-a c))))
                          (:gradient
-                          (clairn.platform:canvas-fill-gradient-tiles
+                          (clairn/platform:canvas-fill-gradient-tiles
                            canvas x y w h (canvas-tiles (svref item 5) x y w h)))
                          (:border
                           (render-border canvas x y w h (svref item 5) (svref item 6)
@@ -2689,7 +2689,7 @@ clipped to."
 ;;; ---- what the items of a display list cover
 ;;;
 ;;; A window that keeps the pixels of the last frame draws again only the
-;;; parts that changed (CLAIRN.BROWSER::BROWSER-DRAW): the items that draw
+;;; parts that changed (CLAIRN/BROWSER::BROWSER-DRAW): the items that draw
 ;;; something are listed, each with where it is drawn and what it covers;
 ;;; the items of the frame before and after that differ give the damage.
 
@@ -2913,7 +2913,7 @@ that they cover; the dots of a dotted one are drawn round, whole."
   (destructuring-bind (top right bottom left) widths
     (labels ((fill-rect (c rx ry rw rh)
                (when (and (plusp rw) (plusp rh))
-                 (clairn.platform:canvas-fill-rect canvas rx ry rw rh (color-r c) (color-g c)
+                 (clairn/platform:canvas-fill-rect canvas rx ry rw rh (color-r c) (color-g c)
                                                    (color-b c) (color-a c))))
              (fill-band (c dashes horizontal rx ry rw rh)
                ;; (the dashes are along the side from X or Y)
@@ -2950,7 +2950,7 @@ that they cover; the dots of a dotted one are drawn round, whole."
                                  (:left (values x (+ y (car dash))))
                                  (:right (values (- (+ x w) width) (+ y (car dash)))))
                              (let ((radius (/ size 2)))
-                               (clairn.platform:canvas-fill-rounded-rect
+                               (clairn/platform:canvas-fill-rounded-rect
                                 canvas dx dy size size (list radius radius radius radius)
                                 (color-r color) (color-g color) (color-b color) (color-a color))))))
                        (loop for d = from then (+ d 1d0)
@@ -3009,7 +3009,7 @@ rectangles: the top and the bottom take the corners."
       (flet ((side (rx ry rw rh side-bands)
                (when (and (plusp rw) (plusp rh) side-bands)
                  (let ((c (third (first side-bands))))
-                   (clairn.platform:canvas-fill-rect
+                   (clairn/platform:canvas-fill-rect
                     canvas rx ry rw rh (color-r c) (color-g c) (color-b c) (color-a c))))))
         (side x y w top bt)
         (side x (- (+ y h) bottom) w bottom bb)
@@ -3149,7 +3149,7 @@ COLOR all around: the dots and the dashes along the curves of the corners."
               (let* ((d (reduce #'max widths)) (radius (/ d 2)))
                 (dolist (at dashes)
                   (destructuring-bind (ox oy ix iy) (first (border-path-samples pieces at at))
-                    (clairn.platform:canvas-fill-rounded-rect
+                    (clairn/platform:canvas-fill-rounded-rect
                      canvas (- (/ (+ ox ix) 2) radius) (- (/ (+ oy iy) 2) radius) d d
                      (list radius radius radius radius) r g b a))))
               (dolist (dash dashes)
@@ -3160,10 +3160,10 @@ COLOR all around: the dots and the dashes along the curves of the corners."
                            (= (length (remove-duplicates ys :test #'near)) 2))
                       ;; a dash on a straight part: a rectangle
                       (let ((x0 (reduce #'min xs)) (y0 (reduce #'min ys)))
-                        (clairn.platform:canvas-fill-rect
+                        (clairn/platform:canvas-fill-rect
                          canvas x0 y0 (- (reduce #'max xs) x0) (- (reduce #'max ys) y0)
                          r g b a))
-                      (clairn.platform:canvas-fill-polygon
+                      (clairn/platform:canvas-fill-polygon
                        canvas
                        (nconc (loop for (ox oy) in samples nconc (list ox oy))
                               (loop for (nil nil ix iy) in (reverse samples)

@@ -1,7 +1,7 @@
 ;;;; Media queries and @supports conditions.
 
 (defpackage :clairn/css/media
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/css/syntax #:ident-p #:ident-name #:ident-is #:fn-p #:fn-name #:fn-args
                 #:token-number-p #:token-dimension-p #:strip-ws #:split-on-comma #:split-on-ws)
   (:import-from :clairn/css/selector #:*supports-selector* #:parse-selector-list)

@@ -11,12 +11,12 @@
 (defmacro bench-prelude-add (place form)
   "FORM, adding the milliseconds it takes to PLACE."
   (let ((start (gensym "START")))
-    `(let ((,start (clairn.platform:current-time-ms)))
+    `(let ((,start (clairn/platform:current-time-ms)))
        (multiple-value-prog1 ,form
-         (incf ,place (- (clairn.platform:current-time-ms) ,start))))))
+         (incf ,place (- (clairn/platform:current-time-ms) ,start))))))
 
 (defun bench-prelude-window ()
-  (make-window (clairn.html:parse-html "<p>x</p>" :url "http://example.test/")))
+  (make-window (clairn/html:parse-html "<p>x</p>" :url "http://example.test/")))
 
 (defun bench-prelude (&optional (n 20))
   "Print the time of the first window, and the average over N windows of

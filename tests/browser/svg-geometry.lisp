@@ -3,7 +3,7 @@
 ;;;; The expected values are Chrome's.
 
 (defpackage :clairn-tests/browser/svg-geometry
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/browser/window)
   (:import-from :clairn/browser/media)
   (:import-from :clairn/browser/svg-geometry)
@@ -85,10 +85,10 @@
             (clairn/browser/svg-paint::svg-root-style
              "position:absolute;left:100px;fill:red; stroke-width:2;opacity:.5"))
   (is-equal nil (clairn/browser/svg-paint::svg-root-style "position:relative;top:3px"))
-  (let* ((doc (clairn.html:parse-html
+  (let* ((doc (clairn/html:parse-html
                "<!DOCTYPE html><svg width=100 height=100 style='position:absolute;left:100px;color:blue'><rect width=50 height=50 fill=blue /></svg>"))
-         (svg (clairn.dom:find-element
-               doc (lambda (e) (string= (clairn.dom:element-local-name e) "svg"))))
+         (svg (clairn/dom:find-element
+               doc (lambda (e) (string= (clairn/dom:element-local-name e) "svg"))))
          (markup (clairn/browser/media::svg-markup svg 100d0 100d0)))
     (is (not (search "position" markup)))
     (is (search "color:blue" markup))))
@@ -96,10 +96,10 @@
 (deftest svg-mask-markup-over-its-region
   ;; the region of a <mask> (-10%/120% of the border box by default) is
   ;; the viewBox; the gradients it uses go in <defs>; url(#id) is kept
-  (let* ((doc (clairn.html:parse-html
+  (let* ((doc (clairn/html:parse-html
                "<!DOCTYPE html><svg><linearGradient id=g><stop offset=0 stop-color=white /></linearGradient><mask id=m><rect width=10 height=10 fill='url(#g)' /></mask><mask id=u maskUnits=userSpaceOnUse x=5 y=6 width=20 height=30 maskContentUnits=objectBoundingBox><rect width=1 height=1 /></mask></svg>"))
-         (m (clairn.dom:get-element-by-id doc "m"))
-         (u (clairn.dom:get-element-by-id doc "u")))
+         (m (clairn/dom:get-element-by-id doc "m"))
+         (u (clairn/dom:get-element-by-id doc "u")))
     (multiple-value-bind (text x y w h) (clairn/browser/media::svg-css-mask-markup m 100 50)
       (is-equal '(-10d0 -5d0 120d0 60d0) (list x y w h))
       (is (search "viewBox=\"-10.000 -5.000 120.000 60.000\"" text))
@@ -107,7 +107,7 @@
     (multiple-value-bind (text x y w h) (clairn/browser/media::svg-css-mask-markup u 100 50)
       (is-equal '(5d0 6d0 20d0 30d0) (list x y w h))
       (is (search "matrix(100.000000 0 0 50.000000 0 0)" text))))
-  (let ((clairn/css/values::*base-url* (clairn.url:parse-url "https://example.com/a/b.html")))
-    (is-equal "#m" (clairn.css:css-url-string (clairn/css/values::resolve-css-url "#m")))
+  (let ((clairn/css/values::*base-url* (clairn/url:parse-url "https://example.com/a/b.html")))
+    (is-equal "#m" (clairn/css:css-url-string (clairn/css/values::resolve-css-url "#m")))
     (is-equal "https://example.com/a/c.png"
-              (clairn.css:css-url-string (clairn/css/values::resolve-css-url "c.png")))))
+              (clairn/css:css-url-string (clairn/css/values::resolve-css-url "c.png")))))

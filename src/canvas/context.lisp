@@ -2,7 +2,7 @@
 ;;;; and what it draws (paths, rectangles, text, images, image data).
 
 (defpackage :clairn/canvas/context
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/canvas/raster #:bitmap #:bitmap-width #:bitmap-height #:div255
                 #:bitmap-rgba #:put-rgba #:color-paint #:mask #:make-mask #:mask-x #:mask-y
                 #:mask-width #:mask-height #:mask-data #:polygon-mask #:point-in-polygons-p
@@ -12,8 +12,8 @@
                 #:path-current #:path-last-point #:path-move-to #:path-line-to #:path-close
                 #:flatten-cubic #:arc-segments #:arc-sweep #:path-polygons #:stroke-polygons)
   (:import-from :clairn/canvas/filter #:parse-canvas-filter #:filtered-mask)
-  (:import-from :clairn.css)
-  (:import-from :clairn.platform)
+  (:import-from :clairn/css)
+  (:import-from :clairn/platform)
   (:export #:canvas-gradient-p #:canvas-gradient-js #:make-linear-gradient #:make-radial-gradient
            #:make-conic-gradient #:gradient-add-stop #:canvas-pattern-p #:canvas-pattern-js
            #:make-pattern #:pattern-set-transform #:style-string #:context #:make-context
@@ -48,11 +48,11 @@
 (defun make-conic-gradient (angle x y) (%make-gradient :conic (list angle x y)))
 
 (defun parse-canvas-color (string)
-  "The clairn.css color of STRING, or NIL when it is not a color."
-  (let ((values (clairn.css:strip-ws (clairn.css:component-values-from-string string))))
+  "The clairn/css color of STRING, or NIL when it is not a color."
+  (let ((values (clairn/css:strip-ws (clairn/css:component-values-from-string string))))
     (and values (null (cdr values))
-         (let ((color (clairn.css:light-color
-                       (handler-case (clairn.css:parse-color (first values)) (error () nil)))))
+         (let ((color (clairn/css:light-color
+                       (handler-case (clairn/css:parse-color (first values)) (error () nil)))))
            (cond ((eq color :currentcolor) (clairn/css/values::make-color 0 0 0 1))
                  ((clairn/css/values::color-p color) color)
                  (t nil))))))
@@ -205,7 +205,7 @@ are the initial ones."
 (defun parse-spacing (string)
   "The CSS length STRING (with a unit, nothing around it) as a length to
 compute, and as it is given back; NIL when it is not one."
-  (let ((values (handler-case (clairn.css:component-values-from-string string)
+  (let ((values (handler-case (clairn/css:component-values-from-string string)
                   (error () nil))))
     (when (and values (null (cdr values)) (clairn/css/syntax::token-dimension-p (first values)))
       (let ((length (handler-case (clairn/css/values::parse-length (first values) t)
@@ -221,7 +221,7 @@ compute, and as it is given back; NIL when it is not one."
   (if (realp length)
       (coerce length 'double-float)
       (let ((px (let ((clairn/css/values::*em* font-size) (clairn/css/values::*rem* 16d0))
-                  (handler-case (clairn.css:compute-length length) (error () 0d0)))))
+                  (handler-case (clairn/css:compute-length length) (error () 0d0)))))
         (if (realp px) (coerce px 'double-float) 0d0))))
 
 (defun set-letter-spacing (context string)
@@ -722,7 +722,7 @@ pictures that Clairn draws itself."
 (defun parse-font (string)
   "The font shorthand STRING as a plist (:families :size :weight :italic),
 or NIL when it is not one."
-  (let* ((values (handler-case (clairn.css:component-values-from-string string) (error () nil)))
+  (let* ((values (handler-case (clairn/css:component-values-from-string string) (error () nil)))
          (parsed (and values
                       (not (clairn/css/properties::contains-var-p values))
                       (handler-case (clairn/css/properties::parse-property-value "font" values) (error () nil)))))
@@ -741,7 +741,7 @@ or NIL when it is not one."
                                    (t nil))))
                           ((clairn/css/values::pct-p size) (* (clairn/css/values::pct-value size) 0.1d0))
                           (t (let ((clairn/css/values::*em* 10d0) (clairn/css/values::*rem* 16d0))
-                               (let ((v (handler-case (clairn.css:compute-length size) (error () nil))))
+                               (let ((v (handler-case (clairn/css:compute-length size) (error () nil))))
                                  (and (realp v) v)))))))
             (when (and px (>= px 0))
               (list :families families :size (coerce px 'double-float)
@@ -773,7 +773,7 @@ or NIL when it is not one."
 
 (defun open-spec-font (spec scale)
   (handler-case
-   (clairn.platform:open-font (getf spec :families) (* (getf spec :size) scale)
+   (clairn/platform:open-font (getf spec :families) (* (getf spec :size) scale)
                               (getf spec :weight) (getf spec :italic)) (error () nil)))
 
 (defun text-for-canvas (text)
@@ -805,8 +805,8 @@ combining mark, a joiner, a variation selector)."
   "The advance of TEXT in FONT with LETTER-SPACING after each character
 and WORD-SPACING after each space (px of FONT)."
   (if (and (zerop letter-spacing) (zerop word-spacing))
-      (clairn.platform:text-width font text)
-      (+ (clairn.platform:text-width font text)
+      (clairn/platform:text-width font text)
+      (+ (clairn/platform:text-width font text)
          (loop for (start) in (text-clusters text)
                sum (+ letter-spacing
                       (if (char= (char text start) #\Space) word-spacing 0))))))
@@ -818,9 +818,9 @@ STROKE: (line-width join miter-limit) to draw the outline of the glyphs
 instead; NIL when the platform cannot stroke them."
   (handler-case
    (let* ((width (spaced-width font text letter-spacing word-spacing))
-          (ascent (clairn.platform:font-ascent font))
-          (descent (clairn.platform:font-descent font))
-          (pad (+ (ceiling (* 0.5d0 (clairn.platform:font-size font)))
+          (ascent (clairn/platform:font-ascent font))
+          (descent (clairn/platform:font-descent font))
+          (pad (+ (ceiling (* 0.5d0 (clairn/platform:font-size font)))
                   (if stroke
                       (ceiling (* (first stroke) 0.5d0
                                   (if (eq (second stroke) :miter) (min 4 (third stroke)) 1)))
@@ -830,31 +830,31 @@ instead; NIL when the platform cannot stroke them."
           (ox pad) (oy (+ pad (ceiling ascent)))
           (whole (and (zerop letter-spacing) (zerop word-spacing))))
      (when (and (plusp (length text)) (< (* w h) 16000000))
-       (let ((canvas (clairn.platform:make-canvas w h))
+       (let ((canvas (clairn/platform:make-canvas w h))
              (spacing 0d0))
-         (clairn.platform:canvas-clear canvas 255 255 255)
+         (clairn/platform:canvas-clear canvas 255 255 255)
          (dolist (cluster (if whole (list (cons 0 (length text))) (text-clusters text)))
            (destructuring-bind (start . end) cluster
              ;; (where the character is without the spacing, kerned)
              (let ((pen (+ ox spacing (if (zerop start)
                                           0d0
-                                          (clairn.platform:text-width font text 0 start)))))
+                                          (clairn/platform:text-width font text 0 start)))))
                (if stroke
-                   (unless (clairn.platform:canvas-stroke-text
+                   (unless (clairn/platform:canvas-stroke-text
                             canvas font (subseq text start end) pen oy
                             (first stroke) (second stroke) (third stroke))
                      (return-from text-mask nil))
-                   (clairn.platform:canvas-draw-text canvas font text start end pen oy 0 0 0 1)))
+                   (clairn/platform:canvas-draw-text canvas font text start end pen oy 0 0 0 1)))
              (incf spacing (+ letter-spacing
                               (if (char= (char text start) #\Space) word-spacing 0)))))
-         (let ((coverage (clairn.platform:canvas-coverage canvas)))
+         (let ((coverage (clairn/platform:canvas-coverage canvas)))
            (and coverage (values coverage w h ox oy)))))) (error () nil)))
 
 (defun em-box (font)
   "How far the em box of FONT reaches above and below the baseline."
-  (let* ((ascent (clairn.platform:font-ascent font))
-         (descent (clairn.platform:font-descent font))
-         (size (clairn.platform:font-size font))
+  (let* ((ascent (clairn/platform:font-ascent font))
+         (descent (clairn/platform:font-descent font))
+         (size (clairn/platform:font-size font))
          (total (max 1d0 (+ ascent descent))))
     (values (* size (/ ascent total)) (* size (/ descent total)))))
 
@@ -864,7 +864,7 @@ instead; NIL when the platform cannot stroke them."
     (ecase (text-baseline context)
       (:alphabetic 0d0)
       (:top em-ascent)
-      (:hanging (* 0.8d0 (clairn.platform:font-ascent font)))
+      (:hanging (* 0.8d0 (clairn/platform:font-ascent font)))
       (:middle (/ (- em-ascent em-descent) 2d0))
       ((:bottom :ideographic) (- em-descent)))))
 
@@ -992,7 +992,7 @@ instead; NIL when the platform cannot stroke them."
 (defun ink-bounds (font text &optional (letter-spacing 0) (word-spacing 0))
   "LEFT RIGHT ASCENT DESCENT of the ink of TEXT in FONT, from the baseline
 origin; NIL when the platform cannot tell."
-  (let ((key (list (clairn.platform:font-key font) text letter-spacing word-spacing)))
+  (let ((key (list (clairn/platform:font-key font) text letter-spacing word-spacing)))
     (multiple-value-bind (cached found) (gethash key *ink-cache*)
       (if found
           (values-list cached)
@@ -1024,8 +1024,8 @@ origin; NIL when the platform cannot tell."
     (when font
      (multiple-value-bind (letter-spacing word-spacing) (text-spacing context (getf spec :size))
       (let* ((width (spaced-width font text letter-spacing word-spacing))
-             (ascent (clairn.platform:font-ascent font))
-             (descent (clairn.platform:font-descent font))
+             (ascent (clairn/platform:font-ascent font))
+             (descent (clairn/platform:font-descent font))
              (shift (baseline-offset context font))
              (align (align-offset context width)))
         (multiple-value-bind (left right ink-ascent ink-descent)

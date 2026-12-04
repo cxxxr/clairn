@@ -1,16 +1,16 @@
 ;;;; The backend of Stele's GUI framework (stele/ui) that Clairn draws
 ;;;; (docs/gui-engine.md 5.1).
 ;;;;
-;;;; The nodes of the display are the nodes of a document of clairn.dom shown
+;;;; The nodes of the display are the nodes of a document of clairn/dom shown
 ;;;; in a BROWSER (BROWSER-SHOW-DOCUMENT).  Properties follow the rule of the
 ;;;; framework's DOM backend (ui/dom.lisp): :CLASS is the class attribute,
 ;;;; :STYLE and names with a hyphen are attributes, the others are the
 ;;;; properties of the DOM interface of the element (value, checked,
-;;;; disabled...), set as a script would set them (clairn.script:set-dom-property)
+;;;; disabled...), set as a script would set them (clairn/script:set-dom-property)
 ;;;; although the scripts of the page do not run.  The elements of drawings
 ;;;; are SVG, whose properties are all attributes.  Listeners are Lisp
-;;;; functions (clairn.script:add-lisp-listener), called with the event of
-;;;; clairn.script, which EVENT-GET reads.
+;;;; functions (clairn/script:add-lisp-listener), called with the event of
+;;;; clairn/script, which EVENT-GET reads.
 ;;;;
 ;;;; The framework asks for FLUSH (REQUEST-FLUSH): the window loop
 ;;;; (window.lisp) calls UI:FLUSH after each event, then brings the page up
@@ -33,7 +33,7 @@
   (:import-from :clairn/platform) (:import-from :clairn/encoding) (:import-from :clairn/dom)
   (:import-from :clairn/css) (:import-from :clairn/native-element)
   (:import-from :clairn/script)
-  (:import-from :clairn.browser
+  (:import-from :clairn/browser
                 #:browser #:browser-document #:browser-window-of-page #:browser-width
                 #:browser-height)
   (:export #:clairn-backend #:backend-browser #:backend-window #:backend-document
@@ -124,9 +124,9 @@ those of the popup windows of its menus."
   (setf (slot-value (backend-primary backend) 'errors) value))
 
 (defun backend-platform-window (backend)
-  "The window of the platform (a clairn.platform:os-window) BACKEND draws in, or NIL."
+  "The window of the platform (a clairn/platform:os-window) BACKEND draws in, or NIL."
   (if (backend-primary-p backend)
-      (clairn.platform:main-window)
+      (clairn/platform:main-window)
       (backend-os-window backend)))
 
 (defun backend-document (backend)
@@ -137,7 +137,7 @@ those of the popup windows of its menus."
 
 (defun backend-root (backend)
   "The element that MOUNT puts the application into by default: the body."
-  (clairn.dom:document-body (backend-document backend)))
+  (clairn/dom:document-body (backend-document backend)))
 
 (defun backend-take-title (backend)
   "The title the application set since the last call, or NIL."
@@ -151,17 +151,17 @@ those of the popup windows of its menus."
                            "path" "text" "tspan" "image"))
 
 (defun svg-node-p (node)
-  (and (clairn.dom:element-p node) (eq (clairn.dom:element-namespace node) :svg)))
+  (and (clairn/dom:element-p node) (eq (clairn/dom:element-namespace node) :svg)))
 
 (defmethod stele/ui:make-element-node ((backend clairn-backend) tag)
-  (clairn.dom:make-element (backend-document backend) tag
+  (clairn/dom:make-element (backend-document backend) tag
                            :namespace (if (member tag *svg-tags* :test #'string=) :svg :html)))
 
 (defmethod stele/ui:make-text-node ((backend clairn-backend) string)
-  (clairn.dom:make-text (backend-document backend) string))
+  (clairn/dom:make-text (backend-document backend) string))
 
 (defmethod stele/ui:set-node-text ((backend clairn-backend) node string)
-  (clairn.dom:set-text-content node string))
+  (clairn/dom:set-text-content node string))
 
 ;;; ---- properties
 
@@ -198,40 +198,40 @@ keyword in lower case.")
 
 (defmethod stele/ui:set-property ((backend clairn-backend) node name value)
   (cond ((svg-node-p node)
-         (clairn.dom:set-attribute node (svg-attribute-name name) (attribute-value value)))
+         (clairn/dom:set-attribute node (svg-attribute-name name) (attribute-value value)))
         ((attribute-property-p name)
-         (clairn.dom:set-attribute node (attribute-name name) (attribute-value value)))
+         (clairn/dom:set-attribute node (attribute-name name) (attribute-value value)))
         ((eq name :value)
          ;; what the user may have changed: only a different value is set
          ;; (setting it moves the caret)
          (let ((window (backend-window backend)))
-           (unless (equal (clairn.script:dom-property window node "value") value)
-             (clairn.script:set-dom-property window node "value" value))))
+           (unless (equal (clairn/script:dom-property window node "value") value)
+             (clairn/script:set-dom-property window node "value" value))))
         (t
-         (clairn.script:set-dom-property (backend-window backend) node (property-name name)
+         (clairn/script:set-dom-property (backend-window backend) node (property-name name)
                                          (if (eq value :false) nil value)))))
 
 (defmethod stele/ui:remove-property ((backend clairn-backend) node name old-value)
   (cond ((svg-node-p node)
-         (clairn.dom:remove-attribute node (svg-attribute-name name)))
+         (clairn/dom:remove-attribute node (svg-attribute-name name)))
         ((attribute-property-p name)
-         (clairn.dom:remove-attribute node (attribute-name name)))
+         (clairn/dom:remove-attribute node (attribute-name name)))
         ((eq name :value)
-         (clairn.script:set-dom-property (backend-window backend) node "value" ""))
+         (clairn/script:set-dom-property (backend-window backend) node "value" ""))
         ((or (eq name :checked) (eq old-value t))
-         (clairn.script:set-dom-property (backend-window backend) node (property-name name) nil))
-        (t (clairn.dom:remove-attribute node (attribute-name name)))))
+         (clairn/script:set-dom-property (backend-window backend) node (property-name name) nil))
+        (t (clairn/dom:remove-attribute node (attribute-name name)))))
 
 ;;; ---- listeners
 
 (defmethod stele/ui:set-listener ((backend clairn-backend) node event function)
-  (clairn.script:add-lisp-listener (backend-window backend) node event
+  (clairn/script:add-lisp-listener (backend-window backend) node event
                                    (lambda (e) (funcall function e))))
 
 (defmethod stele/ui:set-global-listener ((backend clairn-backend) event function)
   ;; (the window's events, as "resize", at the window; the others at the
   ;; document, which they reach)
-  (clairn.script:add-lisp-listener (backend-window backend)
+  (clairn/script:add-lisp-listener (backend-window backend)
                                    (if (member event '("resize") :test #'string=)
                                        (backend-window backend)
                                        (backend-document backend))
@@ -241,19 +241,19 @@ keyword in lower case.")
 ;;; ---- the tree
 
 (defmethod stele/ui:insert-node ((backend clairn-backend) parent node before)
-  (clairn.dom:insert-before parent node before))
+  (clairn/dom:insert-before parent node before))
 
 (defmethod stele/ui:remove-node ((backend clairn-backend) node)
-  (clairn.dom:remove-node node))
+  (clairn/dom:remove-node node))
 
 (defmethod stele/ui:replace-node ((backend clairn-backend) old new)
-  (let ((parent (clairn.dom:node-parent old)))
+  (let ((parent (clairn/dom:node-parent old)))
     (when parent
-      (clairn.dom:insert-before parent new old)
-      (clairn.dom:remove-node old))))
+      (clairn/dom:insert-before parent new old)
+      (clairn/dom:remove-node old))))
 
 (defmethod stele/ui:node-follows-p ((backend clairn-backend) node next)
-  (eq (clairn.dom:node-next-sibling node) next))
+  (eq (clairn/dom:node-next-sibling node) next))
 
 (defmethod stele/ui:request-flush ((backend clairn-backend))
   (setf (backend-flush-requested backend) t))
@@ -263,42 +263,42 @@ keyword in lower case.")
          ;; (the page of another window: as the main one's "#app")
          (if (backend-primary-p backend)
              (backend-root backend)
-             (or (first (clairn.css:query-selector-all (backend-document backend) "#app"))
+             (or (first (clairn/css:query-selector-all (backend-document backend) "#app"))
                  (backend-root backend))))
         ((stringp container)
-         (or (first (clairn.css:query-selector-all (backend-document backend) container))
+         (or (first (clairn/css:query-selector-all (backend-document backend) container))
              (error "UI: no element matches ~S" container)))
         (t container)))
 
 ;;; ---- events
 
 (defmethod stele/ui:event-get ((backend clairn-backend) event name)
-  (if (clairn.script:event-p event)
-      (clairn.script:event-property event name)
+  (if (clairn/script:event-p event)
+      (clairn/script:event-property event name)
       (and (listp event) (getf event (intern (string-upcase name) :keyword)))))
 
 (defmethod stele/ui:event-target-get ((backend clairn-backend) event name)
-  (let ((target (and (clairn.script:event-p event) (clairn.script:event-target event))))
+  (let ((target (and (clairn/script:event-p event) (clairn/script:event-target event))))
     (and target
-         (clairn.script:dom-property (backend-window backend) target name))))
+         (clairn/script:dom-property (backend-window backend) target name))))
 
 (defmethod stele/ui:stop-event ((backend clairn-backend) event)
-  (when (clairn.script:event-p event)
-    (clairn.script:event-prevent-default event)
-    (clairn.script:event-stop-propagation event)))
+  (when (clairn/script:event-p event)
+    (clairn/script:event-prevent-default event)
+    (clairn/script:event-stop-propagation event)))
 
 (defmethod stele/ui:node-call ((backend clairn-backend) node method &rest arguments)
   ;; (on a native element, "focus" and "blur" also give and take the focus
-  ;; of the keys of its object: clairn.browser:native-focused-element)
+  ;; of the keys of its object: clairn/browser:native-focused-element)
   (multiple-value-prog1
-      (apply #'clairn.script:dom-call (backend-window backend) node method arguments)
-    (when (and (clairn.native-element:native-element-p node) (clairn.dom:connected-p node))
+      (apply #'clairn/script:dom-call (backend-window backend) node method arguments)
+    (when (and (clairn/native-element:native-element-p node) (clairn/dom:connected-p node))
       (let ((browser (backend-browser backend)))
         (cond ((string= method "focus")
-               (setf (clairn.browser:native-focused-element browser) node))
+               (setf (clairn/browser:native-focused-element browser) node))
               ((and (string= method "blur")
-                    (eq (clairn.browser:native-focused-element browser) node))
-               (setf (clairn.browser:native-focused-element browser) nil)))))))
+                    (eq (clairn/browser:native-focused-element browser) node))
+               (setf (clairn/browser:native-focused-element browser) nil)))))))
 
 (defmethod stele/ui:overlay-container ((backend clairn-backend))
   (backend-root backend))
@@ -312,49 +312,49 @@ keyword in lower case.")
     (values (browser-width browser) (browser-height browser))))
 
 (defmethod stele/ui:capture-pointer ((backend clairn-backend) event)
-  (let ((node (and (clairn.script:event-p event) (clairn.script:event-current-target event))))
-    (when (clairn.dom:element-p node)
+  (let ((node (and (clairn/script:event-p event) (clairn/script:event-current-target event))))
+    (when (clairn/dom:element-p node)
       ;; (an element that cannot capture: nothing to do)
       (handler-case
-          (clairn.script:dom-call (backend-window backend) node "setPointerCapture"
-                                  (or (clairn.script:event-property event "pointerId") 1))
+          (clairn/script:dom-call (backend-window backend) node "setPointerCapture"
+                                  (or (clairn/script:event-property event "pointerId") 1))
         (error () nil)))))
 
 ;;; ---- drag and drop (the core does it as Chrome: dragstart, dragover,
 ;;; drop... at the elements; files and text from other applications)
 
 (defun event-data-transfer (event)
-  (and (clairn.script:event-p event)
-       (clairn.script:event-property event "dataTransfer")))
+  (and (clairn/script:event-p event)
+       (clairn/script:event-property event "dataTransfer")))
 
 (defmethod stele/ui:begin-drag ((backend clairn-backend) event text)
   (let ((transfer (event-data-transfer event))
         (window (backend-window backend)))
     (when transfer
-      (clairn.script:dom-call window transfer "setData" "text/plain" text)
-      (clairn.script:set-dom-property window transfer "effectAllowed" "move"))))
+      (clairn/script:dom-call window transfer "setData" "text/plain" text)
+      (clairn/script:set-dom-property window transfer "effectAllowed" "move"))))
 
 (defmethod stele/ui:drag-files-p ((backend clairn-backend) event)
   (let ((transfer (event-data-transfer event))
         (window (backend-window backend)))
     (and transfer
-         (clairn.script:dom-call window (clairn.script:dom-property window transfer "types")
+         (clairn/script:dom-call window (clairn/script:dom-property window transfer "types")
                                  "includes" "Files")
          t)))
 
 (defmethod stele/ui:event-files ((backend clairn-backend) event)
   (let ((transfer (event-data-transfer event)))
-    (and transfer (clairn.script:file-paths (backend-window backend) transfer))))
+    (and transfer (clairn/script:file-paths (backend-window backend) transfer))))
 
 (defun element-rect (backend element)
   "The border box of ELEMENT in the coordinates of the viewport: x, y, width, height."
   (let ((window (backend-window backend)))
-    (let ((rect (clairn.script:dom-call window element "getBoundingClientRect")))
+    (let ((rect (clairn/script:dom-call window element "getBoundingClientRect")))
       (if rect
-          (values (clairn.script:dom-property window rect "x")
-                  (clairn.script:dom-property window rect "y")
-                  (clairn.script:dom-property window rect "width")
-                  (clairn.script:dom-property window rect "height"))
+          (values (clairn/script:dom-property window rect "x")
+                  (clairn/script:dom-property window rect "y")
+                  (clairn/script:dom-property window rect "width")
+                  (clairn/script:dom-property window rect "height"))
           (values 0 0 0 0)))))
 
 (defmethod stele/ui:node-rect ((backend clairn-backend) node)
@@ -363,23 +363,23 @@ keyword in lower case.")
 (defmethod stele/ui:event-position ((backend clairn-backend) event)
   ;; the drawing is the svg element the event happened in, whose viewBox
   ;; has the size of the element (graphics.lisp)
-  (let* ((target (clairn.script:event-current-target event))
-         (svg (loop for node = target then (clairn.dom:node-parent node)
+  (let* ((target (clairn/script:event-current-target event))
+         (svg (loop for node = target then (clairn/dom:node-parent node)
                     while node
                     when (and (svg-node-p node)
-                              (string= (clairn.dom:element-local-name node) "svg"))
+                              (string= (clairn/dom:element-local-name node) "svg"))
                       return node))
-         (svg (or svg (and (clairn.dom:element-p target)
-                           (first (clairn.css:query-selector-all target "svg"))))))
+         (svg (or svg (and (clairn/dom:element-p target)
+                           (first (clairn/css:query-selector-all target "svg"))))))
     (multiple-value-bind (x y) (if svg (element-rect backend svg) (values 0 0))
-      (values (- (or (clairn.script:event-property event "clientX") 0) x)
-              (- (or (clairn.script:event-property event "clientY") 0) y)))))
+      (values (- (or (clairn/script:event-property event "clientX") 0) x)
+              (- (or (clairn/script:event-property event "clientY") 0) y)))))
 
 (defmethod stele/ui:previous-sibling-size ((backend clairn-backend) event)
-  (let* ((target (clairn.script:event-target event))
-         (previous (loop for node = (clairn.dom:node-previous-sibling target)
-                           then (clairn.dom:node-previous-sibling node)
-                         while (and node (not (clairn.dom:element-p node)))
+  (let* ((target (clairn/script:event-target event))
+         (previous (loop for node = (clairn/dom:node-previous-sibling target)
+                           then (clairn/dom:node-previous-sibling node)
+                         while (and node (not (clairn/dom:element-p node)))
                          finally (return node))))
     (stele/ui:capture-pointer backend event)
     (if previous
@@ -390,9 +390,9 @@ keyword in lower case.")
 
 (defmethod stele/ui:reveal-selection ((backend clairn-backend) event)
   ;; once the display is up to date: the window does it after the flush
-  (let ((node (and (clairn.script:event-p event)
-                   (or (clairn.script:event-current-target event)
-                       (clairn.script:event-target event)))))
+  (let ((node (and (clairn/script:event-p event)
+                   (or (clairn/script:event-current-target event)
+                       (clairn/script:event-target event)))))
     (when node
       (push node (pending-reveals backend)))))
 
@@ -407,7 +407,7 @@ keyword in lower case.")
 (defun reveal-pending-selections (backend)
   "Scroll the selected items that REVEAL-SELECTION asked for into view."
   (dolist (node (shiftf (pending-reveals backend) '()))
-    (let ((item (first (clairn.css:query-selector-all node ".selected"))))
+    (let ((item (first (clairn/css:query-selector-all node ".selected"))))
       (when item
         (stele/ui:node-call backend item "scrollIntoView"
                       (list :block "nearest" :inline "nearest"))))))
@@ -417,12 +417,12 @@ keyword in lower case.")
 (defmethod stele/ui:write-clipboard ((backend clairn-backend) text)
   (setf (backend-clipboard backend) text)
   ;; (a platform without a clipboard: the backend's own)
-  (handler-case (clairn.platform:set-clipboard-text text)
+  (handler-case (clairn/platform:set-clipboard-text text)
     (error () nil))
   text)
 
 (defmethod stele/ui:read-clipboard ((backend clairn-backend) continuation)
-  (let ((text (or (handler-case (clairn.platform:clipboard-text) (error () nil))
+  (let ((text (or (handler-case (clairn/platform:clipboard-text) (error () nil))
                   (backend-clipboard backend))))
     (stele/ui:with-error-dialog (funcall continuation text))
     nil))
@@ -468,15 +468,15 @@ again when the window opens.)"
             (icon (stele/ui:interface-icon interface)))
         (when (and (integerp width) (integerp height))
           ;; (the menu bar is above the interface: menus.lisp)
-          (clairn.platform:set-window-size width (+ height (menu-bar-height backend)) window))
+          (clairn/platform:set-window-size width (+ height (menu-bar-height backend)) window))
         (when (or (integerp min-width) (integerp min-height))
-          (clairn.platform:set-window-minimum-size (if (integerp min-width) min-width 0)
+          (clairn/platform:set-window-minimum-size (if (integerp min-width) min-width 0)
                                                    (if (integerp min-height) min-height 0)
                                                    window))
         (when icon
-          (let ((octets (handler-case (clairn.platform:read-file-octets (namestring icon))
+          (let ((octets (handler-case (clairn/platform:read-file-octets (namestring icon))
                           (error () nil))))
-            (unless (and octets (clairn.platform:set-window-icon octets window))
+            (unless (and octets (clairn/platform:set-window-icon octets window))
               (format *error-output* "~&; stele: no icon from ~A~%" icon))))))))
 
 ;;; the other windows of the system (UI:DISPLAY-SYSTEM-WINDOW makes them:
@@ -488,22 +488,22 @@ again when the window opens.)"
       (setf (backend-windows primary) (remove backend (backend-windows primary))
             (backend-closed backend) t)
       (when (backend-os-window backend)
-        (clairn.platform:close-window (backend-os-window backend))))))
+        (clairn/platform:close-window (backend-os-window backend))))))
 
 (defmethod stele/ui:raise-system-window ((backend clairn-backend))
   (let ((window (backend-platform-window backend)))
     (when window
-      (clairn.platform:raise-window window))))
+      (clairn/platform:raise-window window))))
 
 (defun menu-bar-height (backend)
   "The height (px of the window) of the menu bar of the window of BACKEND
 \(menus.lisp), 0 when it has none."
-  (let ((bar (first (clairn.css:query-selector-all (backend-document backend)
+  (let ((bar (first (clairn/css:query-selector-all (backend-document backend)
                                                    ".ui-native-menu-bar"))))
     (if bar
         (multiple-value-bind (x y width height) (element-rect backend bar)
           (declare (ignore x y width))
-          (ceiling (* height (clairn.browser:browser-zoom (backend-browser backend)))))
+          (ceiling (* height (clairn/browser:browser-zoom (backend-browser backend)))))
         0)))
 
 (defun file-dialog-filters (filters)
@@ -527,14 +527,14 @@ again when the window opens.)"
              (stele/ui:prompt-for-file-name :continuation continuation :operation operation :title title
                                       :directory directory :default-name default-name :many many))))
     (let* ((dir (and directory (plusp (length directory))
-                     (if (clairn.util:string-suffix-p "/" directory)
+                     (if (clairn/util:string-suffix-p "/" directory)
                          directory
-                         (clairn.util:concat directory "/"))))
+                         (clairn/util:concat directory "/"))))
            (location (if (and (eq operation :save) default-name)
-                         (clairn.util:concat (or dir "") default-name)
+                         (clairn/util:concat (or dir "") default-name)
                          dir)))
-      (unless (and (not (equal (clairn.platform:getenv "CLAIRN_FILE_DIALOG") "builtin"))
-                   (clairn.platform:show-file-dialog
+      (unless (and (not (equal (clairn/platform:getenv "CLAIRN_FILE_DIALOG") "builtin"))
+                   (clairn/platform:show-file-dialog
                     (ecase operation (:open :open) (:save :save) (:directory :directory))
                     (lambda (paths)
                       (if (eq (first paths) :error)
@@ -554,18 +554,18 @@ again when the window opens.)"
 
 (defmethod stele/ui:backend-read-file ((backend clairn-backend) path)
   (handler-case
-      (and (clairn.platform:file-exists-p path)
-           (clairn.encoding:decode-utf8-strict (clairn.platform:read-file-octets path)))
-    (clairn.encoding:invalid-utf8 () (values nil "not UTF-8"))
+      (and (clairn/platform:file-exists-p path)
+           (clairn/encoding:decode-utf8-strict (clairn/platform:read-file-octets path)))
+    (clairn/encoding:invalid-utf8 () (values nil "not UTF-8"))
     (error (e) (values nil (princ-to-string e)))))
 
 (defmethod stele/ui:backend-file-exists-p ((backend clairn-backend) path)
-  (handler-case (clairn.platform:file-exists-p path)
+  (handler-case (clairn/platform:file-exists-p path)
     (error () nil)))
 
 (defmethod stele/ui:backend-write-file ((backend clairn-backend) path text)
   (handler-case
-      (progn (clairn.platform:write-file-octets path (clairn.encoding:encode-utf8 text))
+      (progn (clairn/platform:write-file-octets path (clairn/encoding:encode-utf8 text))
              nil)
     (error (e) (princ-to-string e))))
 
@@ -583,14 +583,14 @@ the project's (:app-id of stele.sexp, else the name of its system).")
   "*APPLICATION-ID*, else the name of the executable (not sbcl's), else
 \"stele\"."
   (or *application-id*
-      (let* ((file (clairn.platform:program-file))
+      (let* ((file (clairn/platform:program-file))
              (name (and file (subseq file (1+ (or (position #\/ file :from-end t) -1))))))
         (and name (plusp (length name)) (not (string= name "sbcl")) name))
       "stele"))
 
-(defvar *message-box-function* 'clairn.platform:show-message-box
+(defvar *message-box-function* 'clairn/platform:show-message-box
   "The function that shows a message box of the system, with the arguments
-and the values of CLAIRN.PLATFORM:SHOW-MESSAGE-BOX (tests put another in
+and the values of CLAIRN/PLATFORM:SHOW-MESSAGE-BOX (tests put another in
 its place).")
 
 (defun message-box-title (backend)
@@ -605,7 +605,7 @@ its place).")
   ;; for the answer; else (CLAIRN_MESSAGE_BOX=builtin, or none) a dialog of
   ;; the page (UI's default)
   (multiple-value-bind (chosen reason)
-      (if (equal (clairn.platform:getenv "CLAIRN_MESSAGE_BOX") "builtin")
+      (if (equal (clairn/platform:getenv "CLAIRN_MESSAGE_BOX") "builtin")
           (values nil "CLAIRN_MESSAGE_BOX=builtin")
           (funcall *message-box-function* (message-box-title backend)
                    (if (and detail (plusp (length detail)))
@@ -641,7 +641,7 @@ its place).")
 
 (defun event-key (event)
   "The key of the keyboard EVENT in the form of UI:PARSE-KEY."
-  (flet ((property (name) (clairn.script:event-property event name)))
+  (flet ((property (name) (clairn/script:event-property event name)))
     (cons (string-upcase (property "key"))
           (append (and (property "altKey") '(:alt))
                   (and (or (property "ctrlKey") (property "metaKey")) '(:ctrl))
@@ -663,16 +663,16 @@ application installed."
 
 (defun install-key-listener (backend &key (command-predicate (constantly t)) (handlers t)
                                      &allow-other-keys)
-  (clairn.script:add-lisp-listener
+  (clairn/script:add-lisp-listener
    (backend-window backend) (backend-document backend) "keydown"
    (lambda (event)
-     (let ((action (and (stringp (clairn.script:event-property event "key"))
+     (let ((action (and (stringp (clairn/script:event-property event "key"))
                         (let ((stele/ui:*backend* backend))
                           (stele/ui:key-action (event-key event)
                                          :command-predicate command-predicate
                                          :handlers handlers)))))
        (when action
-         (clairn.script:event-prevent-default event)
+         (clairn/script:event-prevent-default event)
          (let ((stele/ui:*backend* backend))
            (stele/ui:with-error-dialog (funcall action))))))))
 
@@ -685,13 +685,13 @@ application installed."
 
 (defun data-directory ()
   "The directory of the application's data, a string ending in /, or NIL."
-  (let ((given (or *data-directory* (clairn.platform:getenv "STELE_DATA")))
-        (xdg (clairn.platform:getenv "XDG_DATA_HOME"))
-        (home (clairn.platform:getenv "HOME")))
-    (flet ((dir (s) (if (clairn.util:string-suffix-p "/" s) s (clairn.util:concat s "/"))))
+  (let ((given (or *data-directory* (clairn/platform:getenv "STELE_DATA")))
+        (xdg (clairn/platform:getenv "XDG_DATA_HOME"))
+        (home (clairn/platform:getenv "HOME")))
+    (flet ((dir (s) (if (clairn/util:string-suffix-p "/" s) s (clairn/util:concat s "/"))))
       (cond ((and given (plusp (length given))) (dir given))
-            ((and xdg (plusp (length xdg))) (clairn.util:concat (dir xdg) "stele/"))
-            (home (clairn.util:concat (dir home) ".local/share/stele/"))
+            ((and xdg (plusp (length xdg))) (clairn/util:concat (dir xdg) "stele/"))
+            (home (clairn/util:concat (dir home) ".local/share/stele/"))
             (t nil)))))
 
 (defun stored-text-path (name)
@@ -699,7 +699,7 @@ application installed."
 a digit, - or . as _."
   (let ((directory (data-directory)))
     (and directory
-         (clairn.util:concat directory
+         (clairn/util:concat directory
                              (map 'string (lambda (c)
                                             (if (or (char<= #\a c #\z) (char<= #\A c #\Z)
                                                     (char<= #\0 c #\9) (member c '(#\- #\.)))
@@ -709,8 +709,8 @@ a digit, - or . as _."
 
 (defmethod stele/ui:stored-text ((backend clairn-backend) name)
   (let ((path (stored-text-path name)))
-    (and path (clairn.platform:file-exists-p path)
-         (handler-case (clairn.encoding:decode-utf8 (clairn.platform:read-file-octets path))
+    (and path (clairn/platform:file-exists-p path)
+         (handler-case (clairn/encoding:decode-utf8 (clairn/platform:read-file-octets path))
            (error () nil)))))
 
 (defmethod stele/ui:store-text ((backend clairn-backend) name text)
@@ -718,18 +718,18 @@ a digit, - or . as _."
     (when path
       ;; (what cannot be written is kept for this run only, by the caller's state)
       (handler-case
-          (progn (clairn.platform:ensure-directory (data-directory))
-                 (clairn.platform:write-file-octets path (clairn.encoding:encode-utf8 text)))
+          (progn (clairn/platform:ensure-directory (data-directory))
+                 (clairn/platform:write-file-octets path (clairn/encoding:encode-utf8 text)))
         (error (e) (format *error-output* "~&; stele: cannot keep ~A: ~A~%" name e)))))
   text)
 
 (defmethod stele/ui:backend-user-data-file ((backend clairn-backend) name)
   (let ((directory (data-directory)))
     (if directory
-        (let* ((path (clairn.util:concat directory name))
+        (let* ((path (clairn/util:concat directory name))
                (slash (position #\/ path :from-end t)))
           ;; (the directory is made: UI:WRITE-FILE writes there)
-          (handler-case (clairn.platform:ensure-directory (subseq path 0 (1+ slash)))
+          (handler-case (clairn/platform:ensure-directory (subseq path 0 (1+ slash)))
             (error (e) (format *error-output* "~&; stele: cannot make the directory of ~A: ~A~%"
                                path e)))
           path)

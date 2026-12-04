@@ -1,7 +1,7 @@
 ;;;; Tree construction against html5lib-tests/tree-construction/*.dat.
 
 (defpackage :clairn-tests/html/tree-construction
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn-tests/html/tokenizer #:read-test-file)
   (:import-from :clairn/dom #:document #:document-body #:document-fragment-host
                            #:document-fragment-p #:document-head #:document-mode #:document-title

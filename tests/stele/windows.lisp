@@ -7,7 +7,7 @@
 ;;;; program.
 
 (defpackage :clairn-tests/stele/windows
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :stele/backend #:backend-closed #:backend-document #:backend-ended
                               #:backend-main-interface #:backend-primary #:backend-take-title)
   (:import-from :stele/window #:application-backend #:application-browser #:application-event
@@ -24,13 +24,13 @@
 
 (defun body-text (application)
   (with-output-to-string (out)
-    (clairn.dom:do-descendants (node (clairn.dom:document-body
+    (clairn/dom:do-descendants (node (clairn/dom:document-body
                                       (backend-document (application-backend application))))
-      (when (clairn.dom:text-p node)
-        (write-string (clairn.dom:text-data node) out)))))
+      (when (clairn/dom:text-p node)
+        (write-string (clairn/dom:text-data node) out)))))
 
 (defun select-all (application selector)
-  (clairn.css:query-selector-all (backend-document (application-backend application)) selector))
+  (clairn/css:query-selector-all (backend-document (application-backend application)) selector))
 
 (stele/ui:defstate *shared* "one")
 
@@ -77,8 +77,8 @@ window's application and its interface."
     (is (null (stele/ui:interface-window second)))
     (is (not (stele/ui:interface-main second)))
     ;; its size, its title; the main window keeps its main interface
-    (is-equal 320 (clairn.browser:browser-width (application-browser other)))
-    (is-equal 200 (clairn.browser:browser-height (application-browser other)))
+    (is-equal 320 (clairn/browser:browser-width (application-browser other)))
+    (is-equal 200 (clairn/browser:browser-height (application-browser other)))
     (is-equal "Second" (backend-take-title (application-backend other)))
     (is-equal "Main" (backend-take-title (application-backend application)))
     (is (not (eq second (backend-main-interface (application-backend application)))))
@@ -87,8 +87,8 @@ window's application and its interface."
     (is (search "[one]" (body-text other)))
     (is-equal 1 (length (select-all other ".ui-interface")))
     (is-equal 1 (length (select-all application ".ui-interface")))
-    (is (equal (clairn.browser:browser-app-sheets (application-browser application))
-               (clairn.browser:browser-app-sheets (application-browser other))))
+    (is (equal (clairn/browser:browser-app-sheets (application-browser application))
+               (clairn/browser:browser-app-sheets (application-browser other))))
     ;; its viewport is its own
     (with-application (other)
       (is-equal '(320 200) (multiple-value-list (stele/ui:viewport-size stele/ui:*backend*))))
@@ -142,7 +142,7 @@ window's application and its interface."
         (open-two :confirm-destroy-function (lambda (i) (declare (ignore i)) (incf asked) allow)
                   :destroy-callback (lambda (i) (declare (ignore i)) (incf destroyed)))
       (let ((handler (stele/window::window-handler other))
-            (canvas (clairn.platform:make-canvas 320 200)))
+            (canvas (clairn/platform:make-canvas 320 200)))
         ;; its close button asks the interface's confirm function
         (is (not (eq :quit (funcall handler '(:close-requested) canvas))))
         (is-equal 1 asked)

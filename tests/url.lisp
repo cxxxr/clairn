@@ -1,5 +1,5 @@
 (defpackage :clairn-tests/url
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn/url #:parse-url #:url #:url-fragment #:url-host #:url-p #:url-path
                            #:url-port #:url-query #:url-scheme #:url-string #:url-username)
   (:import-from :clairn/encoding)
@@ -38,9 +38,9 @@
 ;;; web-platform-tests url/resources/urltestdata.json
 
 (defun wpt-cases ()
-  (let ((text (clairn.encoding:decode-utf8
-               (clairn.platform:read-file-octets "tests/data/urltestdata.json"))))
-    (remove-if-not #'listp (clairn.json:parse-json text))))
+  (let ((text (clairn/encoding:decode-utf8
+               (clairn/platform:read-file-octets "tests/data/urltestdata.json"))))
+    (remove-if-not #'listp (clairn/json:parse-json text))))
 
 (defun lone-surrogate-p (string)
   (and (stringp string)
@@ -49,11 +49,11 @@
 (deftest wpt-urltestdata
   (let ((pass 0) (fail 0) (shown 0))
     (dolist (case (wpt-cases))
-      (let* ((input (clairn.json:json-get case "input"))
-             (base (clairn.json:json-get case "base"))
+      (let* ((input (clairn/json:json-get case "input"))
+             (base (clairn/json:json-get case "base"))
              (base (if (eq base :null) nil base))
-             (failure (clairn.json:json-get case "failure"))
-             (href (clairn.json:json-get case "href")))
+             (failure (clairn/json:json-get case "failure"))
+             (href (clairn/json:json-get case "href")))
         (unless (or (lone-surrogate-p input) (lone-surrogate-p base))
           (let* ((url (handler-case (parse-url input base)
                         (error () :error)))

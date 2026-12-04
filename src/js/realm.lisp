@@ -6,7 +6,7 @@
 ;;;; prototypes and functions.
 
 (defpackage :clairn/js/realm
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:with-float-traps-masked-portably)
   (:import-from :clairn/js/unicode #:utf16-to-lisp-string)
   (:import-from :clairn/js/types #:%make-array #:%make-object #:%make-realm #:*max-depth* #:*realm*

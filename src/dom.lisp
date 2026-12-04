@@ -6,8 +6,7 @@
 ;;;; are EQ (see INTERN-NAME), which makes matching cheap.
 
 (defpackage :clairn/dom
-  (:nicknames :clairn.dom)
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:export
    ;; nodes
    #:node #:node-p #:node-parent #:node-first-child #:node-last-child
@@ -114,7 +113,7 @@
   (id nil)                            ; cached value of the id attribute
   (classes :unknown)                  ; cached list of class names (interned)
   (style nil)                         ; computed style (clairn.style)
-  (box nil)                           ; layout box (clairn.layout)
+  (box nil)                           ; layout box (clairn/layout)
   (template-content nil)              ; the fragment of a <template>
   (state 0 :type fixnum)              ; bits: hover, focus, ... (clairn.style)
   (flags 0 :type fixnum))             ; bits for the parser and scripts
@@ -425,7 +424,7 @@ is a fragment with a host too, but not a shadow root)."
 
 (defun top-layer (document)
   "The elements of DOCUMENT's top layer that are in it, lowest first
-(modal dialogs; clairn.script keeps the list in the plist of the document)."
+(modal dialogs; clairn/script keeps the list in the plist of the document)."
   (let ((list (getf (node-plist document) :top-layer)))
     (if (every (lambda (e) (eq (node-root e) document)) list)
         list

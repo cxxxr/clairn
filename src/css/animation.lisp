@@ -23,9 +23,9 @@
 ;;;; Times are double-floats (ms); "forever" is +FOREVER+ (no infinities).
 
 (defpackage :clairn/css/animation
-  (:use :cl :clairn.util)
-  (:import-from :clairn.dom)
-  (:import-from :clairn.platform)
+  (:use :cl :clairn/util)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/platform)
   (:import-from :clairn/css/syntax #:ident-p #:ident-name #:ident-is #:token-percentage-p
                 #:parse-component-values #:component-values-from-string #:split-on-comma
                 #:split-on-ws #:stylesheet-rules #:stylesheet-url #:stylesheet-referrer
@@ -780,7 +780,7 @@ animation or transition no longer tied to the style is :script."
   "The current time of ENGINE's document timeline (ms)."
   (if (engine-clock engine)
       (dfloat (funcall (engine-clock engine)))
-      (dfloat (- (clairn.platform:current-time-ms) (engine-time-origin engine)))))
+      (dfloat (- (clairn/platform:current-time-ms) (engine-time-origin engine)))))
 
 (defun progress-timeline-p (timeline)
   "True for a scroll or view progress timeline (ANIM-TIMELINE)."
@@ -929,7 +929,7 @@ live, else the end (:SKIP for an animation that repeats forever)."
 
 (defun all-element-anims (element)
   "The animations of ELEMENT and of its pseudo-elements."
-  (getf (clairn.dom:node-plist element) :animations))
+  (getf (clairn/dom:node-plist element) :animations))
 
 (defun element-anims (element &optional pseudo)
   "The animations of ELEMENT (with PSEUDO, of that pseudo-element of it)."
@@ -945,7 +945,7 @@ live, else the end (:SKIP for an animation that repeats forever)."
       (setf (engine-animations engine) (append (engine-animations engine) (list a))))
     (let ((target (anim-target a)))
       (when target
-        (setf (getf (clairn.dom:node-plist target) :animations)
+        (setf (getf (clairn/dom:node-plist target) :animations)
               (append (all-element-anims target) (list a))))))
   (let ((hook (engine-animation-hook (anim-engine a))))
     (when hook (funcall hook))))
@@ -959,8 +959,8 @@ live, else the end (:SKIP for an animation that repeats forever)."
       (when target
         (let ((rest (remove a (all-element-anims target))))
           (if rest
-              (setf (getf (clairn.dom:node-plist target) :animations) rest)
-              (remf (clairn.dom:node-plist target) :animations)))))))
+              (setf (getf (clairn/dom:node-plist target) :animations) rest)
+              (remf (clairn/dom:node-plist target) :animations)))))))
 
 (defvar *pending-animation-events* '()
   "Events of animations cancelled while styles were computed: (engine anim type elapsed).")
@@ -1410,7 +1410,7 @@ values without animations)."
   "True when an ancestor of ELEMENT is display: none (or has no style)."
   (loop for p = (flat-tree-parent element) then (flat-tree-parent p)
         while p
-        do (let ((style (clairn.dom:element-style p)))
+        do (let ((style (clairn/dom:element-style p)))
              (when (or (null style) (eq (svref style +display+) :none))
                (return t)))))
 
@@ -1452,7 +1452,7 @@ values without animations)."
 (defun pseudo-element-absent-p (element pseudo base)
   "True when the pseudo-element PSEUDO of ELEMENT, of style BASE, is not
 there: its element is display: none, or a ::before or ::after has no content."
-  (let ((own (clairn.dom:element-style element)))
+  (let ((own (clairn/dom:element-style element)))
     (or (null own) (eq (svref own +display+) :none)
         (and (member pseudo '(:before :after))
              (not (consp (svref base +content+)))))))
@@ -1511,7 +1511,7 @@ there: its element is display: none, or a ::before or ::after has no content."
 
 (defun animated-element-p (element style)
   "True when the style of ELEMENT may have to be animated."
-  (or (getf (clairn.dom:node-plist element) :animations)
+  (or (getf (clairn/dom:node-plist element) :animations)
       (not (animation-name-none-p (svref style +animation-name+)))
       (transitions-possible-p style)))
 
@@ -1522,7 +1522,7 @@ transitions, and return its style with the animated values."
   (if pseudo
       ;; (the styles of a pseudo-element are not kept: its last base and
       ;; animated styles are, for its transitions)
-      (let* ((cell (assoc pseudo (getf (clairn.dom:node-plist element) :pseudo-animated)))
+      (let* ((cell (assoc pseudo (getf (clairn/dom:node-plist element) :pseudo-animated)))
              (previous (cddr cell))
              ;; (one that had no style or was display: none: its starting
              ;; style (@starting-style), when it has one)
@@ -1541,7 +1541,7 @@ transitions, and return its style with the animated values."
           (if cell
               (setf (cdr cell) (cons base style))
               (push (cons pseudo (cons base style))
-                    (getf (clairn.dom:node-plist element) :pseudo-animated)))
+                    (getf (clairn/dom:node-plist element) :pseudo-animated)))
           style))
       (animate-own-style engine element parent-style entries base)))
 
@@ -1567,8 +1567,8 @@ of an animated custom property takes its animated value), and animated."
               style))))))
 
 (defun animate-own-style (engine element parent-style entries base)
-  (let* ((plist-base (getf (clairn.dom:node-plist element) :base-style))
-         (previous (clairn.dom:element-style element))
+  (let* ((plist-base (getf (clairn/dom:node-plist element) :base-style))
+         (previous (clairn/dom:element-style element))
          ;; (an element that had no style or was display: none has no
          ;; before-change style, but its starting style (@starting-style)
          ;; when it has one)
@@ -1582,10 +1582,10 @@ of an animated custom property takes its animated value), and animated."
     (let ((anims (element-anims element)))
       (cond
         (anims
-         (setf (getf (clairn.dom:node-plist element) :base-style) base)
+         (setf (getf (clairn/dom:node-plist element) :base-style) base)
          (animate-with-vars engine element parent-style entries base anims now nil))
         (t
-         (when plist-base (remf (clairn.dom:node-plist element) :base-style))
+         (when plist-base (remf (clairn/dom:node-plist element) :base-style))
          base)))))
 
 ;;; ---- playing (Web Animations)
