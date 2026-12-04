@@ -54,7 +54,7 @@ CCW) as (from . sweep), SWEEP signed."
 has no segment."
   (let ((box nil) (x 0d0) (y 0d0))
     (flet ((add (px py) (setf box (svg-extend-box box px py))))
-      (dolist (command (clairn.script::parse-svg-path data))
+      (dolist (command (clairn/script/canvas::parse-svg-path data))
         (case (first command)
           (:move-to
            (destructuring-bind (nx ny) (rest command)

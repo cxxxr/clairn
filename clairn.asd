@@ -125,44 +125,8 @@
 
 ;;; ---- the 2D context of <canvas> (package-inferred: src/canvas.lisp)
 
-;;; ---- scripting: the DOM and the Web APIs for JavaScript
-
-(defsystem "clairn/script"
-  :description "The bindings between the JavaScript engine and the DOM; the Web APIs"
-  :depends-on ("clairn/core" "clairn/net" "clairn/html" "clairn/css" "clairn/js"
-               "clairn/canvas" "clairn/crypto" "clairn/media")
-  :pathname "src/script/"
-  :serial t
-  :components ((:file "package")
-               (:file "binding")
-               (:file "events")
-               (:file "node")
-               (:file "collections")
-               (:file "element")
-               (:file "html")
-               (:file "style")
-               (:file "context")
-               (:file "origin")
-               (:file "window")
-               (:file "observers")
-               (:file "animations")
-               (:file "traversal")
-               (:file "range")
-               (:file "opaque-range")
-               (:file "net")
-               (:file "crypto")
-               (:file "indexeddb-source")
-               (:file "indexeddb")
-               (:file "prelude-source")
-               (:file "loader")
-               (:file "worker")
-               (:file "cache")
-               (:file "interaction")
-               (:file "navigation")
-               (:file "editing")
-               (:file "composition")
-               (:file "canvas")
-               (:file "media")))
+;;; ---- scripting: the DOM and the Web APIs for JavaScript (package-inferred:
+;;; src/script.lisp)
 
 (defsystem "clairn/script-tests"
   :depends-on ("clairn/script")

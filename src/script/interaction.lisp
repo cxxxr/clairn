@@ -1,7 +1,92 @@
 ;;;; Default actions (links, forms, check boxes, focus) and the events of
 ;;;; the user's input, which the window controller of the browser feeds in.
 
-(in-package :clairn.script)
+(defpackage :clairn/script/interaction
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*window* #:host #:host-element-metric #:host-element-rect
+                #:host-flush-layout #:host-navigate #:host-reveal #:host-row-edge-caret
+                #:host-scroll-position #:host-vertical-caret #:wdata #:window #:window-data
+                #:window-document #:window-focus #:window-host #:window-js)
+  (:import-from :clairn/script/binding #:call-helper #:frame-tree-windows #:jbool #:jnum #:js-entry
+                #:js-list #:jstr #:str #:target #:unwrap #:unwrap-node #:with-window #:wrap)
+  (:import-from :clairn/script/events #:*activation-hooks* #:dispatch-event #:event #:event-field
+                #:event-target #:event-trusted #:fire-event #:lisp-value #:make-js-event #:now-ms
+                #:type-listened-p)
+  (:import-from :clairn/script/node #:cd-replace #:cd-units #:create-element #:document-window
+                #:focused-window #:in-main-document-p #:invalidate #:node-owner #:resolve-url
+                #:set-focus-ancestors #:shadow-connected-p #:split-text #:window-active-element
+                #:window-inside-p)
+  (:import-from :clairn/script/element #:element-client-rect #:element-set-attribute #:flush-layout
+                #:focused-element #:metric #:note-element-scroll #:queue-task
+                #:release-pointer-capture #:request-rendering-update #:retarget-to-root #:round-px
+                #:schedule-lazy-image-check #:top-window)
+  (:import-from :clairn/script/html #:button-type #:close-dialog #:control-checked-p
+                #:control-disabled-p #:control-form #:control-selection-changed #:control-value
+                #:dialog-cancel #:element-draggable-p #:file-input-value #:focus-element-1
+                #:focus-if-focusable #:focusable-p #:form-controls #:html-named-p #:input-file-list
+                #:input-type #:label-control #:light-dismiss-pending-p #:opaque-ranges-value-set
+                #:option-select #:option-selected-p #:option-text #:option-value
+                #:popover-close-request #:popover-light-dismiss #:popover-pointer-target
+                #:popover-target-activation #:radio-group #:request-submit #:reset-form
+                #:sanitized-range-value #:select-options #:select-selected-option #:selection-range
+                #:set-control-checked #:set-control-value #:set-input-files #:set-option-selected
+                #:submit-form #:synthetic-click)
+  (:import-from :clairn/script/style #:computed-longhand #:computed-style-vector #:entries-to-text
+                #:make-style-decl #:parse-entries)
+  (:import-from :clairn/script/context #:context-link-click-fn #:current-url-string
+                #:element-target #:follow-hyperlink #:link-open-flags #:navigate-target
+                #:navigate-to #:note-user-activation #:sandboxed-p #:target-self-p #:top-context)
+  (:import-from :clairn/script/window #:focus-fragment-target #:form-encode #:notify-popstate
+                #:run-javascript-url #:set-current-url)
+  (:import-from :clairn/script/range #:char-offset-units #:contained-p #:control-selected-text
+                #:dom-range-end-node #:dom-range-end-offset #:dom-range-start-node
+                #:dom-range-start-offset #:make-live-range #:partially-contained-p #:point-compare
+                #:range-collapsed-p #:range-common-ancestor #:range-contents
+                #:selection-enter-control #:selection-object #:selection-set
+                #:selection-state-range #:selection-string #:units-offset-chars #:user-select-all
+                #:word-bounds)
+  (:import-from :clairn/script/opaque-range #:opaque-ranges-value-changed)
+  (:import-from :clairn/script/net #:octets-object)
+  (:import-from :clairn/script/loader #:restore-form-state)
+  (:import-from :clairn/script/worker #:window-parent-window)
+  (:import-from :clairn/dom #:blocking-modal #:child-elements #:children #:clone-node #:connected-p
+                #:contains-p #:do-descendants #:document #:document-body #:document-content-type
+                #:document-element #:document-fragment-host #:document-fragment-p #:document-p
+                #:element #:element-box #:element-local-name #:element-namespace #:element-p
+                #:element-state #:element-style #:find-element #:find-elements #:get-attribute
+                #:has-attribute #:inert-p #:insert-before #:intern-name #:make-text #:node
+                #:node-document #:node-first-child #:node-index #:node-next-sibling #:node-p
+                #:node-parent #:node-plist #:node-root #:remove-attribute #:remove-node
+                #:set-attribute #:set-text-content #:shadow-root-host #:text #:text-content
+                #:text-data #:text-p)
+  (:import-from :clairn/js #:js-array-to-list #:js-array-to-vector #:js-string #:lisp-string
+                #:property)
+  (:import-from :clairn/css)
+  (:import-from :clairn/encoding)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/url)
+  (:export #:blur-focused #:caret-step #:choose-select-option #:close-select #:dispatch-key-event
+           #:dispatch-mouse-event #:dispatch-simple-event #:file-paths #:fire-input-event
+           #:focus-element #:focus-start #:keyboard-input #:manual-scroll-restoration-p
+           #:notify-layout-done #:notify-resize #:notify-scroll #:open-select #:replace-selection
+           #:run-animation-frames #:save-form-state #:select-option-labels #:set-caret
+           #:set-hover-target #:take-hover-stale #:text-control-p #:user-choose-files #:user-click
+           #:user-clipboard-key #:user-control-select-at #:user-control-select-to
+           #:user-drag-cancel #:user-drag-image #:user-drag-outside-leave #:user-drag-outside-over
+           #:user-drag-over #:user-drag-start #:user-draggable-at #:user-drop #:user-drop-files
+           #:user-drop-text #:user-element-drag-start #:user-focus-window #:user-key
+           #:user-mouse-down #:user-mouse-up #:user-point-in-control-selection-p
+           #:user-point-in-selection-p #:user-type-text #:user-wheel #:window-frame-element
+           #:word-end-after #:word-start-before)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; navigation.lisp, editing.lisp, composition.lisp (which import them from here).
+  (:export #:block-element-p #:delete-edit-selection #:edit-host-input #:edit-selection
+           #:editing-host-p #:editing-key #:editing-type #:find-editing-host #:finish-composition
+           #:focus-editing-host #:insert-text-at-caret #:leaf-after #:leaf-before
+           #:navigation-traverse #:navigation-traverse-commit #:placeholder-br-p
+           #:set-edit-selection #:user-cancel-composition #:user-commit-composition
+           #:window-composition))
+(in-package :clairn/script/interaction)
 
 ;;; ---- activation behavior
 

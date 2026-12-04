@@ -17,7 +17,27 @@
 ;;;;   and remembered (the historical agent cluster key map).  An
 ;;;;   origin-keyed document does not set document.domain.
 
-(in-package :clairn.script)
+(defpackage :clairn/script/origin
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*window* #:host #:wdata #:window #:window-document)
+  (:import-from :clairn/script/binding #:dom-throw #:target)
+  (:import-from :clairn/script/node #:effective-domain #:set-document-domain)
+  (:import-from :clairn/script/element #:top-window)
+  (:import-from :clairn/script/html #:same-origin-windows-p #:supported-sandbox-tokens)
+  (:import-from :clairn/script/context #:add-sandbox-flags #:allowed-to-navigate-p
+                #:context-agent-cluster-keys #:context-opener #:origin-domain-document
+                #:popup-sandbox-flags #:sandboxed-p #:user-activation-p #:window-context
+                #:window-origin #:window-origin-key)
+  (:import-from :clairn/dom #:document #:element #:element-local-name #:element-namespace
+                #:get-attribute #:intern-name #:node-plist)
+  (:import-from :clairn/net)
+  (:import-from :clairn/url)
+  (:export #:apply-document-policies #:frame-creation-sandbox-flags #:frame-sandbox-attribute-flags
+           #:origin-keyed-p)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; window.lisp (which import them from here).
+  (:export #:current-url))
+(in-package :clairn/script/origin)
 
 ;;; ---- sandboxing flag sets
 

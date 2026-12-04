@@ -62,6 +62,7 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
 | layout | `clairn/layout`(nickname `clairn.layout`) | 従来のシステム `clairn/layout` は消した。ファイルの間の循環を二段で切った(下の「layout の循環の切り方」)。`clairn.css` の名前は `clairn/css` から、bidi は `clairn/bidi` から、`clairn.dom` は今の名前のまま `:import-from` する。`clairn.platform:`、`clairn.stages:`、`clairn.native-element:` は接頭辞のまま。古い export の `text-box-string` はどこにも定義がないので落とした。部品の外の `clairn.layout::`(browser、paint、tests)は定義しているファイルのパッケージで書く |
 | paint | `clairn/paint`(nickname `clairn.paint`) | 従来のシステム `clairn/paint` は消した。`gradient-color.lisp` は `paint.lisp` を使わないので先に読む。layout の名前は入口 `clairn/layout` から `:import-from` し、入口が出さない名前(`cjk-char-p`、`hit-index`)は `clairn/layout/inline::` のように書く。`sref` は今までどおり paint が自分で定義する |
 | js | `clairn/js`(nickname `clairn.js`) | 従来のシステム `clairn/js` は消した。コードは動かさず、循環は前方宣言で切った(下の「js の循環の切り方」)。`stubs.lisp`(中身なし)は消した。`api.lisp` の `(export ...)` は消して入口の `:export` に移した。`gen-js-unicode.py` と `gen-js-unicode-id.py` が `defpackage` を出す。`clairn.platform:` と `clairn.regex:` は接頭辞のまま参照し、名前のない `(:import-from ...)` で依存を書く(`clairn/encoding` の名前は import)。部品の外の `clairn.js::`(script、tests/js、`scripts/test262.lisp` など)は定義しているファイルのパッケージで書く |
+| script | `clairn/script`(nickname `clairn.script`) | 従来のシステム `clairn/script` は消した(テストの `clairn/script-tests` はそのまま)。`package.lisp` は `host.lisp`(`clairn/script/host`、構造体 `host` と `window`)にした。コードは動かさず、循環は js と同じく前方宣言で切った(下の「script の循環の切り方」)。`gen-script-prelude` が `prelude-source.lisp` と `indexeddb-source.lisp` の `defpackage` を出す。古い export の `make-scripting-parser`、`run-document-scripts`、`host-resolve-url` はどこにも定義がないので落とした。部品の外の `clairn.script::`(browser、tests、`scripts/wpt-run.lisp`)は、入口が export する名前は `clairn.script:`、ほかは定義しているファイルのパッケージで書く。`scripts/bench-prelude.lisp` は自分のパッケージ(`clairn/scripts/bench-prelude`)を持つ |
 | app、stele | `clairn/app`、`clairn/stele`(従来の名前のまま。中身は各ファイルのシステムへの依存だけ) | ファイルは前から 1 ファイル 1 パッケージ(`clairn-app/<ファイル>`、`stele/<ファイル>`)。ASDF は `clairn-app/tabs` を主システム `clairn-app` の `.asd` から探すので、新しい `clairn-app.asd`(package-inferred、`:pathname "app/"`)を置いた(`clairn.asd` の中に置くと、`clairn.asd` を先に読んでいないときに見つからない。clysm の `--asd` は同じディレクトリの `.asd` をすべて読む)。`stele.asd` の `stele` を package-inferred にし、`:pathname` を `stele/` に、フレームワーク(`stele/ui/`)は自分の `:components` の `(:module "ui")` にした(`stele/sexp`、`stele/editor` などの明示のシステムはそのまま先に見つかる。パッケージ `stele/ui` はこれまでどおり `stele` に登録)。`stele/dev` の明示のシステムは消して推論に任せた(`stele/menus` を前は `clairn/stele` 経由で読んでいたので、`dev.lisp` が名前のない import で読む)。2 つの `.asd` は Clairn のパッケージの登録のために `(find-system "clairn" nil)` で `clairn.asd` を読ませる。`clairn.browser` は `"clairn"` に登録した。接頭辞だけで使う移した部品は新しい名前(`clairn/platform` など)の名前のない `(:import-from ...)` で書き、`clairn.script` はまだ `"clairn"` 経由。`scripts/lint` の「コアがアプリと Stele に依存しない」の検査は `clairn-app/...` と `stele/backend` なども見る |
 
 ## js の循環の切り方
@@ -86,6 +87,25 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
   `objects` の関数 `js-set`)は、後のファイルが前のファイルから import する。
 - 確かめたこと: SBCL のコンパイルの警告が移す前と同じ(未定義の関数や変数はない)、`*realm-initializers*` の順が同じ、
   `gen-js-unicode*.py` の出力が今のファイルと同じ。
+
+## script の循環の切り方
+
+`src/script/` も 1 つのパッケージ(`clairn.script`)で、`node` から `interaction` までの多くのファイルが互いの関数を呼んでいた
+(`binding` の `node-window` を `node` が、`node` の挿入や削除の処理が `collections`、`observers`、`range`、`loader` などの関数を呼ぶ)。
+js と同じく **前方宣言** で切った。後で定義する関数を最初に使うファイルが、それを「Forward declarations」の注釈を付けた別の
+`:export` に書き、定義するファイルがそこから `:import-from` して `defun` する。前方宣言は 14 のファイルに 185 個
+(多いのは `node` の 69、`html` の 27、`window` の 22、`interaction` の 20)。読む順は従来の `:serial` の順のまま
+(入口 `src/script.lisp` がすべてのファイルを順に `:import-from` する)。`*iface-order*` に親のインターフェースから
+登録する順や、`defnative` の登録の順が変わらない。
+
+- `definterface` と `defnative` のマクロが束縛する変数 `%this`、`%args`(と `binding` だけが使う `%value`)と、
+  パラメータの並びの印 `&args` は、`binding` が export し、それを書くファイルが import する(シンボルが違うとマクロの束縛に当たらない)。
+- `host` 構造体の既定値(`default-fetch`、`default-load-image`、`default-frame-response`)も前方宣言(定義は `net` と `window`)。
+- 依存の解析は layout と js と同じく、フォームを読んで定義と使う名前を集めるスクリプトで出した(`#+sbcl` と `#+clysm` の両方)。
+  局所変数(`window`、`host`、`target`、`event`、`num` など)がほかのファイルの関数や型と同じ名前のとき、
+  そのファイルでは局所の名前としか見ず、型(`(declare (type window ...))`、`(:include target)`)や関数としての使い方を落とすことがあった。
+  名前の字面でほかのファイルが定義する名前を探し、足りない import を足した(余分に import しても、もとは 1 つのパッケージなので意味は同じ)。
+- 確かめたこと: `clairn/script` を SBCL でコンパイルしたときの警告が移す前と同じ(inline できない STYLE-WARNING の 2 つだけ)。
 
 ## layout の循環の切り方
 

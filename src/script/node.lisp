@@ -1,7 +1,76 @@
 ;;;; Node, Document, DocumentFragment, CharacterData, DocumentType and
 ;;;; DOMImplementation; what happens when the tree changes.
 
-(in-package :clairn.script)
+(defpackage :clairn/script/node
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*dom-version* #:*window* #:host #:host-flush-layout
+                #:host-frame-removed #:host-get-cookies #:host-hit-test #:host-invalidate
+                #:host-set-cookie #:host-title-changed #:host-viewport-size #:live-ranges #:wdata
+                #:window #:window-closed #:window-current-script #:window-document #:window-focus
+                #:window-host #:window-js #:window-ready-state #:window-realm #:window-version)
+  (:import-from :clairn/script/binding #:%args #:%this #:*iface-types* #:*method-window* #:arg
+                #:definterface #:dict-bool #:dict-get #:document-realm-window #:dom-throw
+                #:frame-tree-windows #:instance-for #:js-list #:js-type-error #:nan-p #:node-window
+                #:nullish #:resolved-promise #:str #:target #:unwrap-node #:watch-document #:wclass
+                #:with-window #:wrap)
+  (:import-from :clairn/script/events #:body-handler-attribute-changed
+                #:create-legacy-event #:node-host #:retarget)
+  (:import-from :clairn/dom #:adopt-node #:append-child #:attr-local-name #:attr-name
+                #:attr-namespace #:attr-prefix #:attr-value #:cdata-section-p #:character-data
+                #:character-data-p #:child-count #:child-elements #:clone-node #:comment
+                #:contains-p #:do-children #:do-descendants #:doctype #:doctype-name #:doctype-p
+                #:doctype-public-id #:doctype-system-id #:document #:document-body
+                #:document-content-type #:document-doctype #:document-element #:document-encoding
+                #:document-fragment #:document-fragment-host #:document-fragment-p #:document-head
+                #:document-mode #:document-mutation-hook #:document-p #:document-title
+                #:document-url #:element #:element-attributes #:element-local-name
+                #:element-namespace #:element-p #:element-prefix #:find-element #:find-elements
+                #:first-element-child #:get-attribute #:get-element-by-id #:insert-before
+                #:intern-name #:last-element-child #:make-attr #:make-comment #:make-doctype
+                #:make-document #:make-document-fragment #:make-element
+                #:make-processing-instruction #:make-text #:next-element-sibling #:next-in-tree
+                #:next-skipping-children #:node #:node-document #:node-first-child #:node-js
+                #:node-last-child #:node-next-sibling #:node-parent #:node-plist
+                #:node-previous-sibling #:node-root #:node-type #:parent-element
+                #:previous-element-sibling #:processing-instruction #:processing-instruction-target
+                #:remove-all-children #:remove-child #:remove-node #:set-attribute
+                #:set-text-content #:shadow-root-host #:text #:text-content #:text-data #:text-p)
+  (:import-from :clairn/js #:call-function #:js-object-p #:js-string #:lisp-string
+                #:make-host-object #:property #:realm-hook #:value-to-number)
+  (:import-from :clairn/css)
+  (:import-from :clairn/js/promise)
+  (:import-from :clairn/js/types)
+  (:import-from :clairn/url)
+  (:export #:*data-replacement* #:*mutation-batch* #:build-html-document #:cd-replace #:cd-units
+           #:check-insertion #:check-name #:compare-position #:create-element #:defmixin
+           #:document-base #:document-window #:dom-clone #:dom-insert #:dom-replace
+           #:element-from-point #:element-node-name #:elements-from-point #:hierarchy-error
+           #:html-document-p #:in-main-document-p #:invalidate #:main-document-p
+           #:namespace-from-uri #:namespace-uri #:node-owner #:parse-selector #:resolve-url
+           #:shadow-connected-p #:shadow-including-root #:split-qualified-name #:u32
+           #:with-mutation-batch)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; collections.lisp, element.lisp, html.lisp, style.lisp, context.lisp, origin.lisp, window.lisp, observers.lisp, traversal.lisp, range.lisp, opaque-range.lisp, loader.lisp, interaction.lisp, editing.lisp, canvas.lisp, media.lisp (which import them from here).
+  (:export #:adopted-sheets-changed #:call-with-mutation-batch #:canvas-size-changed
+           #:child-nodes-collection #:children-collection #:class-name-collection
+           #:copy-clonable-shadows #:copy-clone-state #:custom-element-attribute-changed
+           #:custom-element-connected #:custom-element-disconnected #:custom-element-moved
+           #:destroy-window #:details-attribute-changed #:details-connected
+           #:disconnect-opaque-ranges #:document-close #:document-open #:document-style-sheets
+           #:document-write #:effective-domain #:element-created #:exec-command #:finite
+           #:focused-window #:forget-attr-owner #:forget-frame-window-proxy #:frame-source-changed
+           #:frame-stopped-delaying-load #:hide-popover #:iframe-connected #:image-connected
+           #:iterators-node-removed #:lazy-loading-p #:location-navigate #:make-attr-wrapper
+           #:media-connected #:media-element-p #:media-hook #:named-collection
+           #:object-data-changed #:observe-attribute #:observe-insert #:observe-remove
+           #:observe-text #:opaque-ranges-node-removed #:popover-disconnected #:popover-state
+           #:ranges-data-replaced #:ranges-node-inserted #:ranges-node-removed #:ranges-text-merged
+           #:release-lazy-frame #:script-connected #:set-document-domain #:set-focus-ancestors
+           #:sheet-owner-connected #:sheet-owner-disconnected #:split-text #:static-node-list
+           #:style-element-changed #:sync-checked-state #:sync-frame-properties
+           #:tag-name-collection #:tag-name-ns-collection #:update-image-data
+           #:window-active-element #:window-inside-p #:window-js-for))
+(in-package :clairn/script/node)
 
 (defmacro defmixin ((&rest interfaces) &body members)
   "Give each of INTERFACES the MEMBERS."

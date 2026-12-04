@@ -180,8 +180,8 @@ self.addEventListener('message', e => e.ports[0].postMessage(v + ' ' + seen.join
                       (or (clairn.platform:getenv "TMPDIR") "/tmp")
                       (clairn.platform:current-time-ms) (random 1000000000)))
          (clairn.net:*profile-directory* dir)
-         (clairn.script::*service-worker-registrations* '())
-         (clairn.script::*service-workers-loaded-from* nil)
+         (clairn/script/worker::*service-worker-registrations* '())
+         (clairn/script/worker::*service-workers-loaded-from* nil)
          (clairn.script:*console-to-stderr* nil)
          (window (progn (setf *sw-version* "1") ; (not bound: the fetch may run in a thread)
                         (sw-test-window))))
@@ -199,18 +199,18 @@ self.addEventListener('message', e => e.ports[0].postMessage(v + ' ' + seen.join
     (clairn.net:save-profile)
     ;; a new run: the registration comes from the profile; its script runs
     ;; again (no install event) when a page posts to it
-    (dolist (reg clairn.script::*service-worker-registrations*)
-      (clairn.script::make-redundant (clairn.script::registration-active reg)))
-    (setf clairn.script::*service-worker-registrations* '()
-          clairn.script::*service-workers-loaded-from* nil)
+    (dolist (reg clairn/script/worker::*service-worker-registrations*)
+      (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))
+    (setf clairn/script/worker::*service-worker-registrations* '()
+          clairn/script/worker::*service-workers-loaded-from* nil)
     (let ((w (sw-test-window "https://example.com/a/other.html")))
       (is-equal "x" (js w "var log = []; navigator.serviceWorker.getRegistration().then(r => { log.push(r.scope + ' ' + r.active.state); var mc = new MessageChannel(); mc.port1.onmessage = e => log.push(e.data); r.active.postMessage('hi', [mc.port2]); }); 'x'"))
       (is-equal "https://example.com/a/ activated|2 " (js w "log.join('|')"))
       (is-equal "x" (js w "log = []; navigator.serviceWorker.getRegistration().then(r => r.unregister()).then(v => { log.push(v); return navigator.serviceWorker.getRegistrations() }).then(l => log.push(l.length)); 'x'"))
       (is-equal "true,0" (js w "log.join()")))
     (clairn.net:save-profile)
-    (setf clairn.script::*service-worker-registrations* '()
-          clairn.script::*service-workers-loaded-from* nil)
+    (setf clairn/script/worker::*service-worker-registrations* '()
+          clairn/script/worker::*service-workers-loaded-from* nil)
     (let ((w (sw-test-window)))
       (is-equal "x" (js w "navigator.serviceWorker.getRegistrations().then(l => window.n = l.length); 'x'"))
       (is-equal "0" (js w "String(n)")))
@@ -261,12 +261,12 @@ CONTROLLED: its navigation went through the service worker of its scope."
   ;; the navigation of an iframe) go to the fetch event; respondWith gives
   ;; the response; a rejected promise or a canceled event is a network
   ;; error; without respondWith the request goes to the network
-  (let ((clairn.script::*service-worker-registrations* '())
-        (clairn.script::*service-workers-loaded-from* nil)
+  (let ((clairn/script/worker::*service-worker-registrations* '())
+        (clairn/script/worker::*service-workers-loaded-from* nil)
         (clairn.net:*profile-directory* nil)
         (clairn.script:*console-to-stderr* nil)
-        (clairn.script::*caches* '())
-        (clairn.script::*caches-loaded-from* nil)
+        (clairn/script/cache::*caches* '())
+        (clairn/script/cache::*caches-loaded-from* nil)
         (first (fetch-sw-window)))
     (is-equal "x" (js first "navigator.serviceWorker.register('sw.js'); 'x'"))
     (is-equal "null" (js first "window.log = []; fetch('hello').then(r => log.push(r.status)); String(navigator.serviceWorker.controller)"))
@@ -288,10 +288,10 @@ CONTROLLED: its navigation went through the service worker of its scope."
         ;; the caches of the origin, filled by the worker or by the page
         (is-equal "x" (run "log = []; caches.open('page').then(c => c.put('put', new Response('put by the page'))).then(() => Promise.all(['pre', 'put', 'none'].map(p => fetch(p).then(r => r.text())))).then(l => log.push(l.join())); 'x'"))
         (is-equal "precached,put by the page,none" (run "log.join()"))))
-    (setf clairn.script::*caches* '())
+    (setf clairn/script/cache::*caches* '())
     (is-equal 1 (length clairn.loop::*background-loops*))
-    (dolist (reg clairn.script::*service-worker-registrations*)
-      (clairn.script::make-redundant (clairn.script::registration-active reg)))))
+    (dolist (reg clairn/script/worker::*service-worker-registrations*)
+      (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))))
 
 (defparameter *request-fields-service-worker-script*
   "self.addEventListener('install', e => skipWaiting());
@@ -310,8 +310,8 @@ self.addEventListener('fetch', e => {
   ;; an opaque response (and a cors request may not use one); the POST of
   ;; a form into an iframe and its reload go to the fetch event (the reload
   ;; with isReloadNavigation); a text/plain response is a text document
-  (let ((clairn.script::*service-worker-registrations* '())
-        (clairn.script::*service-workers-loaded-from* nil)
+  (let ((clairn/script/worker::*service-worker-registrations* '())
+        (clairn/script/worker::*service-workers-loaded-from* nil)
         (clairn.net:*profile-directory* nil)
         (clairn.script:*console-to-stderr* nil)
         (first (fetch-sw-window :script *request-fields-service-worker-script*)))
@@ -330,8 +330,8 @@ self.addEventListener('fetch', e => {
         (is-equal "POST a=1 true false" (run "log.join()"))
         (is-equal "x" (run "log = []; f.src = 'plain'; 'x'"))
         (is-equal "text/plain just text" (run "f.contentDocument.contentType + ' ' + f.contentDocument.body.textContent"))))
-    (dolist (reg clairn.script::*service-worker-registrations*)
-      (clairn.script::make-redundant (clairn.script::registration-active reg)))))
+    (dolist (reg clairn/script/worker::*service-worker-registrations*)
+      (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))))
 
 (deftest cache-storage-api
   ;; as Chrome: the caches of an origin (CacheStorage, Cache): put, match
@@ -342,8 +342,8 @@ self.addEventListener('fetch', e => {
                       (or (clairn.platform:getenv "TMPDIR") "/tmp")
                       (clairn.platform:current-time-ms) (random 1000000000)))
          (clairn.net:*profile-directory* dir)
-         (clairn.script::*caches* '())
-         (clairn.script::*caches-loaded-from* nil)
+         (clairn/script/cache::*caches* '())
+         (clairn/script/cache::*caches-loaded-from* nil)
          (clairn.script:*console-to-stderr* nil)
          (window (fetch-sw-window)))
     (flet ((run (source) (js window source)))
@@ -358,8 +358,8 @@ self.addEventListener('fetch', e => {
       (is-equal "ok" (run "log.join()")))
     (clairn.net:save-profile)
     ;; a new run: the caches come from the profile
-    (setf clairn.script::*caches* '()
-          clairn.script::*caches-loaded-from* nil)
+    (setf clairn/script/cache::*caches* '()
+          clairn/script/cache::*caches-loaded-from* nil)
     (let ((w (fetch-sw-window)))
       (is-equal "x" (js w "var log = []; caches.keys().then(k => log.push(k.join())).then(() => caches.match('k')).then(r => r.arrayBuffer()).then(b => log.push(Array.from(new Uint8Array(b)).join(' '))); 'x'"))
       (is-equal "kept|0 255 10 9" (js w "log.join('|')")))
@@ -382,13 +382,13 @@ self.addEventListener('fetch', e => {
   ;; clients.claim() makes it control the pages under its scope
   ;; (controllerchange); Client.postMessage() posts to
   ;; navigator.serviceWorker, whose source is the ServiceWorker
-  (let ((clairn.script::*service-worker-registrations* '())
-        (clairn.script::*service-workers-loaded-from* nil)
+  (let ((clairn/script/worker::*service-worker-registrations* '())
+        (clairn/script/worker::*service-workers-loaded-from* nil)
         (clairn.net:*profile-directory* nil)
         (clairn.script:*console-to-stderr* nil)
         (script *fetch-service-worker-script*))
     ;; (set, not bound: the script is fetched in another thread)
-    (setf clairn.script::*service-worker-clients* '()
+    (setf clairn/script/worker::*service-worker-clients* '()
           *fetch-service-worker-script* *clients-service-worker-script*)
     (let ((page (fetch-sw-window))
           (other (fetch-sw-window :url "https://example.com/a/other.html")))
@@ -412,7 +412,7 @@ self.addEventListener('fetch', e => {
         (is-equal "x" (run "log = []; reg.active.postMessage('list'); 'x'"))
         (is-equal "2 /a/page.html /a/other.html /b.html true true https://example.com"
                   (run "log.join('|')"))))
-    (dolist (reg clairn.script::*service-worker-registrations*)
-      (clairn.script::make-redundant (clairn.script::registration-active reg)))
-    (setf clairn.script::*service-worker-clients* '()
+    (dolist (reg clairn/script/worker::*service-worker-registrations*)
+      (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))
+    (setf clairn/script/worker::*service-worker-clients* '()
           *fetch-service-worker-script* script)))

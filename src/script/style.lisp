@@ -1,7 +1,48 @@
 ;;;; CSSStyleDeclaration (element.style, getComputedStyle, the style of a
 ;;;; rule) and the CSSOM: style sheets and their rules.
 
-(in-package :clairn.script)
+(defpackage :clairn/script/style
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*dom-version* #:*window* #:host #:host-element-metric
+                #:host-element-rect #:host-flush-layout #:host-image-for-url #:host-image-url
+                #:host-load-image #:host-scroll-position #:host-style-engine #:host-viewport-size
+                #:wdata #:window #:window-closed #:window-document #:window-host #:window-js
+                #:window-parser #:window-ready-state #:window-version)
+  (:import-from :clairn/script/binding #:%this #:arg #:call-helper #:call-reporting #:definterface
+                #:dict-bool #:dom-throw #:iface #:instance-for #:int #:js-list #:js-object #:lstr
+                #:new-promise #:resolved-promise #:unwrap #:wclass #:wrap)
+  (:import-from :clairn/script/events #:fire-event)
+  (:import-from :clairn/script/node #:adopted-sheets-changed #:document-base
+                #:document-style-sheets #:iframe-connected #:image-connected #:in-main-document-p
+                #:invalidate #:lazy-loading-p #:main-document-p #:node-owner #:release-lazy-frame
+                #:sheet-owner-connected #:sheet-owner-disconnected #:style-element-changed
+                #:update-image-data)
+  (:import-from :clairn/script/element #:flush-layout #:queue-task #:schedule-lazy-image-check
+                #:viewport-size)
+  (:import-from :clairn/script/html #:element-style-declaration #:image-complete-p #:image-decode
+                #:owner-sheet-object)
+  (:import-from :clairn/dom #:children #:connected-p #:do-descendants #:document
+                #:document-fragment-host #:document-fragment-p #:document-p #:element #:element-box
+                #:element-local-name #:element-namespace #:element-p #:element-style
+                #:find-elements #:get-attribute #:has-attribute #:node #:node-parent #:node-plist
+                #:set-attribute #:text #:text-content)
+  (:import-from :clairn/js #:construct #:host-object-data #:js-array-to-list #:js-object-p
+                #:js-string #:lisp-string #:make-host-object #:property)
+  (:import-from :clairn/css)
+  (:import-from :clairn/css/cascade)
+  (:import-from :clairn/css/properties)
+  (:import-from :clairn/css/syntax)
+  (:import-from :clairn/css/values)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/url)
+  (:export #:computed-longhand #:computed-style-object #:computed-style-vector
+           #:current-style-engine #:defer-lazy-image #:document-adopted-stylesheets
+           #:element-stylesheet #:entries-to-text #:image-state #:make-style-decl
+           #:own-style-engine #:parse-entries #:reselect-images #:sheet-owner-p)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; window.lisp, loader.lisp (which import them from here).
+  (:export #:finish-document-load #:frame-connected #:preload-module))
+(in-package :clairn/script/style)
 
 ;;; ---- property names
 

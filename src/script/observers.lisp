@@ -1,6 +1,27 @@
 ;;;; MutationObserver and custom elements.
 
-(in-package :clairn.script)
+(defpackage :clairn/script/observers
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*window* #:wdata #:window #:window-document #:window-js)
+  (:import-from :clairn/script/binding #:arg #:call-helper #:call-reporting #:definterface
+                #:dict-bool #:dict-get #:dom-throw #:instance-for #:js-entry #:js-list #:js-object
+                #:js-type-error #:jstr #:new-promise #:nullish #:resolved-promise #:str #:target
+                #:target-js #:wclass #:wrap)
+  (:import-from :clairn/script/node #:*mutation-batch* #:call-with-mutation-batch
+                #:custom-element-attribute-changed #:custom-element-connected
+                #:custom-element-disconnected #:custom-element-moved #:element-created
+                #:in-main-document-p #:namespace-uri #:observe-attribute #:observe-insert
+                #:observe-remove #:observe-text #:static-node-list)
+  (:import-from :clairn/script/html #:construct-custom-element)
+  (:import-from :clairn/script/window #:custom-element-registry)
+  (:import-from :clairn/dom #:attr #:attr-local-name #:attr-name #:attr-namespace #:attr-value
+                #:character-data #:document #:element #:element-attributes #:element-local-name
+                #:element-namespace #:element-p #:find-elements #:get-attribute #:make-element
+                #:node #:node-next-sibling #:node-parent #:node-plist #:node-previous-sibling)
+  (:import-from :clairn/js #:call-function #:callable-p #:construct #:js-array-to-list
+                #:js-object-p #:js-string #:make-function #:make-host-object #:object-prototype
+                #:property #:value-to-boolean))
+(in-package :clairn/script/observers)
 
 ;;; ---- MutationObserver
 

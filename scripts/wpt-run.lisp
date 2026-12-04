@@ -72,19 +72,19 @@ table that testharness.js later fills).")
 (defun run-actions (window)
   "Do the actions that testdriver-vendor.js asked for (send_keys) in WINDOW."
   (loop
-    (when (clairn.script::window-closed window) (return))
-    (let ((element (clairn.script::unwrap-node
+    (when (clairn/script/host::window-closed window) (return))
+    (let ((element (clairn/script/binding::unwrap-node
                     (clairn.script:window-eval
                      window "(window.__wptActions && window.__wptActions.length) ? window.__wptActions[0].element : null"))))
       (unless element (return))
       (let ((keys (clairn.script:window-eval-string window "window.__wptActions[0].keys")))
-        (unless (eq (clairn.script::focused-element window) element)
-          (clairn.script::focus-element window element))
+        (unless (eq (clairn.script:focused-element window) element)
+          (clairn.script:focus-element window element))
         (loop for c across keys
               for key = (cdr (assoc c *webdriver-keys*))
               do (if key
-                     (clairn.script::user-key window key)
-                     (clairn.script::user-type-text window (string c))))
+                     (clairn.script:user-key window key)
+                     (clairn.script:user-type-text window (string c))))
         (clairn.script:window-eval window "window.__wptActions.shift().resolve()")))))
 
 (defun content-type (path)
@@ -140,7 +140,7 @@ substituted."
   (declare (ignore cache))
   (let ((parsed (and (not (string-prefix-p "data:" url)) (clairn.url:parse-url url))))
     (cond
-      ((string-prefix-p "data:" url) (clairn.script::default-fetch url))
+      ((string-prefix-p "data:" url) (clairn/script/net::default-fetch url))
       ((and parsed
             (member (clairn.url:url-scheme parsed) '("http" "https") :test #'string=)
             (wpt-host-p (clairn.url:url-host parsed))
@@ -227,7 +227,7 @@ substituted."
 
 (defun read-results (window)
   "The results that *REPORT-SCRIPT* left in WINDOW, or \"\"."
-  (if (clairn.script::window-closed window)
+  (if (clairn/script/host::window-closed window)
       ""
       (clairn.script:window-eval-string window "typeof __wpt === 'string' ? __wpt : ''")))
 
@@ -265,7 +265,7 @@ and (status name message) for each subtest; or (:error message)."
          (clairn.browser::*script-log* nil)
          ;; <meta name=timeout content=long>: WPT gives such a test 6 times as long
          (*long* (search "name=timeout content=long" html))
-         (clairn.script::*script-time-limit-ms* (if *long* 48000 8000))
+         (clairn/script/binding::*script-time-limit-ms* (if *long* 48000 8000))
          (browser (clairn.browser:make-browser
                    :width 800 :height 600 :scripting t
                    :embedder (clairn.browser:make-headless-embedder)))
@@ -298,7 +298,7 @@ and (status name message) for each subtest; or (:error message)."
                (run-actions window)
                (setf result (read-results window))
                (when (or (plusp (length result))
-                         (clairn.script::window-closed window)
+                         (clairn/script/host::window-closed window)
                          (>= (floor (* 1000 (- (get-internal-real-time) start))
                                     internal-time-units-per-second)
                              limit))

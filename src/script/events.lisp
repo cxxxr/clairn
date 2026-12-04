@@ -1,7 +1,41 @@
 ;;;; Events: Event and its subclasses, EventTarget, and the dispatch of the
 ;;;; DOM Standard (capture, target, bubble; activation behavior).
 
-(in-package :clairn.script)
+(defpackage :clairn/script/events
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*window* #:host-element-rect #:host-scroll-position #:wdata
+                #:window #:window-document #:window-host #:window-js #:window-listeners #:window-p
+                #:window-start-time)
+  (:import-from :clairn/script/binding #:%this #:*entry-window* #:add-member #:arg #:call-helper
+                #:definterface #:dict-bool #:dict-get #:dom-throw #:exception-position
+                #:fire-error-event #:frame-tree-windows #:iface #:illegal-invocation #:instance-for
+                #:int #:js-entry #:js-list #:js-object #:js-type-error #:make-target #:nullish #:num
+                #:str #:target #:target-js #:target-listeners #:target-p #:target-plist #:this-data
+                #:unwrap #:unwrap-node #:wclass #:with-window #:wrap #:wrap-target)
+  (:import-from :clairn/dom #:document #:document-body #:document-element #:document-fragment
+                #:document-fragment-host #:document-fragment-p #:document-p #:element
+                #:element-attributes #:element-local-name #:element-namespace #:element-p
+                #:get-attribute #:intern-name #:node #:node-document #:node-p #:node-parent
+                #:node-plist #:node-root #:text)
+  (:import-from :clairn/js #:call-function #:callable-p #:catching-js-exceptions #:invoke-method
+                #:js-number #:js-object-p #:js-string #:lisp-string #:make-function
+                #:make-host-object #:property #:realm-hook #:value-to-boolean #:value-to-number
+                #:value-to-string)
+  (:import-from :clairn/js/function)
+  (:import-from :clairn/js/types)
+  (:import-from :clairn/platform)
+  (:export #:*activation-hooks* #:*forwarding-element* #:add-lisp-listener
+           #:body-handler-attribute-changed #:create-legacy-event #:define-event-handlers
+           #:dispatch-event #:dom-call #:dom-property #:event #:event-canceled
+           #:event-current-target #:event-dispatching #:event-field #:event-js #:event-p
+           #:event-prevent-default #:event-property #:event-stop-propagation #:event-target
+           #:event-target-data #:event-trusted #:event-type #:fire-event #:get-handler #:lisp-value
+           #:listeners-of #:make-js-event #:now-ms #:remove-lisp-listener #:retarget
+           #:set-dom-property #:set-handler #:type-listened-p)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; node.lisp (which import them from here).
+  (:export #:node-host))
+(in-package :clairn/script/events)
 
 (defstruct (event (:constructor %make-event))
   (type "" :type string)     ; interned (clairn.dom:intern-name)

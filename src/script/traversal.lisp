@@ -2,7 +2,27 @@
 ;;;; (NodeFilter, TreeWalker, NodeIterator), aborting (AbortController,
 ;;;; AbortSignal), and DOMParser / XMLSerializer.
 
-(in-package :clairn.script)
+(defpackage :clairn/script/traversal
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*window* #:wdata #:window #:window-document #:window-js)
+  (:import-from :clairn/script/binding #:%this #:call-helper #:definterface #:dom-throw
+                #:illegal-invocation #:instance-for #:js-list #:js-type-error #:nan-p #:nullish
+                #:num #:target #:target-js #:unwrap #:unwrap-node #:watch-document #:wclass #:wrap)
+  (:import-from :clairn/script/events #:define-event-handlers #:fire-event)
+  (:import-from :clairn/script/node #:iterators-node-removed #:u32)
+  (:import-from :clairn/script/element #:set-window-timer)
+  (:import-from :clairn/script/html #:form-controls #:select-options)
+  (:import-from :clairn/dom #:contains-p #:document #:document-content-type #:document-p
+                #:document-url #:element #:element-p #:inner-html #:node #:node-first-child
+                #:node-last-child #:node-next-sibling #:node-parent #:node-previous-sibling
+                #:node-type #:outer-html)
+  (:import-from :clairn/js #:call-function #:callable-p #:construct #:define-property
+                #:host-class-constructor #:host-class-prototype #:invoke-method #:js-array-to-list
+                #:js-number #:js-object-p #:js-string #:make-function #:make-host-object
+                #:make-js-object #:property #:throw-js-value)
+  (:import-from :clairn/html)
+  (:export #:install-collection-protocols))
+(in-package :clairn/script/traversal)
 
 ;;; ---- NodeFilter
 

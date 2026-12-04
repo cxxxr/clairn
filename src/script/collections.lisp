@@ -1,6 +1,28 @@
 ;;;; NodeList, HTMLCollection, NamedNodeMap and Attr, DOMTokenList, DOMStringMap.
 
-(in-package :clairn.script)
+(defpackage :clairn/script/collections
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*dom-version* #:*window* #:window-document)
+  (:import-from :clairn/script/binding #:attr-ref #:definterface #:dom-throw #:js-type-error #:str
+                #:unwrap #:wclass #:wrap)
+  (:import-from :clairn/script/node #:child-nodes-collection #:children-collection
+                #:class-name-collection #:defmixin #:document-base #:forget-attr-owner
+                #:html-document-p #:make-attr-wrapper #:named-collection #:namespace-from-uri
+                #:namespace-uri #:node-owner #:static-node-list #:tag-name-collection
+                #:tag-name-ns-collection)
+  (:import-from :clairn/dom #:attr #:attr-local-name #:attr-name #:attr-namespace #:attr-prefix
+                #:attr-value #:child-elements #:children #:document #:document-mode #:element
+                #:element-attributes #:element-class-list #:element-id #:element-local-name
+                #:element-namespace #:element-p #:element-prefix #:find-attr #:find-elements
+                #:get-attribute #:has-attribute #:intern-name #:node #:node-document #:node-plist
+                #:remove-attribute #:set-attribute)
+  (:import-from :clairn/js #:host-object-data #:js-string #:lisp-string #:make-host-object
+                #:property #:value-to-boolean)
+  (:import-from :clairn/url)
+  (:export #:attach-attr-node #:attr-lookup-name #:attr-qualified-name #:attr-ref-attr #:attr-ref-p
+           #:cached-collection #:collection #:collection-get-hook #:collection-keys-hook
+           #:collection-root #:collection-vector #:detach-attr #:element-token-list #:find-attr-ns))
+(in-package :clairn/script/collections)
 
 ;;; ---- collections of nodes
 

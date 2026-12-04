@@ -8,7 +8,7 @@
 ;;;; a window that works headlessly, which is what the tests use.
 ;;;;
 ;;;; The files:
-;;;;   package      this file: WINDOW, HOST
+;;;;   host         this file: WINDOW, HOST
 ;;;;   binding      DEFINTERFACE (WebIDL-shaped classes), conversions, wrappers
 ;;;;   events       Event and its subclasses, EventTarget, dispatch
 ;;;;   node         Node, Document, DocumentFragment, CharacterData, DocumentType
@@ -24,87 +24,31 @@
 ;;;;   worker       dedicated workers: a realm of their own on the page's loop
 ;;;;   interaction  default actions and the events of the user's input
 
-(defpackage :clairn.script
-  (:use :cl :clairn.util :clairn.dom)
-  (:import-from :clairn.js
-                #:make-realm #:with-realm #:evaluate #:evaluate-module
-                #:module-loader #:global-object #:realm-hook
-                #:js-condition #:js-condition-value #:js-condition-message
-                #:js-condition-stack
-                #:throw-js-error #:throw-js-value #:catching-js-exceptions
-                #:js-string #:lisp-string #:js-number
-                #:value-to-string #:value-to-number #:value-to-boolean
-                #:type-of-value
-                #:call-function #:invoke-method #:construct #:callable-p
-                #:property #:has-property-p #:delete-property #:own-property-names
-                #:define-property
-                #:make-js-object #:object-prototype #:js-object-p
-                #:make-js-array #:js-array-to-list #:js-array-to-vector #:js-array-p
-                #:make-function #:define-method #:define-accessor
-                #:define-host-class #:host-class-prototype #:host-class-constructor
-                #:make-host-object #:host-object-p #:host-object-data
-                #:step-budget #:interrupt-hook)
-  (:export
-   ;; windows
-   #:window #:window-p #:make-window #:window-document #:window-realm #:window-loop
-   #:window-host #:window-errors #:window-url #:*window* #:with-window
-   #:window-eval #:window-eval-string #:window-console-hook #:*console-to-stderr* #:*block-popups*
-   #:window-data #:destroy-window #:unload-window #:freeze-window #:thaw-window
-   ;; service workers (worker.lisp)
-   #:service-worker-for-navigation #:service-worker-navigation-response
-   #:service-worker-subresource-response
-   #:*navigation-controller*
-   ;; the top-level browsing contexts (context.lisp)
-   #:browsing-context #:make-browsing-context #:browsing-context-p #:attach-context
-   #:apply-document-policies
-   #:context-name #:context-opener #:context-closed #:context-by-script
-   #:element-target #:link-open-flags
-   ;; the host interface
-   #:host #:make-host #:host-p
-   #:host-flush-layout #:host-invalidate #:host-element-rect #:host-element-metric
-   #:host-viewport-size #:host-scroll-position #:host-scroll-to #:host-hit-test
-   #:host-navigate #:host-history-push #:host-history-go #:host-history-length #:host-frame-history #:host-frame-entry #:host-history-go-to #:traverse-frame #:frame-path #:frame-at-path #:restore-frame-entries
-   ;; the Navigation API (navigation.lisp)
-   #:make-nav-history #:*navigation-load* #:navigation-init #:window-nav-entry #:window-nav-history
-   #:navigation-traverse #:navigation-traverse-away #:navigation-restored #:navigation-prune-forward
-   #:host-alert #:host-confirm #:host-prompt
-   #:host-fetch #:host-load-image #:host-resolve-url #:host-get-cookies #:host-set-cookie
-   #:host-title-changed #:host-inner-text #:host-style-engine #:host-animation-frame #:host-frame-host #:host-frame-removed #:host-frame-response #:host-window-created #:*load-frames* #:frame-window #:host-user-agent #:host-device-pixel-ratio
-   #:host-image-for-url #:host-image-url #:element-canvas-image #:element-video-image
-   ;; loading
-   #:make-scripting-parser #:run-document-scripts #:finish-document-load
-   #:execute-script-text #:run-javascript-url #:load-document-with-scripts #:save-form-state
-   #:restore-form-state
-   #:user-choose-files #:user-drop-files #:user-drop-text #:user-drag-outside-over
-   #:user-drag-outside-leave #:file-paths #:user-draggable-at #:user-element-drag-start
-   #:user-drag-image
-   ;; events of the user
-   #:dispatch-mouse-event #:dispatch-key-event #:dispatch-simple-event #:user-click
-   #:user-mouse-down #:user-mouse-up #:user-wheel #:user-select-at #:user-select-to #:user-select-none
-   #:user-point-in-selection-p #:user-drag-start #:user-drag-over #:user-drop
-   #:char-offset-units
-   #:user-select-all #:selection-node-span #:selection-text-spans #:selection-intersects-p #:selection-intersection-test #:selection-string #:take-selection-dirty
-   #:has-selection-p #:editable-caret #:user-select-in-editing-host #:user-clipboard-key #:user-control-select-at #:user-control-select-to
-   #:text-control-p
-   #:user-compose #:user-commit-composition #:user-cancel-composition #:user-finish-composition
-   #:composing-p #:composition-spans
-   #:user-type-text #:user-key #:focus-element #:focused-element #:blur-focused #:focus-fragment-target #:focus-start
-   #:user-drag-cancel #:user-point-in-control-selection-p #:focused-window #:user-focus-window #:window-parent-window #:window-frame-element
-   #:notify-scroll #:note-element-scroll #:hold-scrollend #:release-scrollend #:smooth-scroll-to #:smooth-behavior-p #:notify-resize #:notify-popstate #:notify-layout-done #:queue-content-visibility-events
-   #:manual-scroll-restoration-p
-   #:set-hover-target #:take-hover-stale #:run-animation-frames #:dispatch-animation-events #:window-time-origin
-   #:open-select #:close-select #:select-option-labels #:choose-select-option
-   ;; state of form controls
-   #:control-value #:control-checked-p #:select-selected-option
-   #:form-control-display-text
-   ;; listeners of Lisp
-   #:add-lisp-listener #:remove-lisp-listener #:event-property #:event-prevent-default
-   #:event-stop-propagation #:event-p #:event-type #:event-target #:event-current-target
-   #:dom-call #:dom-property #:set-dom-property
-   ;; style sheets
-   #:element-stylesheet #:document-adopted-stylesheets))
-
-(in-package :clairn.script)
+(defpackage :clairn/script/host
+  (:use :cl :clairn.util)
+  (:import-from :clairn/dom #:document #:element #:node)
+  (:export #:%make-window #:*console-to-stderr* #:*dom-version* #:*window* #:host #:host-alert
+           #:host-animation-frame #:host-caret-position #:host-confirm #:host-control-text-rects
+           #:host-device-pixel-ratio #:host-editable-row-edge #:host-editable-vertical-caret
+           #:host-element-metric #:host-element-rect #:host-element-rects #:host-fetch
+           #:host-flush-layout #:host-frame-entry #:host-frame-history #:host-frame-host
+           #:host-frame-removed #:host-frame-response #:host-get-cookies #:host-history-go
+           #:host-history-go-to #:host-history-length #:host-history-push #:host-hit-test
+           #:host-image-for-url #:host-image-url #:host-inner-text #:host-invalidate
+           #:host-load-image #:host-load-style-sheets #:host-navigate #:host-p #:host-prompt
+           #:host-reveal #:host-row-edge-caret #:host-scroll-position #:host-scroll-to
+           #:host-set-cookie #:host-style-engine #:host-svg-bbox #:host-text-rects
+           #:host-title-changed #:host-user-agent #:host-vertical-caret #:host-viewport-size
+           #:host-window-created #:live-ranges #:make-host #:wdata #:window #:window-classes
+           #:window-closed #:window-console-hook #:window-current-script #:window-data
+           #:window-deadline #:window-depth #:window-document #:window-errors #:window-focus
+           #:window-helpers #:window-host #:window-js #:window-listeners #:window-loop #:window-p
+           #:window-parser #:window-ready-state #:window-realm #:window-start-time
+           #:window-tag-classes #:window-url #:window-version)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; window.lisp, net.lisp (which import them from here).
+  (:export #:default-fetch #:default-frame-response #:default-load-image))
+(in-package :clairn/script/host)
 
 ;;; ---- the host interface
 

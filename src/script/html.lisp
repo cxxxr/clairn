@@ -1,7 +1,62 @@
 ;;;; HTMLElement and the interfaces of the HTML elements: reflected
 ;;;; attributes, and the state of form controls that scripts see.
 
-(in-package :clairn.script)
+(defpackage :clairn/script/html
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*window* #:host #:host-element-metric #:host-element-rect
+                #:host-flush-layout #:host-scroll-position #:host-svg-bbox #:window #:window-closed
+                #:window-document #:window-focus #:window-js)
+  (:import-from :clairn/script/binding #:%args #:&args #:*element-interface-function* #:*ifaces*
+                #:add-member #:arg #:call-helper #:definterface #:dict-bool #:dict-get #:dom-throw
+                #:iface #:iface-get #:illegal-invocation #:int #:jbool #:js-list #:js-object
+                #:nullish #:str #:target #:this-data #:unwrap-node #:wclass #:with-window #:wrap)
+  (:import-from :clairn/script/events #:*forwarding-element* #:define-event-handlers #:event-target
+                #:fire-event #:node-host)
+  (:import-from :clairn/script/node #:copy-clone-state #:details-attribute-changed
+                #:details-connected #:document-base #:document-window #:dom-insert
+                #:element-created #:hide-popover #:in-main-document-p #:invalidate
+                #:main-document-p #:node-owner #:popover-disconnected #:popover-state #:resolve-url
+                #:shadow-including-root #:static-node-list #:style-element-changed
+                #:sync-checked-state #:u32 #:window-js-for)
+  (:import-from :clairn/script/collections #:cached-collection #:collection #:collection-get-hook
+                #:collection-keys-hook #:collection-root #:collection-vector #:element-token-list)
+  (:import-from :clairn/script/element #:element-client-rect #:element-scroll #:flush-layout
+                #:make-dom-rect #:queue-task #:round-px)
+  (:import-from :clairn/dom #:append-child #:child-elements #:connected-p #:contains-p
+                #:do-children #:do-descendants #:document #:document-fragment-host
+                #:document-fragment-p #:element #:element-id #:element-local-name
+                #:element-namespace #:element-p #:element-state #:element-style
+                #:element-template-content #:find-element #:find-elements #:get-attribute
+                #:get-element-by-id #:has-attribute #:inert-p #:insert-before #:intern-name
+                #:make-element #:make-text #:next-element-sibling #:next-in-tree
+                #:next-skipping-children #:node #:node-document #:node-first-child
+                #:node-next-sibling #:node-p #:node-parent #:node-plist #:node-root
+                #:remove-all-children #:remove-attribute #:remove-node #:set-attribute
+                #:set-text-content #:text #:text-content #:text-data #:text-p #:top-layer)
+  (:import-from :clairn/js #:call-function #:host-object-data #:js-array-to-list #:js-object-p
+                #:js-string #:lisp-string #:make-host-object #:property #:type-of-value
+                #:value-to-boolean #:value-to-string)
+  (:import-from :clairn/css)
+  (:import-from :clairn/url)
+  (:export #:*global-event-handlers* #:*replaced-elements* #:*url-parts* #:close-dialog
+           #:control-checked-p #:control-disabled-p #:control-form #:control-value
+           #:define-reflections #:dialog-cancel #:form-control-display-text #:form-controls
+           #:input-type #:label-control #:light-dismiss-pending-p #:option-select
+           #:option-selected-p #:option-text #:option-value #:popover-close-request
+           #:popover-light-dismiss #:popover-pointer-target #:popover-target-activation
+           #:protocol-setter-scheme #:queue-content-visibility-events #:radio-group #:rendered-text
+           #:select-options #:select-selected-option #:selection-range #:set-control-checked
+           #:set-control-value #:set-option-selected #:url-component #:url-with-component)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; style.lisp, origin.lisp, window.lisp, observers.lisp, range.lisp, opaque-range.lisp, interaction.lisp (which import them from here).
+  (:export #:button-type #:construct-custom-element #:control-selection-changed
+           #:create-value-range #:dom-range-js #:element-draggable-p #:element-style-declaration
+           #:file-input-value #:focus-element-1 #:focus-if-focusable #:focusable-p #:frame-window
+           #:html-named-p #:image-complete-p #:image-decode #:input-file-list
+           #:opaque-ranges-replaced #:opaque-ranges-value-set #:owner-sheet-object #:request-submit
+           #:reset-form #:same-origin-windows-p #:sanitized-range-value #:set-input-files
+           #:submit-form #:supported-sandbox-tokens #:synthetic-click))
+(in-package :clairn/script/html)
 
 ;;; ---- URL components (hyperlinks, location, URL)
 

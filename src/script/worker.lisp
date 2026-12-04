@@ -22,7 +22,41 @@
 ;;;; The JavaScript side is in the prelude: the class Worker of the page,
 ;;;; and helpers.workerScope, which makes the global of a worker.
 
-(in-package :clairn.script)
+(defpackage :clairn/script/worker
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*window* #:default-fetch #:host #:host-device-pixel-ratio
+                #:host-fetch #:host-get-cookies #:host-user-agent #:make-host #:wdata #:window
+                #:window-closed #:window-console-hook #:window-document #:window-host #:window-js
+                #:window-loop #:window-ready-state #:window-realm)
+  (:import-from :clairn/script/binding #:call-helper #:call-reporting #:console-output
+                #:exception-text #:int #:js-entry #:js-list #:microtask-checkpoint #:nullish
+                #:report-exception #:str #:with-window #:worker-error-to-parent)
+  (:import-from :clairn/script/events #:fire-event)
+  (:import-from :clairn/script/node #:focused-window)
+  (:import-from :clairn/script/element #:queue-task)
+  (:import-from :clairn/script/context #:add-sandbox-flags #:window-origin)
+  (:import-from :clairn/script/origin #:current-url)
+  (:import-from :clairn/script/window #:*navigation-controller* #:decode-script #:defnative
+                #:fetch-through-service-worker #:load-module #:make-window
+                #:navigation-request-init #:service-worker-client-gone
+                #:service-worker-for-navigation #:set-initial-controller #:terminate-worker)
+  (:import-from :clairn/script/net #:octets-object)
+  (:import-from :clairn/script/loader #:run-module-script #:service-worker-response-now
+                #:window-client-id #:worker-terminated)
+  (:import-from :clairn/script/observers #:registration)
+  (:import-from :clairn/dom #:document #:document-url #:make-document #:text)
+  (:import-from :clairn/js #:catching-js-exceptions #:delete-property #:evaluate #:js-array-to-list
+                #:js-array-to-vector #:js-number #:js-object-p #:js-string #:lisp-string
+                #:module-loader #:property #:value-to-boolean)
+  (:import-from :clairn/loop)
+  (:import-from :clairn/net)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/url)
+  (:export #:service-worker-navigation-response #:service-worker-subresource-response)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; interaction.lisp (which import them from here).
+  (:export #:window-parent-window))
+(in-package :clairn/script/worker)
 
 (defstruct worker
   (id 0)

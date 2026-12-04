@@ -25,20 +25,20 @@
                       ;; (a new directory each run: RANDOM starts the same each time)
                       (clairn.platform:current-time-ms) (random 1000000000)))
          (clairn.net:*profile-directory* dir)
-         (clairn.script::*storages* (make-hash-table :test 'equal))
-         (clairn.script::*local-storage-loaded-from* nil))
+         (clairn/script/window::*storages* (make-hash-table :test 'equal))
+         (clairn/script/window::*local-storage-loaded-from* nil))
     (js-all "<!doctype html><body></body>"
       "localStorage.setItem('k', 'v\\n\\tw'); localStorage.setItem('a', '1'); localStorage.b = '日本'; sessionStorage.setItem('s', '1'); localStorage.length" "3")
     (clairn.net:save-profile)
     ;; a new run
-    (setf clairn.script::*storages* (make-hash-table :test 'equal)
-          clairn.script::*local-storage-loaded-from* nil)
+    (setf clairn/script/window::*storages* (make-hash-table :test 'equal)
+          clairn/script/window::*local-storage-loaded-from* nil)
     (js-all "<!doctype html><body></body>"
       "Object.keys(localStorage).join() + ',' + JSON.stringify(localStorage.getItem('k')) + ',' + localStorage.b + ',' + sessionStorage.length" "k,a,b,\"v\\n\\tw\",日本,0"
       "localStorage.removeItem('a'); localStorage.length" "2")
     (clairn.net:save-profile)
-    (setf clairn.script::*storages* (make-hash-table :test 'equal)
-          clairn.script::*local-storage-loaded-from* nil)
+    (setf clairn/script/window::*storages* (make-hash-table :test 'equal)
+          clairn/script/window::*local-storage-loaded-from* nil)
     (js-all "<!doctype html><body></body>"
       "Object.keys(localStorage).join()" "k,b")
     ;; another origin has its own
@@ -269,7 +269,7 @@
   (let* ((w (make-test-window "<!doctype html><body><iframe id=a></iframe><iframe id=b></iframe></body>"))
          (a (clairn.dom:get-element-by-id (clairn.script:window-document w) "a")))
     (flet ((proxies ()
-             (let ((table (gethash :window-proxies (clairn.script::window-data w))))
+             (let ((table (gethash :window-proxies (clairn.script:window-data w))))
                (if table (hash-table-count table) 0))))
       (is-equal "true,true" (js w "var a = document.getElementById('a'), b = document.getElementById('b'); var pa = a.contentWindow; String(pa === frames[0]) + ',' + String(b.contentWindow === frames[1])"))
       (is-equal 2 (proxies))
@@ -726,7 +726,7 @@ test window for the URL and pushes it on the list in the cons OPENED."
    :current (lambda () window)
    :find-fn (lambda (name)
               (loop for w in (car opened)
-                    for context = (clairn.script::window-context w)
+                    for context = (clairn/script/context::window-context w)
                     when (equal (clairn.script:context-name context) name)
                       return context))
    :open-fn (lambda (url &key name opener &allow-other-keys)
@@ -748,7 +748,7 @@ test window for the URL and pushes it on the list in the cons OPENED."
     (clairn.script:attach-context w1 (make-opening-context w1 opened))
     (is-equal "null" (js w1 "String(window.open('https://example.com/two'))"))
     (is-equal 0 (length (car opened)))
-    (clairn.script::note-user-activation w1)
+    (clairn/script/context::note-user-activation w1)
     (is-equal "true,two,w,true,true,false"
               (js w1 "p = window.open('https://example.com/two', 'w'); [p !== null, p.document.body.textContent, p.name, p.opener === window, p === p.window, p.closed].join()"))
     (let ((w2 (first (car opened))))
@@ -758,10 +758,10 @@ test window for the URL and pushes it on the list in the cons OPENED."
       (is-equal 1 (length (car opened)))
       ;; the opener may be let go
       (is-equal "null" (js w2 "opener = null; String(opener)")))
-    (clairn.script::note-user-activation w1)
+    (clairn/script/context::note-user-activation w1)
     (is-equal "null" (js w1 "String(window.open('https://example.com/three', '_blank', 'noopener'))"))
     (is-equal "null" (js (first (car opened)) "String(window.opener)"))
-    (clairn.script::note-user-activation w1)
+    (clairn/script/context::note-user-activation w1)
     (is-equal "SecurityError,false,true"
               (js w1 "q = window.open('https://other.example/'); [(() => { try { q.document; return 'no' } catch (e) { return e.name } })(), q.closed, typeof q.postMessage === 'function'].join()"))
     ;; window.close() of a tab that a script opened
@@ -769,13 +769,13 @@ test window for the URL and pushes it on the list in the cons OPENED."
 
 (deftest window-open-features
   (is-equal '(("noopener" . "") ("width" . "100") ("noreferrer" . "yes"))
-            (clairn.script::window-features " noopener, width = 100 noreferrer=YES"))
-  (let ((tokens (clairn.script::window-features "noopener=0,noreferrer=1")))
-    (is (not (clairn.script::feature-true-p tokens "noopener")))
-    (is (clairn.script::feature-true-p tokens "noreferrer")))
+            (clairn/script/context::window-features " noopener, width = 100 noreferrer=YES"))
+  (let ((tokens (clairn/script/context::window-features "noopener=0,noreferrer=1")))
+    (is (not (clairn/script/context::feature-true-p tokens "noopener")))
+    (is (clairn/script/context::feature-true-p tokens "noreferrer")))
   ;; without a browser, window.open opens nothing
   (let ((w (make-test-window "<p>x</p>")))
-    (clairn.script::note-user-activation w)
+    (clairn/script/context::note-user-activation w)
     (is-equal "null,false,null" (js w "[String(window.open('https://example.com/')), window.closed, String(window.opener)].join()"))))
 
 (deftest frame-function-realm
@@ -826,31 +826,31 @@ test window for the URL and pushes it on the list in the cons OPENED."
     "b.sandbox = 'allow-scripts'; String(b.contentDocument !== null)" "true"))
 
 (deftest sandboxing-directives-are-parsed
-  (let ((flags (clairn.script::parse-sandboxing-directive "  ALLOW-SCRIPTS allow-forms bogus")))
+  (let ((flags (clairn/script/origin::parse-sandboxing-directive "  ALLOW-SCRIPTS allow-forms bogus")))
     (is (member :origin flags))
     (is (member :navigation flags))
     (is (member :auxiliary-navigation flags))
     (is (not (member :scripts flags)))
     (is (not (member :forms flags))))
-  (let ((flags (clairn.script::csp-sandbox-flags
+  (let ((flags (clairn/script/origin::csp-sandbox-flags
                 '(("content-type" . "text/html")
                   ("content-security-policy" . "default-src 'self'; sandbox allow-same-origin")))))
     (is (member :scripts flags))
     (is (not (member :origin flags))))
-  (is-equal nil (clairn.script::csp-sandbox-flags
+  (is-equal nil (clairn/script/origin::csp-sandbox-flags
                  '(("content-security-policy-report-only" . "sandbox")
                    ("content-security-policy" . "default-src 'self'")))))
 
 (deftest document-domain-is-a-registrable-suffix
   ;; (HTML) document.domain may be set to the host or a registrable domain
   ;; suffix of it (#298)
-  (is (clairn.script::registrable-domain-suffix-p "example.com" "www.example.com"))
-  (is (clairn.script::registrable-domain-suffix-p "WWW.example.com" "www.example.com"))
-  (is (not (clairn.script::registrable-domain-suffix-p "com" "www.example.com")))
-  (is (not (clairn.script::registrable-domain-suffix-p "co.jp" "www.example.co.jp")))
-  (is (not (clairn.script::registrable-domain-suffix-p "ample.com" "www.example.com")))
-  (is (not (clairn.script::registrable-domain-suffix-p "0.1" "127.0.0.1")))
-  (is (clairn.script::registrable-domain-suffix-p "127.0.0.1" "127.0.0.1"))
+  (is (clairn/script/origin::registrable-domain-suffix-p "example.com" "www.example.com"))
+  (is (clairn/script/origin::registrable-domain-suffix-p "WWW.example.com" "www.example.com"))
+  (is (not (clairn/script/origin::registrable-domain-suffix-p "com" "www.example.com")))
+  (is (not (clairn/script/origin::registrable-domain-suffix-p "co.jp" "www.example.co.jp")))
+  (is (not (clairn/script/origin::registrable-domain-suffix-p "ample.com" "www.example.com")))
+  (is (not (clairn/script/origin::registrable-domain-suffix-p "0.1" "127.0.0.1")))
+  (is (clairn/script/origin::registrable-domain-suffix-p "127.0.0.1" "127.0.0.1"))
   (let ((w (make-test-window "<!doctype html><body>" :url "https://www.example.com/")))
     (is-equal "www.example.com" (js w "document.domain"))
     (is-equal "SecurityError" (js w "try { document.domain = 'com'; 'no' } catch (e) { e.name }"))

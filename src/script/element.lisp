@@ -1,7 +1,47 @@
 ;;;; Element: attributes, selectors, innerHTML and the geometry that comes
 ;;;; from layout (through the host).
 
-(in-package :clairn.script)
+(defpackage :clairn/script/element
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*window* #:host #:host-element-metric #:host-element-rect
+                #:host-element-rects #:host-flush-layout #:host-reveal #:host-scroll-position
+                #:host-scroll-to #:wdata #:window #:window-document #:window-host)
+  (:import-from :clairn/script/binding #:arg #:call-helper #:definterface #:dict-bool #:dict-get
+                #:dom-throw #:jnum #:js-entry #:js-list #:js-type-error #:node-window
+                #:resolved-promise #:str #:target #:unwrap #:wclass #:with-window #:wrap)
+  (:import-from :clairn/script/events #:fire-event #:node-host #:now-ms)
+  (:import-from :clairn/script/node #:check-name #:copy-clonable-shadows #:dom-clone #:dom-insert
+                #:dom-replace #:element-from-point #:element-node-name #:elements-from-point
+                #:in-main-document-p #:invalidate #:make-attr-wrapper #:namespace-from-uri
+                #:namespace-uri #:node-owner #:parse-selector #:split-qualified-name #:u32
+                #:with-mutation-batch)
+  (:import-from :clairn/script/collections #:attach-attr-node #:attr-lookup-name
+                #:attr-qualified-name #:attr-ref-attr #:attr-ref-p #:detach-attr
+                #:element-token-list #:find-attr-ns)
+  (:import-from :clairn/dom #:append-child #:attr #:attr-name #:attr-value #:connected-p
+                #:document-body #:document-element #:document-fragment #:document-fragment-host
+                #:document-fragment-p #:document-p #:element #:element-attributes #:element-box
+                #:element-local-name #:element-namespace #:element-p #:element-prefix
+                #:element-style #:element-template-content #:find-attr #:get-attribute #:inner-html
+                #:insert-before #:make-document-fragment #:make-element #:make-text #:next-in-tree
+                #:node #:node-document #:node-first-child #:node-next-sibling #:node-parent
+                #:node-plist #:outer-html #:remove-all-children #:remove-attribute #:remove-child
+                #:set-attribute)
+  (:import-from :clairn/js #:js-array-to-list #:js-object-p #:js-string #:lisp-string
+                #:make-host-object #:property #:value-to-boolean)
+  (:import-from :clairn/css)
+  (:import-from :clairn/css/syntax)
+  (:import-from :clairn/html)
+  (:export #:element-client-rect #:element-scroll #:element-set-attribute #:fire-scroll-events
+           #:flush-layout #:fragment-from-markup #:hold-scrollend #:make-dom-rect #:metric
+           #:note-element-scroll #:release-scrollend #:round-px #:scroll-behavior-option
+           #:scroll-viewport #:smooth-behavior-p #:smooth-scroll-to #:viewport-rects)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; style.lisp, context.lisp, window.lisp, interaction.lisp (which import them from here).
+  (:export #:focused-element #:queue-task #:release-pointer-capture #:request-rendering-update
+           #:retarget-to-root #:schedule-lazy-image-check #:scroll-arguments #:scroll-position
+           #:set-window-timer #:top-window #:viewport-size #:window-scroll-to))
+(in-package :clairn/script/element)
 
 ;;; ---- markup
 

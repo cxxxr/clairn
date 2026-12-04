@@ -125,8 +125,8 @@ setTimeout(() => deep(), 0); window.addEventListener('error', e => log.push(e.li
   ;; from the last one clicked; without multiple, Ctrl and Shift do nothing more
   (let* ((w (make-test-window "<!doctype html><body><select id=s multiple><option>A<option>B<option>C<option>D<option>E</select><select id=t size=3><option>x<option>y<option>z</select></body>"))
          (document (clairn.script:window-document w))
-         (options (clairn.script::select-options (clairn.dom:get-element-by-id document "s")))
-         (single (clairn.script::select-options (clairn.dom:get-element-by-id document "t"))))
+         (options (clairn/script/html::select-options (clairn.dom:get-element-by-id document "s")))
+         (single (clairn/script/html::select-options (clairn.dom:get-element-by-id document "t"))))
     (js w "var log = []; s.addEventListener('change', () => log.push([...s.selectedOptions].map(o => o.text).join('')))")
     (flet ((click (option &rest keys)
              (apply #'clairn.script:user-click w option 5 5 keys)))

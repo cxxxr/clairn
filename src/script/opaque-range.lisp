@@ -10,7 +10,26 @@
 ;;;; removed from its parent (with an ancestor too), and when the type of
 ;;;; its input changes.
 
-(in-package :clairn.script)
+(defpackage :clairn/script/opaque-range
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:host #:host-control-text-rects #:host-flush-layout #:wdata)
+  (:import-from :clairn/script/binding #:definterface #:dom-throw #:jbool #:js-list #:unwrap
+                #:unwrap-node #:wclass)
+  (:import-from :clairn/script/events #:node-host)
+  (:import-from :clairn/script/node #:disconnect-opaque-ranges #:opaque-ranges-node-removed)
+  (:import-from :clairn/script/element #:make-dom-rect #:viewport-rects)
+  (:import-from :clairn/script/html #:control-value #:create-value-range #:dom-range-js
+                #:html-named-p #:input-type #:opaque-ranges-replaced #:opaque-ranges-value-set)
+  (:import-from :clairn/script/window #:defnative)
+  (:import-from :clairn/script/range #:dom-range #:dom-range-end-offset #:dom-range-p
+                #:dom-range-start-node #:dom-range-start-offset #:range-client-rects
+                #:range-collapsed-p)
+  (:import-from :clairn/dom #:connected-p #:contains-p #:document-p #:element #:element-box #:node
+                #:node-plist #:node-root)
+  (:import-from :clairn/js #:js-array-p #:js-array-to-list #:js-string #:make-host-object
+                #:value-to-number)
+  (:export #:opaque-ranges-value-changed))
+(in-package :clairn/script/opaque-range)
 
 (defstruct (opaque-range (:include dom-range))
   (element nil))

@@ -9,7 +9,35 @@
 ;;;; asks the application).  A window without one (the tests of this system)
 ;;;; opens nothing.
 
-(in-package :clairn.script)
+(defpackage :clairn/script/context
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*window* #:host-history-length #:host-navigate #:wdata
+                #:window #:window-closed #:window-document #:window-host #:window-js #:window-p
+                #:window-url)
+  (:import-from :clairn/script/binding #:*accessing-window* #:*calling-window* #:arg #:call-helper
+                #:dom-throw #:proxy-window #:target #:with-window)
+  (:import-from :clairn/script/events #:now-ms)
+  (:import-from :clairn/script/node #:document-base #:forget-frame-window-proxy #:node-owner
+                #:resolve-url #:window-js-for)
+  (:import-from :clairn/script/element #:top-window)
+  (:import-from :clairn/script/html #:same-origin-windows-p)
+  (:import-from :clairn/dom #:do-descendants #:document #:document-url #:element
+                #:element-local-name #:element-p #:get-attribute #:node-plist)
+  (:import-from :clairn/js #:define-accessor #:define-property #:js-object-p #:make-function)
+  (:import-from :clairn/url)
+  (:export #:*block-popups* #:*following-hyperlink* #:attach-context #:browsing-context
+           #:browsing-context-p #:close-window-from-script #:context-agent-cluster-keys
+           #:context-by-script #:context-closed #:context-link-click-fn #:context-name
+           #:context-opener #:element-target #:focus-window-from-script #:follow-hyperlink
+           #:link-open-flags #:make-browsing-context #:navigate-target #:note-user-activation
+           #:open-window-from-script #:target-self-p #:top-context #:user-activation-p
+           #:window-context)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; origin.lisp, window.lisp, navigation.lisp (which import them from here).
+  (:export #:add-sandbox-flags #:allowed-to-navigate-p #:connected-frames #:current-url-string
+           #:navigate-to #:navigation-origin-changed #:origin-domain-document #:popup-sandbox-flags
+           #:sandboxed-p #:window-origin #:window-origin-key))
+(in-package :clairn/script/context)
 
 (defstruct (browsing-context (:conc-name context-))
   (name "")                     ; window.name: it stays when the context navigates

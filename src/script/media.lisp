@@ -3,7 +3,20 @@
 ;;;; are parsed here (clairn.media) and kept on the element, where layout
 ;;;; finds the size of the video and paint the frame to show.
 
-(in-package :clairn.script)
+(defpackage :clairn/script/media
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*window* #:host-invalidate #:window-helpers #:window-host)
+  (:import-from :clairn/script/binding #:call-reporting #:js-list #:unwrap-node #:wrap)
+  (:import-from :clairn/script/node #:in-main-document-p #:media-connected #:media-element-p
+                #:media-hook)
+  (:import-from :clairn/script/window #:defnative)
+  (:import-from :clairn/dom #:element #:element-local-name #:element-namespace #:element-p
+                #:get-attribute #:intern-name #:node #:node-parent #:node-plist)
+  (:import-from :clairn/js #:callable-p #:js-number #:property)
+  (:import-from :clairn/media)
+  (:import-from :clairn/platform)
+  (:export #:element-video-image))
+(in-package :clairn/script/media)
 
 (defun media-changed (element kind)
   "Layout (KIND :image) or paint (:paint) is to look at ELEMENT again."

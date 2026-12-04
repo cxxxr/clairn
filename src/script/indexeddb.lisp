@@ -15,7 +15,21 @@
 ;;;; the part "indexeddb"): where the profile is, is for the application to
 ;;;; say (clairn.net:*profile-directory*).
 
-(in-package :clairn.script)
+(defpackage :clairn/script/indexeddb
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:wdata)
+  (:import-from :clairn/script/binding #:*reported-exceptions* #:call-reporting #:iface #:jbool
+                #:jnum #:js-list #:jstr #:nullish #:str #:target #:target-plist)
+  (:import-from :clairn/script/events #:dispatch-event #:event #:event-target-data #:make-js-event)
+  (:import-from :clairn/script/element #:queue-task)
+  (:import-from :clairn/script/context #:window-origin)
+  (:import-from :clairn/script/window #:defnative)
+  (:import-from :clairn/script/indexeddb-source #:*idb-source*)
+  (:import-from :clairn/script/style #:given)
+  (:import-from :clairn/js #:call-function #:evaluate #:js-array-p #:js-array-to-list #:js-object-p
+                #:js-string #:property)
+  (:import-from :clairn/net))
+(in-package :clairn/script/indexeddb)
 
 ;;; ---- the data
 

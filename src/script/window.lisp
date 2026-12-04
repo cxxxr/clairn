@@ -1,7 +1,85 @@
 ;;;; The window: the global object and what hangs from it (timers,
 ;;;; location, history, storage), and the natives the prelude builds on.
 
-(in-package :clairn.script)
+(defpackage :clairn/script/window
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:%make-window #:*window* #:default-frame-response #:host
+                #:host-alert #:host-animation-frame #:host-confirm #:host-device-pixel-ratio
+                #:host-fetch #:host-frame-entry #:host-frame-history #:host-frame-host
+                #:host-frame-response #:host-history-go #:host-history-go-to #:host-history-length
+                #:host-history-push #:host-navigate #:host-prompt #:host-reveal
+                #:host-scroll-position #:host-title-changed #:host-user-agent #:host-viewport-size
+                #:host-window-created #:make-host #:wdata #:window #:window-closed #:window-data
+                #:window-depth #:window-document #:window-errors #:window-helpers #:window-host
+                #:window-js #:window-loop #:window-p #:window-parser #:window-ready-state
+                #:window-realm #:window-start-time #:window-url #:window-version)
+  (:import-from :clairn/script/binding #:%args #:%this #:*accessing-window* #:*calling-window*
+                #:*entry-window* #:*ifaces* #:*script-entries* #:add-member #:arg #:arm-watchdog
+                #:call-helper #:call-reporting #:console-output #:definterface #:describe-exception
+                #:dom-throw #:frame-tree-windows #:iface #:iface-members #:install-interfaces #:int
+                #:javascript-running-p #:jbool #:jnum #:js-entry #:js-list #:js-type-error #:jstr
+                #:microtask-checkpoint #:nan-p #:nullish #:num #:parse-params #:proxy-window
+                #:report-exception #:report-js-condition #:str #:target #:this-data #:watch-document
+                #:wclass #:with-window #:wrap)
+  (:import-from :clairn/script/events #:define-event-handlers #:event-js #:event-target-data
+                #:fire-event #:get-handler #:now-ms #:set-handler)
+  (:import-from :clairn/script/node #:build-html-document #:destroy-window #:document-base
+                #:forget-frame-window-proxy #:frame-source-changed #:frame-stopped-delaying-load
+                #:in-main-document-p #:invalidate #:lazy-loading-p #:location-navigate #:node-owner
+                #:object-data-changed #:release-lazy-frame #:resolve-url #:sync-frame-properties
+                #:window-js-for)
+  (:import-from :clairn/script/element #:fire-scroll-events #:metric #:queue-task
+                #:request-rendering-update #:round-px #:scroll-arguments #:scroll-behavior-option
+                #:scroll-position #:scroll-viewport #:set-window-timer #:top-window #:viewport-size
+                #:window-scroll-to)
+  (:import-from :clairn/script/html #:*global-event-handlers* #:*url-parts* #:control-value
+                #:frame-window #:html-named-p #:protocol-setter-scheme #:same-origin-windows-p
+                #:url-component #:url-with-component)
+  (:import-from :clairn/script/style #:computed-style-object #:defer-lazy-image
+                #:finish-document-load #:frame-connected #:reselect-images)
+  (:import-from :clairn/script/context #:*following-hyperlink* #:add-sandbox-flags
+                #:allowed-to-navigate-p #:close-window-from-script #:connected-frames
+                #:context-closed #:context-name #:current-url-string #:focus-window-from-script
+                #:navigate-to #:open-window-from-script #:origin-domain-document #:sandboxed-p
+                #:user-activation-p #:window-context #:window-origin #:window-origin-key)
+  (:import-from :clairn/script/origin #:apply-document-policies #:current-url
+                #:frame-creation-sandbox-flags #:frame-sandbox-attribute-flags #:origin-keyed-p)
+  (:import-from :clairn/dom #:connected-p #:document #:document-content-type
+                #:document-mutation-hook #:document-p #:document-url #:element #:element-local-name
+                #:element-namespace #:element-p #:escape-html-text #:find-element #:find-elements
+                #:get-attribute #:get-element-by-id #:inner-html #:intern-name #:make-document
+                #:node #:node-plist #:outer-html #:text)
+  (:import-from :clairn/js #:call-function #:callable-p #:catching-js-exceptions #:define-accessor
+                #:define-method #:define-property #:delete-property #:evaluate #:global-object
+                #:has-property-p #:host-class-prototype #:host-object-data #:invoke-method
+                #:js-array-to-list #:js-array-to-vector #:js-condition #:js-number #:js-object-p
+                #:js-string #:lisp-string #:make-function #:make-host-object #:make-js-object
+                #:make-realm #:module-loader #:object-prototype #:property #:realm-hook
+                #:value-to-string)
+  (:import-from :clairn/css)
+  (:import-from :clairn/css/cascade)
+  (:import-from :clairn/css/media)
+  (:import-from :clairn/html)
+  (:import-from :clairn/js/types)
+  (:import-from :clairn/loop)
+  (:import-from :clairn/net)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/url)
+  (:export #:*load-frames* #:*navigation-api-state* #:*navigation-controller* #:*navigation-load*
+           #:*prelude-function* #:defnative #:form-encode #:frame-at-path #:frame-loaded
+           #:frame-path #:freeze-window #:make-window #:restore-frame-entries #:scroll-to-fragment
+           #:set-current-url #:thaw-window #:traverse-frame #:unload-window #:url-rewritable-p
+           #:window-eval #:window-eval-string)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; observers.lisp, loader.lisp, worker.lisp, interaction.lisp, navigation.lisp (which import them from here).
+  (:export #:custom-element-registry #:decode-script #:fetch-through-service-worker
+           #:focus-fragment-target #:load-document-with-scripts #:load-module #:navigation-commit
+           #:navigation-fire #:navigation-init #:navigation-pending-state #:navigation-reload
+           #:navigation-request-init #:navigation-traverse-away #:navigation-url-update
+           #:notify-popstate #:resolve-module-specifier #:run-javascript-url
+           #:service-worker-client-gone #:service-worker-for-navigation #:set-initial-controller
+           #:terminate-worker #:window-nav-entry))
+(in-package :clairn/script/window)
 
 ;;; ---- natives for the prelude
 

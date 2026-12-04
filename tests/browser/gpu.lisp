@@ -30,7 +30,7 @@
         (document (make-blank-document)))
     (browser-show-document browser document :app-sheets (list sheet))
     (clairn.script:with-window ((clairn.browser:browser-window-of-page browser))
-      (clairn.script::set-inner-html (clairn.dom:document-body document) html))
+      (clairn/script/element::set-inner-html (clairn.dom:document-body document) html))
     (browser-settle browser)
     browser))
 
