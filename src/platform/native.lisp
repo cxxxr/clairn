@@ -199,8 +199,13 @@ wild: these functions call the runtime's functions of files with the name.)"
 
 (defun remove-file (path)
   "Delete the file PATH."
-  ;; (DELETE-FILE does not refuse a name with *)
-  (delete-file (native-path path))
+  ;; (clysm's DELETE-FILE parses a string as a pathname and refuses a wild one)
+  (let ((name (native-path path)))
+    (when (= 0 (sys::%native-file-kind name))
+      (error 'file-error :pathname path
+                         :format-control "~A: no such file" :format-arguments (list name)))
+    (unless (= 0 (cffi:foreign-funcall "unlink" :string name :int))
+      (file-error-with-errno name "delete")))
   t)
 
 (defun current-time-ms ()

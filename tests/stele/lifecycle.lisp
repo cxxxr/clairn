@@ -113,7 +113,8 @@
 (deftest ui-files-with-wildcard-characters-in-their-names
   ;; * ? [ are characters of a name, not wildcards of Lisp (#305)
   (let ((application (make-application :width 300 :height 200))
-         (directory (format nil "/var/tmp/stele-test-~D/" (random 1000000)))
+         (directory (format nil "/var/tmp/stele-test-~D-~D/" (clairn.platform:current-time-ms)
+                            (random 1000000)))
          (names '("a[1].txt" "x*.txt" "q?.txt" "*")))
     (with-application (application)
       (clairn.platform:ensure-directory directory)
