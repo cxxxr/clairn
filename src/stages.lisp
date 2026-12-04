@@ -8,12 +8,13 @@
 ;;;; outside any stage goes to :OTHER, the time spent waiting (for a timer,
 ;;;; for the network) to :IDLE.  scripts/bench-pages reads them.
 
-(defpackage :clairn.stages
+(defpackage :clairn/stages
+  (:nicknames :clairn.stages)
   (:use :cl)
   (:export #:with-stage #:without-stages #:+stages+ #:reset-stage-times #:stage-times
            #:*clock* #:now-ms))
 
-(in-package :clairn.stages)
+(in-package :clairn/stages)
 
 (eval-when (:compile-toplevel :load-toplevel :execute)
   (defparameter +stages+

@@ -9,7 +9,7 @@
 
 #+(or sbcl clysm-native)
 (deftest sdl-key-names
-  (flet ((name (sym) (clairn.platform::sdl-key-name sym)))
+  (flet ((name (sym) (clairn/platform/sbcl-window::sdl-key-name sym)))
     (is (eq :a (name 97)))
     (is (eq :return (name 13)))
     ;; digits and signs: their characters without Shift
@@ -36,7 +36,7 @@
   ;; a digit or a sign is a key only with Ctrl or Alt (else it is text); the
   ;; letters and the function keys always are
   (flet ((key-p (sym mod)
-           (clairn.platform::key-event-p (clairn.platform::sdl-key-name sym) mod)))
+           (clairn/platform/sbcl-window::key-event-p (clairn/platform/sbcl-window::sdl-key-name sym) mod)))
     (is (not (key-p 44 0)))
     (is (not (key-p 44 #x0001)))         ; Shift
     (is (key-p 44 #x0100))               ; Alt
@@ -50,7 +50,7 @@
 
 #+(and clysm (not clysm-native))
 (deftest dom-key-names
-  (flet ((name (key &optional code shift) (clairn.platform::dom-key-name key code shift)))
+  (flet ((name (key &optional code shift) (clairn/platform/clysm-canvas::dom-key-name key code shift)))
     (is (eq :a (name "a" "KeyA")))
     (is (eq :a (name "A" "KeyA" t)))
     (is (eq :return (name "Enter" "Enter")))

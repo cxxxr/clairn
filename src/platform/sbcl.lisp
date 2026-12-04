@@ -1,6 +1,21 @@
 ;;;; The SBCL host: BSD sockets, OpenSSL (cl+ssl).
 
-(in-package :clairn.platform)
+(defpackage :clairn/platform/sbcl
+  (:use :cl :clairn.util)
+  (:import-from :clairn/platform/common #:*posted* #:*wake-window* #:background-result
+                                        #:collect-garbage-when-idle #:command-line-arguments
+                                        #:current-time-ms #:ensure-directory #:exchange #:exit
+                                        #:file-exists-p #:getenv #:move-file #:network-error #:pmap
+                                        #:post #:program-file #:random-octets #:read-file-octets
+                                        #:remove-file #:run-async #:run-in-background #:run-main
+                                        #:run-shell-command #:take-posted #:wait-for-posted
+                                        #:wait-window-event #:with-global-lock #:write-file-octets)
+  (:import-from :cffi)
+  (:import-from :cl+ssl)
+  (:import-from :sb-bsd-sockets)
+  (:import-from :clairn/stages))
+
+(in-package :clairn/platform/sbcl)
 
 (defun read-all-octets (stream)
   "Read STREAM until end of file; one octet vector."

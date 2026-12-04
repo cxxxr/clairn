@@ -2,7 +2,42 @@
 ;;;; the Electron shell).  Text is measured and rasterized by the host;
 ;;;; what is drawn where is decided by Clairn.
 
-(in-package :clairn.platform)
+; mallet:suppress unused-imported-symbols -- os-window-p: the predicate of (defstruct os-window)
+(defpackage :clairn/platform/clysm-canvas
+  (:use :cl :clairn.util)
+  (:import-from :clairn/platform/common #:*wake-window* #:canvas #:canvas-clear #:canvas-coverage
+                                        #:canvas-draw-image #:canvas-draw-text
+                                        #:canvas-draw-transformed #:canvas-fill-gradient
+                                        #:canvas-fill-gradient-tiles #:canvas-fill-mask
+                                        #:canvas-fill-polygon #:canvas-fill-rect
+                                        #:canvas-fill-rounded-rect #:canvas-height
+                                        #:canvas-keeps-pixels-p #:canvas-pixels #:canvas-pop-clip
+                                        #:canvas-pop-layer #:canvas-push-clip #:canvas-push-layer
+                                        #:canvas-save-png #:canvas-stroke-text #:canvas-width
+                                        #:char-width #:clear-text-composition #:clipboard-text
+                                        #:close-window #:current-window #:decode-image
+                                        #:decode-image-now #:decode-svg #:default-font-family
+                                        #:focused-os-window #:font #:font-ascent #:font-data
+                                        #:font-descent #:font-size #:image #:image-data
+                                        #:image-decoder-available-p #:image-rgba-octets
+                                        #:lazy-decoded-image #:main-window #:make-canvas #:make-font
+                                        #:make-image #:make-image-from-rgba #:open-font
+                                        #:open-window #:os-window #:os-window-p #:post-window-event
+                                        #:raise-window #:register-web-font #:run-shell-command
+                                        #:run-window #:schedule-tick #:set-application-metadata
+                                        #:set-clipboard-text #:set-text-input-area
+                                        #:set-window-class #:set-window-fullscreen #:set-window-icon
+                                        #:set-window-minimum-size #:set-window-position
+                                        #:set-window-size #:set-window-title #:show-file-dialog
+                                        #:show-message-box #:svg-clip-supported-p
+                                        #:svg-filter-supported-p #:svg-image-supported-p
+                                        #:svg-marker-supported-p #:svg-text-supported-p
+                                        #:svg-use-supported-p #:text-area-width #:text-control-width
+                                        #:text-extent #:text-width #:window-fullscreen-p
+                                        #:window-open-p #:window-position)
+  (:import-from :clairn/platform/clysm #:host #:node-module))
+
+(in-package :clairn/platform/clysm-canvas)
 
 (defvar *gfx* nil "The JavaScript object with the drawing helpers.")
 

@@ -1,10 +1,11 @@
 ;;;; A minimal test harness that behaves the same on clysm and SBCL.
 
-(defpackage :clairn.test
+(defpackage :clairn/test
+  (:nicknames :clairn.test)
   (:use :cl)
   (:export #:deftest #:is #:is-equal #:run-tests #:run-tests-and-exit #:*tests* #:exit))
 
-(in-package :clairn.test)
+(in-package :clairn/test)
 
 (defvar *tests* '() "Names of the defined tests, newest first.")
 (defvar *failures* 0)

@@ -47,7 +47,7 @@
   ;; ZWJ sequences, VS16, keycaps, skin tones, flags and tag sequences are
   ;; shaped by the color emoji font into one glyph, as wide as one emoji,
   ;; and a line does not break inside them; U+2764 without VS16 is text
-  (when (clairn.platform::emoji-char
+  (when (clairn/platform/sbcl-font::emoji-char
          (clairn.platform::open-font '("sans-serif") 16d0 400 nil) #x1F600)
     (let ((browser (clairn.browser.tests::open-test-browser
                     (concatenate

@@ -14,7 +14,39 @@
 ;;;; colors and its alpha: that image is then drawn as a quad, in its place
 ;;;; among the others.
 
-(in-package :clairn.platform)
+(defpackage :clairn/platform/gpu
+  (:use :cl :clairn.util)
+  (:import-from :clairn/platform/common #:*gpu-fallbacks* #:canvas #:canvas-clear
+                                        #:canvas-draw-image #:canvas-draw-text
+                                        #:canvas-fill-gradient #:canvas-fill-gradient-tiles
+                                        #:canvas-fill-mask #:canvas-fill-polygon #:canvas-fill-rect
+                                        #:canvas-fill-rounded-rect #:canvas-height #:canvas-pixels
+                                        #:canvas-pop-clip #:canvas-pop-layer #:canvas-push-clip
+                                        #:canvas-push-layer #:canvas-replay-recording
+                                        #:canvas-start-recording #:canvas-stop-recording
+                                        #:canvas-width #:font #:getenv #:gpu-available-p
+                                        #:gpu-present-recording #:gpu-release-window
+                                        #:gpu-render-offscreen #:gpu-render-recording
+                                        #:gpu-render-to-canvas #:gpu-submit-offscreen
+                                        #:gpu-wait-fence #:gpu-window-p #:image #:image-data
+                                        #:image-height #:image-width #:make-canvas #:make-gpu
+                                        #:record-op #:record-pop-layer #:record-push-layer
+                                        #:recording #:recording-clear #:recording-groups
+                                        #:recording-ops)
+  (:import-from :clairn/platform/sbcl-font #:glyph #:glyph-color #:glyph-coverage #:glyph-left
+                                           #:glyph-rows #:glyph-top #:glyph-width #:render-glyph
+                                           #:shape-text #:shaped #:shaped-advance #:shaped-glyph
+                                           #:shaped-sized #:shaped-x-offset #:shaped-y-offset)
+  (:import-from :clairn/platform/sbcl-canvas #:canvas-clip-x0 #:canvas-clip-x1 #:canvas-clip-y0
+                                             #:canvas-clip-y1 #:canvas-clips #:canvas-recording
+                                             #:clamp-radii #:ensure-sdl-image #:gradient-axis)
+  (:import-from :clairn/platform/gpu-shaders #:*fragment-msl* #:*fragment-spirv* #:*vertex-msl*
+                                             #:*vertex-spirv*)
+  #+sbcl (:import-from :clairn/platform/sbcl)
+  #+clysm-native (:import-from :clairn/platform/native)
+  (:import-from :cffi))
+
+(in-package :clairn/platform/gpu)
 
 ;;; ---- the operations recorded
 

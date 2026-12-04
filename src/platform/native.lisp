@@ -7,7 +7,20 @@
 ;;;; for the network lets the others run, so reads wait through the runtime
 ;;;; (SYS::%NATIVE-WAIT-INPUT) before they read.
 
-(in-package :clairn.platform)
+(defpackage :clairn/platform/native
+  (:use :cl :clairn.util)
+  (:import-from :clairn/platform/common #:*posted* #:*wake-window* #:background-result
+                                        #:collect-garbage-when-idle #:command-line-arguments
+                                        #:current-time-ms #:ensure-directory #:exchange #:exit
+                                        #:file-exists-p #:getenv #:move-file #:network-error #:pmap
+                                        #:post #:program-file #:random-octets #:read-file-octets
+                                        #:remove-file #:run-async #:run-in-background #:run-main
+                                        #:run-shell-command #:take-posted #:wait-for-posted
+                                        #:wait-window-event #:with-global-lock #:write-file-octets)
+  (:import-from :cffi)
+  (:import-from :cl+ssl))
+
+(in-package :clairn/platform/native)
 
 (defconstant +io-timeout+ 12 "Seconds that connecting, sending or receiving may take.")
 

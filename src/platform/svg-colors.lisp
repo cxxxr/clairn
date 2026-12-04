@@ -2,7 +2,11 @@
 ;;;; that knows only a few names (nanosvg on SBCL draws the others gray).
 ;;;; Portable: only ANSI Common Lisp.
 
-(in-package :clairn.platform)
+(defpackage :clairn/platform/svg-colors
+  (:use :cl :clairn.util)
+  (:export #:svg-with-hex-colors))
+
+(in-package :clairn/platform/svg-colors)
 
 (defparameter +svg-color-properties+
   '("fill" "stroke" "stop-color" "flood-color" "lighting-color" "color")
