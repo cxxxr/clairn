@@ -280,11 +280,16 @@ position changed."
   "Connect what the scripts of PAGE ask for (navigation, history, scrolling) to BROWSER."
   (setf (page-hooks page)
         (list :navigate (lambda (url &rest keys)
-                          ;; (the page that navigates is the referrer)
-                          (setf (browser-pending browser)
-                                (list* :navigate url
-                                       (append keys (list :referrer (page-url page)))))
-                          (clairn.platform:schedule-tick 0))
+                          (cond ((null url)
+                                 ;; window.stop(): not the navigation it asked for
+                                 (when (eq (first (browser-pending browser)) :navigate)
+                                   (setf (browser-pending browser) nil)))
+                                (t
+                                 ;; (the page that navigates is the referrer)
+                                 (setf (browser-pending browser)
+                                       (list* :navigate url
+                                              (append keys (list :referrer (page-url page)))))
+                                 (clairn.platform:schedule-tick 0))))
               :scroll-to (lambda (x y)
                            ;; (from a task, as a smooth scroll does: the
                            ;; window draws it in BROWSER-SETTLE)

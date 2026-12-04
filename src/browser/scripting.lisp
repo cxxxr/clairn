@@ -1941,10 +1941,11 @@ smooth scroll (a page that no window runs scripts in)."
                              :scroll-x (page-scroll-x page) :scroll-y (page-scroll-y page))))
      :navigate (lambda (url &rest keys)
                  (let ((f (hook :navigate)))
-                   (if f
-                       (apply f url keys)
-                       (setf (getf (page-data page) :pending-navigation)
-                             (list* url (append keys (list :referrer (page-url page))))))))
+                   (cond (f (apply f url keys))
+                         ;; (window.stop(): none)
+                         ((null url) (remf (page-data page) :pending-navigation))
+                         (t (setf (getf (page-data page) :pending-navigation)
+                                  (list* url (append keys (list :referrer (page-url page)))))))))
      :history-push (lambda (url replace state)
                      (let ((f (hook :history-push)))
                        (if f

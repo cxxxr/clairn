@@ -458,6 +458,12 @@ the navigate event (it cannot be canceled nor intercepted)."
   (nav-traverse-to-key key)
   :undefined)
 
+(defnative "navStopLoad" ()
+  ;; window.stop(): the navigation to another document that the browser
+  ;; is to do is not done (HOST-NAVIGATE with no URL)
+  (funcall (host-navigate (window-host *window*)) nil)
+  :undefined)
+
 (defnative "navTraverseCommit" ((key :str))
   ;; the precommit handlers of a traversal to KEY fulfilled: it is done
   ;; now, without the navigate event (NAVIGATION-TRAVERSE)

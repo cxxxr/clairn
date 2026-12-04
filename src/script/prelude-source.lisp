@@ -5487,6 +5487,7 @@ let upcoming = null;                     // the upcoming non-traverse tracker
 const traverseTrackers = new Map();      // key -> tracker
 let ongoingTracker = null;
 let ongoingEvent = null;
+let crossDocument = null;
 let ongoingController = null;
 let transition = null;
 let theNavigation = null;
@@ -5785,14 +5786,27 @@ else commit();
 if (sameDocumentEnd) {
 if (type === \"traverse\" || !intercepted) st.run = run;
 else run();
-} else if (tracker) {
+} else {
+if (tracker) {
 cleanUp(tracker);
 if (ongoingTracker === tracker) ongoingTracker = null;
+}
+if (!intercepted && download === null) crossDocument = { controller, tracker };
 }
 if (!sameDocumentEnd) { ongoingEvent = null; ongoingController = null; }
 return intercepted ? \"intercept\" : \"continue\";
 };
-helpers.navStop = () => { if (ongoingEvent) abortOngoing(theNav()); };
+helpers.navStop = () => {
+if (ongoingEvent) { abortOngoing(theNav()); return; }
+const pending = crossDocument;
+crossDocument = null;
+if (!pending) return;
+$host.navStopLoad();
+const error = new DOMException(\"Navigation was aborted\", \"AbortError\");
+pending.controller.abort(error);
+fireNavError(theNav(), error);
+if (pending.tracker) rejectFinished(pending.tracker, error);
+};
 helpers.navCommitted = (type, fromId, disposed) => {
 const nav = theNav();
 const current = nav.currentEntry;

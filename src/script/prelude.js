@@ -5844,6 +5844,9 @@
     const traverseTrackers = new Map();      // key -> tracker
     let ongoingTracker = null;
     let ongoingEvent = null;
+    // (a navigation to another document after its navigate event, until
+    // the document goes: window.stop() aborts it)
+    let crossDocument = null;
     let ongoingController = null;
     let transition = null;
     let theNavigation = null;
@@ -6155,16 +6158,30 @@
         // after the event: then, helpers.navCommitted)
         if (type === "traverse" || !intercepted) st.run = run;
         else run();
-      } else if (tracker) {
-        // (to another document: the promises never settle)
-        cleanUp(tracker);
-        if (ongoingTracker === tracker) ongoingTracker = null;
+      } else {
+        // (to another document: the promises never settle, unless
+        // window.stop() aborts it)
+        if (tracker) {
+          cleanUp(tracker);
+          if (ongoingTracker === tracker) ongoingTracker = null;
+        }
+        if (!intercepted && download === null) crossDocument = { controller, tracker };
       }
       if (!sameDocumentEnd) { ongoingEvent = null; ongoingController = null; }
       return intercepted ? "intercept" : "continue";
     };
     // window.stop(): the navigation in progress is aborted
-    helpers.navStop = () => { if (ongoingEvent) abortOngoing(theNav()); };
+    helpers.navStop = () => {
+      if (ongoingEvent) { abortOngoing(theNav()); return; }
+      const pending = crossDocument;
+      crossDocument = null;
+      if (!pending) return;
+      $host.navStopLoad();
+      const error = new DOMException("Navigation was aborted", "AbortError");
+      pending.controller.abort(error);
+      fireNavError(theNav(), error);
+      if (pending.tracker) rejectFinished(pending.tracker, error);
+    };
     // the current entry changed within the document: the promise of the
     // method, currententrychange, then dispose for the entries that went
     helpers.navCommitted = (type, fromId, disposed) => {
