@@ -28,7 +28,7 @@
       (is-equal '("a" "add" "b") (own-property-names o))
       (is-equal 6 (invoke-method o "add" 2 3))
       ;; this.a is undefined there: 2 + 3 + undefined is NaN
-      (is (clairn.js::nan-p (call-function (property o "add") (make-js-object) 2 3)))
+      (is (clairn/js/float::nan-p (call-function (property o "add") (make-js-object) 2 3)))
       (is (delete-property o "b"))
       (is (not (has-property-p o "b"))))
     (is-equal '(1 2 3) (js-array-to-list (evaluate "[1, 2, 3]")))

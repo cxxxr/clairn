@@ -385,10 +385,10 @@ streams, its promises) still settles."
   (let ((from (window-realm frame)) (to (window-realm window)))
     (unless (eq from to)
       (setf (realm-hook from :microtask-realm) to)
-      (let ((jobs (clairn.js::realm-microtasks-head from)))
-        (setf (clairn.js::realm-microtasks-head from) nil
-              (clairn.js::realm-microtasks-tail from) nil)
-        (dolist (job jobs) (clairn.js::enqueue-microtask job to))))))
+      (let ((jobs (clairn/js/types::realm-microtasks-head from)))
+        (setf (clairn/js/types::realm-microtasks-head from) nil
+              (clairn/js/types::realm-microtasks-tail from) nil)
+        (dolist (job jobs) (clairn/js/promise::enqueue-microtask job to))))))
 
 (defun node-disconnected (node)
   (let ((window *window*) (frames-removed nil))

@@ -1,6 +1,62 @@
 ;;;; The compiler, part 2: expressions.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/compile-expr
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/float #:nan-p)
+  (:import-from :clairn/js/types #:%absent #:%make-array #:%make-object #:*realm*
+                #:*symbol-iterator* #:*vm* #:+attr-accessor+ #:+attr-configurable+ #:+attr-default+
+                #:+attr-enumerable+ #:+attr-none+ #:+attr-writable+ #:+no-slots+ #:accessor-getter
+                #:accessor-setter #:clo-home #:fn-call #:fn-construct #:host-object-p #:intern-key
+                #:intrinsic #:js-array-length #:js-array-length-writable #:js-array-p
+                #:js-closure-p #:js-function-p #:js-object #:js-object-p #:js-symbol-p
+                #:js-typed-array-p #:key #:make-accessor #:make-js-bigint #:obj-elements
+                #:obj-shape #:obj-slots #:pkey-name #:pkey-p #:realm #:realm-array-shape
+                #:realm-global #:realm-lexicals #:realm-object-shape #:realm-string-prototype
+                #:shape #:shape-child-roots #:shape-count #:shape-dict #:shape-extensible
+                #:shape-lazy #:shape-proto #:shape-vtable #:smi-p #:source #:vm #:vm-proto-epoch)
+  (:import-from :clairn/js/shapes #:%hole #:add-property #:array-push #:grow-slots #:info-index
+                #:make-array-from-list #:shape-lookup #:shape-transition)
+  (:import-from :clairn/js/objects #:%call #:%lazy #:call-getter #:call0 #:call1 #:callable-p
+                #:constructor-p #:create-data-property #:exotic-get #:get-method #:js-delete
+                #:js-get #:js-get-prototype-of #:js-has-property #:js-own-keys #:js-set
+                #:js-set-prototype-of #:key-display #:key-to-value #:mark-position
+                #:mark-position-if #:ordinary-own #:ordinary-store #:own-property
+                #:set-integrity-level)
+  (:import-from :clairn/js/convert #:char-string #:display #:get-value #:get-value-primitive
+                #:integer-to-js-string #:is-htmldda #:js-instance-of #:js-loose-equal
+                #:js-strict-equal #:js-typeof #:norm-int #:put-value #:string-to-key
+                #:throw-not-coercible #:to-number #:to-numeric #:to-object #:to-property-key
+                #:to-string #:truthy)
+  (:import-from :clairn/js/function #:%a0 #:%a1 #:%a2 #:%a3 #:%construct #:%rest #:apply-vector
+                #:function-name-for-key #:materialize-lazy #:set-function-name
+                #:throw-reference-error #:throw-syntax-error #:throw-type-error)
+  (:import-from :clairn/js/operators #:js-add #:js-add-generic #:js-bitand #:js-bitnot #:js-bitor
+                #:js-bitxor #:js-div #:js-expt #:js-greater #:js-greater-equal
+                #:js-greater-equal-generic #:js-greater-generic #:js-in #:js-increment #:js-less
+                #:js-less-equal #:js-less-equal-generic #:js-less-generic #:js-mul #:js-mul-generic
+                #:js-negate #:js-rem #:js-sar #:js-shl #:js-shr #:js-sub)
+  (:import-from :clairn/js/iteration #:array-iteration-pristine-p #:do-iterator #:get-iterator
+                #:iterate-to-vector #:iterator-close #:iterator-close-quietly #:iterator-step)
+  (:import-from :clairn/js/regex-adapter #:regex-compile-or-syntax-error)
+  (:import-from :clairn/js/scope #:id-check #:id-dynamics #:id-var #:name-key #:resolve-private
+                #:scope #:special-var #:var #:var-data #:var-depth #:var-index #:var-kind)
+  (:import-from :clairn/js/compile-core #:%tdz #:*cscope* #:*ctx* #:*set-position*
+                #:anonymous-function-definition-p #:compile-binding-pattern #:compile-class
+                #:compile-expr #:compile-function-expression #:compile-id-get
+                #:compile-id-get-with-this #:compile-id-reference #:compile-id-set
+                #:compile-named-expr #:compile-special-get #:compile-statements #:compile-var-get
+                #:ctx-realm #:depth-lambda #:do-dynamic-steps #:dynamic-steps #:e #:env #:env-up
+                #:node-position #:obj #:strict-p #:throw-not-defined)
+  (:export #:compile-expr #:compile-invalid-target #:compile-private-name #:compile-property-key
+           #:compile-reference #:compile-simple-assign #:concat-strings #:copy-data-properties #:ic
+           #:ic-load #:ic-store #:index-load #:index-store #:local-slot #:make-ic #:private-add
+           #:private-set #:property-key-string #:set-home-object #:super-set)
+  ;; Forward declarations: this file calls these first; their definitions are in
+  ;; compile-pattern.lisp, compile-class.lisp, eval.lisp, module.lisp, builtins-regexp.lisp,
+  ;; builtins-typedarray.lisp (which import them from here).
+  (:export #:compile-import-call #:compile-import-meta #:direct-eval #:initialize-instance-elements
+           #:iterable-site #:make-regexp-from-literal #:typed-array-get #:typed-array-set))
+(in-package :clairn/js/compile-expr)
 
 (defmacro constant-closure (value)
   `(let ((%v ,value)) (lambda (env) (declare (ignore env)) %v)))

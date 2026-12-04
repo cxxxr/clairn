@@ -1,6 +1,23 @@
 ;;;; Built-ins: Error and its subclasses.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/builtins-error
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/types #:+attr-hidden+ #:intrinsic #:js-error-p #:js-object-p #:key
+                #:realm #:realm-aggregate-error-prototype #:realm-error-prototype
+                #:realm-eval-error-prototype #:realm-function-prototype
+                #:realm-range-error-prototype #:realm-reference-error-prototype
+                #:realm-syntax-error-prototype #:realm-type-error-prototype
+                #:realm-uri-error-prototype)
+  (:import-from :clairn/js/shapes #:make-array-from-list #:put #:put-accessor)
+  (:import-from :clairn/js/objects #:define-data-property #:js-get #:js-has-property)
+  (:import-from :clairn/js/convert #:to-string)
+  (:import-from :clairn/js/function #:&fn #:*native-frame* #:defnative #:error-stack-string
+                #:get-prototype-from-constructor #:make-error-object #:make-native-constructor
+                #:make-native-function #:native #:throw-type-error)
+  (:import-from :clairn/js/iteration #:iterable-to-list)
+  (:import-from :clairn/js/realm #:defglobal #:define-realm-initializer)
+  (:export #:make-error-constructor))
+(in-package :clairn/js/builtins-error)
 
 (defun install-error-cause (error options)
   (when (and (js-object-p options) (js-has-property options (key "cause")))

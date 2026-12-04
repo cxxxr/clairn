@@ -16,7 +16,40 @@
 ;;;; %RegExp.prototype% are the original ones.  Nothing that these paths
 ;;;; skip can then be observed.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/builtins-regexp
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/unicode #:high-surrogate-code-p #:js-whitespace-char-p
+                #:low-surrogate-code-p #:surrogate-code-p)
+  (:import-from :clairn/js/types #:%make-array #:*realm* #:*symbol-match* #:*symbol-match-all*
+                #:*symbol-replace* #:*symbol-search* #:*symbol-species* #:*symbol-split*
+                #:*symbol-to-string-tag* #:+attr-configurable+ #:+attr-default+ #:+attr-writable+
+                #:+no-slots+ #:code #:intern-key #:intrinsic #:iterobj-data #:iterobj-done
+                #:iterobj-kind #:iterobj-target #:js-iterator-object-p #:js-object-p #:js-regexp-p
+                #:js-string-p #:key #:make-js-iterator-object #:make-js-regexp #:obj-shape
+                #:obj-slots #:realm #:realm-array-shape #:realm-iterator-prototype
+                #:realm-regexp-prototype #:regexp-data #:regexp-flags #:regexp-matcher
+                #:regexp-source #:shape #:source)
+  (:import-from :clairn/js/shapes #:add-property #:get-slot-value #:info-attrs #:info-index
+                #:make-array-object #:make-holes #:make-object #:put #:put-accessor #:root-shape
+                #:shape-extend #:shape-lookup)
+  (:import-from :clairn/js/objects #:call1 #:call3 #:callable-p #:js-get #:js-put #:js-throw
+                #:js-try)
+  (:import-from :clairn/js/convert #:flat #:length-of #:norm-int #:same-value
+                #:to-integer-or-infinity #:to-length #:to-object #:to-property-key #:to-string
+                #:to-uint32 #:truthy)
+  (:import-from :clairn/js/function #:&fn #:apply-vector #:construct-vector #:defgetter #:defnative
+                #:function-name-for-key #:get-prototype-from-constructor #:make-native-constructor
+                #:make-native-function #:native #:species-constructor #:throw-type-error)
+  (:import-from :clairn/js/iteration #:make-iter-result)
+  (:import-from :clairn/js/regex-adapter #:regex-compile-or-throw #:regex-exec #:regex-group-count
+                #:regex-group-names)
+  (:import-from :clairn/js/realm #:defglobal #:define-realm-initializer)
+  (:import-from :clairn/js/compile-expr #:make-regexp-from-literal)
+  (:import-from :clairn/js/builtins-string #:clamp-integer #:get-substitution #:index-key
+                #:is-regexp #:js-substring #:make-sbuf #:regexp-create #:sbuf-add #:sbuf-add-char
+                #:sbuf-result #:vpush)
+  (:export #:*rx-state*))
+(in-package :clairn/js/builtins-regexp)
 
 ;;; ---- flags
 

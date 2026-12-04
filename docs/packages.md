@@ -58,6 +58,30 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
 | canvas | `clairn/canvas`(nickname `clairn.canvas`) | 従来のシステム `clairn/canvas` は消した。`color-paint` を `context.lisp` から `raster.lisp` へ移した(`filter` と `context` が使い、循環を避けるため)。`clairn.css` は `"clairn/css"` に登録(css を移すまで接頭辞のまま参照)。`src/script/canvas.lisp` の `canvas-gradient` などの型は `clairn/canvas/context::` で書く |
 | media | `clairn/media`(nickname `clairn.media`) | 新しく package-inferred で書いた(WebM と MP4 の demuxer)。`clairn/script` が依存する
 | css | `clairn/css`(nickname `clairn.css`) | 従来のシステム `clairn/css` は消した(`register-system-packages` は残す)。循環を切るため先にコードを動かした(a8ef5c8): `p-position` を `properties` から `values` へ、カスタムプロパティと `var()` を `cascade` から新しい `vars.lisp` へ、要素のスタイルの計算を `cascade` から新しい `style.lisp` へ、スクリプトのアニメーションと一覧とフレームを `animation` から新しい `animation-api.lisp` へ(`registered-properties` は `cascade` に残す)。`clairn.dom:`、`clairn.platform:`、`clairn.stages:` は接頭辞のまま参照し、名前のない `(:import-from ...)` で依存を書く。ファイルの途中の `(export ...)` は消して `defpackage` の `:export` に移した(古い export の `complex` は `cl:complex` なので落とした)。`defprops` は `+名前+` の定数を自分で export する。部品の外の `clairn.css::`(script、canvas、layout、paint、tests と browser の 1 か所)は定義しているファイルのパッケージで書く |
+| js | `clairn/js`(nickname `clairn.js`) | 従来のシステム `clairn/js` は消した。コードは動かさず、循環は前方宣言で切った(下の「js の循環の切り方」)。`stubs.lisp`(中身なし)は消した。`api.lisp` の `(export ...)` は消して入口の `:export` に移した。`gen-js-unicode.py` と `gen-js-unicode-id.py` が `defpackage` を出す。`clairn.platform:` と `clairn.regex:` は接頭辞のまま参照し、名前のない `(:import-from ...)` で依存を書く(`clairn/encoding` の名前は import)。部品の外の `clairn.js::`(script、tests/js、`scripts/test262.lisp` など)は定義しているファイルのパッケージで書く |
+
+## js の循環の切り方
+
+ファイルの間の参照を機械的に集めると(各ファイルの定義と、ほかのファイルが使う名前を突き合わせる)、
+`unicode` から `api` までのほぼ全部が一つの強連結成分になる。局所変数やスロットの名前(`key`、`code`、`scope` など)の
+誤検出を除くと、本当の後ろ向きの参照は 14 のファイルから 47 の関数で、どれも「先に読むファイルが後で定義する関数を呼ぶ」形だった
+(`objects` が `convert` の `to-number` や `function` の `throw-type-error` を、`compile-core` が `compile-expr` などを呼ぶ相互再帰)。
+
+- **前方宣言で切る。** 後で定義する関数を最初に呼ぶファイルが、その名前を `:export` する
+  (`defpackage` に「Forward declarations」の注釈を付けて別の `:export` に分けてある)。定義するファイルはその名前を
+  前のファイルから `:import-from` して `defun` する。呼び出しの形も実行時のコストも今と同じで(シンボルが同じなので
+  inline の宣言もそのまま効く)、ファイルの依存はすべて前を向く。ASDF が読む順は今までの `:serial` の順と同じ
+  (例外は `types` で、`unicode` が型 `js-string` を使うので先に読む。`types` はどこにも依存しない)。
+  関数を動かすやり方は、相互再帰(objects と convert と function、compile-* と module など)が切れないので取らなかった。
+  総称関数や `defvar` の関数も、呼び出しの形とコストが変わるので取らなかった。
+- **定義のない共有の名前もシンボルを同じに保つ。** 番兵(`%absent`、`%hole`、`%js-throw`、`%thrown`、`%tdz`、`%return` など)は
+  最初に使うファイルが export し、ほかのファイルが import する。`function.lisp` の `native` マクロが捕まえる変数(`%a0`〜`%a3`、
+  `%argc`、`%rest`、`%fn`)とラムダリストの印(`&args`、`&argc`、`&fn`、`&rest-from`)、`compile-core` のマクロが束縛する
+  `env`、`e`、`obj` も同じ(マクロを使うファイルだけが import する)。
+- 二つのファイルが定義する名前(`types` の型と `api` の関数 `js-string`、`js-number`、`js-symbol`、`types` の構造体と
+  `objects` の関数 `js-set`)は、後のファイルが前のファイルから import する。
+- 確かめたこと: SBCL のコンパイルの警告が移す前と同じ(未定義の関数や変数はない)、`*realm-initializers*` の順が同じ、
+  `gen-js-unicode*.py` の出力が今のファイルと同じ。
 
 ## 次の部品(layout)の注意
 

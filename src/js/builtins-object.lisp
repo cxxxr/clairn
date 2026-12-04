@@ -1,6 +1,30 @@
 ;;;; Built-ins: Object.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/builtins-object
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/types #:*symbol-to-string-tag* #:+attr-enumerable+
+                #:accessor-descriptor-p #:data-descriptor-p #:desc-configurable #:desc-enumerable
+                #:desc-getter #:desc-setter #:desc-value #:desc-writable #:fn-call #:intrinsic
+                #:js-arguments-p #:js-date-p #:js-error-p #:js-function-p #:js-object-p
+                #:js-regexp-p #:js-string-p #:js-symbol-p #:js-wrapper-p #:key #:make-descriptor
+                #:obj-shape #:present-p #:realm #:realm-object-prototype #:shape-vtable #:source
+                #:wrapper-value)
+  (:import-from :clairn/js/shapes #:make-array-from-list #:make-object #:put-accessor)
+  (:import-from :clairn/js/objects #:call0 #:call2 #:callable-p #:create-data-property
+                #:create-data-property-or-throw #:has-own-property #:js-define-own-property
+                #:js-get #:js-get-own-property #:js-get-prototype-of #:js-has-property
+                #:js-is-extensible #:js-own-keys #:js-prevent-extensions #:js-put
+                #:js-set-prototype-of #:key-to-value #:own-enumerable-string-keys #:own-property
+                #:set-integrity-level #:test-integrity-level)
+  (:import-from :clairn/js/convert #:display #:flat #:get-value #:is-array #:same-value
+                #:same-value-zero #:throw-not-coercible #:to-object #:to-property-key #:truthy)
+  (:import-from :clairn/js/function #:&args #:&fn #:defnative #:make-native-constructor
+                #:make-native-function #:native #:ordinary-create-from-constructor
+                #:throw-type-error)
+  (:import-from :clairn/js/iteration #:do-iterator)
+  (:import-from :clairn/js/realm #:defglobal #:define-realm-initializer)
+  (:export #:from-property-descriptor #:group-by #:object-to-string #:to-property-descriptor))
+(in-package :clairn/js/builtins-object)
 
 (defun to-property-descriptor (object)
   "ToPropertyDescriptor."

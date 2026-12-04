@@ -1,7 +1,20 @@
 ;;;; The core of promises and the queue of microtasks.  (The Promise
 ;;;; constructor and its methods are in builtins-promise.lisp.)
 
-(in-package :clairn.js)
+(defpackage :clairn/js/promise
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/types #:*realm* #:+no-slots+ #:js-object-p #:js-promise-p #:key
+                #:make-js-promise #:promise-fulfill-reactions #:promise-handled
+                #:promise-reject-reactions #:promise-result #:promise-state #:realm #:realm-hooks
+                #:realm-microtasks-head #:realm-microtasks-tail #:realm-promise-constructor
+                #:realm-promise-prototype)
+  (:import-from :clairn/js/shapes #:root-shape)
+  (:import-from :clairn/js/objects #:call1 #:call2 #:callable-p #:js-get #:js-try)
+  (:import-from :clairn/js/function #:call-in-realm #:make-js-error-of #:make-native-function
+                #:native)
+  (:export #:enqueue-microtask #:make-resolving-functions #:new-promise #:promise-resolve-value
+           #:promise-then-native #:reject-promise #:resolve-promise #:run-microtasks))
+(in-package :clairn/js/promise)
 
 ;;; ---- microtasks
 

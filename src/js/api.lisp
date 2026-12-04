@@ -114,28 +114,50 @@
 ;;;; CONSOLE.  The default console prints; bind or set *CONSOLE-OUTPUT* to a
 ;;;; (lambda (level text)), or replace the global `console`.
 
-(in-package :clairn.js)
-
-(export '(make-realm with-realm evaluate evaluate-module run-jobs module-loader
-          global-object realm-hook
-          js-condition js-condition-value js-condition-message js-condition-stack
-          exception-location
-          throw-js-error throw-js-value catching-js-exceptions
-          js-string lisp-string js-number
-          value-to-string value-to-number value-to-boolean value-to-object type-of-value
-          call-function invoke-method construct callable-p
-          property has-property-p delete-property own-property-names define-property
-          make-js-object object-prototype js-object-p js-symbol-p js-symbol
-          make-js-array js-array-to-list js-array-to-vector js-array-p
-          make-function make-native-function native define-method define-accessor
-          define-host-class host-class host-class-prototype host-class-constructor
-          make-host-object host-object-p host-object-data host-object-class host-instance-p
-          step-budget interrupt-hook max-call-depth time-zone-hook forget-finished-calls
-          *console-output* inspect-value
-          utf16-to-lisp-string lisp-string-to-utf16
-          ;; binary data (builtins-typedarray.lisp)
-          make-array-buffer make-uint8-array make-typed-array buffer-source-bytes
-          structured-clone *structured-clone-for-storage* detach-array-buffer))
+(defpackage :clairn/js/api
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/unicode #:lisp-string-to-utf16 #:utf16-to-lisp-string)
+  (:import-from :clairn/js/numconv #:integer-to-double)
+  (:import-from :clairn/js/types #:*realm* #:*symbol-to-string-tag* #:*vm* #:+attr-accessor+
+                #:+attr-configurable+ #:+attr-default+ #:+attr-enumerable+ #:+attr-writable+
+                #:+no-slots+ #:accessor-setter #:host-object-class #:host-object-data
+                #:host-object-p #:js-number #:js-object-p #:js-promise-p #:js-string #:js-symbol
+                #:js-symbol-p #:key #:make-descriptor #:make-host-object-raw #:make-js-symbol
+                #:make-vtable #:obj-shape #:pkey-name #:pkey-p #:realm #:realm-function-prototype
+                #:realm-global #:realm-hooks #:realm-module-loader #:realm-object-prototype
+                #:realm-time-zone-offset-hook #:shape #:shape-proto #:smi-p #:source #:vm
+                #:vm-budget #:vm-coroutine #:vm-depth #:vm-exception #:vm-interrupt-hook
+                #:vm-max-depth #:vm-new-target #:vm-positions #:vm-receivers #:vm-stack
+                #:vm-throw-position #:vm-throw-value #:vtable)
+  (:import-from :clairn/js/shapes #:make-array-from-list #:make-array-from-vector #:make-object
+                #:put #:put-accessor #:root-shape)
+  (:import-from :clairn/js/objects #:call-getter #:call1 #:define-data-property #:descriptor-from
+                #:js-delete #:js-get #:js-get-prototype-of #:js-has-property #:js-own-keys #:js-set
+                #:js-set-prototype-of #:js-throw #:js-try #:key-to-value #:ordinary-delete
+                #:ordinary-own #:ordinary-own-keys #:ordinary-store #:set-on-receiver)
+  (:import-from :clairn/js/convert #:get-value #:js-typeof #:put-value #:string-to-key #:to-number
+                #:to-object #:to-property-key #:to-string #:truthy)
+  (:import-from :clairn/js/function #:apply-vector #:collect-args #:construct-vector
+                #:make-js-error-of #:make-native-constructor #:make-native-function
+                #:throw-type-error)
+  (:import-from :clairn/js/iteration #:array-to-vector)
+  (:import-from :clairn/js/promise #:run-microtasks)
+  (:import-from :clairn/js/eval #:run-script)
+  (:import-from :clairn/js/module #:module-namespace-object #:run-module)
+  (:import-from :clairn/js/builtins-regexp #:*rx-state*)
+  (:import-from :clairn/js/builtins-json #:*json-shape-cache*)
+  (:import-from :clairn/js/builtins-intl #:*intl-date-format-cache* #:*intl-number-format-cache*)
+  (:export #:call-function #:catching-js-exceptions #:construct #:define-accessor
+           #:define-host-class #:define-method #:define-property #:delete-property #:evaluate
+           #:evaluate-module #:forget-finished-calls #:global-object #:has-property-p #:host-class
+           #:host-class-constructor #:host-class-prototype #:host-instance-p #:interrupt-hook
+           #:invoke-method #:js-array-to-list #:js-array-to-vector #:js-number #:js-string
+           #:js-symbol #:lisp-string #:make-function #:make-host-object #:make-js-array
+           #:make-js-object #:max-call-depth #:module-loader #:object-prototype
+           #:own-property-names #:property #:realm-hook #:run-jobs #:step-budget #:throw-js-error
+           #:throw-js-value #:time-zone-hook #:type-of-value #:value-to-boolean #:value-to-number
+           #:value-to-object #:value-to-string))
+(in-package :clairn/js/api)
 
 ;;; ---- values
 

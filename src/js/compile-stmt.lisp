@@ -1,6 +1,40 @@
 ;;;; The compiler, part 4: statements.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/compile-stmt
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/parser #:offset-log-entries)
+  (:import-from :clairn/js/types #:*realm* #:*vm* #:+attr-enumerable+ #:intrinsic #:js-array-length
+                #:js-array-p #:js-symbol-p #:key #:obj-elements #:obj-shape #:pkey-name #:realm
+                #:realm-global #:realm-object-prototype #:shape-vtable #:source #:vm #:vm-budget
+                #:vm-depth #:vm-exception #:vm-positions #:vm-proto-epoch)
+  (:import-from :clairn/js/shapes #:obj-proto)
+  (:import-from :clairn/js/objects #:%js-throw #:%thrown #:js-get-prototype-of #:js-own-keys
+                #:js-set #:js-throw #:key-to-value #:mark-position-if #:own-enumerable-string-keys
+                #:own-property)
+  (:import-from :clairn/js/convert #:js-strict-equal #:to-object #:truthy)
+  (:import-from :clairn/js/function #:run-interrupt-hook)
+  (:import-from :clairn/js/iteration #:array-iteration-pristine-p #:get-iterator #:iterator-close
+                #:iterator-close-quietly #:iterator-step)
+  (:import-from :clairn/js/scope #:*scope* #:analysis-error #:annotate-id #:function-like-p
+                #:id-var #:name-key #:scope #:scope-annexb-skipped #:scope-body-scope
+                #:scope-children #:scope-find #:scope-function #:scope-has-env #:scope-kind
+                #:scope-node #:scope-offsets #:scope-parent #:scope-size #:var #:var-depth
+                #:var-index #:var-kind)
+  (:import-from :clairn/js/compile-core #:%return #:*cscope* #:*ctx* #:*labels* #:*pending-labels*
+                #:anonymous-function-definition-p #:compile-block #:compile-class
+                #:compile-function-expression #:compile-global-set #:compile-id-set
+                #:compile-named-expr #:compile-statements #:compile-stmt #:compile-var-get
+                #:compile-var-set #:ctx-completion #:ctx-realm #:ctx-ret #:ctx-source #:label
+                #:label-continue-marker #:make-label #:node-position #:scope-entry-actions
+                #:sequence-closure #:statement-position #:with-compile-scope)
+  (:import-from :clairn/js/compile-expr #:compile-expr #:compile-simple-assign #:index-load
+                #:local-slot)
+  (:import-from :clairn/js/compile-pattern #:*pattern-initializer* #:compile-binding-pattern
+                #:iterable-site)
+  (:export #:%break #:%continue #:compile-for-head #:compile-stmt #:continue-markers
+           #:for-in-key-present-p #:for-in-keys #:node-position #:noop-statement
+           #:with-iteration-env))
+(in-package :clairn/js/compile-stmt)
 
 (defmacro completion-reset ()
   "In a script or eval: a closure prefix that sets the completion value to

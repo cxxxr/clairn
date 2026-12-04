@@ -1,7 +1,30 @@
 ;;;; Built-ins: Function, bound functions, the constructors of generator
 ;;;; and async functions.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/builtins-function
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/float #:infinite-p #:nan-p)
+  (:import-from :clairn/js/types #:*realm* #:*symbol-has-instance* #:*symbol-to-string-tag*
+                #:+attr-configurable+ #:+attr-none+ #:+no-slots+ #:bound-args #:bound-target
+                #:bound-this #:clo-code #:code #:code-async #:code-end #:code-generator #:code-kind
+                #:code-source #:code-start #:code-strict #:fn-call #:fn-construct #:intrinsic
+                #:js-closure-p #:js-function-p #:js-string-p #:key #:make-js-bound #:realm
+                #:realm-async-function-prototype #:realm-async-generator-function-prototype
+                #:realm-async-generator-prototype #:realm-function-prototype
+                #:realm-generator-function-prototype #:realm-generator-prototype #:source
+                #:source-text)
+  (:import-from :clairn/js/shapes #:add-property #:put #:put-accessor #:root-shape)
+  (:import-from :clairn/js/objects #:call0 #:callable-p #:has-own-property #:js-get
+                #:js-get-prototype-of #:js-prevent-extensions)
+  (:import-from :clairn/js/convert #:flat #:norm-int #:ordinary-has-instance
+                #:to-integer-or-infinity)
+  (:import-from :clairn/js/function #:%a1 #:%a2 #:%a3 #:%rest #:&argc #:&args #:*native-frame*
+                #:apply-vector #:collect-args #:construct-vector #:defnative #:function-name-string
+                #:make-native-constructor #:make-native-function #:native #:throw-type-error)
+  (:import-from :clairn/js/iteration #:array-to-vector)
+  (:import-from :clairn/js/realm #:defglobal #:define-realm-initializer)
+  (:import-from :clairn/js/eval #:create-dynamic-function))
+(in-package :clairn/js/builtins-function)
 
 (defun function-source-text (f)
   "The text of Function.prototype.toString for F."

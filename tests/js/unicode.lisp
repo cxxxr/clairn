@@ -32,47 +32,47 @@
 (deftest unicode-whitespace
   (dolist (code '(9 10 11 12 13 32 #xA0 #x1680 #x2000 #x2005 #x200A #x2028 #x2029
                   #x202F #x205F #x3000 #xFEFF))
-    (is (clairn.js::js-whitespace-char-p (code-char code))))
+    (is (clairn/js/unicode::js-whitespace-char-p (code-char code))))
   (dolist (code '(0 8 14 31 33 #x85 #x9F #xA1 #x180E #x1FFF #x200B #x200C #x2060
                   #x2027 #x202A #x3001 #xFFFE #xFEFE))
-    (is (not (clairn.js::js-whitespace-char-p (code-char code)))))
+    (is (not (clairn/js/unicode::js-whitespace-char-p (code-char code)))))
   ;; exactly 25 characters of the BMP
   (is-equal 25 (loop for code below #x10000
-                     count (clairn.js::js-whitespace-char-p (code-char code)))))
+                     count (clairn/js/unicode::js-whitespace-char-p (code-char code)))))
 
 (deftest unicode-trim
-  (is-equal "a b" (clairn.js::js-string-trim "  a b  "))
-  (is-equal "a b  " (clairn.js::js-string-trim-start "  a b  "))
-  (is-equal "  a b" (clairn.js::js-string-trim-end "  a b  "))
-  (is-equal "" (clairn.js::js-string-trim ""))
-  (is-equal "" (clairn.js::js-string-trim (unicode-units "9 A B C D 20 A0 FEFF 2028 2029 3000")))
-  (is-equal "" (clairn.js::js-string-trim-start "   "))
-  (is-equal "" (clairn.js::js-string-trim-end "   "))
-  (is-unicode-units "200B 61 85" (clairn.js::js-string-trim (unicode-units "FEFF 1680 200B 61 85 2003 202F 205F")))
-  (is-unicode-units "61 20 A0" (clairn.js::js-string-trim-start (unicode-units "2000 200A 61 20 A0")))
-  (is-unicode-units "A0 61" (clairn.js::js-string-trim-end (unicode-units "A0 61 D A 9 B C")))
+  (is-equal "a b" (clairn/js/unicode::js-string-trim "  a b  "))
+  (is-equal "a b  " (clairn/js/unicode::js-string-trim-start "  a b  "))
+  (is-equal "  a b" (clairn/js/unicode::js-string-trim-end "  a b  "))
+  (is-equal "" (clairn/js/unicode::js-string-trim ""))
+  (is-equal "" (clairn/js/unicode::js-string-trim (unicode-units "9 A B C D 20 A0 FEFF 2028 2029 3000")))
+  (is-equal "" (clairn/js/unicode::js-string-trim-start "   "))
+  (is-equal "" (clairn/js/unicode::js-string-trim-end "   "))
+  (is-unicode-units "200B 61 85" (clairn/js/unicode::js-string-trim (unicode-units "FEFF 1680 200B 61 85 2003 202F 205F")))
+  (is-unicode-units "61 20 A0" (clairn/js/unicode::js-string-trim-start (unicode-units "2000 200A 61 20 A0")))
+  (is-unicode-units "A0 61" (clairn/js/unicode::js-string-trim-end (unicode-units "A0 61 D A 9 B C")))
   ;; the same string when nothing is removed
   (let ((s (copy-seq "a b")))
-    (is (eq s (clairn.js::js-string-trim s)))
-    (is (eq s (clairn.js::js-string-trim-start s)))
-    (is (eq s (clairn.js::js-string-trim-end s)))))
+    (is (eq s (clairn/js/unicode::js-string-trim s)))
+    (is (eq s (clairn/js/unicode::js-string-trim-start s)))
+    (is (eq s (clairn/js/unicode::js-string-trim-end s)))))
 
 ;;; ---- UTF-16
 
 (deftest unicode-code-points
   (let ((s (unicode-units "61 D83D DE00 D800 62 DC00 D83D")))
-    (is-equal '(#x61 1) (multiple-value-list (clairn.js::code-point-at s 0)))
-    (is-equal '(#x1F600 2) (multiple-value-list (clairn.js::code-point-at s 1)))
-    (is-equal '(#xDE00 1) (multiple-value-list (clairn.js::code-point-at s 2)))
-    (is-equal '(#xD800 1) (multiple-value-list (clairn.js::code-point-at s 3)))
-    (is-equal '(#xDC00 1) (multiple-value-list (clairn.js::code-point-at s 5)))
-    (is-equal '(#xD83D 1) (multiple-value-list (clairn.js::code-point-at s 6))))
-  (is-unicode-units "41" (clairn.js::code-point-string #x41))
-  (is-unicode-units "FFFF" (clairn.js::code-point-string #xFFFF))
-  (is-unicode-units "D800" (clairn.js::code-point-string #xD800))
-  (is-unicode-units "D800 DC00" (clairn.js::code-point-string #x10000))
-  (is-unicode-units "D83D DE00" (clairn.js::code-point-string #x1F600))
-  (is-unicode-units "DBFF DFFF" (clairn.js::code-point-string #x10FFFF)))
+    (is-equal '(#x61 1) (multiple-value-list (clairn/js/unicode::code-point-at s 0)))
+    (is-equal '(#x1F600 2) (multiple-value-list (clairn/js/unicode::code-point-at s 1)))
+    (is-equal '(#xDE00 1) (multiple-value-list (clairn/js/unicode::code-point-at s 2)))
+    (is-equal '(#xD800 1) (multiple-value-list (clairn/js/unicode::code-point-at s 3)))
+    (is-equal '(#xDC00 1) (multiple-value-list (clairn/js/unicode::code-point-at s 5)))
+    (is-equal '(#xD83D 1) (multiple-value-list (clairn/js/unicode::code-point-at s 6))))
+  (is-unicode-units "41" (clairn/js/unicode::code-point-string #x41))
+  (is-unicode-units "FFFF" (clairn/js/unicode::code-point-string #xFFFF))
+  (is-unicode-units "D800" (clairn/js/unicode::code-point-string #xD800))
+  (is-unicode-units "D800 DC00" (clairn/js/unicode::code-point-string #x10000))
+  (is-unicode-units "D83D DE00" (clairn/js/unicode::code-point-string #x1F600))
+  (is-unicode-units "DBFF DFFF" (clairn/js/unicode::code-point-string #x10FFFF)))
 
 (deftest unicode-well-formed
   (dolist (case '(("" t "") ("61 62" t "61 62") ("D83D DE00" t "D83D DE00")
@@ -83,28 +83,28 @@
                   ("D800 DC00 DBFF DFFF D800" nil "D800 DC00 DBFF DFFF FFFD")))
     (destructuring-bind (input well-formed result) case
       (let ((s (unicode-units input)))
-        (is-equal well-formed (clairn.js::utf16-well-formed-p s))
-        (is-unicode-units result (clairn.js::utf16-to-well-formed s))
+        (is-equal well-formed (clairn/js/unicode::utf16-well-formed-p s))
+        (is-unicode-units result (clairn/js/unicode::utf16-to-well-formed s))
         (when well-formed
-          (is (eq s (clairn.js::utf16-to-well-formed s))))))))
+          (is (eq s (clairn/js/unicode::utf16-to-well-formed s))))))))
 
 (deftest unicode-lisp-strings
   (let* ((js (unicode-units "61 D83D DE00 D800 62 DC00 D800 DC00"))
-         (lisp (clairn.js::utf16-to-lisp-string js)))
+         (lisp (clairn/js/unicode::utf16-to-lisp-string js)))
     (is-equal '(#x61 #x1F600 #xD800 #x62 #xDC00 #x10000) (map 'list #'char-code lisp))
-    (is-equal js (clairn.js::lisp-string-to-utf16 lisp)))
+    (is-equal js (clairn/js/unicode::lisp-string-to-utf16 lisp)))
   ;; the same string when there is nothing to do
   (let ((s (unicode-units "61 D800 E9 DC00 3042")))
-    (is (eq s (clairn.js::utf16-to-lisp-string s)))
-    (is (eq s (clairn.js::lisp-string-to-utf16 s))))
-  (is-equal "" (clairn.js::utf16-to-lisp-string ""))
+    (is (eq s (clairn/js/unicode::utf16-to-lisp-string s)))
+    (is (eq s (clairn/js/unicode::lisp-string-to-utf16 s))))
+  (is-equal "" (clairn/js/unicode::utf16-to-lisp-string ""))
   (is-unicode-units "DBFF DFFF 41"
-            (clairn.js::lisp-string-to-utf16 (coerce (list (code-char #x10FFFF) #\A) 'string))))
+            (clairn/js/unicode::lisp-string-to-utf16 (coerce (list (code-char #x10FFFF) #\A) 'string))))
 
 ;;; ---- UTF-8
 
 (deftest unicode-utf8-encode
-  (flet ((encode (units) (coerce (clairn.js::utf8-encode-utf16 (unicode-units units)) 'list)))
+  (flet ((encode (units) (coerce (clairn/js/unicode::utf8-encode-utf16 (unicode-units units)) 'list)))
     (is-equal '() (encode ""))
     (is-equal '(#x61 #x7F) (encode "61 7F"))
     (is-equal '(#xC2 #x80 #xDF #xBF) (encode "80 7FF"))
@@ -117,7 +117,7 @@
     (is-equal '(#xEF #xBF #xBD #xEF #xBF #xBD) (encode "DE00 D83D"))
     (is-equal '(#x61 #xEF #xBF #xBD #x62) (encode "61 D800 62"))
     (is-equal '(#xEF #xBF #xBD #xF0 #x9F #x98 #x80) (encode "D83D D83D DE00")))
-  (is (typep (clairn.js::utf8-encode-utf16 "abc") '(simple-array (unsigned-byte 8) (*)))))
+  (is (typep (clairn/js/unicode::utf8-encode-utf16 "abc") '(simple-array (unsigned-byte 8) (*)))))
 
 (defparameter *unicode-utf8-cases*
   ;; octets, what TextDecoder gives, well-formed?
@@ -163,49 +163,49 @@
     (destructuring-bind (octets lenient well-formed) case
       (let ((v (apply #'unicode-octets octets)))
         (is-equal (list octets lenient)
-                  (list octets (unicode-hex (clairn.js::utf8-decode-to-utf16-lenient v))))
+                  (list octets (unicode-hex (clairn/js/unicode::utf8-decode-to-utf16-lenient v))))
         (is-equal (list octets (and well-formed lenient))
-                  (list octets (let ((s (clairn.js::utf8-decode-to-utf16 v)))
+                  (list octets (let ((s (clairn/js/unicode::utf8-decode-to-utf16 v)))
                                  (and s (unicode-hex s)))))
         ;; within a longer vector
         (let ((padded (concatenate '(simple-array (unsigned-byte 8) (*))
                                    (unicode-octets #xE3 #x81) v (unicode-octets #x82))))
           (is-equal lenient
-                    (unicode-hex (clairn.js::utf8-decode-to-utf16-lenient
+                    (unicode-hex (clairn/js/unicode::utf8-decode-to-utf16-lenient
                                   padded :start 2 :end (+ 2 (length v)))))
           (is-equal well-formed
-                    (and (clairn.js::utf8-decode-to-utf16 padded :start 2 :end (+ 2 (length v)))
+                    (and (clairn/js/unicode::utf8-decode-to-utf16 padded :start 2 :end (+ 2 (length v)))
                          t))))))
   ;; an ordinary vector of octets
-  (is-equal "a" (clairn.js::utf8-decode-to-utf16 (vector 97)))
-  (is-equal "bc" (clairn.js::utf8-decode-to-utf16 (unicode-octets 97 98 99) :start 1)))
+  (is-equal "a" (clairn/js/unicode::utf8-decode-to-utf16 (vector 97)))
+  (is-equal "bc" (clairn/js/unicode::utf8-decode-to-utf16 (unicode-octets 97 98 99) :start 1)))
 
 ;;; ---- case conversion
 
 (deftest unicode-case-ascii
-  (is-equal "HELLO, WORLD! 123" (clairn.js::js-string-upcase "Hello, World! 123"))
-  (is-equal "hello, world! 123" (clairn.js::js-string-downcase "Hello, World! 123"))
-  (is-equal "" (clairn.js::js-string-upcase ""))
-  (is-equal "@[`{" (clairn.js::js-string-upcase "@[`{"))
-  (is-equal "@[`{" (clairn.js::js-string-downcase "@[`{"))
+  (is-equal "HELLO, WORLD! 123" (clairn/js/unicode::js-string-upcase "Hello, World! 123"))
+  (is-equal "hello, world! 123" (clairn/js/unicode::js-string-downcase "Hello, World! 123"))
+  (is-equal "" (clairn/js/unicode::js-string-upcase ""))
+  (is-equal "@[`{" (clairn/js/unicode::js-string-upcase "@[`{"))
+  (is-equal "@[`{" (clairn/js/unicode::js-string-downcase "@[`{"))
   ;; the same string when nothing changes
   (let ((upper (copy-seq "ABC 123")) (lower (copy-seq "abc 123"))
         (kana (unicode-units "3042 30A2 4E00 D83D DE00 D800")))
-    (is (eq upper (clairn.js::js-string-upcase upper)))
-    (is (eq lower (clairn.js::js-string-downcase lower)))
-    (is (eq kana (clairn.js::js-string-upcase kana)))
-    (is (eq kana (clairn.js::js-string-downcase kana)))
-    (is (eq kana (clairn.js::js-string-locale-upcase kana "tr")))
-    (is (eq kana (clairn.js::js-string-locale-downcase kana "lt"))))
+    (is (eq upper (clairn/js/unicode::js-string-upcase upper)))
+    (is (eq lower (clairn/js/unicode::js-string-downcase lower)))
+    (is (eq kana (clairn/js/unicode::js-string-upcase kana)))
+    (is (eq kana (clairn/js/unicode::js-string-downcase kana)))
+    (is (eq kana (clairn/js/unicode::js-string-locale-upcase kana "tr")))
+    (is (eq kana (clairn/js/unicode::js-string-locale-downcase kana "lt"))))
   ;; a string that is not simple
   (let ((s (make-array 3 :element-type 'character :adjustable t :fill-pointer 3
                          :initial-contents "aBc")))
-    (is-equal "ABC" (clairn.js::js-string-upcase s))
-    (is-equal "abc" (clairn.js::js-string-downcase s))))
+    (is-equal "ABC" (clairn/js/unicode::js-string-upcase s))
+    (is-equal "abc" (clairn/js/unicode::js-string-downcase s))))
 
 (deftest unicode-case-locales
-  (flet ((up (units locale) (unicode-hex (clairn.js::js-string-locale-upcase (unicode-units units) locale)))
-         (down (units locale) (unicode-hex (clairn.js::js-string-locale-downcase (unicode-units units) locale))))
+  (flet ((up (units locale) (unicode-hex (clairn/js/unicode::js-string-locale-upcase (unicode-units units) locale)))
+         (down (units locale) (unicode-hex (clairn/js/unicode::js-string-locale-downcase (unicode-units units) locale))))
     ;; no language, or one without rules of its own
     (is-equal "49 130 49" (up "69 130 131" nil))
     (is-equal "49" (up "69" "en-US"))
@@ -616,13 +616,13 @@
       (declare (ignore forms))
       (let ((name (unicode-hex input)))
         (is-equal (list name :upper (unicode-hex upper))
-                  (list name :upper (unicode-hex (clairn.js::js-string-upcase input))))
+                  (list name :upper (unicode-hex (clairn/js/unicode::js-string-upcase input))))
         (is-equal (list name :lower (unicode-hex lower))
-                  (list name :lower (unicode-hex (clairn.js::js-string-downcase input))))
+                  (list name :lower (unicode-hex (clairn/js/unicode::js-string-downcase input))))
         (when (string= upper input)
-          (is (eq input (clairn.js::js-string-upcase input))))
+          (is (eq input (clairn/js/unicode::js-string-upcase input))))
         (when (string= lower input)
-          (is (eq input (clairn.js::js-string-downcase input))))))))
+          (is (eq input (clairn/js/unicode::js-string-downcase input))))))))
 
 (deftest unicode-normalization
   (dolist (line *unicode-cases*)
@@ -632,16 +632,16 @@
         (loop for form in '(:nfc :nfd :nfkc :nfkd)
               for expected in (list nfc nfd nfkc nfkd)
               do (is-equal (list name form (unicode-hex expected))
-                           (list name form (unicode-hex (clairn.js::js-string-normalize input form))))
+                           (list name form (unicode-hex (clairn/js/unicode::js-string-normalize input form))))
                  (when (string= expected input)
-                   (is (eq input (clairn.js::js-string-normalize input form))))
+                   (is (eq input (clairn/js/unicode::js-string-normalize input form))))
                  ;; a normalized string stays as it is
-                 (is (eq expected (clairn.js::js-string-normalize expected form)))
+                 (is (eq expected (clairn/js/unicode::js-string-normalize expected form)))
                  ;; after text that needs nothing: only the end is rebuilt
                  (is-equal (list name form :prefix (unicode-hex expected))
                            (list name form :prefix
                                  (unicode-hex
-                                  (subseq (clairn.js::js-string-normalize
+                                  (subseq (clairn/js/unicode::js-string-normalize
                                            (concatenate 'string "ab 1" input) form)
                                           4)))))))))
 
@@ -656,14 +656,14 @@
             (char input (+ 2 (* 2 i))) (code-char #x323)
             (char expected (+ 1 i)) (code-char #x323)
             (char expected (+ 1 n i)) (code-char #x301)))
-    (is-equal expected (clairn.js::js-string-normalize input :nfd))
+    (is-equal expected (clairn/js/unicode::js-string-normalize input :nfd))
     (setf (char expected 0) (code-char #x1EA1))
     (is-equal (concatenate 'string (subseq expected 0 1) (subseq expected 2))
-              (clairn.js::js-string-normalize input :nfc)))
+              (clairn/js/unicode::js-string-normalize input :nfc)))
   ;; a long decomposition at the end of a long string
   (let* ((input (concatenate 'string (make-string 200 :initial-element (code-char #xE9))
                              (string (code-char #xFDFA))))
-         (result (clairn.js::js-string-normalize input :nfkd)))
+         (result (clairn/js/unicode::js-string-normalize input :nfkd)))
     (is-equal (+ 400 18) (length result))
     (is-equal #x65 (char-code (char result 0)))
     (is-equal #x301 (char-code (char result 399)))
@@ -672,10 +672,10 @@
   (let ((bad 0))
     (loop for code from #xAC00 to #xD7A3
           do (let* ((s (string (code-char code)))
-                    (d (clairn.js::js-string-normalize s :nfd)))
+                    (d (clairn/js/unicode::js-string-normalize s :nfd)))
                (unless (and (= (length d) (if (zerop (mod (- code #xAC00) 28)) 2 3))
-                            (string= s (clairn.js::js-string-normalize d :nfc))
-                            (eq s (clairn.js::js-string-normalize s :nfkc))
-                            (string= d (clairn.js::js-string-normalize s :nfkd)))
+                            (string= s (clairn/js/unicode::js-string-normalize d :nfc))
+                            (eq s (clairn/js/unicode::js-string-normalize s :nfkc))
+                            (string= d (clairn/js/unicode::js-string-normalize s :nfkd)))
                  (incf bad))))
     (is-equal 0 bad)))

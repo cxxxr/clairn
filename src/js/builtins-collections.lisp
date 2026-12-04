@@ -24,7 +24,34 @@
 ;;;; object (a hidden property holding a small table owner -> value), so an
 ;;;; entry lives exactly as long as its key: see "weak side tables" below.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/builtins-collections
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/float #:infinite-p #:nan-p)
+  (:import-from :clairn/js/types #:*symbol-iterator* #:*symbol-species* #:*symbol-to-string-tag*
+                #:+attr-configurable+ #:+attr-writable+ #:+no-slots+ #:accessor #:finreg-cells
+                #:intrinsic #:iterobj-kind #:iterobj-target #:js-array-length #:js-array-p
+                #:js-bigint-p #:js-bigint-value #:js-finalization-registry
+                #:js-finalization-registry-p #:js-iterator-object-p #:js-map-p #:js-object-p
+                #:js-set-p #:js-symbol-p #:js-symbol-registry-key #:js-weakmap #:js-weakmap-p
+                #:js-weakref-p #:js-weakset #:js-weakset-p #:key #:make-js-finalization-registry
+                #:make-js-iterator-object #:make-js-map #:make-js-set #:make-js-weakmap
+                #:make-js-weakref #:make-js-weakset #:map-table #:obj-shape #:obj-slots #:realm
+                #:realm-iterator-prototype #:rope-p #:set-table #:weakmap-table #:weakref-target
+                #:weakset-table)
+  (:import-from :clairn/js/shapes #:add-property #:info-index #:make-array-from-list #:make-object
+                #:put #:root-shape #:shape-lookup)
+  (:import-from :clairn/js/objects #:call0 #:call1 #:call2 #:call3 #:callable-p #:js-get)
+  (:import-from :clairn/js/convert #:display #:flat #:same-value #:to-integer-or-infinity
+                #:to-number #:truthy)
+  (:import-from :clairn/js/function #:defgetter #:defnative #:get-prototype-from-constructor
+                #:make-native-constructor #:native #:throw-range-error #:throw-type-error)
+  (:import-from :clairn/js/iteration #:array-iteration-pristine-p #:do-iterator #:iterator-close
+                #:iterator-step #:make-iter-result)
+  (:import-from :clairn/js/realm #:defglobal #:define-realm-initializer)
+  (:import-from :clairn/js/scope #:var)
+  (:import-from :clairn/js/compile-class #:make-private-name)
+  (:import-from :clairn/js/builtins-object #:group-by))
+(in-package :clairn/js/builtins-collections)
 
 ;;; ---- the ordered hash table
 

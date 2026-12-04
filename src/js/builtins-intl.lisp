@@ -11,7 +11,34 @@
 ;;;;   (locale-compare-strings a b &key numeric sensitivity)
 ;;;; The embedder sets *INTL-DEFAULT-LOCALE*.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/builtins-intl
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/float #:f64* #:finite-p #:infinite-p #:minus-zero-p #:nan-p)
+  (:import-from :clairn/js/unicode #:code-info #:ensure-unicode-tables #:js-string-downcase
+                #:js-string-normalize #:surrogate-code-p)
+  (:import-from :clairn/js/numconv #:integer-to-double #:number-to-js-string)
+  (:import-from :clairn/js/types #:*realm* #:*symbol-iterator* #:*symbol-to-string-tag*
+                #:+attr-configurable+ #:+no-slots+ #:code #:date-time #:intern-key #:intrinsic
+                #:js-bigint-p #:js-bigint-value #:js-date-p #:js-object #:js-object-p #:js-string-p
+                #:js-wrapper-p #:key #:realm #:realm-bigint-prototype #:realm-iterator-prototype
+                #:realm-number-prototype #:realm-object-shape #:realm-string-prototype
+                #:wrapper-value)
+  (:import-from :clairn/js/shapes #:get-slot-value #:make-array-from-list #:make-object #:put
+                #:root-shape)
+  (:import-from :clairn/js/objects #:create-data-property #:js-get #:js-has-property)
+  (:import-from :clairn/js/convert #:display #:flat #:integer-to-js-string #:js-string-compare
+                #:js-string= #:length-of #:to-integer-or-infinity #:to-number #:to-object
+                #:to-primitive #:to-string #:truthy)
+  (:import-from :clairn/js/function #:&fn #:defgetter #:defnative #:get-prototype-from-constructor
+                #:make-native-constructor #:make-native-function #:native #:throw-range-error
+                #:throw-type-error)
+  (:import-from :clairn/js/iteration #:do-iterator #:make-iter-result)
+  (:import-from :clairn/js/realm #:defglobal #:define-realm-initializer)
+  (:import-from :clairn/js/builtins-date #:current-time-value #:date-fields
+                #:default-time-zone-name #:intl-format-date #:pad-integer #:strcat #:time-clip
+                #:time-value-number #:time-zone-at)
+  (:export #:*intl-date-format-cache* #:*intl-number-format-cache*))
+(in-package :clairn/js/builtins-intl)
 
 (defvar *intl-default-locale* "en-US" "The default locale (a canonical language tag).")
 

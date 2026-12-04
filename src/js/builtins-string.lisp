@@ -4,7 +4,40 @@
 ;;;; replaceAll, search, split) only dispatch to the Symbol.* methods, which
 ;;;; are in builtins-regexp.lisp.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/builtins-string
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/float #:+nan+ #:finite-p #:nan-p)
+  (:import-from :clairn/js/unicode #:code-point-at #:high-surrogate-code-p #:js-string-downcase
+                #:js-string-locale-downcase #:js-string-locale-upcase #:js-string-normalize
+                #:js-string-trim #:js-string-trim-end #:js-string-trim-start #:js-string-upcase
+                #:low-surrogate-code-p #:utf16-to-well-formed #:utf16-well-formed-p)
+  (:import-from :clairn/js/types #:*realm* #:*symbol-iterator* #:*symbol-match*
+                #:*symbol-match-all* #:*symbol-replace* #:*symbol-search* #:*symbol-split*
+                #:*symbol-to-string-tag* #:+attr-configurable+ #:+no-slots+ #:intern-key
+                #:intrinsic #:iterobj-index #:iterobj-kind #:iterobj-target #:js-iterator-object-p
+                #:js-object-p #:js-regexp-p #:js-string-p #:js-symbol-p #:js-wrapper-p #:key
+                #:make-js-iterator-object #:realm #:realm-iterator-prototype
+                #:realm-string-prototype #:rope-p #:wrapper-value)
+  (:import-from :clairn/js/shapes #:make-array-object #:make-holes #:make-object #:put #:root-shape)
+  (:import-from :clairn/js/objects #:call1 #:call2 #:call3 #:callable-p #:get-method #:js-get
+                #:key-display)
+  (:import-from :clairn/js/convert #:char-string #:flat #:flatten-rope #:integer-to-js-string
+                #:js-concat #:js-string-compare #:js-string= #:length-of #:relative-index
+                #:to-integer-or-infinity #:to-length #:to-number #:to-object #:to-string
+                #:to-uint16 #:to-uint32 #:truthy)
+  (:import-from :clairn/js/function #:%a0 #:%a1 #:%a2 #:%a3 #:%argc #:%rest #:&argc #:&args
+                #:collect-args #:defnative #:get-prototype-from-constructor
+                #:make-native-constructor #:make-native-function #:native #:throw-range-error
+                #:throw-type-error)
+  (:import-from :clairn/js/iteration #:make-iter-result)
+  (:import-from :clairn/js/exotics #:make-string-wrapper-with-proto)
+  (:import-from :clairn/js/realm #:defglobal #:define-realm-initializer)
+  (:export #:clamp-integer #:get-substitution #:index-key #:is-regexp #:js-substring #:make-sbuf
+           #:sbuf-add #:sbuf-add-char #:sbuf-result #:vpush)
+  ;; Forward declarations: this file calls these first; their definitions are in
+  ;; builtins-regexp.lisp (which import them from here).
+  (:export #:regexp-create))
+(in-package :clairn/js/builtins-string)
 
 ;;; ---- a buffer to build strings
 

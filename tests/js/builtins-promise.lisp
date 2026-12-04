@@ -62,16 +62,16 @@
 
 ;;; The embedder's hook for unhandled rejections (HostPromiseRejectionTracker).
 (deftest promise-rejection-tracking
-  (let ((realm (clairn.js::make-realm))
+  (let ((realm (clairn/js/realm::make-realm))
         (events '()))
-    (setf (getf (clairn.js::realm-hooks realm) :promise-rejection)
+    (setf (getf (clairn/js/types::realm-hooks realm) :promise-rejection)
           (lambda (promise operation)
             (declare (ignore promise))
             (push operation events)))
     (flet ((run (text)
-             (clairn.js::with-realm (realm)
-               (clairn.js::run-script (clairn.js::lisp-string-to-utf16 text))
-               (clairn.js::run-microtasks))
+             (clairn/js/realm::with-realm (realm)
+               (clairn/js/eval::run-script (clairn/js/unicode::lisp-string-to-utf16 text))
+               (clairn/js/promise::run-microtasks))
              (prog1 (reverse events) (setf events '()))))
       ;; two unhandled rejections; one handled at once; one promise derived
       ;; by then() that is rejected by its handler

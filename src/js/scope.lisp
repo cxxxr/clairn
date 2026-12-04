@@ -22,7 +22,26 @@
 ;;;; block can run several times in one activation (it is in a loop);
 ;;;; otherwise its variables live in the enclosing environment.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/scope
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/lexer #:js-syntax-error)
+  (:import-from :clairn/js/types #:%make-code #:code #:code-uses-new-target #:intern-key #:key
+                #:pkey-name #:source)
+  (:import-from :clairn/js/regex-adapter #:regex-compile-or-syntax-error)
+  (:import-from :clairn/js/lift #:analysis-error #:lift-function-body #:pattern-names)
+  (:export #:%make-scope #:*current-source* #:*loop-depth* #:*scope* #:analysis-error
+           #:analyze-function #:analyze-program #:annotate-id #:function-like-p
+           #:function-node-code #:id-check #:id-dynamics #:id-var #:layout-function
+           #:lexical-kind-p #:name-key #:pattern-names #:resolve-private #:scope
+           #:scope-annexb-names #:scope-annexb-skipped #:scope-arrow #:scope-body-copies
+           #:scope-body-scope #:scope-children #:scope-depth #:scope-dynamic-slot #:scope-env-scope
+           #:scope-exports #:scope-find #:scope-fname #:scope-function #:scope-functions
+           #:scope-global-functions #:scope-global-vars #:scope-has-env #:scope-imports
+           #:scope-indirect-exports #:scope-kind #:scope-module #:scope-node #:scope-offsets
+           #:scope-param-count #:scope-parent #:scope-size #:scope-star-exports #:scope-strict
+           #:scope-tdz-slots #:scope-vars #:special-var #:var #:var-cell #:var-data #:var-depth
+           #:var-index #:var-kind #:var-name #:var-scope))
+(in-package :clairn/js/scope)
 
 (defstruct (scope (:constructor %make-scope (kind parent)))
   kind                  ; :function :script :module :eval :block :catch :class :with :switch :for

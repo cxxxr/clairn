@@ -12,7 +12,20 @@
 ;;;; and property names are EQ; the reserved words and the contextual
 ;;;; keywords are EQ to the global strings of *LX-WORDS*.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/lexer
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/unicode-id #:id-continue-code-p #:id-start-code-p
+                #:js-line-terminator-code-p #:js-whitespace-code-p)
+  (:export #:*js-s-anonymous* #:*js-s-arguments* #:*js-s-async* #:*js-s-constructor*
+           #:*js-s-default* #:*js-s-eval* #:*js-s-in* #:*js-s-proto* #:*js-s-prototype* #:*lx-end*
+           #:*lx-last-end* #:*lx-line* #:*lx-pos* #:*lx-regex-flags* #:*lx-src* #:*lx-tend*
+           #:*lx-tesc* #:*lx-tk* #:*lx-tline* #:*lx-tnl* #:*lx-toctal* #:*lx-tpl-cooked*
+           #:*lx-tpl-error-pos* #:*lx-tpl-raw* #:*lx-tprec* #:*lx-tstart* #:*lx-tt* #:*lx-tv*
+           #:js-reserved-word-p #:js-syntax-error #:js-syntax-error-line #:js-syntax-error-message
+           #:lx-colon-follows-p #:lx-error #:lx-integer-string #:lx-intern #:lx-js-string
+           #:lx-line-column #:lx-next #:lx-number-string #:lx-peek #:lx-rescan-regex
+           #:lx-scan-template #:lx-skip-hashbang #:lx-with-source #:lx-word))
+(in-package :clairn/js/lexer)
 
 (deftype lx-string () '(simple-array character (*)))
 

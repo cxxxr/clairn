@@ -2,7 +2,19 @@
 ;;;; objects.  (Arrays are handled in objects.lisp; proxies, typed arrays,
 ;;;; module namespaces and host objects have their own files.)
 
-(in-package :clairn.js)
+(defpackage :clairn/js/exotics
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/types #:*realm* #:+attr-enumerable+ #:+attr-none+ #:+no-slots+
+                #:accessor-descriptor-p #:arguments-env #:arguments-map #:copy-descriptor
+                #:desc-value #:desc-writable #:key #:make-descriptor #:make-js-wrapper
+                #:make-vtable #:present-p #:realm-string-prototype #:wrapper-value)
+  (:import-from :clairn/js/shapes #:root-shape)
+  (:import-from :clairn/js/objects #:descriptor-from #:ordinary-define-own-property
+                #:ordinary-delete #:ordinary-own #:ordinary-own-keys
+                #:validate-and-apply-descriptor)
+  (:import-from :clairn/js/convert #:char-string #:make-string-wrapper)
+  (:export #:*arguments-vtable* #:make-string-wrapper #:make-string-wrapper-with-proto))
+(in-package :clairn/js/exotics)
 
 ;;; ---- String objects
 

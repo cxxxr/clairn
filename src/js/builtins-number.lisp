@@ -1,7 +1,28 @@
 ;;;; Built-ins: Number, BigInt, the global functions on numbers (parseInt,
 ;;;; parseFloat, isNaN, isFinite) and on URIs (encodeURI..., escape, unescape).
 
-(in-package :clairn.js)
+(defpackage :clairn/js/builtins-number
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/float #:+-infinity+ #:+infinity+ #:+nan+ #:finite-p #:infinite-p
+                #:make-double-from-bits #:minus-zero-p #:nan-p)
+  (:import-from :clairn/js/numconv #:%integer-to-decimal-string #:%shortest-digits
+                #:bigint-to-js-string #:integer-to-double #:number-to-exponential #:number-to-fixed
+                #:number-to-js-string #:number-to-precision #:number-to-radix-string
+                #:parse-js-float #:parse-js-int #:string-to-js-bigint)
+  (:import-from :clairn/js/types #:*symbol-to-string-tag* #:+attr-configurable+ #:+attr-none+
+                #:intrinsic #:js-bigint-p #:js-bigint-value #:js-string-p #:js-wrapper-p
+                #:make-js-bigint #:realm #:realm-bigint-prototype #:realm-global
+                #:realm-number-prototype #:smi-p #:wrapper-value)
+  (:import-from :clairn/js/shapes #:put)
+  (:import-from :clairn/js/convert #:display #:flat #:make-wrapper #:norm-number #:to-index
+                #:to-int32 #:to-integer-or-infinity #:to-number #:to-numeric #:to-primitive
+                #:to-string)
+  (:import-from :clairn/js/function #:&argc #:defnative #:get-prototype-from-constructor
+                #:make-native-constructor #:native #:throw-error #:throw-range-error
+                #:throw-syntax-error #:throw-type-error)
+  (:import-from :clairn/js/realm #:defglobal #:define-realm-initializer)
+  (:export #:to-bigint))
+(in-package :clairn/js/builtins-number)
 
 ;;; ---- helpers
 

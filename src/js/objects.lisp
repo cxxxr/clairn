@@ -5,7 +5,43 @@
 ;;;; A KEY argument is always a property key: a non-negative integer (an
 ;;;; array index), a PKEY or a JS-SYMBOL.  See TO-PROPERTY-KEY.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/objects
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/types #:*depth* #:*exception* #:*vm* #:+attr-accessor+
+                #:+attr-configurable+ #:+attr-default+ #:+attr-enumerable+ #:+attr-writable+
+                #:accessor #:accessor-descriptor-p #:accessor-getter #:accessor-setter
+                #:data-descriptor-p #:desc-configurable #:desc-enumerable #:desc-getter
+                #:desc-setter #:desc-value #:desc-writable #:fn-call #:fn-construct
+                #:js-array-length #:js-array-length-writable #:js-array-p #:js-function-p
+                #:js-object-p #:js-set #:js-symbol-p #:js-symbol-registry-key #:key #:make-accessor
+                #:make-descriptor #:obj-elements #:obj-shape #:obj-slots #:pkey-name #:present-p
+                #:prop-cell-attrs #:prop-cell-p #:prop-cell-value #:shape #:shape-dict
+                #:shape-extensible #:shape-info #:shape-key #:shape-parent #:shape-proto
+                #:shape-vtable #:vm #:vm-depth #:vm-positions #:vm-throw-position #:vm-throw-value
+                #:vtable-define-own-property #:vtable-delete #:vtable-get #:vtable-get-own-property
+                #:vtable-get-prototype-of #:vtable-has-property #:vtable-is-extensible
+                #:vtable-own-keys #:vtable-prevent-extensions #:vtable-set
+                #:vtable-set-prototype-of)
+  (:import-from :clairn/js/shapes #:%hole #:add-property #:change-property-attrs #:element-keys
+                #:element-own #:element-remove #:element-store #:info-attrs #:info-index
+                #:object-to-dictionary #:remove-property #:set-array-length
+                #:set-object-shape-proto #:shape-key-list #:shape-lookup)
+  (:export #:%call #:%js-throw #:%lazy #:%private #:%thrown #:call-getter #:call0 #:call1 #:call2
+           #:call3 #:callable-p #:constructor-p #:create-data-property
+           #:create-data-property-or-throw #:define-data-property #:descriptor-from #:exotic-get
+           #:get-method #:get-named #:has-own-property #:js-define-own-property #:js-delete
+           #:js-delete-or-throw #:js-get #:js-get-own-property #:js-get-prototype-of
+           #:js-has-property #:js-is-extensible #:js-own-keys #:js-prevent-extensions #:js-put
+           #:js-set #:js-set-prototype-of #:js-throw #:js-try #:key-display #:key-to-value
+           #:mark-position #:mark-position-if #:ordinary-define-own-property #:ordinary-delete
+           #:ordinary-own #:ordinary-own-keys #:ordinary-prevent-extensions #:ordinary-store
+           #:own-enumerable-string-keys #:own-property #:set-integrity-level #:set-on-receiver
+           #:test-integrity-level #:validate-and-apply-descriptor)
+  ;; Forward declarations: this file calls these first; their definitions are in convert.lisp,
+  ;; function.lisp (which import them from here).
+  (:export #:get-value #:integer-to-js-string #:materialize-lazy #:norm-int #:same-value
+           #:throw-not-callable #:throw-range-error #:throw-type-error #:to-number #:to-uint32))
+(in-package :clairn/js/objects)
 
 ;;; ---- throwing
 

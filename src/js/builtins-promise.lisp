@@ -8,7 +8,25 @@
 ;;;; `then` goes further and, for the intrinsic constructor, makes no
 ;;;; function object at all.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/builtins-promise
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/types #:*realm* #:*symbol-species* #:*symbol-to-string-tag*
+                #:+attr-configurable+ #:+attr-hidden+ #:intrinsic #:js-object-p #:js-promise-p
+                #:key #:realm #:realm-aggregate-error-prototype #:realm-promise-constructor
+                #:realm-promise-prototype)
+  (:import-from :clairn/js/shapes #:make-array-from-vector #:make-object #:put)
+  (:import-from :clairn/js/objects #:call0 #:call1 #:call2 #:callable-p #:constructor-p
+                #:create-data-property-or-throw #:define-data-property #:js-get #:js-throw #:js-try)
+  (:import-from :clairn/js/convert #:display #:get-value #:truthy)
+  (:import-from :clairn/js/function #:%construct #:&args #:&fn #:apply-vector #:defgetter
+                #:defnative #:display-callee #:get-prototype-from-constructor #:make-error-object
+                #:make-native-constructor #:make-native-function #:native #:species-constructor
+                #:throw-type-error)
+  (:import-from :clairn/js/iteration #:get-iterator #:iterator-close-quietly)
+  (:import-from :clairn/js/promise #:make-resolving-functions #:new-promise #:promise-then-native
+                #:reject-promise #:resolve-promise)
+  (:import-from :clairn/js/realm #:defglobal #:define-realm-initializer))
+(in-package :clairn/js/builtins-promise)
 
 (defun promise-capability (constructor)
   "NewPromiseCapability: three values, the promise and its resolve and

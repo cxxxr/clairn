@@ -14,7 +14,44 @@
 ;;;; A call of an imported JavaScript function goes through JavaScript and
 ;;;; may come back here: that is a new WASM-RUN.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/wasm-exec
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/float #:+nan+ #:double-bits #:double-to-float32-bits #:f64* #:f64+
+                #:f64- #:f64/ #:finite-p #:float32-bits-to-double #:infinite-p #:js-fround
+                #:make-double-from-bits #:nan-p)
+  (:import-from :clairn/js/numconv #:integer-to-double)
+  (:import-from :clairn/js/types #:arraybuffer-data #:arraybuffer-detach-key #:code #:intrinsic
+                #:js-bigint-value #:js-native-p #:js-object-p #:js-wasm-table #:make-js-bigint
+                #:native-data #:wasm-global-value #:wasm-memory-buffer #:wasm-memory-maximum
+                #:wasm-table-entries #:wasm-table-maximum)
+  (:import-from :clairn/js/objects #:js-throw)
+  (:import-from :clairn/js/convert #:norm-int #:norm-number #:to-double #:to-int32)
+  (:import-from :clairn/js/function #:apply-vector #:count-step #:make-error-object
+                #:throw-range-error #:throw-type-error)
+  (:import-from :clairn/js/iteration #:iterable-to-list)
+  (:import-from :clairn/js/builtins-number #:to-bigint)
+  (:import-from :clairn/js/builtins-string #:vpush)
+  (:import-from :clairn/js/builtins-typedarray #:*no-bytes* #:buffer-length #:detach-array-buffer
+                #:make-array-buffer-object #:make-byte-block #:ta-bytes)
+  (:import-from :clairn/js/wasm-module #:+wasm-max-pages+ #:+wasm-max-table-size+
+                #:+wasm-page-size+ #:wasm-code-code #:wasm-code-local-inits #:wasm-code-max-height
+                #:wasm-code-nlocals #:wasm-code-nparams #:wasm-code-type #:wasm-data-bytes
+                #:wasm-data-memory #:wasm-data-mode #:wasm-data-offset #:wasm-elem-inits
+                #:wasm-elem-mode #:wasm-elem-offset #:wasm-elem-table #:wasm-functype-key
+                #:wasm-functype-params #:wasm-functype-results #:wasm-import-kind
+                #:wasm-module-codes #:wasm-module-datas #:wasm-module-elems
+                #:wasm-module-func-types #:wasm-module-globals #:wasm-module-imports
+                #:wasm-module-memories #:wasm-module-start #:wasm-module-tables #:wasm-module-types)
+  (:export #:+wasm-memory-limit+ #:js-to-wasm-value #:make-wasm-func #:wasm-func-index
+           #:wasm-func-js #:wasm-func-p #:wasm-func-type #:wasm-instance-funcs
+           #:wasm-instance-globals #:wasm-instance-memories #:wasm-instance-module
+           #:wasm-instance-tables #:wasm-instantiate-module #:wasm-invoke #:wasm-memory-grow
+           #:wasm-memory-new-buffer #:wasm-memory-pages #:wasm-table-grow #:wasm-to-js-value)
+  ;; Forward declarations: this file calls these first; their definitions are in builtins-wasm.lisp
+  ;; (which import them from here).
+  (:export #:make-wasm-global-object #:make-wasm-memory-object #:make-wasm-table-object
+           #:wasm-exported-function))
+(in-package :clairn/js/wasm-exec)
 
 (defstruct wasm-func
   type                                  ; WASM-FUNCTYPE

@@ -6,7 +6,73 @@
 ;;;; vector and detaching installs an empty one, so the vector is fetched
 ;;;; from the buffer at every access.  Elements are little-endian.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/builtins-typedarray
+  (:use :cl :clairn.util)
+  (:import-from :clairn/encoding #:get-encoding #:make-stream-decoder #:stream-decode
+                #:stream-decoder-reset)
+  (:import-from :clairn/js/float #:+-infinity+ #:+infinity+ #:+nan+ #:double-bits
+                #:double-to-float32-bits #:infinite-p #:make-double-from-bits #:minus-zero-p
+                #:nan-p)
+  (:import-from :clairn/js/unicode #:combine-surrogates #:high-surrogate-code-p
+                #:lisp-string-to-utf16 #:low-surrogate-code-p #:surrogate-code-p
+                #:utf16-to-lisp-string #:utf8-decode-to-utf16 #:utf8-decode-to-utf16-lenient
+                #:utf8-encode-utf16)
+  (:import-from :clairn/js/numconv #:string-to-js-bigint #:string-to-js-number)
+  (:import-from :clairn/js/types #:*realm* #:*symbol-iterator* #:*symbol-species*
+                #:*symbol-to-string-tag* #:+attr-accessor+ #:+attr-configurable+ #:+attr-hidden+
+                #:+attr-none+ #:+attr-writable+ #:+no-slots+ #:accessor-descriptor-p
+                #:accessor-setter #:arraybuffer-data #:arraybuffer-detach-key
+                #:arraybuffer-detached #:arraybuffer-max-length #:arraybuffer-shared #:code
+                #:dataview-buffer #:dataview-length #:dataview-offset #:date-time
+                #:desc-configurable #:desc-enumerable #:desc-value #:desc-writable #:error-stack
+                #:host-object-p #:intern-key #:intrinsic #:js-arguments-p #:js-array-length
+                #:js-array-p #:js-arraybuffer-p #:js-bigint-p #:js-bigint-value #:js-dataview-p
+                #:js-date-p #:js-error-p #:js-finalization-registry-p #:js-function-p
+                #:js-generator-p #:js-iterator-object-p #:js-map-p #:js-module-namespace-p
+                #:js-object #:js-object-p #:js-promise-p #:js-proxy-p #:js-regexp-p #:js-set-p
+                #:js-string-p #:js-symbol-p #:js-typed-array-p #:js-wasm-global-p
+                #:js-wasm-instance-p #:js-wasm-memory-p #:js-wasm-module-p #:js-wasm-table-p
+                #:js-weakmap-p #:js-weakref-p #:js-weakset-p #:js-wrapper-p #:key #:make-descriptor
+                #:make-js-arraybuffer #:make-js-bigint #:make-js-dataview #:make-js-typed-array
+                #:make-vtable #:obj-elements #:obj-shape #:obj-slots #:pkey-name #:present-p
+                #:realm #:realm-array-prototype #:realm-bigint-prototype #:realm-boolean-prototype
+                #:realm-error-prototype #:realm-eval-error-prototype #:realm-global #:realm-hooks
+                #:realm-number-prototype #:realm-object-prototype #:realm-range-error-prototype
+                #:realm-reference-error-prototype #:realm-syntax-error-prototype
+                #:realm-type-error-prototype #:realm-uri-error-prototype #:regexp-flags
+                #:regexp-source #:shape #:shape-proto #:source #:ta-buffer #:ta-kind #:ta-length
+                #:ta-offset #:ta-shift #:ta-simple #:wasm-module-object-module #:wrapper-value)
+  (:import-from :clairn/js/shapes #:add-property #:array-dense-p #:get-slot-value #:info-index
+                #:make-array-object #:make-object #:put #:root-shape #:shape-lookup)
+  (:import-from :clairn/js/objects #:%call #:call-getter #:call0 #:call1 #:call2 #:call3
+                #:callable-p #:constructor-p #:create-data-property #:define-data-property
+                #:descriptor-from #:get-method #:has-own-property #:js-get #:js-get-prototype-of
+                #:js-has-property #:js-put #:js-set #:js-throw #:ordinary-define-own-property
+                #:ordinary-delete #:ordinary-own #:ordinary-own-keys #:ordinary-prevent-extensions
+                #:own-enumerable-string-keys #:own-property #:set-on-receiver)
+  (:import-from :clairn/js/convert #:display #:double-to-int32 #:flat #:get-value #:js-strict-equal
+                #:length-of #:make-wrapper #:norm-int #:norm-number #:relative-index
+                #:same-value-zero #:to-double #:to-index #:to-integer-or-infinity #:to-number
+                #:to-object #:to-primitive #:to-string #:truthy)
+  (:import-from :clairn/js/function #:&argc #:&args #:construct-vector #:defgetter #:defnative
+                #:error-stack-string #:get-prototype-from-constructor #:make-error-object
+                #:make-native-constructor #:make-native-function #:native #:species-constructor
+                #:throw-range-error #:throw-syntax-error #:throw-type-error #:with-call-depth)
+  (:import-from :clairn/js/iteration #:array-iteration-pristine-p #:get-iterator-from-method
+                #:iterable-to-list #:iterator-step)
+  (:import-from :clairn/js/exotics #:make-string-wrapper)
+  (:import-from :clairn/js/realm #:defglobal #:define-realm-initializer)
+  (:import-from :clairn/js/compile-core #:label)
+  (:import-from :clairn/js/compile-expr #:typed-array-get #:typed-array-set)
+  (:import-from :clairn/js/builtins-object #:object-to-string)
+  (:import-from :clairn/js/builtins-iterator #:make-array-iterator #:typed-array-length-or-throw)
+  (:export #:*no-bytes* #:*structured-clone-for-storage* #:buffer-length #:buffer-source-bytes
+           #:detach-array-buffer #:make-array-buffer #:make-array-buffer-object #:make-byte-block
+           #:make-typed-array #:make-uint8-array #:structured-clone #:ta-bytes)
+  ;; Forward declarations: this file calls these first; their definitions are in builtins-wasm.lisp
+  ;; (which import them from here).
+  (:export #:wasm-new-module-object))
+(in-package :clairn/js/builtins-typedarray)
 
 (deftype ta-bytes () '(simple-array (unsigned-byte 8) (*)))
 
@@ -1708,9 +1774,9 @@ which more bytes could complete."
 (defun text-decoder-decode-other (state bytes stream)
   "Decode BYTES with the decoder of clairn.encoding that STATE has."
   (multiple-value-bind (string errors)
-      (clairn.encoding:stream-decode (tds-decoder state) bytes :stream stream)
+      (stream-decode (tds-decoder state) bytes :stream stream)
     (when (and errors (tds-fatal state))
-      (clairn.encoding:stream-decoder-reset (tds-decoder state))
+      (stream-decoder-reset (tds-decoder state))
       (setf (tds-bom-seen state) nil)
       (throw-type-error "The encoded data was not valid for encoding ~A"
                         (ascii-downcase (tds-encoding state))))
@@ -1805,7 +1871,7 @@ which more bytes could complete."
 (defun text-decoder-encoding (label)
   "The name of the encoding that LABEL names, or NIL when TextDecoder does
 not take it (an unknown label or one of the replacement encoding)."
-  (let ((name (clairn.encoding:get-encoding
+  (let ((name (get-encoding
                (string-trim '(#\Tab #\Newline #\Page #\Return #\Space) label))))
     (and name (string/= name "replacement") name)))
 
@@ -1871,7 +1937,7 @@ not take it (an unknown label or one of the replacement encoding)."
                     (let ((state (make-text-decoder-state
                                   :encoding encoding
                                   :decoder (and (string/= encoding "UTF-8")
-                                                (clairn.encoding:make-stream-decoder encoding)))))
+                                                (make-stream-decoder encoding)))))
                       (when (js-object-p options)
                         (setf (tds-fatal state) (truthy (js-get options (key "fatal")))
                               (tds-ignore-bom state) (truthy (js-get options (key "ignoreBOM")))))

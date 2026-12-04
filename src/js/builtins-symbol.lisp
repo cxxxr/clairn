@@ -1,6 +1,18 @@
 ;;;; Built-ins: Symbol and Boolean.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/builtins-symbol
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/types #:*symbol-to-primitive* #:*symbol-to-string-tag*
+                #:*well-known-symbols* #:+attr-configurable+ #:+attr-none+ #:intrinsic
+                #:js-symbol-p #:js-symbol-registry-key #:js-wrapper-p #:key #:make-js-symbol
+                #:pkey-name #:realm #:realm-boolean-prototype #:realm-symbol-prototype
+                #:wrapper-value)
+  (:import-from :clairn/js/shapes #:put)
+  (:import-from :clairn/js/convert #:display #:make-wrapper #:to-string #:truthy)
+  (:import-from :clairn/js/function #:defgetter #:defnative #:get-prototype-from-constructor
+                #:make-native-constructor #:make-native-function #:native #:throw-type-error)
+  (:import-from :clairn/js/realm #:defglobal #:define-realm-initializer))
+(in-package :clairn/js/builtins-symbol)
 
 ;;; ---- Symbol
 

@@ -13,7 +13,15 @@
 ;;;;
 ;;;; Needs float.lisp and JS-WHITESPACE-CHAR-P of unicode.lisp.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/numconv
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/float #:+-infinity+ #:+infinity+ #:+nan+ #:infinite-p #:nan-p)
+  (:import-from :clairn/js/unicode #:js-whitespace-char-p)
+  (:export #:%integer-to-decimal-string #:%ratio-to-double #:%round-to-double #:%shortest-digits
+           #:bigint-to-js-string #:integer-to-double #:number-to-exponential #:number-to-fixed
+           #:number-to-js-string #:number-to-precision #:number-to-radix-string #:parse-js-float
+           #:parse-js-int #:scan-js-decimal #:string-to-js-bigint #:string-to-js-number))
+(in-package :clairn/js/numconv)
 
 ;;; ---- powers of ten
 

@@ -1,6 +1,35 @@
 ;;;; Running scripts; direct and indirect eval; the Function constructor.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/eval
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/lexer #:js-syntax-error #:js-syntax-error-line #:js-syntax-error-message)
+  (:import-from :clairn/js/parser #:*ps-offsets* #:make-offset-log)
+  (:import-from :clairn/js/parser-stmt #:parse-function-constructor #:parse-script)
+  (:import-from :clairn/js/types #:*realm* #:+attr-accessor+ #:+attr-configurable+
+                #:+attr-enumerable+ #:+attr-writable+ #:binding-value #:code #:fn-realm
+                #:js-string-p #:key #:make-binding #:make-descriptor #:make-source-with-offsets
+                #:obj-shape #:pkey-name #:realm #:realm-global #:realm-lexicals #:shape-proto
+                #:source #:source-column-offset #:source-line-offset #:source-offsets)
+  (:import-from :clairn/js/shapes #:replace-dictionary-shape #:set-object-shape-proto)
+  (:import-from :clairn/js/objects #:has-own-property #:js-define-own-property #:js-is-extensible
+                #:js-put #:own-property)
+  (:import-from :clairn/js/convert #:flat #:to-string)
+  (:import-from :clairn/js/function #:get-prototype-from-constructor #:make-closure
+                #:throw-syntax-error #:throw-type-error)
+  (:import-from :clairn/js/scope #:%make-scope #:*current-source* #:*loop-depth* #:*scope*
+                #:analyze-function #:analyze-program #:function-like-p #:function-node-code
+                #:layout-function #:lexical-kind-p #:name-key #:pattern-names #:scope
+                #:scope-annexb-names #:scope-annexb-skipped #:scope-arrow #:scope-body-scope
+                #:scope-depth #:scope-dynamic-slot #:scope-find #:scope-function #:scope-functions
+                #:scope-global-functions #:scope-global-vars #:scope-kind #:scope-node
+                #:scope-parent #:scope-size #:scope-strict #:scope-tdz-slots #:scope-vars #:var
+                #:var-cell #:var-data #:var-index #:var-kind #:var-name #:var-scope)
+  (:import-from :clairn/js/compile-core #:%make-ctx #:%tdz #:*cscope* #:*ctx* #:*labels*
+                #:*pending-labels* #:compile-statements #:env-up)
+  (:import-from :clairn/js/compile-expr #:concat-strings #:direct-eval)
+  (:export #:compile-top-level #:create-dynamic-function #:indirect-eval #:run-script
+           #:syntax-error-to-js #:with-syntax-errors))
+(in-package :clairn/js/eval)
 
 (defun syntax-error-to-js (condition)
   "Throw the SyntaxError object for a JS-SYNTAX-ERROR condition."

@@ -1,6 +1,24 @@
 ;;;; The compiler, part 3: destructuring patterns.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/compile-pattern
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/types #:%make-object #:*depth* #:*exception* #:*vm* #:+no-slots+
+                #:js-array-length #:js-array-p #:key #:realm #:realm-object-shape #:vm)
+  (:import-from :clairn/js/shapes #:make-array-from-vector #:make-array-object)
+  (:import-from :clairn/js/objects #:%js-throw #:%thrown #:js-throw)
+  (:import-from :clairn/js/convert #:display #:get-value #:string-to-key #:to-property-key)
+  (:import-from :clairn/js/function #:throw-type-error)
+  (:import-from :clairn/js/iteration #:array-iteration-pristine-p #:get-iterator #:iterator-close
+                #:iterator-close-quietly #:iterator-step)
+  (:import-from :clairn/js/scope #:name-key)
+  (:import-from :clairn/js/compile-core #:*ctx* #:compile-binding-pattern #:compile-id-set
+                #:compile-named-expr #:compile-special-get #:ctx-realm #:node-position #:strict-p)
+  (:import-from :clairn/js/compile-expr #:compile-expr #:compile-invalid-target
+                #:compile-private-name #:compile-reference #:copy-data-properties #:ic #:ic-load
+                #:ic-store #:index-load #:index-store #:iterable-site #:make-ic #:private-set
+                #:super-set)
+  (:export #:*pattern-initializer* #:compile-binding-pattern #:iterable-site))
+(in-package :clairn/js/compile-pattern)
 
 (defun compile-target-set (target)
   "A (lambda (env value)) assigning to the simple assignment target TARGET."

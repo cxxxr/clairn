@@ -6,14 +6,14 @@
 
 (defun js (text)
   "The value of the script TEXT, shown as a Lisp string."
-  (let ((realm (or *test-realm* (setf *test-realm* (clairn.js::make-realm)))))
+  (let ((realm (or *test-realm* (setf *test-realm* (clairn/js/realm::make-realm)))))
     (handler-case
-        (clairn.js::with-realm (realm)
-          (let ((v (clairn.js::run-script (clairn.js::lisp-string-to-utf16 text))))
-            (clairn.js::run-microtasks)
-            (clairn.js::inspect-value v 1)))
-      (clairn.js::js-condition (c)
-        (format nil "THROW ~A" (clairn.js::js-condition-message c))))))
+        (clairn/js/realm::with-realm (realm)
+          (let ((v (clairn/js/eval::run-script (clairn/js/unicode::lisp-string-to-utf16 text))))
+            (clairn/js/promise::run-microtasks)
+            (clairn/js/builtins-global::inspect-value v 1)))
+      (clairn/js/realm::js-condition (c)
+        (format nil "THROW ~A" (clairn/js/realm::js-condition-message c))))))
 
 (deftest engine-basics
   (is-equal "3" (js "1+2"))

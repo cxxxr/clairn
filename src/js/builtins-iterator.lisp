@@ -1,6 +1,33 @@
 ;;;; Built-ins: the iterator prototypes, array iterators, generator objects.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/builtins-iterator
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/types #:*realm* #:*symbol-async-iterator* #:*symbol-iterator*
+                #:*symbol-to-string-tag* #:+attr-configurable+ #:+no-slots+
+                #:generator-continuation #:intrinsic #:iterobj-data #:iterobj-index #:iterobj-kind
+                #:iterobj-target #:js-array-length #:js-array-p #:js-generator-p
+                #:js-iterator-object-p #:js-object-p #:js-typed-array-p #:key
+                #:make-js-iterator-object #:realm #:realm-array-iterator-prototype
+                #:realm-array-prototype #:realm-async-generator-prototype
+                #:realm-async-iterator-prototype #:realm-generator-prototype
+                #:realm-iterator-prototype)
+  (:import-from :clairn/js/shapes #:make-array-from-list #:make-object #:put #:root-shape)
+  (:import-from :clairn/js/objects #:call0 #:call1 #:get-method #:js-get #:js-throw #:js-try)
+  (:import-from :clairn/js/convert #:display #:length-of #:norm-int #:to-object #:truthy)
+  (:import-from :clairn/js/function #:&argc #:defnative #:make-native-function #:native
+                #:throw-type-error)
+  (:import-from :clairn/js/iteration #:iterator-close-quietly #:make-async-from-sync-iterator
+                #:make-iter-result)
+  (:import-from :clairn/js/promise #:new-promise #:promise-resolve-value #:promise-then-native
+                #:reject-promise #:resolve-promise)
+  (:import-from :clairn/js/realm #:define-realm-initializer)
+  (:import-from :clairn/js/compile-resumable #:async-generator-enqueue #:co-kind #:coroutine-p
+                #:generator-resume)
+  (:export #:make-array-iterator #:make-async-from-sync-iterator)
+  ;; Forward declarations: this file calls these first; their definitions are in
+  ;; builtins-typedarray.lisp (which import them from here).
+  (:export #:typed-array-length-or-throw))
+(in-package :clairn/js/builtins-iterator)
 
 (defun make-array-iterator (target kind)
   "An Array Iterator over TARGET; KIND is :values, :keys or :entries."

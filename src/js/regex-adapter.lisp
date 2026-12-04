@@ -1,7 +1,14 @@
 ;;;; The adapter to the regular expression engine (clairn.regex).
 ;;;; Everything the engine needs from it goes through this file.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/regex-adapter
+  (:use :cl :clairn.util)
+  (:import-from :clairn/regex)
+  (:import-from :clairn/js/lexer #:js-syntax-error)
+  (:import-from :clairn/js/function #:throw-range-error #:throw-syntax-error)
+  (:export #:regex-compile-or-syntax-error #:regex-compile-or-throw #:regex-exec
+           #:regex-group-count #:regex-group-names))
+(in-package :clairn/js/regex-adapter)
 
 (defun regex-compile (pattern flags)
   "Compile PATTERN with FLAGS (strings).  Two values: the compiled regex or

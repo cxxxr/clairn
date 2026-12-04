@@ -82,7 +82,7 @@
   (is-equal "'{\"locale\":\"ja-JP\",\"calendar\":\"gregory\",\"numberingSystem\":\"latn\",\"timeZone\":\"Asia/Tokyo\",\"hourCycle\":\"h23\",\"hour12\":false,\"dateStyle\":\"full\",\"timeStyle\":\"short\"}'"
             (js "JSON.stringify(new Intl.DateTimeFormat('ja-JP', {dateStyle: 'full', timeStyle: 'short'}).resolvedOptions())"))
   (is-equal "'UTC'" (js "new Intl.DateTimeFormat('en', {timeZone: 'utc'}).resolvedOptions().timeZone"))
-  (is-equal "'UTC'" (let ((clairn.js::*default-time-zone-offset* 0))
+  (is-equal "'UTC'" (let ((clairn/js/builtins-date::*default-time-zone-offset* 0))
                       (js "new Intl.DateTimeFormat().resolvedOptions().timeZone")))
   (is-equal "'[{\"type\":\"month\",\"value\":\"January\"},{\"type\":\"literal\",\"value\":\" \"},{\"type\":\"day\",\"value\":\"5\"},{\"type\":\"literal\",\"value\":\", \"},{\"type\":\"year\",\"value\":\"2024\"},{\"type\":\"literal\",\"value\":\" at \"},{\"type\":\"hour\",\"value\":\"1\"},{\"type\":\"literal\",\"value\":\":\"},{\"type\":\"minute\",\"value\":\"04\"},{\"type\":\"literal\",\"value\":\" \"},{\"type\":\"dayPeriod\",\"value\":\"PM\"}]'"
             (js "JSON.stringify(new Intl.DateTimeFormat('en-US', {dateStyle: 'long', timeStyle: 'short'}).formatToParts(new Date(2024, 0, 5, 13, 4, 5)))"))
@@ -181,9 +181,9 @@
             (js "JSON.stringify(['a'.localeCompare('b'), 'b'.localeCompare('a'), 'a'.localeCompare('a'), 'a'.localeCompare('A'), 'A'.localeCompare('a'), 'a'.localeCompare('á'), 'a'.localeCompare('B'), 'résumé'.localeCompare('resume'), 'a'.localeCompare('á', undefined, {sensitivity: 'base'}), '2'.localeCompare('10', undefined, {numeric: true}), '2'.localeCompare('10')])"))
   (is-equal "'{\"locale\":\"en\",\"usage\":\"sort\",\"sensitivity\":\"variant\",\"ignorePunctuation\":false,\"collation\":\"default\",\"numeric\":false,\"caseFirst\":\"false\"}'"
             (js "JSON.stringify(new Intl.Collator('en').resolvedOptions())"))
-  (is-equal 0 (clairn.js::locale-compare-strings "é" "é"))
-  (is-equal -1 (clairn.js::locale-compare-strings "file2" "file10" :numeric t))
-  (is-equal 0 (clairn.js::locale-compare-strings "ABC" "abc" :sensitivity :base)))
+  (is-equal 0 (clairn/js/builtins-intl::locale-compare-strings "é" "é"))
+  (is-equal -1 (clairn/js/builtins-intl::locale-compare-strings "file2" "file10" :numeric t))
+  (is-equal 0 (clairn/js/builtins-intl::locale-compare-strings "ABC" "abc" :sensitivity :base)))
 
 (def-jdi-test intl-plural-rules
   (is-equal "'other/other one/one other/two other/few other/other other/other other/other other/other other/one other/two other/few other/one other/other other/other'"
@@ -284,5 +284,5 @@
   (is-equal "THROW RangeError: Invalid key : x" (js "Intl.supportedValuesOf('x')"))
   ;; the default locale of the embedder
   (is-equal "'2024/1/5 ja-JP 1,234.5'"
-            (let ((clairn.js::*intl-default-locale* "ja-JP"))
+            (let ((clairn/js/builtins-intl::*intl-default-locale* "ja-JP"))
               (js "new Date(2024, 0, 5).toLocaleDateString() + ' ' + new Intl.DateTimeFormat().resolvedOptions().locale + ' ' + (1234.5).toLocaleString()"))))
