@@ -38,7 +38,7 @@
 (defun timing-keyword (value allowed default)
   (if (nullish value)
       default
-      (let ((k (find (ascii-downcase (str value)) allowed :key #'string-downcase
+      (let ((k (find (ascii-downcase (str value)) allowed :key #'ascii-downcase
                      :test #'string=)))
         (if k
             (intern (string-upcase k) :keyword)
@@ -285,7 +285,7 @@ frame (to be replaced, or to finish), unless it is idle or removed."
         (let ((up nil))
           (loop for c across name
                 do (cond ((char= c #\-) (setf up t))
-                         (up (write-char (char-upcase c) out) (setf up nil))
+                         (up (write-char (ascii-upcase-char c) out) (setf up nil))
                          (t (write-char c out))))))))
 
 (defnative "animCommit" (id)

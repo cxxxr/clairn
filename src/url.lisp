@@ -174,7 +174,7 @@
   (let ((radix 10) (start 0) (n (length string)))
     (when (zerop n) (return-from parse-ipv4-number nil))
     (cond ((and (>= n 2) (char= (char string 0) #\0)
-                (char-equal (char string 1) #\x))
+                (char= (ascii-downcase-char (char string 1)) #\x))
            (setf radix 16 start 2))
           ((and (>= n 2) (char= (char string 0) #\0))
            (setf radix 8 start 1)))
@@ -197,7 +197,7 @@
            (or (every #'ascii-digit-p last)
                (and (>= (length last) 2)
                     (char= (char last 0) #\0)
-                    (char-equal (char last 1) #\x)
+                    (char= (ascii-downcase-char (char last 1)) #\x)
                     (parse-ipv4-number last)
                     t))))))
 
@@ -357,7 +357,7 @@
                                  ((#\IDEOGRAPHIC_FULL_STOP #\FULLWIDTH_FULL_STOP) #\.)
                                  (t (if (< (char-code c) 128)
                                         (ascii-downcase-char c)
-                                        (char-downcase c)))))
+                                        (char-downcase c))))) ; unicode-case (IDNA)
                      domain)))
     (if (every (lambda (c) (< (char-code c) 128)) domain)
         domain

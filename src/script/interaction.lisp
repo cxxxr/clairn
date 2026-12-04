@@ -1711,7 +1711,7 @@ changed."
          (let ((name (string-downcase (symbol-name key))))
            (if (= (length name) 1)
                (key-description (char name 0))
-               (values (string-capitalize name) (string-capitalize name) 0))))))
+               (values (string-capitalize name) (string-capitalize name) 0)))))) ; unicode-case (a symbol name)
 
 (defun dispatch-key-event (window type key &key ctrl shift alt meta target)
   "Dispatch a trusted keyboard event at the focused element (or the body).
@@ -1799,7 +1799,7 @@ key that moves the caret): the selection is backward when MOVING is before."
                  (decf exponent) (incf digits) (incf fraction) (incf i))
         (when (zerop fraction) (return-from parse-html-float nil))))
     (when (zerop digits) (return-from parse-html-float nil))
-    (when (and (< i n) (char-equal (char string i) #\e))
+    (when (and (< i n) (char= (ascii-downcase-char (char string i)) #\e))
       (incf i)
       (let ((sign 1) (e 0) (seen nil))
         (when (and (< i n) (member (char string i) '(#\+ #\-)))

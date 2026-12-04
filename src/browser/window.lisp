@@ -3616,7 +3616,7 @@ draws the window.  True; NIL when COMMAND is none of these (nothing is done)."
       ((string= name "key")
        (let* ((parts (split-string rest #\+))
               ;; ("Ctrl++": the last part is empty)
-              (key (intern (if (string= (lastcar parts) "") "+" (string-upcase (lastcar parts)))
+              (key (intern (if (string= (lastcar parts) "") "+" (string-upcase (lastcar parts))) ; unicode-case (a keyword)
                            :keyword)))
          (funcall event-fn browser
                   (list :key key

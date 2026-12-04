@@ -52,7 +52,7 @@ after it; NIL when there is none."
                  (incf digits) (decf scale) (incf i)))
       (when (zerop digits)
         (return-from svg-scan-number nil))
-      (when (and (< (1+ i) n) (char-equal (char string i) #\e)
+      (when (and (< (1+ i) n) (char= (ascii-downcase-char (char string i)) #\e)
                  (or (digit-char-p (char string (1+ i)))
                      (and (< (+ i 2) n) (find (char string (1+ i)) "+-")
                           (digit-char-p (char string (+ i 2))))))

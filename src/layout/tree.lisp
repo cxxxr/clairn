@@ -342,7 +342,7 @@ Second value: true when it is the placeholder."
   (if (or (< n 1) (> n 3999))
       (format nil "~D" n)
       (let ((s (format nil "~@R" n)))
-        (if upper s (string-downcase s)))))
+        (if upper s (ascii-downcase s)))))
 
 (defun alphabetic-numeral (n first-char)
   (if (< n 1)

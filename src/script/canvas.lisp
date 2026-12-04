@@ -296,7 +296,7 @@ flags) and the position after them."
         (incf i)
         (multiple-value-bind (numbers next) (svg-path-numbers string i)
           (setf i next)
-          (let ((relative (lower-case-p op)) (kind (char-upcase op)))
+          (let ((relative (lower-case-p op)) (kind (ascii-upcase-char op)))
             (flet ((take (k)
                      (when (< (length numbers) k) (return-from parse-svg-path
                                                      (reverse commands)))
@@ -352,7 +352,7 @@ flags) and the position after them."
                                                     (/= (fourth v) 0) (/= (fifth v) 0) ex ey)
                                    commands)
                              (setf x ex y ey last-control nil))))))
-                    (setf last-op (if (char= kind #\L) (char-upcase op) kind))
+                    (setf last-op (if (char= kind #\L) (ascii-upcase-char op) kind))
                     (when (null numbers) (return)))))))))
     (reverse commands)))
 

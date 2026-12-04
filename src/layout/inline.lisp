@@ -302,14 +302,14 @@ CJK punctuation and symbols)."
 
 (defun transform-text (string transform)
   (case transform
-    (:uppercase (string-upcase string))
-    (:lowercase (string-downcase string))
+    (:uppercase (string-upcase string)) ; unicode-case (text-transform)
+    (:lowercase (string-downcase string)) ; unicode-case
     (:capitalize
      (let ((result (copy-seq string)) (start t))
        (dotimes (i (length result) result)
          (let ((c (char result i)))
            (cond ((alpha-char-p c)
-                  (when start (setf (char result i) (char-upcase c)))
+                  (when start (setf (char result i) (char-upcase c))) ; unicode-case
                   (setf start nil))
                  ((or (ascii-whitespace-p c) (char= c (code-char #xA0))) (setf start t))
                  (t nil))))))
@@ -625,7 +625,7 @@ white space as its white-space property says."
                    (unless (eq smaller small)
                      (end-part)
                      (setf small smaller))
-                   (setf c (char-upcase c))))
+                   (setf c (char-upcase c)))) ; unicode-case (font-variant-caps)
                (cond (trim
                       ;; the character is a part of its own, in the same word
                       (end-part (and *last-char* (autospace-class (char-code *last-char*)) c))

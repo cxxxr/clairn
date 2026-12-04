@@ -66,6 +66,27 @@ if [ -n "$hits" ]; then
   echo "$hits"
   status=1
 fi
+# case conversion of names is ASCII only (clairn.util's ascii-downcase ...):
+# CL's case functions fold non-ASCII letters too.  Allowed: making a keyword
+# ((intern (string-upcase ...))), naming a symbol ((string-downcase
+# (symbol-name ...))), and lines marked "; unicode-case" (text-transform ...).
+hits=$(grep -rn --include='*.lisp' -E \
+         '\((n?string-(downcase|upcase|capitalize|equal|not-equal|lessp|greaterp)|char-(downcase|upcase|equal|not-equal|lessp|greaterp))[ )]' \
+         src | grep -v '^src/platform/' | grep -v '; unicode-case' |
+       grep -v -E '\(intern \(string-upcase|\(string-downcase \(symbol-name|intern \(format nil "[^"]*" \(string-upcase')
+if [ -n "$hits" ]; then
+  echo "CL's case conversion in the core (use ascii-downcase ..., or mark the line \"; unicode-case\"):"
+  echo "$hits"
+  status=1
+fi
+# input is octets decoded by clairn.encoding, not a stream's external format
+hits=$(grep -rn --include='*.lisp' -E ':external-format|\(read-line[ )]|\(read-char[ )]' src |
+       grep -v '^src/platform/')
+if [ -n "$hits" ]; then
+  echo "reads characters from a stream in the core (read octets and decode them with clairn.encoding):"
+  echo "$hits"
+  status=1
+fi
 if command -v mallet >/dev/null 2>&1; then
   # shellcheck disable=SC2086
   mallet --no-color ${files:-src app stele tests clairn.asd} || status=1
