@@ -20,7 +20,27 @@
 ;;;;
 ;;;; The clock is *CURRENT-TIME-FUNCTION* (tests bind it).
 
-(in-package :clairn.js)
+(defpackage :clairn/js/builtins-date
+  (:use :cl :clairn.util)
+  (:import-from :clairn.platform)
+  (:import-from :clairn/js/float #:+nan+ #:finite-p)
+  (:import-from :clairn/js/types #:*realm* #:*symbol-to-primitive* #:+attr-configurable+
+                #:+no-slots+ #:code #:date-time #:intrinsic #:js-date-p #:js-object-p #:js-string-p
+                #:key #:make-js-date #:realm #:realm-time-zone-offset-hook)
+  (:import-from :clairn/js/shapes #:make-object #:put #:root-shape)
+  (:import-from :clairn/js/objects #:call0 #:js-get)
+  (:import-from :clairn/js/convert #:display #:flat #:ordinary-to-primitive #:to-number #:to-object
+                #:to-primitive #:to-string)
+  (:import-from :clairn/js/function #:&argc #:&args #:&fn #:defnative
+                #:get-prototype-from-constructor #:make-native-constructor #:make-native-function
+                #:native #:throw-range-error #:throw-type-error)
+  (:import-from :clairn/js/realm #:defglobal #:define-realm-initializer)
+  (:export #:current-time-value #:date-fields #:default-time-zone-name #:pad-integer #:strcat
+           #:time-clip #:time-value-number #:time-zone-at)
+  ;; Forward declarations: this file calls these first; their definitions are in builtins-intl.lisp
+  ;; (which import them from here).
+  (:export #:intl-format-date))
+(in-package :clairn/js/builtins-date)
 
 ;;; ---- the clock and the time zone
 

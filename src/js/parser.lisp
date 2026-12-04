@@ -25,7 +25,34 @@
 ;;;;   PS-PARSE-ASSIGN parses an expression that cannot be a pattern (it
 ;;;;   settles the variables), PS-PARSE-ASSIGN-RAW one that still may.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/parser
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/lexer #:*js-s-arguments* #:*js-s-async* #:*js-s-eval* #:*js-s-in*
+                #:*js-s-proto* #:*lx-last-end* #:*lx-regex-flags* #:*lx-src* #:*lx-tend*
+                #:*lx-tesc* #:*lx-tk* #:*lx-tline* #:*lx-tnl* #:*lx-toctal* #:*lx-tpl-cooked*
+                #:*lx-tpl-error-pos* #:*lx-tpl-raw* #:*lx-tprec* #:*lx-tstart* #:*lx-tt* #:*lx-tv*
+                #:js-reserved-word-p #:lx-error #:lx-integer-string #:lx-intern #:lx-next
+                #:lx-number-string #:lx-peek #:lx-rescan-regex #:lx-scan-template #:lx-word)
+  (:export #:*ps-arrow-no-in* #:*ps-arrow-node* #:*ps-arrow-start* #:*ps-await-ident-pos*
+           #:*ps-await-pos* #:*ps-await-reserved* #:*ps-class-private* #:*ps-cover-need*
+           #:*ps-cover-need-proto* #:*ps-cover-no-assign* #:*ps-cover-no-bind* #:*ps-depth*
+           #:*ps-has-eval* #:*ps-in-async* #:*ps-in-function* #:*ps-in-generator* #:*ps-in-loop*
+           #:*ps-in-module* #:*ps-in-params* #:*ps-in-switch* #:*ps-labels* #:*ps-new-target-ok*
+           #:*ps-no-arguments* #:*ps-offsets* #:*ps-outer-private-names* #:*ps-strict*
+           #:*ps-super-call-ok* #:*ps-super-prop-ok* #:*ps-yield-pos* #:+ps-max-depth+
+           #:make-offset-log #:offset-log-count #:offset-log-entries #:offset-log-index-after
+           #:ps-check-assign-target #:ps-check-ident #:ps-check-ident-kind #:ps-check-strict-name
+           #:ps-collecting #:ps-cover-need-error #:ps-declare-private #:ps-expect #:ps-ident-kind
+           #:ps-invalid-pattern #:ps-name-token-p #:ps-note #:ps-note-pattern #:ps-note-start
+           #:ps-parse-assign #:ps-parse-assign-raw #:ps-parse-binding-element
+           #:ps-parse-binding-ident #:ps-parse-binding-target #:ps-parse-expression
+           #:ps-parse-primary #:ps-parse-property-key #:ps-parse-subscripts #:ps-semicolon
+           #:ps-settle #:ps-to-assign-pattern #:ps-unexpected #:ps-with-depth #:ps-word-p)
+  ;; Forward declarations: this file calls these first; their definitions are in parser-stmt.lisp
+  ;; (which import them from here).
+  (:export #:ps-parse-arrow-rest #:ps-parse-class #:ps-parse-function-expression
+           #:ps-parse-function-rest))
+(in-package :clairn/js/parser)
 
 ;;; ---- the context
 

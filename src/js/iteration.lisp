@@ -1,6 +1,24 @@
 ;;;; The iteration protocol, used by the compiler and the built-ins.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/iteration
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/types #:%make-object #:*depth* #:*exception* #:*realm*
+                #:*symbol-async-iterator* #:*symbol-iterator* #:+attr-default+ #:arguments-env
+                #:arguments-map #:intrinsic #:js-arguments-p #:js-array-length #:js-array-p
+                #:js-object-p #:key #:obj-elements #:realm #:realm-array-iterator-prototype
+                #:realm-object-shape #:shape)
+  (:import-from :clairn/js/shapes #:%hole #:array-dense-p #:get-slot-value #:shape-extend)
+  (:import-from :clairn/js/objects #:%js-throw #:%thrown #:call0 #:callable-p #:get-method
+                #:get-named #:js-get #:js-throw #:js-try #:mark-position-if)
+  (:import-from :clairn/js/convert #:display #:js-typeof #:length-of #:truthy)
+  (:import-from :clairn/js/function #:throw-type-error)
+  (:export #:%done #:array-iteration-pristine-p #:array-to-vector #:do-iterator #:get-iterator
+           #:get-iterator-from-method #:iterable-to-list #:iterator-close #:iterator-close-quietly
+           #:iterator-step #:make-iter-result)
+  ;; Forward declarations: this file calls these first; their definitions are in compile-expr.lisp,
+  ;; builtins-iterator.lisp (which import them from here).
+  (:export #:iterate-to-vector #:make-async-from-sync-iterator))
+(in-package :clairn/js/iteration)
 
 (defun make-iter-result (value done)
   "CreateIterResultObject."

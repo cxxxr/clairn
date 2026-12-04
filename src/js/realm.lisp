@@ -5,7 +5,39 @@
 ;;;; registers one with DEFINE-REALM-INITIALIZER to add its constructors,
 ;;;; prototypes and functions.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/realm
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/float #:with-float-traps-masked-portably)
+  (:import-from :clairn/js/unicode #:utf16-to-lisp-string)
+  (:import-from :clairn/js/types #:%make-array #:%make-object #:%make-realm #:*max-depth* #:*realm*
+                #:*vm* #:+attr-configurable+ #:+attr-hidden+ #:+no-slots+ #:js-error-p
+                #:js-object-p #:js-symbol-p #:key #:make-js-native #:realm
+                #:realm-aggregate-error-prototype #:realm-array-iterator-prototype
+                #:realm-array-prototype #:realm-array-shape #:realm-async-function-prototype
+                #:realm-async-generator-function-prototype #:realm-async-generator-prototype
+                #:realm-async-iterator-prototype #:realm-bigint-prototype #:realm-boolean-prototype
+                #:realm-enter #:realm-error-prototype #:realm-eval-error-prototype
+                #:realm-function-prototype #:realm-function-shape
+                #:realm-generator-function-prototype #:realm-generator-prototype #:realm-global
+                #:realm-global-this #:realm-iterator-prototype #:realm-number-prototype
+                #:realm-object-prototype #:realm-object-shape #:realm-promise-prototype
+                #:realm-range-error-prototype #:realm-reference-error-prototype
+                #:realm-regexp-prototype #:realm-string-prototype #:realm-symbol-prototype
+                #:realm-syntax-error-prototype #:realm-type-error-prototype
+                #:realm-uri-error-prototype #:source #:source-column-offset #:source-line-offset
+                #:source-line-starts #:source-name #:source-text #:vm #:vm-coroutine #:vm-depth
+                #:vm-exception #:vm-multi-realm #:vm-positions #:vm-realm-count #:vm-throw-position
+                #:vm-throw-value)
+  (:import-from :clairn/js/shapes #:make-dictionary-shape #:object-to-dictionary #:put #:root-shape)
+  (:import-from :clairn/js/objects #:%js-throw #:%thrown #:js-get #:js-try #:key-display)
+  (:import-from :clairn/js/convert #:make-wrapper #:to-string)
+  (:import-from :clairn/js/function #:call-in-realm #:error-stack-string #:function-shape-for
+                #:native #:source-line-column #:throw-range-error)
+  (:import-from :clairn/js/exotics #:make-string-wrapper-with-proto)
+  (:export #:call-in-realm #:defglobal #:define-realm-initializer #:exception-location
+           #:js-condition #:js-condition-message #:js-condition-stack #:js-condition-value
+           #:make-realm #:with-function-realm #:with-realm))
+(in-package :clairn/js/realm)
 
 (defvar *realm-initializers* '() "alist name -> function of the realm, in order of definition")
 

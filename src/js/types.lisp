@@ -13,7 +13,85 @@
 ;;;; No other Lisp object is a JavaScript value.  The symbols %HOLE, %TDZ and
 ;;;; %LAZY are internal markers that never escape to JavaScript code.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/types
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/parser #:make-offset-log)
+  (:export #:%absent #:%make-array #:%make-code #:%make-object #:%make-pkey #:%make-realm
+           #:%make-rope #:%make-shape #:*budget* #:*call-stack* #:*depth* #:*exception*
+           #:*interrupt-hook* #:*max-depth* #:*new-target* #:*positions* #:*realm* #:*receivers*
+           #:*symbol-async-iterator* #:*symbol-has-instance* #:*symbol-is-concat-spreadable*
+           #:*symbol-iterator* #:*symbol-match* #:*symbol-match-all* #:*symbol-replace*
+           #:*symbol-search* #:*symbol-species* #:*symbol-split* #:*symbol-to-primitive*
+           #:*symbol-to-string-tag* #:*symbol-unscopables* #:*vm* #:*well-known-symbols*
+           #:+attr-accessor+ #:+attr-configurable+ #:+attr-default+ #:+attr-enumerable+
+           #:+attr-hidden+ #:+attr-none+ #:+attr-writable+ #:+no-slots+ #:accessor
+           #:accessor-descriptor-p #:accessor-getter #:accessor-p #:accessor-setter #:arguments-env
+           #:arguments-map #:arraybuffer-data #:arraybuffer-detach-key #:arraybuffer-detached
+           #:arraybuffer-max-length #:arraybuffer-shared #:binding #:binding-mutable
+           #:binding-value #:bound-args #:bound-target #:bound-this #:clo-code #:clo-env
+           #:clo-fields #:clo-home #:code #:code-async #:code-data #:code-end #:code-entry
+           #:code-generator #:code-kind #:code-line #:code-name #:code-node #:code-param-count
+           #:code-scope #:code-shape-cache #:code-source #:code-start #:code-strict
+           #:code-uses-new-target #:copy-descriptor #:copy-shape #:data-descriptor-p
+           #:dataview-buffer #:dataview-length #:dataview-offset #:date-time #:desc-configurable
+           #:desc-enumerable #:desc-getter #:desc-setter #:desc-value #:desc-writable #:descriptor
+           #:error-stack #:finreg-cells #:fn-call #:fn-construct #:fn-realm
+           #:generator-continuation #:host-object-class #:host-object-data #:host-object-p
+           #:intern-key #:intrinsic #:iterobj-data #:iterobj-done #:iterobj-index #:iterobj-kind
+           #:iterobj-target #:js-arguments-p #:js-array #:js-array-length
+           #:js-array-length-writable #:js-array-p #:js-arraybuffer-p #:js-bigint #:js-bigint-p
+           #:js-bigint-value #:js-bound-p #:js-closure-p #:js-dataview-p #:js-date-p #:js-error-p
+           #:js-finalization-registry #:js-finalization-registry-p #:js-function #:js-function-p
+           #:js-generator-p #:js-iterator-object-p #:js-map-p #:js-module-namespace-p #:js-native-p
+           #:js-number #:js-object #:js-object-p #:js-promise-p #:js-proxy-p #:js-regexp-p #:js-set
+           #:js-set-p #:js-string #:js-string-p #:js-symbol #:js-symbol-p #:js-symbol-registry-key
+           #:js-typed-array-p #:js-wasm-global-p #:js-wasm-instance-p #:js-wasm-memory-p
+           #:js-wasm-module-p #:js-wasm-table #:js-wasm-table-p #:js-weakmap #:js-weakmap-p
+           #:js-weakref-p #:js-weakset #:js-weakset-p #:js-wrapper-p #:key #:make-accessor
+           #:make-binding #:make-descriptor #:make-host-object-raw #:make-js-arguments
+           #:make-js-arraybuffer #:make-js-bigint #:make-js-bound #:make-js-closure
+           #:make-js-dataview #:make-js-date #:make-js-error #:make-js-finalization-registry
+           #:make-js-generator #:make-js-iterator-object #:make-js-map #:make-js-module-namespace
+           #:make-js-native #:make-js-promise #:make-js-proxy #:make-js-regexp #:make-js-set
+           #:make-js-symbol #:make-js-typed-array #:make-js-wasm-global #:make-js-wasm-instance
+           #:make-js-wasm-memory #:make-js-wasm-module #:make-js-wasm-table #:make-js-weakmap
+           #:make-js-weakref #:make-js-weakset #:make-js-wrapper #:make-prop-cell
+           #:make-source-with-offsets #:make-vtable #:map-table #:namespace-exports #:native-data
+           #:next-key-hash #:obj-elements #:obj-shape #:obj-slots #:pkey-name #:pkey-p #:present-p
+           #:promise-fulfill-reactions #:promise-handled #:promise-reject-reactions
+           #:promise-result #:promise-state #:prop-cell-attrs #:prop-cell-p #:prop-cell-value
+           #:proxy-handler #:proxy-target #:realm #:realm-aggregate-error-prototype
+           #:realm-array-iterator-prototype #:realm-array-prototype #:realm-array-shape
+           #:realm-async-function-prototype #:realm-async-generator-function-prototype
+           #:realm-async-generator-prototype #:realm-async-iterator-prototype
+           #:realm-bigint-prototype #:realm-boolean-prototype #:realm-closure-shape #:realm-enter
+           #:realm-error-prototype #:realm-eval-error-prototype #:realm-function-prototype
+           #:realm-function-shape #:realm-generator-function-prototype #:realm-generator-prototype
+           #:realm-global #:realm-global-this #:realm-hooks #:realm-iterator-prototype
+           #:realm-lexicals #:realm-microtasks-head #:realm-microtasks-tail #:realm-module-loader
+           #:realm-modules #:realm-number-prototype #:realm-object-prototype #:realm-object-shape
+           #:realm-promise-constructor #:realm-promise-prototype #:realm-range-error-prototype
+           #:realm-reference-error-prototype #:realm-regexp-prototype #:realm-string-prototype
+           #:realm-symbol-prototype #:realm-syntax-error-prototype #:realm-time-zone-offset-hook
+           #:realm-type-error-prototype #:realm-uri-error-prototype #:regexp-data #:regexp-flags
+           #:regexp-matcher #:regexp-source #:rope #:rope-left #:rope-length #:rope-p #:rope-right
+           #:set-table #:shape #:shape-child-roots #:shape-count #:shape-deleted #:shape-dict
+           #:shape-extensible #:shape-info #:shape-key #:shape-keys #:shape-lazy #:shape-parent
+           #:shape-proto #:shape-table #:shape-transitions #:shape-vtable #:smi-p #:source
+           #:source-column-offset #:source-line-offset #:source-line-starts #:source-name
+           #:source-offsets #:source-realm #:source-text #:ta-buffer #:ta-kind #:ta-length
+           #:ta-offset #:ta-shift #:ta-simple #:vm #:vm-budget #:vm-coroutine #:vm-depth
+           #:vm-exception #:vm-interrupt-hook #:vm-max-depth #:vm-multi-realm #:vm-new-target
+           #:vm-positions #:vm-proto-epoch #:vm-realm-count #:vm-receivers #:vm-stack
+           #:vm-throw-position #:vm-throw-value #:vtable #:vtable-define-own-property
+           #:vtable-delete #:vtable-get #:vtable-get-own-property #:vtable-get-prototype-of
+           #:vtable-has-property #:vtable-is-extensible #:vtable-own-keys
+           #:vtable-prevent-extensions #:vtable-set #:vtable-set-prototype-of #:wasm-global-mutable
+           #:wasm-global-type #:wasm-global-value #:wasm-instance-object-exports
+           #:wasm-memory-buffer #:wasm-memory-maximum #:wasm-module-object-module
+           #:wasm-table-entries #:wasm-table-maximum #:wasm-table-type #:weakmap-table
+           #:weakref-target #:weakset-table #:wrapper-value))
+(in-package :clairn/js/types)
 
 ;;; ---- numbers
 

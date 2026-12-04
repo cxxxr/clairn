@@ -1,6 +1,26 @@
 ;;;; The operators: arithmetic, comparison, bitwise; on numbers and BigInts.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/operators
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/float #:+-infinity+ #:+infinity+ #:+nan+ #:f64* #:f64+ #:f64- #:f64/
+                #:infinite-p #:minus-zero-p #:nan-p)
+  (:import-from :clairn/js/numconv #:string-to-js-bigint)
+  (:import-from :clairn/js/types #:js-bigint-p #:js-bigint-value #:js-object-p #:js-string-p
+                #:js-symbol-p #:key #:make-js-bigint #:smi-p)
+  (:import-from :clairn/js/objects #:js-has-property)
+  (:import-from :clairn/js/convert #:+two31+ #:+two32+ #:display #:flat #:js-concat #:js-string<
+                #:norm-int #:norm-number #:to-int32 #:to-js-string #:to-number #:to-numeric
+                #:to-primitive #:to-property-key #:to-string #:to-uint32)
+  (:import-from :clairn/js/function #:throw-range-error #:throw-type-error)
+  (:export #:expt-by-squaring #:js-add #:js-add-generic #:js-bitand #:js-bitnot #:js-bitor
+           #:js-bitxor #:js-div #:js-expt #:js-greater #:js-greater-equal
+           #:js-greater-equal-generic #:js-greater-generic #:js-in #:js-increment #:js-less
+           #:js-less-equal #:js-less-equal-generic #:js-less-generic #:js-mul #:js-mul-generic
+           #:js-negate #:js-rem #:js-sar #:js-shl #:js-shr #:js-sub)
+  ;; Forward declarations: this file calls these first; their definitions are in builtins-math.lisp
+  ;; (which import them from here).
+  (:export #:math-pow))
+(in-package :clairn/js/operators)
 
 (defun throw-mixed-bigint ()
   (throw-type-error "Cannot mix BigInt and other types, use explicit conversions"))

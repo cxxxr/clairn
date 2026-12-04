@@ -12,7 +12,7 @@
 
 (defun read-js (path)
   (clairn.js:utf16-to-lisp-string
-   (clairn.js::utf8-decode-to-utf16-lenient (clairn.platform:read-file-octets path))))
+   (clairn/js/unicode::utf8-decode-to-utf16-lenient (clairn.platform:read-file-octets path))))
 
 (defparameter *cases*
   '(("lodash" ("lodash/lodash.min.js")

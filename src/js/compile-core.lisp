@@ -11,7 +11,47 @@
 ;;;; ENV is the current environment: a simple vector whose element 0 is the
 ;;;; enclosing environment.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/compile-core
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/types #:%absent #:*realm* #:*symbol-iterator* #:*symbol-unscopables*
+                #:*vm* #:+attr-accessor+ #:+attr-hidden+ #:+attr-writable+ #:arguments-env
+                #:arguments-map #:binding #:binding-mutable #:binding-value #:clo-env #:code
+                #:code-async #:code-data #:code-generator #:code-kind #:code-name #:code-node
+                #:code-scope #:code-source #:code-strict #:code-uses-new-target #:intrinsic
+                #:js-object-p #:key #:make-accessor #:make-js-arguments #:obj-elements #:obj-shape
+                #:obj-slots #:pkey-name #:pkey-p #:realm #:realm-global #:realm-global-this
+                #:realm-hooks #:realm-lexicals #:realm-object-prototype #:shape #:shape-dict
+                #:shape-keys #:shape-vtable #:source #:source-realm #:vm #:vm-depth #:vm-max-depth
+                #:vm-multi-realm #:vm-new-target #:vm-positions #:vm-receivers #:vm-stack)
+  (:import-from :clairn/js/shapes #:info-index #:make-array-from-vector #:make-array-object
+                #:root-shape #:shape-extend #:shape-lookup)
+  (:import-from :clairn/js/objects #:js-get #:js-has-property #:js-set #:mark-position-if)
+  (:import-from :clairn/js/convert #:put-value #:to-object #:truthy)
+  (:import-from :clairn/js/function #:collect-args #:compile-code-entry #:make-closure
+                #:throw-reference-error #:throw-stack-overflow #:throw-type-error)
+  (:import-from :clairn/js/exotics #:*arguments-vtable*)
+  (:import-from :clairn/js/realm #:call-in-realm)
+  (:import-from :clairn/js/scope #:function-node-code #:id-check #:id-dynamics #:id-var #:name-key
+                #:scope #:scope-body-copies #:scope-body-scope #:scope-depth #:scope-dynamic-slot
+                #:scope-env-scope #:scope-find #:scope-fname #:scope-function #:scope-functions
+                #:scope-has-env #:scope-kind #:scope-param-count #:scope-parent #:scope-size
+                #:scope-tdz-slots #:special-var #:var #:var-cell #:var-depth #:var-index #:var-kind
+                #:var-name)
+  (:export #:%make-ctx #:%return #:%tdz #:*cscope* #:*ctx* #:*labels* #:*pending-labels*
+           #:*set-position* #:anonymous-function-definition-p #:compile-block
+           #:compile-function-expression #:compile-global-set #:compile-id-get
+           #:compile-id-get-with-this #:compile-id-reference #:compile-id-set #:compile-named-expr
+           #:compile-special-get #:compile-statements #:compile-var-get #:compile-var-set
+           #:ctx-code #:ctx-completion #:ctx-realm #:ctx-ret #:ctx-source #:depth-lambda
+           #:do-dynamic-steps #:dynamic-steps #:e #:env #:env-up #:label #:label-continue-marker
+           #:make-label #:obj #:outermost-scope #:scope-entry-actions #:sequence-closure #:strict-p
+           #:throw-not-defined #:throw-tdz #:with-compile-scope)
+  ;; Forward declarations: this file calls these first; their definitions are in compile-expr.lisp,
+  ;; compile-pattern.lisp, compile-stmt.lisp, compile-class.lisp, compile-resumable.lisp,
+  ;; module.lisp (which import them from here).
+  (:export #:compile-binding-pattern #:compile-class #:compile-expr #:compile-resumable-entry
+           #:compile-stmt #:node-position #:resolve-import-var #:statement-position))
+(in-package :clairn/js/compile-core)
 
 (defstruct (ctx (:constructor %make-ctx))
   code                  ; the CODE being compiled (NIL for a script)

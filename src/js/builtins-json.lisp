@@ -15,7 +15,30 @@
 ;;;; toJSON method on the prototype chain is checked once per shape and
 ;;;; prototype epoch) and for Arrays with a dense elements vector.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/builtins-json
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/float #:f64* #:finite-p)
+  (:import-from :clairn/js/numconv #:number-to-js-string #:scan-js-decimal)
+  (:import-from :clairn/js/types #:%make-object #:*realm* #:*symbol-to-string-tag* #:*vm*
+                #:+attr-accessor+ #:+attr-configurable+ #:+attr-default+ #:+attr-enumerable+
+                #:+no-slots+ #:code #:intern-key #:intrinsic #:js-array-p #:js-bigint-p #:js-object
+                #:js-object-p #:js-string-p #:js-symbol-p #:js-wrapper-p #:key #:obj-elements
+                #:obj-shape #:obj-slots #:pkey-name #:realm #:realm-object-shape #:rope-p #:shape
+                #:shape-dict #:shape-info #:shape-key #:shape-lazy #:shape-parent #:shape-proto
+                #:shape-vtable #:vm-proto-epoch #:wrapper-value)
+  (:import-from :clairn/js/shapes #:%hole #:info-index #:make-array-object #:make-object #:put
+                #:root-shape #:shape-find-transition #:shape-lookup #:shape-transition)
+  (:import-from :clairn/js/objects #:call1 #:call2 #:callable-p #:create-data-property
+                #:create-data-property-or-throw #:js-delete #:js-get #:key-to-value
+                #:own-enumerable-string-keys #:set-integrity-level)
+  (:import-from :clairn/js/convert #:flat #:flatten-rope #:get-value #:integer-to-js-string
+                #:is-array #:length-of #:norm-int #:norm-number #:string-to-key
+                #:to-integer-or-infinity #:to-number #:to-string)
+  (:import-from :clairn/js/function #:defnative #:throw-range-error #:throw-syntax-error
+                #:throw-type-error #:with-call-depth)
+  (:import-from :clairn/js/realm #:defglobal #:define-realm-initializer)
+  (:export #:*json-shape-cache*))
+(in-package :clairn/js/builtins-json)
 
 (deftype json-text () '(simple-array character (*)))
 

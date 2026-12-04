@@ -13,7 +13,46 @@
 ;;;; A memory's buffer is an ArrayBuffer that cannot be transferred (its
 ;;;; detach key is :wasm-memory), and that grow() detaches and replaces.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/builtins-wasm
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/float #:infinite-p #:nan-p)
+  (:import-from :clairn/js/types #:*symbol-to-string-tag* #:+attr-accessor+ #:+attr-configurable+
+                #:+attr-default+ #:+attr-enumerable+ #:+no-slots+ #:accessor-p #:descriptor
+                #:intrinsic #:js-bigint-p #:js-native-p #:js-number #:js-object-p
+                #:js-wasm-global-p #:js-wasm-instance-p #:js-wasm-memory-p #:js-wasm-module-p
+                #:js-wasm-table-p #:key #:make-js-wasm-global #:make-js-wasm-instance
+                #:make-js-wasm-memory #:make-js-wasm-module #:make-js-wasm-table #:native-data
+                #:realm #:realm-error-prototype #:source #:wasm-global-mutable #:wasm-global-type
+                #:wasm-global-value #:wasm-instance-object-exports #:wasm-memory-buffer
+                #:wasm-memory-maximum #:wasm-module-object-module #:wasm-table-entries
+                #:wasm-table-maximum #:wasm-table-type)
+  (:import-from :clairn/js/shapes #:get-slot-value #:make-array-from-list #:make-object #:put
+                #:root-shape)
+  (:import-from :clairn/js/objects #:callable-p #:create-data-property #:js-get #:js-throw #:js-try
+                #:set-integrity-level)
+  (:import-from :clairn/js/convert #:flat #:string-to-key #:to-boolean #:to-number #:to-string)
+  (:import-from :clairn/js/function #:&argc #:&args #:*native-frame* #:defgetter #:defnative
+                #:defsetter #:get-prototype-from-constructor #:make-error-object #:make-js-error-of
+                #:make-native-constructor #:make-native-function #:native #:throw-range-error
+                #:throw-type-error)
+  (:import-from :clairn/js/promise #:enqueue-microtask #:new-promise #:reject-promise
+                #:resolve-promise)
+  (:import-from :clairn/js/realm #:defglobal #:define-realm-initializer)
+  (:import-from :clairn/js/builtins-error #:make-error-constructor)
+  (:import-from :clairn/js/builtins-typedarray #:buffer-source-bytes #:make-array-buffer-object
+                #:wasm-new-module-object)
+  (:import-from :clairn/js/wasm-module #:+wasm-max-pages+ #:+wasm-max-table-size+ #:wasm-compile
+                #:wasm-functype-key #:wasm-functype-params #:wasm-functype-results
+                #:wasm-import-desc #:wasm-import-kind #:wasm-import-module #:wasm-import-name
+                #:wasm-module-customs #:wasm-module-exports #:wasm-module-imports)
+  (:import-from :clairn/js/wasm-exec #:+wasm-memory-limit+ #:js-to-wasm-value #:make-wasm-func
+                #:make-wasm-global-object #:make-wasm-memory-object #:make-wasm-table-object
+                #:wasm-exported-function #:wasm-func-index #:wasm-func-js #:wasm-func-p
+                #:wasm-func-type #:wasm-instance-funcs #:wasm-instance-globals
+                #:wasm-instance-memories #:wasm-instance-module #:wasm-instance-tables
+                #:wasm-instantiate-module #:wasm-invoke #:wasm-memory-grow #:wasm-memory-new-buffer
+                #:wasm-memory-pages #:wasm-table-grow #:wasm-to-js-value))
+(in-package :clairn/js/builtins-wasm)
 
 ;;; ---- conversions
 

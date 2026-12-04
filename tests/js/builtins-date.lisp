@@ -7,7 +7,7 @@
 
 (defun js-utc (text)
   "Like JS, with UTC as the local zone."
-  (let ((clairn.js::*default-time-zone-offset* 0))
+  (let ((clairn/js/builtins-date::*default-time-zone-offset* 0))
     (js text)))
 
 (def-jdi-test date-constructor
@@ -31,12 +31,12 @@
             (js "class MyDate extends Date { next(){ return this.getTime() + 1 } } var md = new MyDate(5); md.next() + ' ' + (md instanceof Date) + ' ' + Object.prototype.toString.call(md)")))
 
 (def-jdi-test date-clock
-  (let ((clairn.js::*current-time-function* (lambda () 1704427445678)))
+  (let ((clairn/js/builtins-date::*current-time-function* (lambda () 1704427445678)))
     (is-equal "1704427445678" (js "Date.now()"))
     (is-equal "1704427445678" (js "new Date().getTime()"))
     (is-equal "'Fri Jan 05 2024 13:04:05 GMT+0900 (Japan Standard Time)'" (js "Date()"))
     (is-equal "'Fri Jan 05 2024 13:04:05 GMT+0900 (Japan Standard Time)'" (js "Date(0, 1, 2)")))
-  (let ((clairn.js::*current-time-function* (lambda () 1704427445678.9d0)))
+  (let ((clairn/js/builtins-date::*current-time-function* (lambda () 1704427445678.9d0)))
     (is-equal "1704427445678" (js "Date.now()")))
   ;; the real clock is after 2023 and does not go backwards
   (is-equal "true" (js "var t1 = Date.now(), t2 = Date.now(); t1 > 1.7e12 && t2 >= t1 && t1 === Math.floor(t1)")))
@@ -112,11 +112,11 @@
   (is-equal "'+275760-09-13T00:00:00.000Z 0000-01-01T00:00:00.000Z 9999-12-31T23:59:59.999Z +010000-01-01T00:00:00.000Z'"
             (js "new Date(8.64e15).toISOString() + ' ' + new Date(-62167219200000).toISOString() + ' ' + new Date(253402300799999).toISOString() + ' ' + new Date(253402300800000).toISOString()"))
   (is-equal "'Thu Jan 01 1970 05:30:00 GMT+0530 (GMT+05:30)|-330'"
-            (let ((clairn.js::*default-time-zone-offset* 330))
+            (let ((clairn/js/builtins-date::*default-time-zone-offset* 330))
               (js "new Date(0).toString() + '|' + new Date(0).getTimezoneOffset()")))
   (is-equal "'Wed Dec 31 1969 16:00:00 GMT-0800 (Pacific Standard Time)|480'"
-            (let ((clairn.js::*default-time-zone-offset* -480)
-                  (clairn.js::*default-time-zone-name* "Pacific Standard Time"))
+            (let ((clairn/js/builtins-date::*default-time-zone-offset* -480)
+                  (clairn/js/builtins-date::*default-time-zone-name* "Pacific Standard Time"))
               (js "new Date(0).toString() + '|' + new Date(0).getTimezoneOffset()")))
   (is-equal "true" (js "Date.prototype.toGMTString === Date.prototype.toUTCString")))
 
@@ -131,8 +131,8 @@
 
 (def-jdi-test date-time-zone-hook
   ;; a zone with daylight saving time: UTC-5, UTC-4 from 2024-03-10T07:00Z to 2024-11-03T06:00Z
-  (let ((realm (clairn.js::make-realm)))
-    (setf (clairn.js::realm-time-zone-offset-hook realm)
+  (let ((realm (clairn/js/realm::make-realm)))
+    (setf (clairn/js/types::realm-time-zone-offset-hook realm)
           (lambda (utc)
             (if (and (>= utc 1710054000000) (< utc 1730613600000))
                 (values -240 "Eastern Daylight Time" "America/New_York")

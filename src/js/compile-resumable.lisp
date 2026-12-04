@@ -18,7 +18,37 @@
 ;;;; the try statements active at a suspension are kept in the coroutine;
 ;;;; the driver (CO-RUN) gives them the exceptions of the resumed code.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/compile-resumable
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/types #:*vm* #:+no-slots+ #:clo-env #:code #:code-async #:code-generator
+                #:generator-continuation #:js-generator-p #:js-object-p #:key #:make-js-generator
+                #:obj-shape #:realm #:realm-async-generator-prototype #:realm-generator-prototype
+                #:vm #:vm-coroutine #:vm-depth #:vm-exception #:vm-max-depth #:vm-positions
+                #:vm-receivers #:vm-stack)
+  (:import-from :clairn/js/shapes #:root-shape)
+  (:import-from :clairn/js/objects #:%js-throw #:%thrown #:call0 #:call1 #:get-method #:js-get
+                #:js-throw #:js-try #:key-to-value)
+  (:import-from :clairn/js/convert #:display #:js-strict-equal #:to-object #:truthy)
+  (:import-from :clairn/js/function #:function-realm #:make-js-error-of #:throw-stack-overflow
+                #:throw-type-error)
+  (:import-from :clairn/js/iteration #:%done #:get-iterator #:iterator-close
+                #:iterator-close-quietly #:make-iter-result)
+  (:import-from :clairn/js/promise #:new-promise #:promise-resolve-value #:promise-then-native
+                #:reject-promise #:resolve-promise)
+  (:import-from :clairn/js/realm #:with-function-realm)
+  (:import-from :clairn/js/scope #:scope #:scope-has-env #:scope-param-count #:scope-size)
+  (:import-from :clairn/js/compile-core #:%return #:*cscope* #:*ctx* #:*labels* #:*pending-labels*
+                #:compile-resumable-entry #:ctx-code #:ctx-realm #:ctx-ret #:label #:make-label
+                #:scope-entry-actions #:sequence-closure #:with-compile-scope)
+  (:import-from :clairn/js/compile-expr #:compile-expr)
+  (:import-from :clairn/js/compile-pattern #:compile-binding-pattern #:iterable-site)
+  (:import-from :clairn/js/compile-stmt #:%break #:%continue #:compile-for-head #:compile-stmt
+                #:continue-markers #:for-in-key-present-p #:for-in-keys #:node-position
+                #:noop-statement #:with-iteration-env)
+  (:export #:%failed #:*suspend-memo* #:async-generator-enqueue #:async-step #:co-kind #:co-object
+           #:co-ret #:compile-rstatements #:contains-suspend-in-list #:coroutine-p
+           #:generator-resume #:make-body-starter #:make-coroutine))
+(in-package :clairn/js/compile-resumable)
 
 (defstruct (coroutine (:conc-name co-) (:constructor make-coroutine (kind)))
   kind                          ; :generator :async :async-generator

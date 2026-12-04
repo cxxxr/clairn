@@ -15,7 +15,50 @@
 ;;;;
 ;;;;     (lambda (fn new-target argc a0 a1 a2 a3 rest) ...) -> object
 
-(in-package :clairn.js)
+(defpackage :clairn/js/function
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/types #:%make-object #:*budget* #:*call-stack* #:*depth*
+                #:*interrupt-hook* #:*max-depth* #:*new-target* #:*positions* #:*realm*
+                #:*receivers* #:*symbol-species* #:*symbol-to-string-tag* #:*vm*
+                #:+attr-configurable+ #:+attr-hidden+ #:+attr-none+ #:+attr-writable+ #:+no-slots+
+                #:accessor-getter #:accessor-p #:accessor-setter #:bound-target #:clo-code #:code
+                #:code-async #:code-entry #:code-generator #:code-kind #:code-line #:code-name
+                #:code-param-count #:code-shape-cache #:code-source #:code-uses-new-target
+                #:error-stack #:fn-call #:fn-construct #:fn-realm #:intrinsic #:js-bound-p
+                #:js-closure-p #:js-function-p #:js-object-p #:js-proxy-p #:js-string-p
+                #:js-symbol-p #:key #:make-js-closure #:make-js-error #:make-js-native #:obj-shape
+                #:obj-slots #:pkey-name #:pkey-p #:proxy-handler #:proxy-target #:realm
+                #:realm-array-prototype #:realm-async-function-prototype
+                #:realm-async-generator-function-prototype #:realm-async-generator-prototype
+                #:realm-boolean-prototype #:realm-closure-shape #:realm-error-prototype
+                #:realm-eval-error-prototype #:realm-function-prototype #:realm-function-shape
+                #:realm-generator-function-prototype #:realm-generator-prototype #:realm-global
+                #:realm-number-prototype #:realm-object-prototype #:realm-promise-prototype
+                #:realm-range-error-prototype #:realm-reference-error-prototype
+                #:realm-regexp-prototype #:realm-string-prototype #:realm-syntax-error-prototype
+                #:realm-type-error-prototype #:realm-uri-error-prototype #:rope #:shape
+                #:shape-lazy #:source #:source-name #:vm #:vm-depth #:vm-max-depth #:vm-multi-realm
+                #:vm-positions #:vm-receivers #:vm-stack)
+  (:import-from :clairn/js/shapes #:add-property #:get-slot-value #:info-index #:make-object
+                #:obj-proto #:put #:put-accessor #:root-shape #:shape-extend #:shape-lookup)
+  (:import-from :clairn/js/objects #:%lazy #:call0 #:constructor-p #:js-get #:js-throw
+                #:materialize-lazy #:ordinary-own-keys #:throw-not-callable #:throw-range-error
+                #:throw-type-error)
+  (:import-from :clairn/js/convert #:display #:flat #:integer-to-js-string #:js-string-length
+                #:js-typeof)
+  (:export #:%a0 #:%a1 #:%a2 #:%a3 #:%argc #:%construct #:%rest #:&argc #:&args #:&fn
+           #:*native-frame* #:apply-vector #:closure-shape #:collect-args #:construct-vector
+           #:count-step #:defgetter #:defnative #:defsetter #:display-callee #:ensure-code-entry
+           #:error-stack-string #:function-name-for-key #:function-name-string #:function-realm
+           #:function-shape-for #:get-prototype-from-constructor #:make-closure #:make-error-object
+           #:make-js-error-of #:make-native-constructor #:make-native-function #:materialize-lazy
+           #:native #:ordinary-create-from-constructor #:run-interrupt-hook #:set-function-name
+           #:species-constructor #:throw-error #:throw-range-error #:throw-reference-error
+           #:throw-stack-overflow #:throw-syntax-error #:throw-type-error #:with-call-depth)
+  ;; Forward declarations: this file calls these first; their definitions are in realm.lisp,
+  ;; compile-core.lisp (which import them from here).
+  (:export #:call-in-realm #:compile-code-entry #:source-line-column))
+(in-package :clairn/js/function)
 
 ;;; ---- defining native functions
 

@@ -23,7 +23,14 @@
 ;;;; initializes a binding.  Temporaries are (:id PKEY) with an uninterned
 ;;;; PKEY as name; they become variables of the function.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/lift
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/types #:%make-pkey #:key #:next-key-hash #:pkey-p #:source)
+  (:export #:lift-function-body)
+  ;; Forward declarations: this file calls these first; their definitions are in scope.lisp
+  ;; (which import them from here).
+  (:export #:analysis-error #:pattern-names))
+(in-package :clairn/js/lift)
 
 (defvar *lift-temps* nil)
 (defvar *lift-memo* nil)

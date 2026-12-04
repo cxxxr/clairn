@@ -12,7 +12,41 @@
 ;;;; import is compiled to a read of the slot of the exporting module, so
 ;;;; bindings are live.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/module
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/unicode #:lisp-string-to-utf16 #:utf16-to-lisp-string)
+  (:import-from :clairn/js/lexer #:js-syntax-error)
+  (:import-from :clairn/js/parser #:*ps-offsets*)
+  (:import-from :clairn/js/parser-stmt #:parse-module)
+  (:import-from :clairn/js/types #:%absent #:*realm* #:*symbol-to-string-tag* #:+attr-none+
+                #:+no-slots+ #:accessor-descriptor-p #:desc-configurable #:desc-enumerable
+                #:desc-value #:desc-writable #:js-promise-p #:js-symbol-p #:key #:make-descriptor
+                #:make-js-module-namespace #:make-source-with-offsets #:make-vtable
+                #:namespace-exports #:pkey-name #:pkey-p #:present-p #:promise-handled
+                #:promise-result #:promise-state #:realm #:realm-hooks #:realm-module-loader
+                #:realm-modules #:source #:source-column-offset #:source-line-offset #:source-name
+                #:source-offsets)
+  (:import-from :clairn/js/shapes #:add-property #:make-dictionary-shape #:make-object)
+  (:import-from :clairn/js/objects #:create-data-property #:descriptor-from #:js-throw #:js-try
+                #:ordinary-define-own-property #:ordinary-delete #:ordinary-own #:ordinary-own-keys)
+  (:import-from :clairn/js/convert #:js-string< #:same-value #:string-to-key #:to-string)
+  (:import-from :clairn/js/function #:make-closure #:throw-syntax-error #:throw-type-error)
+  (:import-from :clairn/js/promise #:new-promise #:promise-then-native #:reject-promise
+                #:resolve-promise)
+  (:import-from :clairn/js/scope #:*current-source* #:analyze-program #:function-node-code
+                #:name-key #:scope #:scope-exports #:scope-find #:scope-functions #:scope-imports
+                #:scope-indirect-exports #:scope-module #:scope-size #:scope-star-exports
+                #:scope-tdz-slots #:scope-vars #:var #:var-cell #:var-index #:var-kind #:var-scope)
+  (:import-from :clairn/js/compile-core #:%make-ctx #:%tdz #:*cscope* #:*ctx* #:*labels*
+                #:*pending-labels* #:ctx-realm #:ctx-source #:outermost-scope #:resolve-import-var
+                #:throw-tdz)
+  (:import-from :clairn/js/compile-expr #:compile-expr #:compile-import-call #:compile-import-meta)
+  (:import-from :clairn/js/compile-resumable #:*suspend-memo* #:async-step #:co-object #:co-ret
+                #:compile-rstatements #:contains-suspend-in-list #:make-body-starter
+                #:make-coroutine)
+  (:import-from :clairn/js/eval #:compile-top-level #:syntax-error-to-js #:with-syntax-errors)
+  (:export #:module-namespace-object #:run-module))
+(in-package :clairn/js/module)
 
 (defstruct (module-record (:conc-name module-) (:constructor %make-module-record))
   name

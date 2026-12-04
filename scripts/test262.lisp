@@ -33,7 +33,7 @@
 
 (defun read-file-text (path)
   "The contents of the UTF-8 file PATH as a UTF-16 string of the engine."
-  (clairn.js::utf8-decode-to-utf16-lenient (clairn.platform:read-file-octets path)))
+  (clairn/js/unicode::utf8-decode-to-utf16-lenient (clairn.platform:read-file-octets path)))
 
 (defun split-string (string separator)
   (let ((result '()) (start 0))
@@ -113,45 +113,45 @@
       (setf (gethash name *harness-cache*)
             (read-file-text (concatenate 'string *test262-root* "harness/" name)))))
 
-(defun js-string (s) (clairn.js::lisp-string-to-utf16 s))
+(defun js-string (s) (clairn/js/unicode::lisp-string-to-utf16 s))
 
 (defun install-host (realm)
-  (let* ((clairn.js::*realm* realm)
-         (global (clairn.js::realm-global realm))
-         (host (clairn.js::make-object)))
-    (clairn.js::put global "print"
-                    (clairn.js::make-native-function
+  (let* ((clairn/js/types::*realm* realm)
+         (global (clairn/js/types::realm-global realm))
+         (host (clairn/js/shapes::make-object)))
+    (clairn/js/shapes::put global "print"
+                    (clairn/js/function::make-native-function
                      "print" 1
-                     (clairn.js::native (this x)
-                       (push (clairn.js::utf16-to-lisp-string
-                              (clairn.js::js-try (clairn.js::to-string x)
+                     (clairn/js/function::native (this x)
+                       (push (clairn/js/unicode::utf16-to-lisp-string
+                              (clairn/js/objects::js-try (clairn/js/convert::to-string x)
                                                  (e) (declare (ignore e)) "?"))
                              *prints*)
                        :undefined)))
-    (clairn.js::put global "$262" host)
-    (clairn.js::put host "global" global)
-    (clairn.js::put host "evalScript"
-                    (clairn.js::make-native-function
+    (clairn/js/shapes::put global "$262" host)
+    (clairn/js/shapes::put host "global" global)
+    (clairn/js/shapes::put host "evalScript"
+                    (clairn/js/function::make-native-function
                      "evalScript" 1
-                     (clairn.js::native (this code)
-                       (clairn.js::run-script (clairn.js::to-string code) :realm realm))))
-    (clairn.js::put host "createRealm"
-                    (clairn.js::make-native-function
+                     (clairn/js/function::native (this code)
+                       (clairn/js/eval::run-script (clairn/js/convert::to-string code) :realm realm))))
+    (clairn/js/shapes::put host "createRealm"
+                    (clairn/js/function::make-native-function
                      "createRealm" 0
-                     (clairn.js::native (this)
-                       (let ((new (clairn.js::make-realm)))
+                     (clairn/js/function::native (this)
+                       (let ((new (clairn/js/realm::make-realm)))
                          (install-host new)))))
-    (clairn.js::put host "detachArrayBuffer"
-                    (clairn.js::make-native-function
+    (clairn/js/shapes::put host "detachArrayBuffer"
+                    (clairn/js/function::make-native-function
                      "detachArrayBuffer" 1
-                     (clairn.js::native (this buffer)
-                       (if (fboundp 'clairn.js::detach-array-buffer)
-                           (progn (funcall 'clairn.js::detach-array-buffer buffer) :null)
-                           (clairn.js::throw-type-error "detachArrayBuffer is not available")))))
-    (clairn.js::put host "gc"
-                    (clairn.js::make-native-function "gc" 0 (clairn.js::native (this) :undefined)))
-    (let ((agent (clairn.js::make-object)))
-      (clairn.js::put host "agent" agent))
+                     (clairn/js/function::native (this buffer)
+                       (if (fboundp 'clairn/js/builtins-typedarray::detach-array-buffer)
+                           (progn (funcall 'clairn/js/builtins-typedarray::detach-array-buffer buffer) :null)
+                           (clairn/js/function::throw-type-error "detachArrayBuffer is not available")))))
+    (clairn/js/shapes::put host "gc"
+                    (clairn/js/function::make-native-function "gc" 0 (clairn/js/function::native (this) :undefined)))
+    (let ((agent (clairn/js/shapes::make-object)))
+      (clairn/js/shapes::put host "agent" agent))
     host))
 
 ;;; ---- running one test
@@ -169,39 +169,39 @@
       (values (read-file-text path) path))))
 
 (defun run-module-test (text path realm)
-  (setf (clairn.js::realm-module-loader realm) #'module-file-loader)
+  (setf (clairn/js/types::realm-module-loader realm) #'module-file-loader)
   (multiple-value-bind (m result)
-      (clairn.js::run-module text :name path :realm realm)
+      (clairn/js/module::run-module text :name path :realm realm)
     (declare (ignore m))
-    (clairn.js::run-microtasks realm)
-    (when (and (clairn.js::js-promise-p result)
-               (eq (clairn.js::promise-state result) :rejected))
-      (clairn.js::js-throw (clairn.js::promise-result result)))
+    (clairn/js/promise::run-microtasks realm)
+    (when (and (clairn/js/types::js-promise-p result)
+               (eq (clairn/js/types::promise-state result) :rejected))
+      (clairn/js/objects::js-throw (clairn/js/types::promise-result result)))
     :undefined))
 
 (define-condition test-timeout (error) ())
 
 (defun exception-type-name (value)
-  (clairn.js::js-try
-   (if (clairn.js::js-object-p value)
-       (let ((ctor (clairn.js::js-get value (clairn.js::key "constructor"))))
-         (if (clairn.js::js-object-p ctor)
-             (clairn.js::utf16-to-lisp-string
-              (clairn.js::to-string (clairn.js::js-get ctor (clairn.js::key "name"))))
+  (clairn/js/objects::js-try
+   (if (clairn/js/types::js-object-p value)
+       (let ((ctor (clairn/js/objects::js-get value (clairn/js/types::key "constructor"))))
+         (if (clairn/js/types::js-object-p ctor)
+             (clairn/js/unicode::utf16-to-lisp-string
+              (clairn/js/convert::to-string (clairn/js/objects::js-get ctor (clairn/js/types::key "name"))))
              "?"))
        "?")
    (e) (declare (ignore e)) "?"))
 
 (defun describe-thrown (value)
-  (multiple-value-bind (message stack) (clairn.js::describe-exception value)
+  (multiple-value-bind (message stack) (clairn/js/realm::describe-exception value)
     (declare (ignore stack))
     message))
 
 (defun run-once (source meta strict path)
   "Run the test SOURCE once.  Returns NIL when it passes, or a string saying
 why it fails."
-  (let* ((realm (clairn.js::make-realm))
-         (vm clairn.js::*vm*)
+  (let* ((realm (clairn/js/realm::make-realm))
+         (vm clairn/js/types::*vm*)
          (*prints* '())
          (flags (meta-flags meta))
          (raw (member "raw" flags :test #'string=))
@@ -209,18 +209,18 @@ why it fails."
          (module (member "module" flags :test #'string=))
          (negative (meta-negative-type meta))
          (thrown nil) (threw nil))
-    (setf (clairn.js::vm-depth vm) 0
-          (clairn.js::vm-coroutine vm) nil
-          (clairn.js::vm-budget vm) *step-budget*
-          (clairn.js::vm-interrupt-hook vm) (lambda () (error 'test-timeout)))
+    (setf (clairn/js/types::vm-depth vm) 0
+          (clairn/js/types::vm-coroutine vm) nil
+          (clairn/js/types::vm-budget vm) *step-budget*
+          (clairn/js/types::vm-interrupt-hook vm) (lambda () (error 'test-timeout)))
     (install-host realm)
-    (setf (clairn.js::realm-module-loader realm) #'module-file-loader)
+    (setf (clairn/js/types::realm-module-loader realm) #'module-file-loader)
     (handler-case
-        (clairn.js::with-realm (realm)
+        (clairn/js/realm::with-realm (realm)
           (flet ((run (text name)
                    (if (and module (string= name "test"))
                        (run-module-test text path realm)
-                       (clairn.js::run-script text :name (if (string= name "test") path name)
+                       (clairn/js/eval::run-script text :name (if (string= name "test") path name)
                                                    :realm realm))))
             ;; the harness
             (unless raw
@@ -228,17 +228,17 @@ why it fails."
                                     (if async '("doneprintHandle.js") '())
                                     (meta-includes meta)))
                 (run (harness-text name) name)))
-            (let ((depth (clairn.js::vm-depth vm))
-                  (r (catch 'clairn.js::%js-throw
+            (let ((depth (clairn/js/types::vm-depth vm))
+                  (r (catch 'clairn/js/objects::%js-throw
                        (run (if (and strict (not raw))
                                 (concatenate 'string (js-string (format nil "\"use strict\";~%")) source)
                                 source)
                             "test")
-                       (clairn.js::run-microtasks realm)
+                       (clairn/js/promise::run-microtasks realm)
                        nil)))
-              (when (eq r 'clairn.js::%thrown)
-                (setf (clairn.js::vm-depth vm) depth)
-                (setf threw t thrown (clairn.js::vm-exception vm))))
+              (when (eq r 'clairn/js/objects::%thrown)
+                (setf (clairn/js/types::vm-depth vm) depth)
+                (setf threw t thrown (clairn/js/types::vm-exception vm))))
             (cond
               (negative
                (cond ((not threw) (format nil "expected ~A, but nothing was thrown" negative))
@@ -251,8 +251,8 @@ why it fails."
                        ((search "Test262:AsyncTestComplete" line) nil)
                        (t line))))
               (t nil))))
-      (clairn.js::js-condition (c)
-        (format nil "harness: ~A" (clairn.js::js-condition-message c)))
+      (clairn/js/realm::js-condition (c)
+        (format nil "harness: ~A" (clairn/js/realm::js-condition-message c)))
       (test-timeout () "TIMEOUT (step budget)")
       #+sbcl (sb-ext:timeout () "TIMEOUT")
       #+sbcl (sb-sys:interactive-interrupt () (error "interrupted"))
@@ -335,6 +335,6 @@ the test files, one per line; the one before it is the root of test262."
   (let* ((args (clairn.platform:command-line-arguments))
          (list-file (first (last args)))
          (root (first (last args 2)))
-         (text (clairn.js::utf16-to-lisp-string (read-file-text list-file))))
+         (text (clairn/js/unicode::utf16-to-lisp-string (read-file-text list-file))))
     (setf *test262-root* root)
     (run-paths (remove "" (split-string text #\Newline) :test #'string=))))

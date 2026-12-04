@@ -1,6 +1,38 @@
 ;;;; Strings (ropes), type conversions, equality and typeof.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/convert
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/float #:+nan+ #:finite-p #:infinite-p #:minus-zero-p #:nan-p)
+  (:import-from :clairn/js/numconv #:integer-to-double #:number-to-js-string #:string-to-js-bigint
+                #:string-to-js-number)
+  (:import-from :clairn/js/types #:%make-rope #:*realm* #:*symbol-has-instance*
+                #:*symbol-to-primitive* #:+no-slots+ #:bound-target #:code #:fn-call
+                #:host-object-class #:host-object-p #:intern-key #:intrinsic #:js-array
+                #:js-array-length #:js-array-p #:js-bigint #:js-bigint-p #:js-bigint-value
+                #:js-bound-p #:js-function #:js-object #:js-object-p #:js-proxy-p #:js-string-p
+                #:js-symbol #:js-symbol-p #:key #:make-js-wrapper #:obj-shape #:proxy-handler
+                #:proxy-target #:realm-bigint-prototype #:realm-boolean-prototype
+                #:realm-number-prototype #:realm-string-prototype #:realm-symbol-prototype #:rope
+                #:rope-left #:rope-length #:rope-p #:rope-right #:shape-vtable #:smi-p
+                #:wrapper-value)
+  (:import-from :clairn/js/shapes #:root-shape)
+  (:import-from :clairn/js/objects #:call0 #:call1 #:callable-p #:get-method #:get-value
+                #:integer-to-js-string #:js-get #:js-get-prototype-of #:js-set #:key-display
+                #:norm-int #:same-value #:throw-range-error #:throw-type-error #:to-number
+                #:to-uint32)
+  (:export #:+two31+ #:+two32+ #:char-string #:display #:double-to-int32 #:flat #:flatten-rope
+           #:get-value #:get-value-primitive #:integer-to-js-string #:is-array #:is-htmldda
+           #:js-concat #:js-instance-of #:js-loose-equal #:js-strict-equal #:js-string-compare
+           #:js-string-length #:js-string< #:js-string= #:js-typeof #:length-of #:make-wrapper
+           #:norm-int #:norm-number #:ordinary-has-instance #:ordinary-to-primitive #:put-value
+           #:relative-index #:same-value #:same-value-zero #:string-to-key #:throw-not-coercible
+           #:to-boolean #:to-double #:to-index #:to-int32 #:to-integer-or-infinity #:to-js-string
+           #:to-length #:to-number #:to-numeric #:to-object #:to-primitive #:to-property-key
+           #:to-string #:to-uint16 #:to-uint32 #:truthy)
+  ;; Forward declarations: this file calls these first; their definitions are in exotics.lisp
+  ;; (which import them from here).
+  (:export #:make-string-wrapper))
+(in-package :clairn/js/convert)
 
 ;;; ---- strings
 

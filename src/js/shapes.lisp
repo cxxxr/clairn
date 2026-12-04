@@ -10,7 +10,25 @@
 ;;;;
 ;;;; This file is the raw storage: no accessors are called, no checks made.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/shapes
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/types #:%make-array #:%make-object #:%make-shape #:*realm* #:*vm*
+                #:+attr-accessor+ #:+attr-configurable+ #:+attr-default+ #:+attr-hidden+
+                #:+no-slots+ #:copy-shape #:intern-key #:js-array-length #:js-object-p #:key
+                #:make-accessor #:make-prop-cell #:obj-elements #:obj-shape #:obj-slots
+                #:prop-cell-attrs #:prop-cell-p #:prop-cell-value #:realm-array-shape
+                #:realm-object-prototype #:realm-object-shape #:shape #:shape-child-roots
+                #:shape-count #:shape-deleted #:shape-dict #:shape-extensible #:shape-info
+                #:shape-key #:shape-keys #:shape-lazy #:shape-parent #:shape-proto #:shape-table
+                #:shape-transitions #:shape-vtable #:vm #:vm-proto-epoch #:vtable)
+  (:export #:%hole #:add-property #:array-dense-p #:array-push #:change-property-attrs
+           #:element-keys #:element-own #:element-remove #:element-store #:get-slot-value
+           #:grow-slots #:info-attrs #:info-index #:make-array-from-list #:make-array-from-vector
+           #:make-array-object #:make-dictionary-shape #:make-holes #:make-object #:obj-proto
+           #:object-to-dictionary #:put #:put-accessor #:remove-property #:replace-dictionary-shape
+           #:root-shape #:set-array-length #:set-object-shape-proto #:shape-extend
+           #:shape-find-transition #:shape-key-list #:shape-lookup #:shape-transition))
+(in-package :clairn/js/shapes)
 
 (declaim (inline make-info info-index info-attrs))
 (defun make-info (index attrs) (logior (ash index 4) attrs))

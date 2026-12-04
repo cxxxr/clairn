@@ -1779,7 +1779,7 @@ the document, then pageshow (persisted); then what waited runs."
     ;; (what a built-in one gives back is seen from the caller: this
     ;; window as its WindowProxy, the WindowProxy of the caller as its
     ;; global object)
-    (setf (clairn.js::realm-enter realm)
+    (setf (clairn/js/types::realm-enter realm)
           (lambda (thunk native)
             (declare (function thunk))
             (let* ((caller *window*)

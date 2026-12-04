@@ -61,6 +61,30 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
 | core(stages、test、platform、dom、loop) | `clairn/stages`、`clairn/test`、`clairn/dom`、`clairn/loop`、`clairn/platform`(nickname `clairn.stages` など) | 1 ファイルの部品(stages、test、dom、loop)はファイルがそのまま入口。従来のシステム `clairn/core` は残し、中身はこれらの入口と url、json、encoding、bidi、compress への依存だけにした(`register-system-packages` は新しいシステムの名前で、古い名前ごとに書く)。`src/platform/` は `package.lisp` を `common.lisp`(`clairn/platform/common`)にし、ほかのファイルも 1 つずつパッケージにした。ホストごとに定義が替わる名前(`sbcl.lisp`、`native.lisp`、`clysm.lisp` や `sbcl-canvas.lisp`、`clysm-canvas.lisp` が同じ名前を定義する)と、後に読むファイルが定義する名前(`sbcl-canvas` が使う `gpu` の `recording` など)は、`common` が export し、定義するファイルも使うファイルも `common` から import する(シンボルは `common` のもの)。そのほかは定義するファイルから import する。どのホストのファイルを読むかは、入口 `src/platform.lisp` と各ファイルの `defpackage` の `#+sbcl`、`#+clysm-native`、`#+(and clysm (not clysm-native))` を付けた名前のない `:import-from` で決める(package-inferred の ASDF は読む Lisp の features で `defpackage` を読むので、SBCL、clysm、ネイティブ版のどれでも合う)。読む順は前と同じ(後のファイルの関数は前と同じく実行時に呼ぶ)。cffi、cl+ssl、sb-bsd-sockets も使うファイルの名前のない `:import-from` で依存にした。`gen-gpu-shaders` が `defpackage` を出す。テストの `clairn.platform::` は定義しているファイルのパッケージ(`clairn/platform/gpu::` など)で書いた。`os-window-p`(`defstruct` が定義する)は Mallet が使っていないと言うので、その 2 つの `defpackage` で抑えた。`native-element` と `wpt` は前から package-inferred(`clairn/native-element`、`clairn/wpt`) |
 | layout | `clairn/layout`(nickname `clairn.layout`) | 従来のシステム `clairn/layout` は消した。ファイルの間の循環を二段で切った(下の「layout の循環の切り方」)。`clairn.css` の名前は `clairn/css` から、bidi は `clairn/bidi` から、`clairn.dom` は今の名前のまま `:import-from` する。`clairn.platform:`、`clairn.stages:`、`clairn.native-element:` は接頭辞のまま。古い export の `text-box-string` はどこにも定義がないので落とした。部品の外の `clairn.layout::`(browser、paint、tests)は定義しているファイルのパッケージで書く |
 | paint | `clairn/paint`(nickname `clairn.paint`) | 従来のシステム `clairn/paint` は消した。`gradient-color.lisp` は `paint.lisp` を使わないので先に読む。layout の名前は入口 `clairn/layout` から `:import-from` し、入口が出さない名前(`cjk-char-p`、`hit-index`)は `clairn/layout/inline::` のように書く。`sref` は今までどおり paint が自分で定義する |
+| js | `clairn/js`(nickname `clairn.js`) | 従来のシステム `clairn/js` は消した。コードは動かさず、循環は前方宣言で切った(下の「js の循環の切り方」)。`stubs.lisp`(中身なし)は消した。`api.lisp` の `(export ...)` は消して入口の `:export` に移した。`gen-js-unicode.py` と `gen-js-unicode-id.py` が `defpackage` を出す。`clairn.platform:` と `clairn.regex:` は接頭辞のまま参照し、名前のない `(:import-from ...)` で依存を書く(`clairn/encoding` の名前は import)。部品の外の `clairn.js::`(script、tests/js、`scripts/test262.lisp` など)は定義しているファイルのパッケージで書く |
+
+## js の循環の切り方
+
+ファイルの間の参照を機械的に集めると(各ファイルの定義と、ほかのファイルが使う名前を突き合わせる)、
+`unicode` から `api` までのほぼ全部が一つの強連結成分になる。局所変数やスロットの名前(`key`、`code`、`scope` など)の
+誤検出を除くと、本当の後ろ向きの参照は 14 のファイルから 47 の関数で、どれも「先に読むファイルが後で定義する関数を呼ぶ」形だった
+(`objects` が `convert` の `to-number` や `function` の `throw-type-error` を、`compile-core` が `compile-expr` などを呼ぶ相互再帰)。
+
+- **前方宣言で切る。** 後で定義する関数を最初に呼ぶファイルが、その名前を `:export` する
+  (`defpackage` に「Forward declarations」の注釈を付けて別の `:export` に分けてある)。定義するファイルはその名前を
+  前のファイルから `:import-from` して `defun` する。呼び出しの形も実行時のコストも今と同じで(シンボルが同じなので
+  inline の宣言もそのまま効く)、ファイルの依存はすべて前を向く。ASDF が読む順は今までの `:serial` の順と同じ
+  (例外は `types` で、`unicode` が型 `js-string` を使うので先に読む。`types` はどこにも依存しない)。
+  関数を動かすやり方は、相互再帰(objects と convert と function、compile-* と module など)が切れないので取らなかった。
+  総称関数や `defvar` の関数も、呼び出しの形とコストが変わるので取らなかった。
+- **定義のない共有の名前もシンボルを同じに保つ。** 番兵(`%absent`、`%hole`、`%js-throw`、`%thrown`、`%tdz`、`%return` など)は
+  最初に使うファイルが export し、ほかのファイルが import する。`function.lisp` の `native` マクロが捕まえる変数(`%a0`〜`%a3`、
+  `%argc`、`%rest`、`%fn`)とラムダリストの印(`&args`、`&argc`、`&fn`、`&rest-from`)、`compile-core` のマクロが束縛する
+  `env`、`e`、`obj` も同じ(マクロを使うファイルだけが import する)。
+- 二つのファイルが定義する名前(`types` の型と `api` の関数 `js-string`、`js-number`、`js-symbol`、`types` の構造体と
+  `objects` の関数 `js-set`)は、後のファイルが前のファイルから import する。
+- 確かめたこと: SBCL のコンパイルの警告が移す前と同じ(未定義の関数や変数はない)、`*realm-initializers*` の順が同じ、
+  `gen-js-unicode*.py` の出力が今のファイルと同じ。
 
 ## layout の循環の切り方
 

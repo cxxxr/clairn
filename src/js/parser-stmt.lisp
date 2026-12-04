@@ -1,7 +1,34 @@
 ;;;; The parser of the JavaScript engine: functions, classes, statements,
 ;;;; modules and the entry points.  See parser.lisp.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/parser-stmt
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/lexer #:*js-s-anonymous* #:*js-s-async* #:*js-s-constructor*
+                #:*js-s-default* #:*js-s-prototype* #:*lx-end* #:*lx-last-end* #:*lx-line*
+                #:*lx-pos* #:*lx-tend* #:*lx-tk* #:*lx-tline* #:*lx-tnl* #:*lx-toctal*
+                #:*lx-tstart* #:*lx-tt* #:*lx-tv* #:lx-colon-follows-p #:lx-error #:lx-intern
+                #:lx-js-string #:lx-line-column #:lx-next #:lx-peek #:lx-skip-hashbang
+                #:lx-with-source)
+  (:import-from :clairn/js/parser #:*ps-arrow-no-in* #:*ps-arrow-node* #:*ps-arrow-start*
+                #:*ps-await-ident-pos* #:*ps-await-pos* #:*ps-await-reserved* #:*ps-class-private*
+                #:*ps-cover-need* #:*ps-cover-need-proto* #:*ps-cover-no-assign*
+                #:*ps-cover-no-bind* #:*ps-depth* #:*ps-has-eval* #:*ps-in-async*
+                #:*ps-in-function* #:*ps-in-generator* #:*ps-in-loop* #:*ps-in-module*
+                #:*ps-in-params* #:*ps-in-switch* #:*ps-labels* #:*ps-new-target-ok*
+                #:*ps-no-arguments* #:*ps-offsets* #:*ps-outer-private-names* #:*ps-strict*
+                #:*ps-super-call-ok* #:*ps-super-prop-ok* #:*ps-yield-pos* #:+ps-max-depth+
+                #:offset-log-count #:offset-log-index-after #:ps-check-assign-target
+                #:ps-check-ident #:ps-check-ident-kind #:ps-check-strict-name #:ps-collecting
+                #:ps-cover-need-error #:ps-declare-private #:ps-expect #:ps-ident-kind
+                #:ps-invalid-pattern #:ps-name-token-p #:ps-note #:ps-note-pattern #:ps-note-start
+                #:ps-parse-arrow-rest #:ps-parse-assign #:ps-parse-assign-raw
+                #:ps-parse-binding-element #:ps-parse-binding-ident #:ps-parse-binding-target
+                #:ps-parse-class #:ps-parse-expression #:ps-parse-function-expression
+                #:ps-parse-function-rest #:ps-parse-primary #:ps-parse-property-key
+                #:ps-parse-subscripts #:ps-semicolon #:ps-settle #:ps-to-assign-pattern
+                #:ps-unexpected #:ps-with-depth #:ps-word-p)
+  (:export #:parse-function-constructor #:parse-module #:parse-script))
+(in-package :clairn/js/parser-stmt)
 
 ;;; ---- functions
 

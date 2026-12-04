@@ -42,7 +42,12 @@
 ;;;; for an implementation whose arithmetic does not trap (they were run on
 ;;;; SBCL with the traps masked).
 
-(in-package :clairn.js)
+(defpackage :clairn/js/float
+  (:use :cl :clairn.util)
+  (:export #:+-infinity+ #:+infinity+ #:+nan+ #:double-bits #:double-to-float32-bits #:f64* #:f64+
+           #:f64- #:f64/ #:finite-p #:float32-bits-to-double #:infinite-p #:js-fround
+           #:make-double-from-bits #:minus-zero-p #:nan-p #:with-float-traps-masked-portably))
+(in-package :clairn/js/float)
 
 ;;; ---- the special values
 

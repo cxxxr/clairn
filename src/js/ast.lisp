@@ -168,7 +168,9 @@
 ;;;;                                  (:class-declaration c) (whose name may be NIL)
 ;;;;   (:export-declaration stmt)     stmt: :var, :function-declaration, :class-declaration
 
-(in-package :clairn.js)
+(defpackage :clairn/js/ast
+  (:use :cl :clairn.util))
+(in-package :clairn/js/ast)
 
 (defmacro node-type (node) `(car ,node))
 

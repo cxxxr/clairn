@@ -19,7 +19,41 @@
 ;;;; For the other built-ins: ARRAY-CREATE, ARRAY-SPECIES-CREATE,
 ;;;; ARRAY-JOIN, STABLE-SORT-VECTOR, ARRAY-SORT-COMPARE-FUNCTION.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/builtins-array
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/float #:nan-p)
+  (:import-from :clairn/js/types #:%make-array #:*realm* #:*symbol-async-iterator*
+                #:*symbol-is-concat-spreadable* #:*symbol-iterator* #:*symbol-species*
+                #:*symbol-unscopables* #:+attr-configurable+ #:+no-slots+ #:accessor-getter
+                #:accessor-p #:fn-realm #:intern-key #:intrinsic #:js-array-length
+                #:js-array-length-writable #:js-array-p #:js-object-p #:js-symbol-p #:key
+                #:obj-elements #:obj-shape #:pkey-name #:pkey-p #:realm
+                #:realm-array-iterator-prototype #:realm-array-prototype #:realm-array-shape
+                #:realm-global #:realm-object-prototype #:shape #:shape-extensible #:shape-proto
+                #:shape-vtable #:source)
+  (:import-from :clairn/js/shapes #:%hole #:array-push #:get-slot-value #:make-holes #:make-object
+                #:put #:put-accessor #:root-shape #:shape-key-list)
+  (:import-from :clairn/js/objects #:%call #:call0 #:call2 #:call3 #:callable-p #:constructor-p
+                #:create-data-property #:create-data-property-or-throw #:get-method
+                #:js-delete-or-throw #:js-get #:js-has-property #:js-put #:js-throw #:js-try)
+  (:import-from :clairn/js/convert #:display #:get-value #:integer-to-js-string #:is-array
+                #:js-strict-equal #:js-string< #:length-of #:norm-int #:relative-index
+                #:same-value-zero #:to-integer-or-infinity #:to-number #:to-object #:to-string
+                #:to-uint32 #:truthy)
+  (:import-from :clairn/js/function #:%a0 #:%a1 #:%a2 #:%a3 #:%argc #:%rest #:&argc #:&args #:&fn
+                #:collect-args #:construct-vector #:defnative #:function-realm
+                #:get-prototype-from-constructor #:make-js-error-of #:make-native-constructor
+                #:make-native-function #:native #:throw-range-error #:throw-type-error
+                #:with-call-depth)
+  (:import-from :clairn/js/iteration #:get-iterator-from-method #:iterator-close-quietly
+                #:iterator-step)
+  (:import-from :clairn/js/promise #:new-promise #:promise-resolve-value #:promise-then-native
+                #:reject-promise #:resolve-promise)
+  (:import-from :clairn/js/realm #:defglobal #:define-realm-initializer)
+  (:import-from :clairn/js/compile-resumable #:%failed)
+  (:import-from :clairn/js/builtins-object #:object-to-string)
+  (:import-from :clairn/js/builtins-iterator #:make-async-from-sync-iterator))
+(in-package :clairn/js/builtins-array)
 
 (defconstant +arr-max-length+ 9007199254740991 "2^53 - 1")
 (defconstant +arr-max-index+ 4294967295 "2^32 - 1: the first integer that is not an array index")

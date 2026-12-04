@@ -1,6 +1,31 @@
 ;;;; The compiler, part 5: classes.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/compile-class
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/types #:%make-code #:%make-object #:*new-target* #:+attr-accessor+
+                #:+attr-hidden+ #:+attr-none+ #:+attr-writable+ #:+no-slots+ #:accessor
+                #:accessor-getter #:accessor-setter #:clo-code #:clo-fields #:code #:code-data
+                #:code-end #:code-param-count #:code-shape-cache #:code-start #:fn-construct
+                #:js-closure-p #:js-object-p #:js-symbol-p #:js-symbol-registry-key #:key
+                #:make-accessor #:make-descriptor #:make-js-closure #:make-js-symbol #:pkey-name
+                #:realm #:realm-object-prototype #:source)
+  (:import-from :clairn/js/shapes #:add-property #:root-shape #:set-object-shape-proto)
+  (:import-from :clairn/js/objects #:%private #:call0 #:constructor-p
+                #:create-data-property-or-throw #:js-define-own-property #:js-get
+                #:js-get-prototype-of)
+  (:import-from :clairn/js/convert #:display)
+  (:import-from :clairn/js/function #:closure-shape #:ensure-code-entry #:function-name-for-key
+                #:function-name-string #:get-prototype-from-constructor #:set-function-name
+                #:throw-type-error)
+  (:import-from :clairn/js/scope #:function-node-code #:name-key #:scope #:scope-find
+                #:scope-has-env #:scope-size #:scope-vars #:var-index #:var-kind #:var-name)
+  (:import-from :clairn/js/compile-core #:%tdz #:*cscope* #:*ctx* #:compile-class
+                #:compile-function-expression #:ctx-realm #:ctx-source #:with-compile-scope)
+  (:import-from :clairn/js/compile-expr #:compile-expr #:compile-private-name
+                #:compile-property-key #:initialize-instance-elements #:private-add
+                #:property-key-string #:set-home-object)
+  (:export #:make-private-name))
+(in-package :clairn/js/compile-class)
 
 (defun make-private-name (description)
   "A private name: a symbol that reflection never shows."

@@ -1,6 +1,24 @@
 ;;;; Built-ins: the global object's own functions and the default console.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/builtins-global
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/float #:+infinity+ #:+nan+)
+  (:import-from :clairn/js/unicode #:utf16-to-lisp-string)
+  (:import-from :clairn/js/types #:*realm* #:+attr-accessor+ #:+attr-enumerable+ #:+attr-hidden+
+                #:+attr-none+ #:intrinsic #:js-array-length #:js-array-p #:js-bigint-p
+                #:js-bigint-value #:js-error-p #:js-object-p #:js-string-p #:js-symbol-p #:realm
+                #:realm-global)
+  (:import-from :clairn/js/shapes #:make-object #:put)
+  (:import-from :clairn/js/objects #:call0 #:callable-p #:js-get #:js-own-keys #:js-try
+                #:key-display #:own-property)
+  (:import-from :clairn/js/convert #:flat #:is-array #:to-string #:truthy)
+  (:import-from :clairn/js/function #:&args #:defnative #:error-stack-string #:function-name-string
+                #:throw-type-error)
+  (:import-from :clairn/js/promise #:enqueue-microtask)
+  (:import-from :clairn/js/realm #:define-realm-initializer)
+  (:import-from :clairn/js/eval #:indirect-eval)
+  (:export #:*console-output* #:inspect-value))
+(in-package :clairn/js/builtins-global)
 
 (defun inspect-value (value &optional (depth 0))
   "A Lisp string showing VALUE, as a console would."

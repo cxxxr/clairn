@@ -1,7 +1,37 @@
 ;;;; Built-ins: Proxy, Reflect, and the iterator helpers (the Iterator
 ;;;; constructor, Iterator.from, Iterator.prototype.map ...).
 
-(in-package :clairn.js)
+(defpackage :clairn/js/builtins-reflect
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/float #:finite-p #:nan-p)
+  (:import-from :clairn/js/types #:*realm* #:*symbol-iterator* #:*symbol-to-string-tag*
+                #:+attr-accessor+ #:+attr-configurable+ #:+attr-enumerable+ #:+attr-none+
+                #:+attr-writable+ #:+no-slots+ #:accessor-descriptor-p #:data-descriptor-p
+                #:desc-configurable #:desc-enumerable #:desc-getter #:desc-setter #:desc-value
+                #:desc-writable #:fn-call #:fn-construct #:intrinsic #:iterobj-data #:iterobj-kind
+                #:iterobj-target #:js-iterator-object-p #:js-object-p #:js-string-p #:js-symbol-p
+                #:key #:make-accessor #:make-js-iterator-object #:make-js-proxy #:make-vtable
+                #:present-p #:proxy-handler #:proxy-target #:realm #:realm-iterator-prototype)
+  (:import-from :clairn/js/shapes #:make-array-from-list #:make-array-from-vector
+                #:make-array-object #:make-object #:put #:put-accessor #:root-shape)
+  (:import-from :clairn/js/objects #:call0 #:call1 #:call2 #:call3 #:callable-p #:constructor-p
+                #:create-data-property-or-throw #:get-method #:js-define-own-property #:js-delete
+                #:js-get #:js-get-own-property #:js-get-prototype-of #:js-has-property
+                #:js-is-extensible #:js-own-keys #:js-prevent-extensions #:js-put #:js-set
+                #:js-set-prototype-of #:js-throw #:js-try #:key-display #:key-to-value
+                #:validate-and-apply-descriptor)
+  (:import-from :clairn/js/convert #:display #:length-of #:norm-int #:ordinary-has-instance
+                #:same-value #:to-integer-or-infinity #:to-number #:to-property-key #:truthy)
+  (:import-from :clairn/js/function #:&argc #:&args #:&fn #:*native-frame* #:apply-vector
+                #:collect-args #:construct-vector #:defnative #:display-callee
+                #:make-native-constructor #:make-native-function #:native
+                #:ordinary-create-from-constructor #:throw-range-error #:throw-type-error
+                #:with-call-depth)
+  (:import-from :clairn/js/iteration #:%done #:array-to-vector #:iterator-close
+                #:iterator-close-quietly #:iterator-step #:make-iter-result)
+  (:import-from :clairn/js/realm #:defglobal #:define-realm-initializer)
+  (:import-from :clairn/js/builtins-object #:from-property-descriptor #:to-property-descriptor))
+(in-package :clairn/js/builtins-reflect)
 
 ;;; ---- proxies
 ;;;

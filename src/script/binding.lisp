@@ -454,7 +454,7 @@ the global object, else NIL."
         ((target-p data) (or (target-js data) :null))
         ;; (an object of JavaScript that a DOM method gave: DOM-PROPERTY
         ;; reads it, as the rect of getBoundingClientRect)
-        ((clairn.js::js-object-p data) data)
+        ((clairn/js/types::js-object-p data) data)
         (t :null)))
 
 ;;; ---- DOMException
@@ -528,12 +528,12 @@ the global object, else NIL."
             (clairn.loop:*loop* (window-loop window))
             (clairn.js:*console-output* #'console-output)
             ;; what navigator.language says (the prelude): the default locale of Intl
-            (clairn.js::*intl-default-locale* *default-locale*))
+            (clairn/js/builtins-intl::*intl-default-locale* *default-locale*))
         (flet ((run ()
                  (with-realm ((window-realm window))
                    (handler-bind ((error #'lisp-error-to-js))
                      (funcall function)))))
-          (if clairn.js::*in-javascript*
+          (if clairn/js/realm::*in-javascript*
               ;; called from the script of another window (a frame and its
               ;; parent): an exception goes on to the caller
               (handler-case (run)
@@ -570,7 +570,7 @@ removed frame) queued meanwhile."
             for found = nil
             do (dolist (w (page-windows window))
                  (when (and (not (window-closed w))
-                            (clairn.js::realm-microtasks-head (window-realm w))
+                            (clairn/js/types::realm-microtasks-head (window-realm w))
                             (not (wdata :in-checkpoint w)))
                    (setf found t)
                    (with-window (w) (%microtask-checkpoint w))))
@@ -619,17 +619,17 @@ uses the queue of the realm directly: see docs/js-engine-requests.md.)"
   (let ((realm (window-realm window))
         (count 0))
     (loop
-      (let ((cell (clairn.js::realm-microtasks-head realm)))
+      (let ((cell (clairn/js/types::realm-microtasks-head realm)))
         (when (null cell) (return count))
-        (setf (clairn.js::realm-microtasks-head realm) (cdr cell))
-        (when (null (cdr cell)) (setf (clairn.js::realm-microtasks-tail realm) nil))
+        (setf (clairn/js/types::realm-microtasks-head realm) (cdr cell))
+        (when (null (cdr cell)) (setf (clairn/js/types::realm-microtasks-tail realm) nil))
         (incf count)
         (catching-js-exceptions ((funcall (the function (car cell))))
           (lambda (e) (report-exception e)))
         (when (and (zerop (mod count 1000))
                    (> (clairn.platform:current-time-ms) (window-deadline window)))
-          (setf (clairn.js::realm-microtasks-head realm) nil
-                (clairn.js::realm-microtasks-tail realm) nil)
+          (setf (clairn/js/types::realm-microtasks-head realm) nil
+                (clairn/js/types::realm-microtasks-tail realm) nil)
           (incf (gethash :terminations (window-data window) 0))
           (console-output :error "Microtasks terminated: they kept queuing microtasks")
           (return count))))))

@@ -6,7 +6,12 @@
 ;;;; first, the digits before the last as the characters ( to G and the last
 ;;;; as ] to |.  Line breaks mean nothing.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/unicode-data
+  (:use :cl :clairn.util)
+  (:export #:*unicode-canonical-data* #:*unicode-compat-data* #:*unicode-composition-data*
+           #:*unicode-info-data* #:*unicode-lower-data* #:*unicode-upper-data*
+           #:*unicode-upper-special-data*))
+(in-package :clairn/js/unicode-data)
 
 ;;; The properties of the characters below U+30000, as runs: the gap from the
 ;;; end of the run before, the length of the run minus one, the value.  A value

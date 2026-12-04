@@ -615,7 +615,7 @@ handlers that belong to the window follow at once."
         (window *window*))
     (setf (event-in-passive event) (listener-passive listener))
     (let ((*entry-window* (or (and (not (functionp callback)) (callable-p callback)
-                                   (realm-hook (clairn.js::function-realm callback) :window))
+                                   (realm-hook (clairn/js/function::function-realm callback) :window))
                               window)))
       (js-entry
         (let ((previous (wdata :current-event window)))
@@ -679,7 +679,7 @@ EVENT-STOP-PROPAGATION act on it.  Returns FUNCTION."
   "VALUE of JavaScript as Lisp: a string as a Lisp string, null and
 undefined as NIL, false as NIL; numbers, true and objects as they are."
   (cond ((member value '(:null :undefined)) nil)
-        ((or (stringp value) (clairn.js::rope-p value)) (lisp-string value))
+        ((or (stringp value) (clairn/js/types::rope-p value)) (lisp-string value))
         (t value)))
 
 (defun event-property (event name)

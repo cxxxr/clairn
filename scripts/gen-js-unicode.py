@@ -298,7 +298,12 @@ print(""";;;; Unicode %s data for the JavaScript engine: case conversion and
 ;;;; first, the digits before the last as the characters ( to G and the last
 ;;;; as ] to |.  Line breaks mean nothing.
 
-(in-package :clairn.js)""" % UD.unidata_version)
+(defpackage :clairn/js/unicode-data
+  (:use :cl :clairn.util)
+  (:export #:*unicode-canonical-data* #:*unicode-compat-data* #:*unicode-composition-data*
+           #:*unicode-info-data* #:*unicode-lower-data* #:*unicode-upper-data*
+           #:*unicode-upper-special-data*))
+(in-package :clairn/js/unicode-data)""" % UD.unidata_version)
 
 total = 0
 total += emit("*unicode-info-data*",

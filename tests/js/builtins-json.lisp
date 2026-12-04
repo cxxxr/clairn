@@ -10,7 +10,7 @@
 (defmacro def-jdi-test (name &body body)
   `(deftest ,name
      (let ((*test-realm* (or *jdi-test-realm*
-                             (setf *jdi-test-realm* (clairn.js::make-realm)))))
+                             (setf *jdi-test-realm* (clairn/js/realm::make-realm)))))
        ,@body)))
 
 (def-jdi-test json-parse-values

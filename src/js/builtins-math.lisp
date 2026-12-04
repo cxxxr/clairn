@@ -23,7 +23,21 @@
 ;;;; The constants are written as their bits, not in decimal, so that they
 ;;;; do not depend on the reader.
 
-(in-package :clairn.js)
+(defpackage :clairn/js/builtins-math
+  (:use :cl :clairn.util)
+  (:import-from :clairn/js/float #:+-infinity+ #:+infinity+ #:+nan+ #:double-bits #:f64* #:f64+
+                #:f64- #:f64/ #:finite-p #:infinite-p #:js-fround #:make-double-from-bits
+                #:minus-zero-p #:nan-p)
+  (:import-from :clairn/js/numconv #:%ratio-to-double #:%round-to-double)
+  (:import-from :clairn/js/types #:*symbol-to-string-tag* #:+attr-configurable+ #:+attr-none+
+                #:intrinsic #:realm #:smi-p)
+  (:import-from :clairn/js/shapes #:make-object #:put)
+  (:import-from :clairn/js/convert #:norm-int #:norm-number #:to-double #:to-int32 #:to-number
+                #:to-uint32)
+  (:import-from :clairn/js/function #:&argc #:&args #:defnative)
+  (:import-from :clairn/js/operators #:expt-by-squaring #:math-pow)
+  (:import-from :clairn/js/realm #:defglobal #:define-realm-initializer))
+(in-package :clairn/js/builtins-math)
 
 ;;; ---- notation
 
