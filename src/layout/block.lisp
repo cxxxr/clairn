@@ -28,8 +28,8 @@
                 #:border-box-p #:box-aspect-ratio #:box-gutter #:clamp-height
                 #:distribute-auto-margins #:has-inline-content-p #:height-limits #:horizontal-edges
                 #:nested-root-p #:orthogonal-root-p #:px #:ratio-content-width #:ratio-width
-                #:resolve-edges #:scrollbar-gutter #:specified-height #:vertical-edges
-                #:vertical-rl-style-p #:vertical-style-p)
+                #:resolve-edges #:scrollbar-gutter #:scrolls-from-the-right-style-p
+                #:specified-height #:vertical-edges #:vertical-style-p)
   (:import-from :clairn/layout/transform #:box-transform-matrix #:transform-functions-matrix)
   (:import-from :clairn/layout/stacking #:box-hit-extent #:layered-box-p #:stacking-context-p)
   (:import-from :clairn/layout/dump #:box-scrollable-p #:content-extent #:forget-scroll-reach
@@ -2408,9 +2408,10 @@ the parts laid out (see RELAYOUT-PARTS)."
           (setf bottom (max bottom extent-bottom)
                 right (max right extent-right))
           (setf (box-scroll-height viewport) (max (box-height viewport) bottom))
-          (if (and (box-style root) (vertical-rl-style-p (box-style root)))
-              ;; the page of a vertical-rl root grows to the left of the
-              ;; initial containing block: it is scrolled from its right
+          (if (and (box-style root) (scrolls-from-the-right-style-p (box-style root)))
+              ;; the page of a vertical-rl root (or a horizontal rtl one)
+              ;; grows to the left of the initial containing block: it is
+              ;; scrolled from its right
               ;; edge (scrollX 0) to the left (negative), and what
               ;; overflows to the right cannot be scrolled to
               (let ((left (min 0d0 extent-left (box-x root))))
@@ -2423,7 +2424,7 @@ the parts laid out (see RELAYOUT-PARTS)."
 (defun viewport-min-scroll-x (viewport)
   "The scroll position across of the left edge of the page of VIEWPORT
 (laid out): 0, or less when the page grows to the left (a vertical-rl
-root).  The page scrolls across from it to it plus the scroll width less
+or rtl root).  The page scrolls across from it to it plus the scroll width less
 the width of the view."
   (getf (box-plist viewport) :scroll-left 0d0))
 

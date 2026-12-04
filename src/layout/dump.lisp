@@ -15,7 +15,8 @@
                 #:inline-level-p #:line #:line-fragments #:line-height #:line-width #:line-x
                 #:line-y #:sref #:style-font)
   (:import-from :clairn/layout/sizing #:absolutely-positioned-p #:box-gutter #:pair-kerning #:px
-                #:vertical-rl-style-p #:vertical-style-p #:vertical-text-width)
+                #:scrolls-from-the-right-style-p #:vertical-rl-style-p #:vertical-style-p
+                #:vertical-text-width)
   (:import-from :clairn/layout/transform #:box-backface-hidden-p #:box-page-homography
                 #:box-paint-transform #:box-transformed-point #:h3-apply #:h3-inverse)
   (:import-from :clairn/layout/stacking #:box-clips-p #:box-hit-extent #:box-paint-children
@@ -388,7 +389,8 @@ for it at each step."
       (dolist (child (box-children box)) (walk child 0d0 0d0 nil)))
     (values (if (scrolls-from-the-right-p box)
                 ;; (measured from the right: the content overflows to the
-                ;; left, past the padding on the left, its block end)
+                ;; left, past the padding on the left, its block or inline
+                ;; end)
                 (max 0d0 (- right-edge (- left (box-padding-left box)))
                      (- right-edge abs-left))
                 (max 0d0 (+ (- right left-edge) (- (box-padding-right box) gutter-right))
@@ -398,10 +400,10 @@ for it at each step."
 
 (defun scrolls-from-the-right-p (box)
   "True when the scroll container BOX is scrolled from its right edge
-(scrollLeft 0) to the left (negative), as a vertical-rl one: its block
-axis goes from right to left."
+(scrollLeft 0) to the left (negative), as a vertical-rl one (its block
+axis goes from right to left) or a horizontal rtl one (its inline axis)."
   (let ((style (box-style box)))
-    (and style (vertical-rl-style-p style))))
+    (and style (scrolls-from-the-right-style-p style))))
 
 (defun box-min-scroll-x (box)
   "The smallest x the scroll container BOX can be scrolled to: 0, or

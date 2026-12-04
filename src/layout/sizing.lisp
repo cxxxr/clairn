@@ -17,7 +17,7 @@
                 #:+overflow-x+ #:+overflow-y+ #:+padding-bottom+ #:+padding-left+ #:+padding-right+
                 #:+padding-top+ #:+position+ #:+scrollbar-gutter+ #:+scrollbar-width+
                 #:+text-align+ #:+writing-mode+ #:aspect-ratio-number #:resolve-lp
-                #:vertical-writing-mode-p)
+                #:scrolls-from-the-right-p #:vertical-writing-mode-p)
   (:import-from :clairn/dom #:document-p #:element-local-name #:element-namespace #:element-p
                 #:element-style #:node-parent)
   (:import-from :clairn/platform)
@@ -29,8 +29,8 @@
            #:element-scrollbar-gutter #:gutter-width #:has-inline-content-p #:height-limits
            #:horizontal-edges #:layout-unit #:nested-root-p #:orthogonal-root-p #:pair-kerning #:px
            #:ratio-content-width #:ratio-width #:resolve-edges #:scrollbar-gutter
-           #:specified-height #:vertical-edges #:vertical-rl-style-p #:vertical-style-p
-           #:vertical-text-width))
+           #:scrolls-from-the-right-style-p #:specified-height #:vertical-edges
+           #:vertical-rl-style-p #:vertical-style-p #:vertical-text-width))
 (in-package :clairn/layout/sizing)
 
 (declaim (inline layout-unit))
@@ -358,6 +358,12 @@ into one glyph."
 
 (defun vertical-rl-style-p (style)
   (member (sref style +writing-mode+) '(:vertical-rl :sideways-rl)))
+
+(defun scrolls-from-the-right-style-p (style)
+  "True when a scroll container (or the page of a root element) of STYLE
+is scrolled from its right edge (0) to the left (negative): vertical-rl,
+or horizontal and rtl."
+  (scrolls-from-the-right-p (sref style +writing-mode+) (sref style +direction+)))
 
 (defun orthogonal-root-p (box)
   "True when BOX is laid out as a vertical subtree (VERTICAL.LISP): a block

@@ -147,7 +147,7 @@ keeps it there, and the user's scrolling changes it)."
 (defun element-scroll-limits (element)
   "How far the content of the scroll container ELEMENT goes: the largest
 scrollLeft and scrollTop, and the smallest scrollLeft (negative in
-vertical-rl, scrolled from the right: then the largest is 0); NIL for an
+vertical-rl or rtl, scrolled from the right: then the largest is 0); NIL for an
 element whose overflow is visible."
   (flush-layout element)
   (let ((style (element-style element)))
@@ -155,7 +155,8 @@ element whose overflow is visible."
                (not (and (eq (svref style clairn/css:+overflow-x+) :visible)
                          (eq (svref style clairn/css:+overflow-y+) :visible))))
       (let ((across (max 0 (- (metric element :scroll-width) (metric element :client-width)))))
-        (if (member (svref style clairn/css:+writing-mode+) '(:vertical-rl :sideways-rl))
+        (if (clairn/css:scrolls-from-the-right-p (svref style clairn/css:+writing-mode+)
+                                                 (svref style clairn/css:+direction+))
             (values 0 (max 0 (- (metric element :scroll-height) (metric element :client-height)))
                     (- across))
             (values across
@@ -309,9 +310,11 @@ X, Y (as far as it goes)."
               (multiple-value-bind (w h) (viewport-size)
                 (if root
                     (let ((across (max 0 (- (metric root :scroll-width) w))))
-                      ;; (a vertical-rl page is scrolled from its right edge)
-                      (if (and style (member (svref style clairn/css:+writing-mode+)
-                                             '(:vertical-rl :sideways-rl)))
+                      ;; (a vertical-rl or rtl page is scrolled from its
+                      ;; right edge)
+                      (if (and style (clairn/css:scrolls-from-the-right-p
+                                      (svref style clairn/css:+writing-mode+)
+                                      (svref style clairn/css:+direction+)))
                           (values 0 (max 0 (- (metric root :scroll-height) h)) (- across))
                           (values across (max 0 (- (metric root :scroll-height) h)) 0)))
                     (values 0 0 0))))

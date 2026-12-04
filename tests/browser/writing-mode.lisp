@@ -1,5 +1,6 @@
 ;;;; Tests of vertical writing modes (writing-mode: vertical-rl and
-;;;; vertical-lr).  SBCL only: the pages are laid out, which needs the fonts
+;;;; vertical-lr) and of pages and scroll containers scrolled from the right
+;;;; (vertical-rl, direction: rtl).  SBCL only: the pages are laid out, which needs the fonts
 ;;;; of the host canvas.
 
 (defpackage :clairn-tests/browser/writing-mode
@@ -142,3 +143,43 @@ a line of kana as long as it is.")
     (clairn/browser::browser-run-loop browser)
     (is-equal #xFF0000 (window-pixel browser 2 32))
     (is (/= #xFF0000 (window-pixel browser 2 40)))))
+
+(defparameter *rtl-page*
+  "<!DOCTYPE html><html dir=rtl><meta charset=utf-8>
+<style>body { font: 16px/20px sans-serif; margin: 0 } .r { display: flex } .r div { flex: none; width: 100px; height: 50px }</style>
+<body><div class=r><div id=a>a</div><div id=b>b</div><div id=c>c</div><div id=d>d</div><div id=e>e</div><div id=f>f</div><div id=g>g</div><div id=h>h</div><div id=i>i</div><div id=j>j</div><div id=k>k</div><div id=l>l</div></div>
+<div id=s style='overflow:auto;width:300px;height:100px'><div class=r><div id=sa>a</div><div id=sb>b</div><div id=sc>c</div><div id=sd>d</div><div id=se>e</div><div id=sf>f</div></div></div>"
+  "Twelve boxes 100px wide from the right, 1200px in an 800px wide view,
+and a scroll container of six.")
+
+#-(and clysm (not clysm-native))
+(deftest rtl-root-scrolls-to-the-left
+  ;; the page of a horizontal rtl root grows to the left: scrollX is 0 at
+  ;; its right and goes negative (as in Chrome)
+  (let ((browser (open-test-browser *rtl-page*)))
+    (is-equal "0 1200 0 700 -400" (browser-js browser "[scrollX, document.documentElement.scrollWidth, document.documentElement.scrollLeft, a.getBoundingClientRect().left, l.getBoundingClientRect().left].join(' ')"))
+    (is-equal "-150 850 -400 0 -30 -30"
+              (browser-js browser "[(scrollTo(-150,0), scrollX), a.getBoundingClientRect().left, (scrollTo(-100000,0), scrollX), (scrollTo(50,0), scrollX), (scrollBy(-30,0), scrollX), document.scrollingElement.scrollLeft].join(' ')"))
+    ;; scrollIntoView: the inline start is the right edge
+    (is-equal "-400 0,0 -200 -350 -300"
+              (browser-js browser "[(scrollTo(0,0), l.scrollIntoView({inline:'start'}), scrollX), (() => { const r = l.getBoundingClientRect(); return r.left + ',' + r.top })(), (scrollTo(0,0), j.scrollIntoView({inline:'end'}), scrollX), (scrollTo(0,0), h.scrollIntoView({inline:'center'}), scrollX), (scrollTo(0,0), k.scrollIntoView({inline:'nearest'}), scrollX)].join(' ')"))
+    ;; the user scrolls it between its left and right edges
+    (browser-js browser "scrollTo(0,0)")
+    (clairn/browser:browser-event browser '(:key :left))
+    (clairn/browser/window::finish-user-scrolls browser)
+    (clairn/browser:browser-event browser '(:key :left))
+    (clairn/browser/window::finish-user-scrolls browser)
+    (is-equal "-80" (browser-js browser "String(scrollX)"))
+    (dotimes (i 3)
+      (clairn/browser:browser-event browser '(:key :right))
+      (clairn/browser/window::finish-user-scrolls browser))
+    (is-equal "0" (browser-js browser "String(scrollX)"))))
+
+#-(and clysm (not clysm-native))
+(deftest rtl-scroll-containers-scroll-from-the-right
+  ;; an rtl scroll container is scrolled from its right edge (scrollLeft 0)
+  ;; to the left (negative), as Chrome
+  (let ((browser (open-test-browser *rtl-page*)))
+    (is-equal "0 600 300 700 200" (browser-js browser "[s.scrollLeft, s.scrollWidth, s.clientWidth, sa.getBoundingClientRect().left, sf.getBoundingClientRect().left].join(' ')"))
+    (is-equal "-100 800 -300 0" (browser-js browser "[(s.scrollLeft=-100, s.scrollLeft), sa.getBoundingClientRect().left, (s.scrollLeft=-10000, s.scrollLeft), (s.scrollLeft=50, s.scrollLeft)].join(' ')"))
+    (is-equal "-300 700 -100" (browser-js browser "se.scrollIntoView({inline:'start'}), [s.scrollLeft, se.getBoundingClientRect().left, scrollX].join(' ')"))))
