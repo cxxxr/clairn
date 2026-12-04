@@ -2,57 +2,39 @@
 
 (in-package :clairn.layout)
 
+(defstruct (item-cache (:conc-name ic-))
+  ;; the layout that the box holds now
+  (valid nil)
+  (width 0d0) (height nil) (cbw nil) (cbh nil)
+  (auto-height 0d0)          ; the height of the border box that layout gave
+  (measures '())             ; ((width height cbw cbh) . border-box height)
+  ;; what the layout of the box depends on
+  (dependent nil)            ; its contents use its definite height
+  (pct-padding nil)          ; percentages of the containing block's width
+  (pct-height nil))          ; percentages of the containing block's height
+
+(defvar *verify-inline-templates* (and (clairn.platform:getenv "CLAIRN_VERIFY_INLINE") t)
+  "When true, each line made from a template is checked against the full
+layout of the inline content (which is then kept): a difference signals
+an error.  (CLAIRN_VERIFY_INLINE in the environment.)")
+
+(defstruct (text-template (:conc-name tt-) (:copier nil)) ; (COPY-TEXT-TEMPLATE is below)
+  container-style content-width content-x content-y cx quirks
+  (usable t)                 ; NIL: the styles do not allow a copy
+  (line nil)                 ; the line of the first container, or NIL
+  (font nil)
+  (available 0d0 :type double-float)
+  (height 0d0 :type double-float))
+
+(defvar *plain-text-widths* nil
+  "The widths PLAIN-TEXT-WIDTH found: (font . hash table of strings to
+widths), for one font (EQ: a font that changes is a new font object).
+The repeated items of a list, laid out again each time it is shown, have
+the same texts.  Emptied when it holds +PLAIN-TEXT-WIDTHS-LIMIT+.")
+
+(defconstant +plain-text-widths-limit+ 8192)
+
 ;;; ---- edges
-
-(declaim (inline layout-unit))
-(defun layout-unit (x)
-  "X px cut to a multiple of 1/64px toward zero, as Chrome keeps the sizes
-of boxes (LayoutUnit)."
-  (/ (ftruncate (* x 64d0)) 64d0))
-
-(declaim (inline px))
-(defun px (value basis)
-  "Used px of a computed length-percentage, in 1/64px; 0 for auto and the
-like."
-  (layout-unit (if (floatp value)
-                   value
-                   (resolve-lp value basis 0d0))))
-
-(defun resolve-edges (box cb-width)
-  "Set the padding, border and margins of BOX from its style (auto
-margins are 0 for now).  Percentages refer to CB-WIDTH."
-  (let ((style (box-style box)))
-    (declare (simple-vector style))
-    (setf (box-padding-top box) (max 0d0 (px (sref style +padding-top+) cb-width))
-          (box-padding-right box) (max 0d0 (px (sref style +padding-right+) cb-width))
-          (box-padding-bottom box) (max 0d0 (px (sref style +padding-bottom+) cb-width))
-          (box-padding-left box) (max 0d0 (px (sref style +padding-left+) cb-width))
-          (box-border-top box) (px (sref style +border-top-width+) 0d0)
-          (box-border-right box) (px (sref style +border-right-width+) 0d0)
-          (box-border-bottom box) (px (sref style +border-bottom-width+) 0d0)
-          (box-border-left box) (px (sref style +border-left-width+) 0d0)
-          (box-margin-top box) (px (sref style +margin-top+) cb-width)
-          (box-margin-right box) (px (sref style +margin-right+) cb-width)
-          (box-margin-bottom box) (px (sref style +margin-bottom+) cb-width)
-          (box-margin-left box) (px (sref style +margin-left+) cb-width))
-    (unless (and (null (box-pseudo box))
-                 (let ((node (box-node box)))
-                   (and (element-p node) (viewport-overflow-element-p node))))
-      ;; the gutter of scrollbar-gutter is between the border and the padding
-      (multiple-value-bind (left right) (element-scrollbar-gutter style)
-        (cond ((or (plusp left) (plusp right))
-               (incf (box-padding-left box) left)
-               (incf (box-padding-right box) right)
-               (setf (getf (box-plist box) :gutter) (cons left right)))
-              ((getf (box-plist box) :gutter)
-               (remf (box-plist box) :gutter)))))
-    box))
-
-(defun box-gutter (box)
-  "The scrollbar gutters of BOX on the left and right (values LEFT RIGHT):
-the part of its padding that scrollbar-gutter keeps."
-  (let ((gutter (getf (box-plist box) :gutter)))
-    (if gutter (values (car gutter) (cdr gutter)) (values 0d0 0d0))))
 
 (defun clear-edges (box)
   (setf (box-padding-top box) 0d0 (box-padding-right box) 0d0
@@ -62,88 +44,7 @@ the part of its padding that scrollbar-gutter keeps."
         (box-margin-top box) 0d0 (box-margin-right box) 0d0
         (box-margin-bottom box) 0d0 (box-margin-left box) 0d0))
 
-(declaim (inline horizontal-edges vertical-edges))
-(defun horizontal-edges (box)
-  "Padding and border of BOX on the left and right."
-  (+ (box-padding-left box) (box-padding-right box)
-     (box-border-left box) (box-border-right box)))
-
-(defun vertical-edges (box)
-  (+ (box-padding-top box) (box-padding-bottom box)
-     (box-border-top box) (box-border-bottom box)))
-
-(defun border-box-p (style) (eq (sref style +box-sizing+) :border-box))
-
-(defun content-size (value basis extra style &optional (gutter 0d0))
-  "The content-box size for the computed size VALUE (a length-percentage)
-of STYLE; EXTRA is the padding and border in that axis.  NIL when VALUE
-is not a definite length.  GUTTER: the scrollbar gutters in that axis,
-which a content-box size includes (they are in EXTRA)."
-  (let ((v (if (floatp value) value (resolve-lp value basis nil))))
-    (and v
-         (max 0d0 (if (border-box-p style)
-                      (- (layout-unit v) extra)
-                      (- (layout-unit v) gutter))))))
-
-(defun gutter-width (style)
-  "The scrollbar gutters that scrollbar-gutter keeps on the left and right
-of a box with STYLE, together."
-  (multiple-value-bind (left right) (element-scrollbar-gutter style)
-    (+ left right)))
-
-(defun width-content-size (value basis extra style)
-  "CONTENT-SIZE for a width: a content-box width includes the gutters of
-scrollbar-gutter."
-  (content-size value basis extra style (gutter-width style)))
-
-(defun content-box-width (value style padding-border)
-  "The content width for the width VALUE (px) of STYLE, PADDING-BORDER
-being its horizontal padding and border with the scrollbar gutters."
-  (max 0d0 (- value (if (border-box-p style) padding-border (gutter-width style)))))
-
-(defun clamp-width (box width cb-width)
-  "WIDTH (content box) clamped by min-width and max-width of BOX."
-  (let* ((style (box-style box))
-         (extra (horizontal-edges box))
-         (max (let ((v (sref style +max-width+)))
-                (cond ((eq v :none) nil)
-                      ((keywordp v) (intrinsic-keyword-width box v cb-width))
-                      (t (width-content-size v cb-width extra style)))))
-         (min (let ((v (sref style +min-width+)))
-                (cond ((eq v :auto) 0d0)
-                      ((keywordp v) (or (intrinsic-keyword-width box v cb-width) 0d0))
-                      (t (or (width-content-size v cb-width extra style) 0d0))))))
-    (when (and max (> width max)) (setf width max))
-    (when (< width min) (setf width min))
-    width))
-
-(defun height-limits (box cb-height)
-  "The content heights that min-height and max-height of BOX give (NIL
-when not definite)."
-  (let ((style (box-style box))
-        (extra (vertical-edges box)))
-    (values (let ((v (sref style +min-height+)))
-              (and (not (keywordp v)) (content-size v cb-height extra style)))
-            (let ((v (sref style +max-height+)))
-              (and (not (keywordp v)) (content-size v cb-height extra style))))))
-
-(defun clamp-height (box height cb-height)
-  (multiple-value-bind (min max) (height-limits box cb-height)
-    (when (and max (> height max)) (setf height max))
-    (let ((min (or min 0d0)))
-      (when (< height min) (setf height min)))
-    height))
-
 ;;; ---- aspect-ratio of boxes that are not replaced
-
-(defun box-aspect-ratio (box)
-  "The ratio (width / height) that the aspect-ratio property gives the
-non-replaced BOX, or NIL."
-  (let ((style (box-style box)))
-    (and style
-         (not (member (box-kind box) '(:replaced :inline-replaced)))
-         (let ((ratio (aspect-ratio-number (sref style +aspect-ratio+))))
-           (and (realp ratio) (plusp ratio) ratio)))))
 
 (defun ratio-content-height (box content-width ratio)
   "The content height that RATIO gives BOX for CONTENT-WIDTH (the ratio
@@ -151,20 +52,6 @@ is of the border box with box-sizing: border-box)."
   (if (border-box-p (box-style box))
       (max 0d0 (- (/ (+ content-width (horizontal-edges box)) ratio) (vertical-edges box)))
       (/ content-width ratio)))
-
-(defun ratio-content-width (box content-height ratio)
-  "The content width that RATIO gives BOX for CONTENT-HEIGHT."
-  (if (border-box-p (box-style box))
-      (max 0d0 (- (* (+ content-height (vertical-edges box)) ratio) (horizontal-edges box)))
-      (* content-height ratio)))
-
-(defun ratio-width (box cb-height)
-  "For BOX with aspect-ratio and an automatic width: the content width
-that its definite height gives, or NIL."
-  (let ((ratio (box-aspect-ratio box)))
-    (when ratio
-      (let ((height (specified-height box cb-height)))
-        (and height (ratio-content-width box (clamp-height box height cb-height) ratio))))))
 
 (defun ratio-height (box)
   "For BOX with aspect-ratio and an automatic height (its width is set):
@@ -184,45 +71,6 @@ to its content unless it is a scroll container or has a min-height."
              (eq (sref style +min-height+) :auto))
         content-height
         ratio-height)))
-
-(defvar *imposed-height* nil
-  "(box . height): the content height of that box is set by its flex or
-grid container instead of its height property; :AUTO for an automatic height.")
-
-(defun specified-height (box cb-height)
-  "The content height that BOX's height property gives, or NIL for auto
-(and for percentages of an indefinite height)."
-  (if (and *imposed-height* (eq (car *imposed-height*) box))
-      (let ((h (cdr *imposed-height*)))
-        (if (eq h :auto) nil h))
-      (let* ((style (box-style box))
-             (v (sref style +height+))
-             (rows (getf (box-plist box) :listbox-rows)))
-        (cond ((not (keywordp v))
-               (content-size v cb-height (vertical-edges box) style))
-              ((and rows (eq v :auto))
-               ;; a list box: ROWS options high (each one line, at least
-               ;; 1.2em, and the bottom padding of an option)
-               (* rows (listbox-row-height style)))
-              (t nil)))))
-
-(defun listbox-row-height (style)
-  "The height of an option in a list box whose style is STYLE."
-  (let ((size (sref style +font-size+)))
-    (+ (max (* 1.2d0 size) (font-line-height style (style-font style))) 1d0)))
-
-(defun intrinsic-keyword-width (box keyword cb-width)
-  "Content width for min-content, max-content, fit-content and stretch."
-  (case keyword
-    (:min-content (min-content-width box))
-    (:max-content (max-content-width box))
-    (:fit-content
-     (let ((available (- cb-width (horizontal-edges box) (box-margin-left box)
-                         (box-margin-right box))))
-       (max (min-content-width box) (min available (max-content-width box)))))
-    (:stretch (max 0d0 (- cb-width (horizontal-edges box) (box-margin-left box)
-                          (box-margin-right box))))
-    (t nil)))
 
 ;;; ---- floats
 
@@ -358,10 +206,6 @@ CONTAINER-BFC-X, CONTAINER-BFC-Y."
 (defun margin-value (margin)
   (+ (margin-positive margin) (margin-negative margin)))
 
-(defvar *in-vertical-layout* nil
-  "True while a subtree in a vertical writing mode is laid out on its
-logical coordinates (vertical.lisp).")
-
 (defvar *vertical-root* nil
   "The root of the subtree laid out on logical coordinates (vertical.lisp).")
 
@@ -388,11 +232,6 @@ logical coordinates (vertical.lisp).")
 (defun in-flow-block-p (box)
   (and (not (inline-level-p box)) (not (out-of-flow-p box))
        (not (eq (box-kind box) :marker))))
-
-(defun has-inline-content-p (box)
-  (let ((first (find-if-not (lambda (c) (or (out-of-flow-p c) (eq (box-kind c) :marker)))
-                            (box-children box))))
-    (and first (inline-level-p first))))
 
 (defun top-margin-collapses-with-child-p (box)
   "True when the top margin of BOX collapses with its first in-flow child's."
@@ -445,8 +284,6 @@ it is alone on has no height, and margins collapse through it."
                          (collapsible-white-space-p (box-style c)))
                     (empty-inline-p c)))
               (box-children box))))
-
-(defvar *quirks* nil "True when the document being laid out is in quirks mode.")
 
 (defvar *quirky-html-content-height* nil
   "While the children of the root are laid out in quirks mode: the height
@@ -548,54 +385,6 @@ limited by what its min-height and max-height give through the ratio."
           (when min (setf width (max width (ratio-content-width box min ratio))))
           width)
         width)))
-
-(defun block-justification (box)
-  "Where justify-self (or the parent's justify-items) puts the block-level
-BOX in its containing block: the part of the free space left of it (0 at
-the left, 1/2 centered, 1 at the right), or NIL when it does not align it."
-  (let* ((parent (box-parent box))
-         (parent-style (and parent (box-style parent)))
-         (v (sref (box-style box) +justify-self+)))
-    (when (and (eq v :auto) parent-style)
-      (setf v (sref parent-style +justify-items+)))
-    (let ((rtl (and parent-style (eq (sref parent-style +direction+) :rtl))))
-      (case v
-        (:left 0d0)
-        (:right 1d0)
-        (:center 0.5d0)
-        ((:start :flex-start) (if rtl 1d0 0d0))
-        ((:end :flex-end) (if rtl 0d0 1d0))
-        (t nil)))))
-
-(defun distribute-auto-margins (box width cb-width left-auto right-auto)
-  (let ((free (- cb-width width (horizontal-edges box)
-                 (box-margin-left box) (box-margin-right box))))
-    (cond ((and left-auto right-auto)
-           (let ((half (max 0d0 (/ free 2))))
-             (setf (box-margin-left box) half (box-margin-right box) half)))
-          (left-auto (setf (box-margin-left box) (max 0d0 free)))
-          (right-auto (setf (box-margin-right box) (max 0d0 free)))
-          ((block-justification box)
-           ;; over-constrained with justify-self: the box moves within the
-           ;; containing block (also when it overflows it)
-           (incf (box-margin-left box) (* free (block-justification box))))
-          (t
-           ;; over-constrained: text-align of the parent may move the box
-           ;; (-webkit-center and <center>)
-           (let* ((parent (box-parent box))
-                  (align (and parent (box-style parent)
-                              (sref (box-style parent) +text-align+)))
-                  (rtl (and parent (box-style parent)
-                            (eq (sref (box-style parent) +direction+) :rtl))))
-             (cond ((and (> free 0) (eq align :-webkit-center))
-                    (setf (box-margin-left box) (+ (box-margin-left box) (/ free 2))))
-                   ((and (> free 0) (eq align :-webkit-right))
-                    (setf (box-margin-left box) (+ (box-margin-left box) free)))
-                   ((and (> free 0) (eq align :-webkit-left)))
-                   ;; in a right-to-left container the left margin gives
-                   ;; way: the box is against the right edge
-                   (rtl
-                    (setf (box-margin-left box) (+ (box-margin-left box) free)))))))))
 
 (defun layout-block-level (box cb-width cb-height fctx bfc-x bfc-y)
   "Lay out the block-level BOX, whose border box's top is at BFC-Y and
@@ -1222,40 +1011,6 @@ in its container's coordinates."
         (getf (box-plist box) :static-right) nil)
   (push box *positioned*))
 
-(defun raw-keywords (value)
-  "The identifiers of a property kept as it is (p-raw), as lowercase strings."
-  (and (consp value) (eq (car value) :raw)
-       (loop for v in (cdr value)
-             when (ident-p v) collect (ascii-downcase (ident-name v)))))
-
-(defun fixed-containing-block-p (box)
-  "True when BOX is the containing block of the boxes inside it with
-position: fixed (and absolute): it has a transform, a filter (but not
-the root element), a perspective, contain: paint (layout, strict,
-content), or will-change for one of them."
-  (let ((style (box-style box)))
-    (and style (box-node box) (box-parent box)
-         (not (member (box-kind box) '(:inline :text :br :marker :viewport)))
-         (or (transformed-style-p style)
-             (realp (sref style +perspective+))
-             (eq (sref style +transform-style+) :preserve-3d)
-             (let ((filter (sref style +filter+)))
-               (and (consp filter) (box-parent (box-parent box))
-                    (not (equal (raw-keywords filter) '("none")))))
-             (intersection (raw-keywords (sref style +contain+))
-                           '("paint" "layout" "strict" "content") :test #'string=)
-             (cv-contained-p style)
-             (intersection (raw-keywords (sref style +will-change+))
-                           '("transform" "translate" "filter" "perspective")
-                           :test #'string=)))))
-
-(defun fixed-containing-block (box)
-  "The nearest ancestor of the fixed BOX that is its containing block, or
-NIL when that is the viewport."
-  (do ((b (box-parent box) (box-parent b)))
-      ((null b) nil)
-    (when (fixed-containing-block-p b) (return b))))
-
 (defun containing-block-of-positioned (box)
   "The box whose padding box is the containing block of the absolutely
 positioned BOX."
@@ -1400,260 +1155,6 @@ positioned BOX."
                 (shift-inline-box box dx dy)
                 (progn (incf (box-x box) dx) (incf (box-y box) dy)))))))))
 
-(defun m4-identity ()
-  (let ((m (make-array 16 :initial-element 0d0)))
-    (dotimes (i 4 m) (setf (svref m (* i 5)) 1d0))))
-
-(defun m4-mul (m n)
-  "The 4x4 matrix M N (row-major vectors of 16; points are columns)."
-  (let ((r (make-array 16 :initial-element 0d0)))
-    (dotimes (i 4 r)
-      (dotimes (j 4)
-        (let ((sum 0d0))
-          (dotimes (k 4) (incf sum (* (svref m (+ (* i 4) k)) (svref n (+ (* k 4) j)))))
-          (setf (svref r (+ (* i 4) j)) sum))))))
-
-(defun m4 (&rest rows)
-  "The matrix of the 16 numbers ROWS, row by row."
-  (map 'vector (lambda (v) (coerce v 'double-float)) rows))
-
-(defun m4-apply (m x y z)
-  "The point x y z through M, before the division: x y z w."
-  (flet ((row (i) (+ (* (svref m (* i 4)) x) (* (svref m (+ (* i 4) 1)) y)
-                     (* (svref m (+ (* i 4) 2)) z) (svref m (+ (* i 4) 3)))))
-    (values (row 0) (row 1) (row 2) (row 3))))
-
-(defun m4-minor (m skip-row skip-col)
-  "The determinant of M without the row SKIP-ROW and the column SKIP-COL."
-  (let ((rows (remove skip-row '(0 1 2 3))) (cols (remove skip-col '(0 1 2 3))))
-    (flet ((e (i j) (svref m (+ (* (nth i rows) 4) (nth j cols)))))
-      (+ (* (e 0 0) (- (* (e 1 1) (e 2 2)) (* (e 1 2) (e 2 1))))
-         (- (* (e 0 1) (- (* (e 1 0) (e 2 2)) (* (e 1 2) (e 2 0)))))
-         (* (e 0 2) (- (* (e 1 0) (e 2 1)) (* (e 1 1) (e 2 0))))))))
-
-(defun m4-determinant (m)
-  (let ((sum 0d0))
-    (dotimes (j 4 sum)
-      (incf sum (* (if (evenp j) 1d0 -1d0) (svref m j) (m4-minor m 0 j))))))
-
-(defun exact-sin (r)
-  "The sine of R radians: exactly 0, 1 or -1 at the multiples of a quarter
-turn (as Chrome: rotate(90deg) is matrix(0, 1, -1, 0, 0, 0))."
-  (let* ((quarter (/ pi 2))
-         (n (round r quarter)))
-    (if (< (abs (- r (* n quarter))) 1d-12)
-        (case (mod n 4) (0 0d0) (1 1d0) (2 0d0) (t -1d0))
-        (sin r))))
-
-(defun transform-functions-matrix (box transform translate &optional individual)
-  "The 4x4 matrix of the translate property TRANSLATE, the transform
-functions INDIVIDUAL (of the rotate and scale properties) and the
-transform list TRANSFORM of BOX (its lengths and percentages resolved),
-in that order (CSS Transforms 2)."
-  (let ((m (m4-identity)))
-    (labels ((x (v) (or (resolve-lp v (box-width box) nil) 0d0))
-             (y (v) (or (resolve-lp v (box-height box) nil) 0d0))
-             (z (v) (or (resolve-lp v 0d0 nil) 0d0))
-             (num (v default)
-               (cond ((realp v) (coerce v 'double-float))
-                     ((pct-p v) (* 0.01d0 (pct-value v)))
-                     (t default)))
-             (angle (v)                 ; radians
-               (cond ((and (consp v) (eq (car v) :deg) (realp (cdr v)))
-                      (* (coerce (cdr v) 'double-float) (/ pi 180d0)))
-                     ((realp v) (* (coerce v 'double-float) (/ pi 180d0)))
-                     (t 0d0)))
-             (mul (n) (setf m (m4-mul m n)))
-             (move (tx ty tz) (mul (m4 1 0 0 tx  0 1 0 ty  0 0 1 tz  0 0 0 1)))
-             (stretch (sx sy sz) (mul (m4 sx 0 0 0  0 sy 0 0  0 0 sz 0  0 0 0 1)))
-             (affine (a b c d e f) (mul (m4 a c 0 e  b d 0 f  0 0 1 0  0 0 0 1)))
-             (turn (ux uy uz r)
-               ;; about the axis ux uy uz (CSS Transforms 2, rotate3d())
-               (let ((len (sqrt (+ (* ux ux) (* uy uy) (* uz uz)))))
-                 (when (> len 1d-12)
-                   (let* ((ux (/ ux len)) (uy (/ uy len)) (uz (/ uz len))
-                          (s (exact-sin r)) (co (exact-sin (+ r (/ pi 2)))) (k (- 1 co)))
-                     (mul (m4 (+ co (* k ux ux)) (- (* k ux uy) (* s uz)) (+ (* k ux uz) (* s uy)) 0
-                              (+ (* k ux uy) (* s uz)) (+ co (* k uy uy)) (- (* k uy uz) (* s ux)) 0
-                              (- (* k ux uz) (* s uy)) (+ (* k uy uz) (* s ux)) (+ co (* k uz uz)) 0
-                              0 0 0 1)))))))
-      (when (consp translate)
-        (move (x (first translate)) (y (second translate))
-              (if (third translate) (z (third translate)) 0d0)))
-      (when (or (consp transform) individual)
-        (dolist (fn (append individual (and (consp transform) transform)))
-          (let ((args (rest fn)))
-            (case (first fn)
-              ((:translate :translate3d)
-               (move (if (first args) (x (first args)) 0d0)
-                     (if (second args) (y (second args)) 0d0)
-                     (if (third args) (z (third args)) 0d0)))
-              (:translatex (move (if (first args) (x (first args)) 0d0) 0d0 0d0))
-              (:translatey (move 0d0 (if (first args) (y (first args)) 0d0) 0d0))
-              (:translatez (move 0d0 0d0 (if (first args) (z (first args)) 0d0)))
-              (:scale
-               (let ((sx (num (first args) 1d0)))
-                 (stretch sx (if (second args) (num (second args) 1d0) sx) 1d0)))
-              (:scale3d
-               (stretch (num (first args) 1d0) (num (second args) 1d0) (num (third args) 1d0)))
-              (:scalex (stretch (num (first args) 1d0) 1d0 1d0))
-              (:scaley (stretch 1d0 (num (first args) 1d0) 1d0))
-              (:scalez (stretch 1d0 1d0 (num (first args) 1d0)))
-              ((:rotate :rotatez) (turn 0d0 0d0 1d0 (angle (first args))))
-              (:rotatex (turn 1d0 0d0 0d0 (angle (first args))))
-              (:rotatey (turn 0d0 1d0 0d0 (angle (first args))))
-              (:rotate3d
-               (when (and (= (length args) 4) (every #'realp (subseq args 0 3)))
-                 (turn (num (first args) 0d0) (num (second args) 0d0)
-                       (num (third args) 0d0) (angle (fourth args)))))
-              (:skewx (affine 1d0 0d0 (tan (angle (first args))) 1d0 0d0 0d0))
-              (:skewy (affine 1d0 (tan (angle (first args))) 0d0 1d0 0d0 0d0))
-              (:skew (affine 1d0 (if (second args) (tan (angle (second args))) 0d0)
-                             (tan (angle (first args))) 1d0 0d0 0d0))
-              (:matrix
-               (when (and (= (length args) 6) (every #'realp args))
-                 (apply #'affine (mapcar (lambda (v) (coerce v 'double-float)) args))))
-              (:matrix3d
-               ;; column by column
-               (when (and (= (length args) 16) (every #'realp args))
-                 (let ((n (make-array 16)))
-                   (dotimes (i 16)
-                     (setf (svref n (+ (* (mod i 4) 4) (floor i 4)))
-                           (coerce (nth i args) 'double-float)))
-                   (mul n))))
-              (:perspective
-               ;; perspective(none) and perspective(d): d below 1 counts as 1
-               (let ((d (first args)))
-                 (when (and d (realp d))
-                   (mul (m4 1 0 0 0  0 1 0 0  0 0 1 0  0 0 (/ -1d0 (max 1d0 d)) 1)))))
-              (t nil)))))
-      m)))
-
-(defun box-perspective (box)
-  "The perspective that the containing block of BOX gives it: the distance
-and the point px, py of BOX's coordinates it is seen from, or NIL."
-  (let* ((container (box-container box))
-         (style (and container (box-style container)))
-         (distance (and style (box-node container) (sref style +perspective+))))
-    (when (realp distance)
-      (let* ((origin (sref style +perspective-origin+))
-             (px (or (and (consp origin) (resolve-lp (car origin) (box-width container) nil))
-                     (/ (box-width container) 2)))
-             (py (or (and (consp origin) (resolve-lp (cdr origin) (box-height container) nil))
-                     (/ (box-height container) 2)))
-             ;; where BOX is before its transform moves it
-             (shift (getf (box-plist box) :transform-shift)))
-        (values (max 1d0 (coerce distance 'double-float))
-                (- px (- (box-x box) (if shift (car shift) 0d0)))
-                (- py (- (box-y box) (if shift (cdr shift) 0d0))))))))
-
-(defun box-preserves-3d-p (box)
-  "True when the children of BOX are in the same 3D space as BOX
-(transform-style: preserve-3d, not flattened by overflow, opacity, a
-filter, a clip, a mask or a blend)."
-  (let ((style (box-style box)))
-    (and style (box-node box)
-         (eq (sref style +transform-style+) :preserve-3d)
-         (not (member (box-kind box) '(:text :marker :inline :viewport)))
-         (eq (sref style +overflow-x+) :visible)
-         (eq (sref style +overflow-y+) :visible)
-         (let ((opacity (sref style +opacity+))) (not (and (realp opacity) (< opacity 1))))
-         (raw-none-p (sref style +filter+))
-         (raw-none-p (sref style +clip-path+))
-         (equal (sref style +mask-image+) '(:none))
-         (member (sref style +mix-blend-mode+) '(:normal nil))
-         (not (eq (sref style +isolation+) :isolate)))))
-
-(defun box-in-3d-context-p (box)
-  "True when BOX is in the 3D space of its containing block (one that
-preserves it)."
-  (let ((container (box-container box)))
-    (and container (box-style box)
-         (not (member (box-kind box) '(:text :marker :inline :viewport)))
-         (box-preserves-3d-p container))))
-
-(defun box-local-3d (box)
-  "The 4x4 matrix that takes BOX's coordinates to those of its containing
-block, through its transform (before the layout moved it by the
-translation)."
-  (let ((shift (getf (box-plist box) :transform-shift))
-        (m (box-own-transform-3d box)))
-    (m4-mul (m4 1 0 0 (- (box-x box) (if shift (car shift) 0d0))
-                0 1 0 (- (box-y box) (if shift (cdr shift) 0d0))
-                0 0 1 0  0 0 0 1)
-            (or m (box-perspective-3d box) (m4 1 0 0 0  0 1 0 0  0 0 1 0  0 0 0 1)))))
-
-(defun box-perspective-3d (box)
-  "The 4x4 matrix of the perspective that the containing block of BOX
-gives it (in BOX's coordinates), or NIL."
-  (multiple-value-bind (distance px py) (box-perspective box)
-    (when distance
-      (m4-mul (m4 1 0 0 px  0 1 0 py  0 0 1 0  0 0 0 1)
-              (m4-mul (m4 1 0 0 0  0 1 0 0  0 0 1 0  0 0 (/ -1d0 distance) 1)
-                      (m4 1 0 0 (- px)  0 1 0 (- py)  0 0 1 0  0 0 0 1))))))
-
-(defun box-accumulated-3d (box)
-  "The 4x4 matrix that takes BOX's coordinates to those of the containing
-block of the root of its 3D space (the boxes whose containing blocks
-preserve it), through all their transforms."
-  (let ((m (box-local-3d box)))
-    (do ((b box (box-container b)))
-        ((not (box-in-3d-context-p b)) m)
-      (setf m (m4-mul (box-local-3d (box-container b)) m)))))
-
-(defun flat-3x3 (m)
-  "The 3x3 matrix of the 4x4 M for the points of the plane z = 0, seen
-in the plane."
-  (map 'vector (lambda (i) (svref m i)) '(0 1 3 4 5 7 12 13 15)))
-
-(defun box-transform-3d (box)
-  "The 4x4 matrix that maps BOX's coordinates (border box) to where it is
-drawn in them: its transform about transform-origin, seen through the
-perspective of its containing block; and the origin ox, oy.  In a 3D
-space (transform-style: preserve-3d) it is the one that takes BOX, drawn
-in its containing block as that is drawn, to where all the transforms
-together put it.  NIL when it has no transform."
-  (multiple-value-bind (m ox oy) (box-own-transform-3d box)
-    (when (and m (box-in-3d-context-p box))
-      (let ((inverse (h3-inverse (flat-3x3 (box-accumulated-3d (box-container box))))))
-        (when inverse
-          (let* ((shift (getf (box-plist box) :transform-shift))
-                 (h (h3-mul (h3-translation (- (if shift (car shift) 0d0) (box-x box))
-                                            (- (if shift (cdr shift) 0d0) (box-y box)))
-                            (h3-mul inverse (flat-3x3 (box-accumulated-3d box))))))
-            (setf m (m4 (svref h 0) (svref h 1) 0 (svref h 2)
-                        (svref h 3) (svref h 4) 0 (svref h 5)
-                        0 0 1 0
-                        (svref h 6) (svref h 7) 0 (svref h 8)))))))
-    (values m ox oy)))
-
-(defun box-own-transform-3d (box)
-  "BOX-TRANSFORM-3D of BOX on its own (not in a 3D space of its
-containing block)."
-  (let* ((style (box-style box))
-         (transform (and style (sref style +transform+)))
-         (translate (and style (sref style +translate+))))
-    (when (and style (transformed-style-p style))
-      (let* ((origin (sref style +transform-origin+))
-             (ox (or (and (origin-x origin) (resolve-lp (origin-x origin) (box-width box) nil))
-                     (/ (box-width box) 2)))
-             (oy (or (and (origin-y origin) (resolve-lp (origin-y origin) (box-height box) nil))
-                     (/ (box-height box) 2)))
-             (oz (coerce (or (resolve-lp (origin-z origin) 0d0 nil) 0d0) 'double-float))
-             (m (m4-mul (m4 1 0 0 ox  0 1 0 oy  0 0 1 oz  0 0 0 1)
-                        (m4-mul (transform-functions-matrix
-                                 box transform translate
-                                 (individual-transform-functions (sref style +rotate+)
-                                                                 (sref style +scale+)))
-                                (m4 1 0 0 (- ox)  0 1 0 (- oy)  0 0 1 (- oz)  0 0 0 1)))))
-        (multiple-value-bind (distance px py) (box-perspective box)
-          (when distance
-            (setf m (m4-mul (m4 1 0 0 px  0 1 0 py  0 0 1 0  0 0 0 1)
-                            (m4-mul (m4 1 0 0 0  0 1 0 0  0 0 1 0  0 0 (/ -1d0 distance) 1)
-                                    (m4-mul (m4 1 0 0 (- px)  0 1 0 (- py)  0 0 1 0  0 0 0 1)
-                                            m))))))
-        (values m ox oy)))))
-
 (defun box-transform-property-values (box)
   "The computed value of the transform property of BOX as getComputedStyle
 gives it: the 6 numbers of matrix() when the transform stays in the
@@ -1669,137 +1170,6 @@ plane, else the 16 of matrix3d() (column by column); NIL for none."
               (loop for c below 4
                     nconc (loop for r below 4 collect (e (+ (* r 4) c))))))))))
 
-(defun box-backface-hidden-p (box)
-  "True when BOX has backface-visibility: hidden and its transform turns
-its back to the viewer: it is not drawn (nor hit)."
-  (let ((m (and (box-style box) (eq (sref (box-style box) +backface-visibility+) :hidden)
-                (not (member (box-kind box) '(:text :marker :inline :viewport)))
-                ;; (in a 3D space: turned by all the transforms together)
-                (if (box-in-3d-context-p box)
-                    (box-accumulated-3d box)
-                    (box-own-transform-3d box)))))
-    (and m
-         (let ((det (m4-determinant m)))
-           (and (> (abs det) 1d-12)
-                ;; the z of the inverse's z axis
-                (minusp (/ (m4-minor m 2 2) det)))))))
-
-(defun h3-apply (h x y)
-  "The point X, Y through the 3x3 matrix H (a row-major vector of 9): x y,
-and the w it was divided by.  (A point behind the viewer, w <= 0, is
-taken without the division.)"
-  (let ((q (+ (* (svref h 6) x) (* (svref h 7) y) (svref h 8))))
-    (when (< q 1d-6) (setf q 1d0))
-    (values (/ (+ (* (svref h 0) x) (* (svref h 1) y) (svref h 2)) q)
-            (/ (+ (* (svref h 3) x) (* (svref h 4) y) (svref h 5)) q)
-            q)))
-
-(defun h3-mul (g h)
-  "The 3x3 matrix G H."
-  (let ((r (make-array 9 :initial-element 0d0)))
-    (dotimes (i 3 r)
-      (dotimes (j 3)
-        (let ((sum 0d0))
-          (dotimes (k 3) (incf sum (* (svref g (+ (* i 3) k)) (svref h (+ (* k 3) j)))))
-          (setf (svref r (+ (* i 3) j)) sum))))))
-
-(defun h3-inverse (h)
-  "The inverse of the 3x3 matrix H, or NIL when it has none."
-  (flet ((e (i) (svref h i)))
-    (let* ((c0 (- (* (e 4) (e 8)) (* (e 5) (e 7))))
-           (c1 (- (* (e 5) (e 6)) (* (e 3) (e 8))))
-           (c2 (- (* (e 3) (e 7)) (* (e 4) (e 6))))
-           (det (+ (* (e 0) c0) (* (e 1) c1) (* (e 2) c2))))
-      (unless (< (abs det) 1d-12)
-        (map 'vector (lambda (v) (/ v det))
-             (list c0 (- (* (e 2) (e 7)) (* (e 1) (e 8))) (- (* (e 1) (e 5)) (* (e 2) (e 4)))
-                   c1 (- (* (e 0) (e 8)) (* (e 2) (e 6))) (- (* (e 2) (e 3)) (* (e 0) (e 5)))
-                   c2 (- (* (e 1) (e 6)) (* (e 0) (e 7))) (- (* (e 0) (e 4)) (* (e 1) (e 3)))))))))
-
-(defun h3-translation (dx dy)
-  (vector 1d0 0d0 (coerce dx 'double-float) 0d0 1d0 (coerce dy 'double-float) 0d0 0d0 1d0))
-
-(defun box-homography (box)
-  "The 3x3 matrix (a row-major vector of 9) that takes a point of BOX
-(from the corner of its border box) to where its transform draws it in
-the plane (from where that corner was before the layout moved it by the
-translation), or NIL when it has no transform."
-  (let ((m (box-transform-3d box)))
-    (when m
-      ;; (the points of BOX have z 0; the z they get is not seen)
-      (map 'vector (lambda (i) (svref m i)) '(0 1 3 4 5 7 12 13 15)))))
-
-(defun box-paint-homography (box)
-  "When the transform of BOX is seen through a perspective, so that it
-does not keep the lines parallel, or BOX is in a 3D space: its 3x3 matrix in BOX's coordinates as
-it is laid out (the corner of its border box at 0, 0, moved by the
-translation).  BOX is painted and hit through it.  Else NIL."
-  (let ((style (box-style box)))
-    (when (and style (transformed-style-p style)
-               (not (member (box-kind box) '(:text :marker :inline :viewport))))
-      (let ((h (box-homography box)))
-        (when (and h (or (> (abs (svref h 6)) 1d-9) (> (abs (svref h 7)) 1d-9)
-                         ;; (in a 3D space, where the translation that the
-                         ;; layout takes out depends on the containing blocks)
-                         (box-in-3d-context-p box)))
-          (let ((shift (getf (box-plist box) :transform-shift)))
-            (if shift
-                (h3-mul (h3-translation (- (car shift)) (- (cdr shift))) h)
-                h)))))))
-
-(defun box-page-homography (box x y)
-  "BOX-PAINT-HOMOGRAPHY of BOX, for the coordinates in which its border box
-is at X, Y; or NIL."
-  (let ((h (box-paint-homography box)))
-    (when h
-      (h3-mul (h3-translation x y) (h3-mul h (h3-translation (- x) (- y)))))))
-
-(defun box-transformed-point (box bx by x y)
-  "Where the transform of BOX (border box at BX, BY: moved by its
-translation) takes the point X, Y, in three dimensions: not flattened as
-BOX-TRANSFORM-MATRIX is."
-  (let ((h (box-homography box))
-        (shift (getf (box-plist box) :transform-shift)))
-    (if (null h)
-        (values x y)
-        ;; (H acts on BOX's coordinates from where it was before the move)
-        (multiple-value-bind (px py) (h3-apply h (- x bx) (- y by))
-          (values (+ (- bx (if shift (car shift) 0d0)) px)
-                  (+ (- by (if shift (cdr shift) 0d0)) py))))))
-
-(defun box-transform-matrix (box)
-  "The matrix a b c d e f of the translate and transform properties of BOX
-(as in the CSS matrix() function), or NIL when it has none.  It acts
-about transform-origin.  A transform in three dimensions, and the
-perspective of the containing block, are flattened to the plane: the
-matrix of the plane closest to where they take the corners of BOX."
-  (multiple-value-bind (m ox oy) (box-transform-3d box)
-    (when m
-      (let ((w (if (> (box-width box) 1d-9) (box-width box) 1d0))
-             (h (if (> (box-height box) 1d-9) (box-height box) 1d0))
-             (points '()))
-        (dolist (corner (list (cons 0d0 0d0) (cons w 0d0) (cons 0d0 h) (cons w h)))
-          (multiple-value-bind (x y z q) (m4-apply m (car corner) (cdr corner) 0d0)
-            (declare (ignore z))
-            ;; (a corner behind the viewer: seen without the perspective)
-            (when (< q 1d-6) (setf q 1d0))
-            (push (cons (/ x q) (/ y q)) points)))
-        (destructuring-bind (p11 p01 p10 p00) points
-          ;; least squares over the four corners (exact for a matrix of the plane)
-          (let* ((a (/ (- (+ (car p10) (car p11)) (car p00) (car p01)) (* 2 w)))
-                 (b (/ (- (+ (cdr p10) (cdr p11)) (cdr p00) (cdr p01)) (* 2 w)))
-                 (c (/ (- (+ (car p01) (car p11)) (car p00) (car p10)) (* 2 h)))
-                 (d (/ (- (+ (cdr p01) (cdr p11)) (cdr p00) (cdr p10)) (* 2 h)))
-                 ;; the center goes to the mean of the corners
-                 (mx (/ (+ (car p00) (car p01) (car p10) (car p11)) 4))
-                 (my (/ (+ (cdr p00) (cdr p01) (cdr p10) (cdr p11)) 4))
-                 (kx (- mx (* a (/ w 2)) (* c (/ h 2))))
-                 (ky (- my (* b (/ w 2)) (* d (/ h 2)))))
-            ;; p -> k + L p, as o + L (p - o) + (e, f)
-            (values a b c d
-                    (- (+ kx (* a ox) (* c oy)) ox)
-                    (- (+ ky (* b ox) (* d oy)) oy))))))))
-
 (defun transform-translation (box)
   "How far the transform and translate properties move BOX: dx and dy.
 The boxes are moved by this when they are laid out; the rest of the
@@ -1807,24 +1177,6 @@ transform is applied when they are painted (BOX-PAINT-TRANSFORM)."
   (multiple-value-bind (a b c d e f) (box-transform-matrix box)
     (declare (ignore b c d))
     (if a (values e f) (values 0d0 0d0))))
-
-(defun box-paint-transform (box)
-  "When the transform of BOX does more than move it: the matrix a b c d
-of what is left (scaling, rotation, skew), and the point ox, oy of its
-border box that stays in place (transform-origin).  Else NIL."
-  (let ((style (box-style box)))
-    (when (and style
-               (transformed-style-p style)
-               (not (member (box-kind box) '(:text :marker :inline :viewport))))
-      (multiple-value-bind (a b c d) (box-transform-matrix box)
-        (when (and a (not (and (< (abs (- a 1d0)) 1d-9) (< (abs b) 1d-9)
-                               (< (abs c) 1d-9) (< (abs (- d 1d0)) 1d-9))))
-          (let ((origin (sref style +transform-origin+)))
-            (values a b c d
-                    (or (and (origin-x origin) (resolve-lp (origin-x origin) (box-width box) nil))
-                        (/ (box-width box) 2))
-                    (or (and (origin-y origin) (resolve-lp (origin-y origin) (box-height box) nil))
-                        (/ (box-height box) 2)))))))))
 
 (defun apply-transform-translations (root)
   "Shift the boxes under ROOT that a transform translates."
@@ -2055,48 +1407,6 @@ True when a box moved."
     (walk box)))
 
 ;;; ---- the document
-
-(defun scrollbar-gutter (style)
-  "The width of the gutter that scrollbar-gutter: stable in STYLE keeps
-for a vertical scrollbar on each side it is kept: (values LEFT RIGHT).
-Chrome keeps it even when it hides its scrollbars (they are drawn over
-the page), as the reference does: 15px, or 10px for scrollbar-width:
-thin."
-  (let ((gutter (sref style +scrollbar-gutter+))
-        (size (case (sref style +scrollbar-width+) (:none 0d0) (:thin 10d0) (t 15d0))))
-    (case gutter
-      (:stable (values 0d0 size))
-      (:both-edges (values size size))
-      (t (values 0d0 0d0)))))
-
-(defun element-scrollbar-gutter (style)
-  "The gutters that scrollbar-gutter in STYLE keeps on the left and right
-of a box (values LEFT RIGHT): only for a scroll container in a horizontal
-writing mode, on the side of its vertical scrollbar (the left in rtl)."
-  (if (and (not (eq (sref style +scrollbar-gutter+) :auto))
-           (eq (sref style +writing-mode+) :horizontal-tb)
-           (or (member (sref style +overflow-x+) '(:hidden :scroll :auto :overlay))
-               (member (sref style +overflow-y+) '(:hidden :scroll :auto :overlay))))
-      (multiple-value-bind (start end) (scrollbar-gutter style)
-        (if (eq (sref style +direction+) :rtl)
-            (values end start)
-            (values start end)))
-      (values 0d0 0d0)))
-
-(defun viewport-overflow-element-p (element)
-  "True for the element whose overflow applies to the viewport: the root,
-or body when the root's overflow is visible (its scrollbar-gutter keeps
-nothing on its own box)."
-  (let ((parent (clairn.dom:node-parent element)))
-    (or (clairn.dom:document-p parent)
-        (and (eq (clairn.dom:element-namespace element) :html)
-             (string= (clairn.dom:element-local-name element) "body")
-             (element-p parent)
-             (clairn.dom:document-p (clairn.dom:node-parent parent))
-             (let ((style (clairn.dom:element-style parent)))
-               (and style
-                    (eq (sref style +overflow-x+) :visible)
-                    (eq (sref style +overflow-y+) :visible)))))))
 
 (defun layout-document (document engine &key (width 1280) (height 720)
                                              (scroll-x 0d0) (scroll-y 0d0))
@@ -3018,3 +2328,165 @@ the parts laid out (see RELAYOUT-PARTS)."
 root).  The page scrolls across from it to it plus the scroll width less
 the width of the view."
   (getf (box-plist viewport) :scroll-left 0d0))
+
+(defun scroll-container-p (style)
+  (not (member (sref style +overflow-x+) '(:visible :clip))))
+
+(defun box-first-baseline (box)
+  "The offset of the first baseline of BOX from the top of its border box,
+or NIL when it has none."
+  (case (box-kind box)
+    ((:flex :inline-flex :grid :inline-grid :table :inline-table) (box-baseline box))
+    ((:replaced :inline-replaced) nil)
+    (t (cond ((box-lines box) (line-baseline (first (box-lines box))))
+             (t (dolist (child (box-children box) nil)
+                  (when (in-flow-block-p child)
+                    (let ((inner (box-first-baseline child)))
+                      (when inner (return (+ (box-y child) inner)))))))))))
+
+(defun static-alignment-offset (box horizontal)
+  "How far the static position of the absolutely positioned BOX, now laid
+out, moves for the alignment of its flex or grid container."
+  (let ((alignment (getf (box-plist box) :static-alignment)))
+    (if (null alignment)
+        0d0
+        (destructuring-bind (h v width height) alignment
+          (let ((mode (if horizontal h v))
+                (space (if horizontal width height))
+                (outer (if horizontal
+                           (+ (box-width box) (box-margin-left box) (box-margin-right box))
+                           (+ (box-height box) (box-margin-top box) (box-margin-bottom box)))))
+            (if (null space)
+                0d0
+                (case mode
+                  (:center (/ (- space outer) 2))
+                  (:end (- space outer))
+                  (t 0d0))))))))
+
+(defun plain-text-p (string)
+  "Whether STRING is words of ASCII letters and digits, a single space
+between two of them: no break, no bidi, no fallback font, no autospace in
+it, and its words are measured whole."
+  (let ((n (length string)) (space t))
+    (and (plusp n)
+         (dotimes (i n (not space))
+           (let ((code (char-code (char string i))))
+             (cond ((= code 32) (when space (return nil)) (setf space t))
+                   ((or (<= 48 code 57) (<= 65 code 90) (<= 97 code 122))
+                    (setf space nil))
+                   (t (return nil))))))))
+
+(defun plain-text-box (box fctx)
+  "The text box that is the only child of the block container BOX when
+its text is plain (PLAIN-TEXT-P), no float is beside it and no line clamp
+counts its lines; else NIL."
+  (let ((children (box-children box))
+        (state *line-clamp*))
+    (when (and children (null (rest children))
+               (or (null fctx) (and (null (fc-left fctx)) (null (fc-right fctx))))
+               (or (null state) (not (and (realp (first state)) (plusp (first state))))))
+      (let* ((text (first children))
+             (node (box-node text)))
+        (and (eq (box-kind text) :text) (null (box-pseudo text))
+             node (text-p node)
+             (plain-text-p (clairn.dom:text-data node))
+             text)))))
+
+(defun plain-text-width (font string)
+  "The width of the plain STRING in FONT, summed as its line sums it.
+(Remembered in *PLAIN-TEXT-WIDTHS*: STRING is not changed after.)"
+  (let ((cache *plain-text-widths*))
+    (unless (and cache (eq (car cache) font))
+      (setf cache (cons font (make-hash-table :test 'equal))
+            *plain-text-widths* cache))
+    (let ((table (cdr cache)))
+      (or (gethash string table)
+          (progn
+            (when (>= (hash-table-count table) +plain-text-widths-limit+)
+              (clrhash table))
+            (setf (gethash string table) (compute-plain-text-width font string)))))))
+
+(defun compute-plain-text-width (font string)
+  (let ((n (length string))
+        (space (+ (clairn.platform:font-space-width font) 0d0 0d0))
+        (width nil)
+        (start 0))
+    (declare (fixnum n start))
+    (flet ((add (w) (setf width (if width (+ width w) w))))
+      (loop for i fixnum from 0 to n
+            do (when (or (= i n) (char= (char string i) #\Space))
+                 (add (+ (clairn.platform:text-width font string start i) 0d0 0d0 0d0))
+                 (when (< i n) (add space))
+                 (setf start (1+ i)))))
+    width))
+
+(defun copy-text-template (tt box text)
+  "Lay out the plain text of TEXT, the only child of BOX, as the line of
+the template TT: the height of the content, or NIL when it does not fit."
+  (let* ((font (tt-font tt))
+         (data (clairn.dom:text-data (box-node text)))
+         (string (if (typep data '(simple-array character (*)))
+                     (copy-seq data)
+                     (let ((s (make-string (length data)))) (replace s data))))
+         (width (plain-text-width font string)))
+    (when (<= width (tt-available tt))
+      (let* ((model (tt-line tt))
+             (mfrag (first (line-fragments model)))
+             (frag (make-frag :kind :text :box text :x (frag-x mfrag) :y (frag-y mfrag)
+                              :width width :height (frag-height mfrag)
+                              :baseline (frag-baseline mfrag)
+                              :start 0 :end (length string) :font (frag-font mfrag)))
+             (line (make-line :x (line-x model) :y (line-y model) :width width
+                              :height (line-height model) :baseline (line-baseline model)
+                              :fragments (list frag))))
+        (setf (getf (box-plist box) :open-inlines) nil)
+        (setf (box-font text) font
+              (box-fragments text) (list frag)
+              (box-text text) string)
+        (setf (getf (box-plist box) :bidi-level) nil)
+        (setf (box-lines box) (list line)
+              (box-baseline box) (line-baseline line))
+        (setf (getf (box-plist box) :bottom-margin) nil)
+        (tt-height tt)))))
+
+(defun inline-content-state (box)
+  "What the layout of the inline content of BOX gave it, to compare."
+  (let ((text (first (box-children box))))
+    (list (mapcar (lambda (line)
+                    (list (line-x line) (line-y line) (line-width line) (line-height line)
+                          (line-baseline line)
+                          (mapcar (lambda (f)
+                                    (list (frag-kind f) (frag-box f) (frag-x f) (frag-y f)
+                                          (frag-width f) (frag-height f) (frag-baseline f)
+                                          (frag-start f) (frag-end f) (frag-text f)
+                                          (frag-font f) (frag-first-p f) (frag-last-p f)
+                                          (frag-trim f) (frag-level f)))
+                                  (line-fragments line))))
+                  (box-lines box))
+          (box-baseline box)
+          (getf (box-plist box) :open-inlines) (getf (box-plist box) :bidi-level)
+          (box-font text) (box-text text) (length (box-fragments text))
+          (eq (first (box-fragments text)) (first (line-fragments (first (box-lines box)))))
+          (box-plist text))))
+
+(defun shift-cell-contents (box dy)
+  "Move everything inside the cell BOX down by DY."
+  (unless (zerop dy)
+    (dolist (line (box-lines box))
+      (incf (line-y line) dy)
+      (incf (line-baseline line) dy)
+      (dolist (f (line-fragments line))
+        (incf (frag-y f) dy)
+        (incf (frag-baseline f) dy)))
+    (labels ((walk (b)
+               (dolist (c (box-children b))
+                 (case (box-kind c)
+                   ((:text :br))
+                   (:inline (walk c))
+                   (t
+                    (incf (box-y c) dy)
+                    (when (getf (box-plist c) :static-y)
+                      (incf (getf (box-plist c) :static-y) dy)))))))
+      (walk box))
+    (when (box-baseline box)
+      (incf (box-baseline box) dy))))

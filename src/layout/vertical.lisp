@@ -35,23 +35,6 @@
         (cons +max-width+ +max-height+) (cons +overflow-x+ +overflow-y+))
   "The properties of the two axes: horizontal, vertical.")
 
-(defun vertical-style-p (style)
-  (and style (vertical-writing-mode-p (sref style +writing-mode+))))
-
-(defun vertical-rl-style-p (style)
-  (member (sref style +writing-mode+) '(:vertical-rl :sideways-rl)))
-
-(defun orthogonal-root-p (box)
-  "True when BOX is laid out as a vertical subtree (VERTICAL.LISP): a block
-container in a vertical writing mode whose container is horizontal."
-  (and (not *in-vertical-layout*)
-       (member (box-kind box) '(:block :inline-block :list-item :flex :inline-flex
-                                 :grid :inline-grid :table :inline-table))
-       (vertical-style-p (box-style box))
-       (let ((node (box-node box)))
-         (not (and node (null (box-pseudo box))
-                   (html-element-named node "input" "select" "textarea" "button"))))))
-
 (defun logical-style (style rl)
   "STYLE with the values of its physical sides on their logical ones."
   (let ((s (copy-seq style)))
@@ -77,19 +60,9 @@ container in a vertical writing mode whose container is horizontal."
       (setf (svref s +text-combine-upright+) :vertical-all))
     s))
 
-(defvar *nested-roots* nil
-  "While a vertical subtree is laid out on logical coordinates: a hash
-table of the boxes in it whose writing mode is horizontal (nested
-orthogonal flows), laid out on their physical coordinates.")
-
 (defvar *subtree-rl* nil
   "While a vertical subtree is laid out on logical coordinates: true when
 it is vertical-rl.")
-
-(defun nested-root-p (box)
-  "True when BOX is a box in a horizontal writing mode in the vertical
-subtree laid out on logical coordinates."
-  (and *nested-roots* (gethash box *nested-roots*) t))
 
 (defun horizontal-in-vertical-p (box)
   (and (member (box-kind box) '(:block :inline-block :list-item :flex :inline-flex
@@ -302,11 +275,6 @@ container."
      (layout-independent box logical-width logical-height))))
 
 ;;; ---- in the sizing of a horizontal container
-
-(defvar *orthogonal-inline-size* nil
-  "The space for the inline size (the height) of a box in a vertical
-writing mode whose intrinsic widths are asked: the definite height of its
-container, or NIL for the height of the viewport.")
 
 (defun orthogonal-intrinsic-widths (box)
   "The min-content and max-content widths of the content box of BOX, a box

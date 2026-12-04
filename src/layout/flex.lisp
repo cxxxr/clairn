@@ -6,17 +6,6 @@
 
 ;;; ---- items of flex and grid containers
 
-(defstruct (item-cache (:conc-name ic-))
-  ;; the layout that the box holds now
-  (valid nil)
-  (width 0d0) (height nil) (cbw nil) (cbh nil)
-  (auto-height 0d0)          ; the height of the border box that layout gave
-  (measures '())             ; ((width height cbw cbh) . border-box height)
-  ;; what the layout of the box depends on
-  (dependent nil)            ; its contents use its definite height
-  (pct-padding nil)          ; percentages of the containing block's width
-  (pct-height nil))          ; percentages of the containing block's height
-
 (declaim (inline percentish-p))
 (defun percentish-p (value)
   "True for a computed size that is a percentage or a calc() with one."
@@ -67,9 +56,6 @@ percentage height."
 
 (defun replaced-box-p (box)
   (member (box-kind box) '(:replaced :inline-replaced)))
-
-(defun scroll-container-p (style)
-  (not (member (sref style +overflow-x+) '(:visible :clip))))
 
 (defun do-layout-item (box width height cb-width cb-height auto-height)
   "Lay out BOX with a border box WIDTH wide.  HEIGHT: NIL (the box's own
@@ -194,22 +180,6 @@ known, so the box may hold another layout afterwards."
                    (return (cdr entry))))))
             (t (layout-item box width height cb-width cb-height))))))
 
-(defun box-first-baseline (box)
-  "The offset of the first baseline of BOX from the top of its border box,
-or NIL when it has none."
-  (case (box-kind box)
-    ((:flex :inline-flex :grid :inline-grid :table :inline-table) (box-baseline box))
-    ((:replaced :inline-replaced) nil)
-    (t (cond ((box-lines box) (line-baseline (first (box-lines box))))
-             (t (dolist (child (box-children box) nil)
-                  (when (in-flow-block-p child)
-                    (let ((inner (box-first-baseline child)))
-                      (when inner (return (+ (box-y child) inner)))))))))))
-
-(defun absolutely-positioned-p (box)
-  (and (box-style box)
-       (member (sref (box-style box) +position+) '(:absolute :fixed))))
-
 (defun note-positioned-child (box child horizontal vertical x y width height)
   "Note the absolutely positioned CHILD of the flex or grid container BOX.
 Its static position is that of a sole item aligned HORIZONTAL and VERTICAL
@@ -219,25 +189,6 @@ coordinates; HEIGHT may be NIL."
   (note-positioned child x y)
   (setf (getf (box-plist child) :static-alignment)
         (list horizontal vertical width height)))
-
-(defun static-alignment-offset (box horizontal)
-  "How far the static position of the absolutely positioned BOX, now laid
-out, moves for the alignment of its flex or grid container."
-  (let ((alignment (getf (box-plist box) :static-alignment)))
-    (if (null alignment)
-        0d0
-        (destructuring-bind (h v width height) alignment
-          (let ((mode (if horizontal h v))
-                (space (if horizontal width height))
-                (outer (if horizontal
-                           (+ (box-width box) (box-margin-left box) (box-margin-right box))
-                           (+ (box-height box) (box-margin-top box) (box-margin-bottom box)))))
-            (if (null space)
-                0d0
-                (case mode
-                  (:center (/ (- space outer) 2))
-                  (:end (- space outer))
-                  (t 0d0))))))))
 
 (defun flex-static-alignment (box child)
   "The horizontal and vertical alignment of the static position of the

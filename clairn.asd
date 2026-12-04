@@ -204,15 +204,17 @@
   :serial t
   :components ((:file "box")
                (:file "tree")
-               (:file "block")
-               (:file "inline")
+               (:file "sizing")
+               (:file "transform")
+               (:file "stacking")
+               (:file "dump")
                (:file "intrinsic")
-               (:file "vertical")
-               (:file "table")
+               (:file "block")
                (:file "flex")
                (:file "grid")
-               (:file "dump")
-               (:file "stacking")
+               (:file "inline")
+               (:file "table")
+               (:file "vertical")
                (:file "content-visibility")))
 
 ;;; ---- paint

@@ -369,3 +369,42 @@ lowercase letters of synthesized small capitals)."
           ((consp lh) (* (cdr lh) (sref style +font-size+)))
           ((realp lh) (coerce lh 'double-float))
           (t (* 1.2d0 (sref style +font-size+))))))
+
+(defun raw-keywords (value)
+  "The identifiers of a property kept as it is (p-raw), as lowercase strings."
+  (and (consp value) (eq (car value) :raw)
+       (loop for v in (cdr value)
+             when (ident-p v) collect (ascii-downcase (ident-name v)))))
+
+(defun fixed-containing-block-p (box)
+  "True when BOX is the containing block of the boxes inside it with
+position: fixed (and absolute): it has a transform, a filter (but not
+the root element), a perspective, contain: paint (layout, strict,
+content), or will-change for one of them."
+  (let ((style (box-style box)))
+    (and style (box-node box) (box-parent box)
+         (not (member (box-kind box) '(:inline :text :br :marker :viewport)))
+         (or (transformed-style-p style)
+             (realp (sref style +perspective+))
+             (eq (sref style +transform-style+) :preserve-3d)
+             (let ((filter (sref style +filter+)))
+               (and (consp filter) (box-parent (box-parent box))
+                    (not (equal (raw-keywords filter) '("none")))))
+             (intersection (raw-keywords (sref style +contain+))
+                           '("paint" "layout" "strict" "content") :test #'string=)
+             (cv-contained-p style)
+             (intersection (raw-keywords (sref style +will-change+))
+                           '("transform" "translate" "filter" "perspective")
+                           :test #'string=)))))
+
+(defun fixed-containing-block (box)
+  "The nearest ancestor of the fixed BOX that is its containing block, or
+NIL when that is the viewport."
+  (do ((b (box-parent box) (box-parent b)))
+      ((null b) nil)
+    (when (fixed-containing-block-p b) (return b))))
+
+(defun cv-contained-p (style)
+  "True when the content-visibility of STYLE gives layout and paint
+containment."
+  (not (eq (sref style +content-visibility+) :visible)))

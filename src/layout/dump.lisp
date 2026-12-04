@@ -233,13 +233,6 @@ count.  The third value is the left edge (0 or less)."
         (walk child 0d0 0d0)))
     (values right bottom left)))
 
-(defun box-clips-p (box)
-  (let ((style (box-style box)))
-    (and style (not (eq (box-kind box) :viewport))
-         (or (not (eq (sref style +overflow-x+) :visible))
-             (not (eq (sref style +overflow-y+) :visible)))
-         (not (getf (box-plist box) :no-clip)))))
-
 (defun box-clip-rect (box)
   "The rectangle that the clip property of BOX (absolutely positioned)
 clips it and its contents to, relative to its border box: x, y, width,
