@@ -171,7 +171,7 @@ true, false and null as :TRUE, :FALSE and :NULL.  Signals an error if it is not 
 (defun settings-file () (user-data-file "settings.json"))
 
 (defun last-file ()
-  (or (let ((text (read-file (settings-file))))
+  (or (let ((text (read-file (settings-file) :if-cannot-read nil)))
         (and text
              (ignore-errors
               (let* ((settings (read-json text))

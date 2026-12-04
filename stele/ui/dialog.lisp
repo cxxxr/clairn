@@ -296,16 +296,25 @@ as for CHOOSE-FILE-NAME."
 (define-condition desktop-file-error (error)
   (;; the file
    (path :initarg :path :reader desktop-file-error-path)
-   ;; why it could not be written
+   ;; why it could not be read or written
    (message :initarg :message :reader desktop-file-error-message))
-  (:documentation "Signalled by WRITE-FILE when a file cannot be written.")
+  (:documentation "Signalled by WRITE-FILE when a file cannot be written, and by READ-FILE
+when a file is there but cannot be read.")
   (:report (lambda (condition stream)
              (format stream "~A: ~A" (desktop-file-error-path condition)
                      (desktop-file-error-message condition)))))
 
-(defun read-file (path)
-  "The contents of the text file PATH, or NIL if it cannot be read."
-  (backend-read-file *backend* path))
+(defun read-file (path &key (if-cannot-read :error))
+  "The contents of the text file PATH (UTF-8), or NIL if there is no such file.
+When the file is there but cannot be read (no permission, a directory, not
+UTF-8), signal DESKTOP-FILE-ERROR with IF-CANNOT-READ :ERROR (the default),
+return NIL with IF-CANNOT-READ NIL."
+  (check-type if-cannot-read (member :error nil))
+  (multiple-value-bind (text message) (backend-read-file *backend* path)
+    (cond (text text)
+          ((and (stringp message) (eq if-cannot-read :error))
+           (error 'desktop-file-error :path path :message message))
+          (t nil))))
 
 (defun write-file (path text)
   "Write TEXT to the file PATH; signal DESKTOP-FILE-ERROR if that fails.
@@ -315,6 +324,11 @@ Return PATH."
       (error 'desktop-file-error :path path :message message))
     path))
 
+(defun file-exists-p (path)
+  "True when there is a file (or a directory) PATH: what tells a file that is
+not there (READ-FILE returns NIL) from an empty one."
+  (and (backend-file-exists-p *backend* path) t))
+
 (defvar *memory-files* (make-hash-table :test 'equal))
 
 (defmethod backend-read-file (backend path)
@@ -323,6 +337,9 @@ Return PATH."
 (defmethod backend-write-file (backend path text)
   (setf (gethash path *memory-files*) text)
   nil)
+
+(defmethod backend-file-exists-p (backend path)
+  (nth-value 1 (gethash path *memory-files*)))
 
 (defun user-data-file (name)
   "The path of the file NAME in the directory for the application's own data

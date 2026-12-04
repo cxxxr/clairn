@@ -71,20 +71,35 @@ return every octet the server sends until it closes the connection."
   "NIL: the program is a module that Node.js runs, not a file of its own."
   nil)
 
+(defun native-path (path)
+  "The name of the file PATH for the system: a string as it is (* ? [ are
+characters of the name, not wildcards)."
+  (if (stringp path) path (namestring path)))
+
 (defun read-file-octets (path)
-  (js:to-octets (js:call (node-module "node:fs") "readFileSync" (namestring path))))
+  (js:to-octets (js:call (node-module "node:fs") "readFileSync" (native-path path))))
 
 (defun write-file-octets (path octets)
-  (js:call (node-module "node:fs") "writeFileSync" (namestring path) (js:from-octets octets))
+  (js:call (node-module "node:fs") "writeFileSync" (native-path path) (js:from-octets octets))
   path)
 
 (defun file-exists-p (path)
-  (and (js:call (node-module "node:fs") "existsSync" (namestring path)) t))
+  (and (js:call (node-module "node:fs") "existsSync" (native-path path)) t))
 
 (defun ensure-directory (path)
   "Make the directory PATH (a string ending in /) and those above it."
-  (js:call (node-module "node:fs") "mkdirSync" (namestring path) (js:object "recursive" t))
+  (js:call (node-module "node:fs") "mkdirSync" (native-path path) (js:object "recursive" t))
   path)
+
+(defun move-file (from to)
+  "Rename the file FROM to TO (paths), replacing TO."
+  (js:call (node-module "node:fs") "renameSync" (native-path from) (native-path to))
+  to)
+
+(defun remove-file (path)
+  "Delete the file PATH."
+  (js:call (node-module "node:fs") "unlinkSync" (native-path path))
+  t)
 
 (defun collect-garbage-when-idle ()
   "Collect garbage now when enough was allocated since the last

@@ -417,7 +417,8 @@ keyword in lower case.")
   (declare (ignore accept))
   (stele/ui:choose-file-name backend
                        (lambda (path)
-                         (funcall continuation path (and path (stele/ui:read-file path))))
+                         (funcall continuation path
+                                  (and path (stele/ui:read-file path :if-cannot-read nil))))
                        :operation :open)
   nil)
 
@@ -538,9 +539,15 @@ again when the window opens.)"
 ;;; ---- files: UTF-8
 
 (defmethod stele/ui:backend-read-file ((backend clairn-backend) path)
-  (and (clairn.platform:file-exists-p path)
-       (handler-case (clairn.encoding:decode-utf8 (clairn.platform:read-file-octets path))
-         (error () nil))))
+  (handler-case
+      (and (clairn.platform:file-exists-p path)
+           (clairn.encoding:decode-utf8-strict (clairn.platform:read-file-octets path)))
+    (clairn.encoding:invalid-utf8 () (values nil "not UTF-8"))
+    (error (e) (values nil (princ-to-string e)))))
+
+(defmethod stele/ui:backend-file-exists-p ((backend clairn-backend) path)
+  (handler-case (clairn.platform:file-exists-p path)
+    (error () nil)))
 
 (defmethod stele/ui:backend-write-file ((backend clairn-backend) path text)
   (handler-case

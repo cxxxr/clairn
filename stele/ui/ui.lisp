@@ -70,7 +70,7 @@
    "DISPLAY" "CONTAIN" "QUIT-INTERFACE" "QUIT-APPLICATION" "*CONFIRM-QUIT-FUNCTION*"
    "INTERFACE-CONFIRM-DESTROY-FUNCTION" "INTERFACE-BEST-WIDTH" "INTERFACE-BEST-HEIGHT"
    "INTERFACE-ICON" "INTERFACE-MAIN" "END-APPLICATION" "INTERFACE-DISPLAYED" "CHOOSE-FILE-NAME" "PROMPT-FOR-FILE-NAME"
-   "BACKEND-READ-FILE" "BACKEND-WRITE-FILE" "FIND-PANE" "INTERFACE-COMMAND-TABLE"
+   "BACKEND-READ-FILE" "BACKEND-WRITE-FILE" "BACKEND-FILE-EXISTS-P" "FIND-PANE" "INTERFACE-COMMAND-TABLE"
    "LIST-PANEL-SORT-COLUMN" "LIST-PANEL-SORT-DESCENDING" "LIST-PANEL-FILTER"
    ;; more accessors of the panes
    "CALLBACKS" "PANE-CALLBACK-TYPE" "RANGE" "WINDOW" "WINDOW-INTERFACE" "PANE-TITLE-POSITION" "PANE-MIN-WIDTH" "PANE-MIN-HEIGHT"
@@ -128,7 +128,7 @@
    "BACKEND-SYSTEM-WINDOWS" "SYSTEM-WINDOW-ROOT"
    "BACKEND-CHOOSER"
    ;; the desktop application (desktop.lisp)
-   "DESKTOP-BACKEND" "DESKTOP-P" "READ-FILE" "WRITE-FILE" "DESKTOP-FILE-ERROR"
+   "DESKTOP-BACKEND" "DESKTOP-P" "READ-FILE" "WRITE-FILE" "FILE-EXISTS-P" "DESKTOP-FILE-ERROR"
    "CHOOSE-FILE-TO-OPEN" "CHOOSE-DIRECTORY" "CHOOSE-FILE-TO-SAVE"))
 
 (in-package "STELE/UI")
@@ -282,8 +282,13 @@ or NIL (a list of paths with MANY).  The default asks for the path in a
 dialog of the application (PROMPT-FOR-STRING); a backend uses the dialogs of
 the system.  It may return the answer too, where it waits for it."))
 (defgeneric backend-read-file (backend path)
-  (:documentation "The text (UTF-8) of the file PATH, or NIL if it cannot be read
-\(READ-FILE).  The default keeps files in memory, for this run."))
+  (:documentation "The text (UTF-8) of the file PATH (READ-FILE): NIL when there is no
+such file; when there is one but it cannot be read (no permission, a
+directory, not UTF-8), NIL and a second value, a string that says why.  The
+default keeps files in memory, for this run."))
+(defgeneric backend-file-exists-p (backend path)
+  (:documentation "True when there is a file (or a directory) PATH (FILE-EXISTS-P).
+The default looks among the files kept in memory."))
 (defgeneric backend-write-file (backend path text)
   (:documentation "Write TEXT to the file PATH (WRITE-FILE): NIL, or a string that
 says why it could not be written."))

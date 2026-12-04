@@ -1211,7 +1211,8 @@ lines" :rows 3))
     (format t "answers: ~S~%" (reverse answers))
     ;; files (the default backend keeps them in memory)
     (write-file "/tmp/a.txt" "hello")
-    (format t "read: ~S ~S~%" (read-file "/tmp/a.txt") (read-file "/tmp/none.txt"))))
+    (format t "read: ~S ~S~%" (read-file "/tmp/a.txt") (read-file "/tmp/none.txt"))
+    (format t "exists: ~S ~S~%" (file-exists-p "/tmp/a.txt") (file-exists-p "/tmp/none.txt"))))
 
 ;;; ---- the message box, the data of the application, the recent documents
 

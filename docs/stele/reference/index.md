@@ -40,6 +40,7 @@ Every symbol exported by the package `STELE/UI`, with what it is and where it is
 | [`backend-chooser`](sexp.md#sexp-backend) | Accessor | [The S-expression backend](sexp.md) |
 | [`backend-clipboard`](sexp.md#sexp-backend) | Accessor | [The S-expression backend](sexp.md) |
 | [`backend-file`](sexp.md#sexp-backend) | Accessor | [The S-expression backend](sexp.md) |
+| [`backend-file-exists-p`](core.md#backend-file-exists-p) | Generic function | [Markup, components and state](core.md) |
 | [`backend-log`](sexp.md#backend-log) | Function | [The S-expression backend](sexp.md) |
 | [`backend-message-box`](core.md#backend-message-box) | Generic function | [Markup, components and state](core.md) |
 | [`backend-read-file`](core.md#backend-read-file) | Generic function | [Markup, components and state](core.md) |
@@ -147,6 +148,7 @@ Every symbol exported by the package `STELE/UI`, with what it is and where it is
 | [`event-position`](core.md#event-position) | Generic function | [Markup, components and state](core.md) |
 | [`event-target-get`](core.md#event-target-get) | Generic function | [Markup, components and state](core.md) |
 | [`exit-dialog`](dialogs.md#exit-dialog) | Function | [Dialogs, files and the clipboard](dialogs.md) |
+| [`file-exists-p`](dialogs.md#file-exists-p) | Function | [Dialogs, files and the clipboard](dialogs.md) |
 | [`find-command`](commands.md#find-command) | Function | [Commands and menu items](commands.md) |
 | [`find-node`](sexp.md#find-node) | Function | [The S-expression backend](sexp.md) |
 | [`find-nodes`](sexp.md#find-nodes) | Function | [The S-expression backend](sexp.md) |
