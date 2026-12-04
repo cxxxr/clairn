@@ -102,6 +102,18 @@
                         "x-request-content-type"))))
   (is-equal "x" (nth-value 2 (handler-response "xhr/resources/content.py"
                                                "http://web-platform.test:8000/xhr/resources/content.py?content=x")))
+  ;; navigation-redirect-scope1.py (and scope2, out-scope): a redirect to
+  ;; url=, else a page that tells its location
+  (let ((name "service-workers/service-worker/resources/navigation-redirect-scope1.py")
+        (base "https://web-platform.test:8443/service-workers/service-worker/resources/navigation-redirect-scope1.py"))
+    (multiple-value-bind (status headers) (handler-response name (concat base "?url=https%3A%2F%2Fa.test%2F"))
+      (is (eql 302 status))
+      (is-equal "https://a.test/" (cdr (assoc "location" headers :test #'string=))))
+    (multiple-value-bind (status headers body) (handler-response name base)
+      (is (eql 200 status))
+      (is-equal "text/html" (cdr (assoc "content-type" headers :test #'string=)))
+      (is (search "location.href" body)))
+    (is (eql 302 (handler-response name (concat base "?noLocationRedirect")))))
   (is (null (handler-response "a/unknown.py" "http://web-platform.test:8000/a/unknown.py")))
   ;; (the stash of fetch/api/resources: a value is taken once)
   (let ((base "http://web-platform.test:8000/fetch/api/resources/"))

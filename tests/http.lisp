@@ -434,7 +434,13 @@
       ;; (Origin: null; Access-Control-Allow-Origin: null passes)
       (let ((r (cors "https://a.example/to-b")))
         (is-equal "cors" (response-type r))
-        (is-equal "null" (logged-header log "https://a.example/end" "Origin"))))))
+        (is-equal "null" (logged-header log "https://a.example/end" "Origin"))))
+    ;; (a navigation, without a mode: :manual stops at the redirect too)
+    (setf (car log) '())
+    (let ((r (fetch "https://a.example/r" :redirect :manual)))
+      (is-equal 302 (response-status r))
+      (is-equal "https://a.example/end" (response-header r "location"))
+      (is-equal 1 (length (car log))))))
 
 ;;; the profile: cookies are kept between runs
 

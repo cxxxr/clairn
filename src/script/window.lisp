@@ -83,7 +83,8 @@
            #:navigation-fire #:navigation-init #:navigation-pending-state #:navigation-reload
            #:navigation-request-init #:navigation-traverse-away #:navigation-url-update
            #:notify-popstate #:resolve-module-specifier #:run-javascript-url
-           #:service-worker-client-gone #:service-worker-for-navigation #:set-initial-controller
+           #:reset-initial-controller #:service-worker-client-gone #:service-worker-for-navigation
+           #:service-workers-registered-p #:set-initial-controller
            #:run-destroy-hooks #:terminate-worker #:window-nav-entry))
 (in-package :clairn/script/window)
 
@@ -1381,7 +1382,9 @@ Navigation, its name, its custom elements)."
 (defun setup-frame-window (window element document host headers parent old reused)
   "The rest of MAKE-FRAME-WINDOW: WINDOW is the frame's, for DOCUMENT (REUSED:
 it was OLD, that of the initial about:blank)."
-  (when reused (reuse-frame-window window document host))
+  (when reused
+    (reuse-frame-window window document host)
+    (reset-initial-controller window parent))
   (let ((traversal (getf (node-plist element) :frame-traversal)))
       ;; (its sandboxing flags and agent cluster, before anything asks
       ;; for its origin)
@@ -1729,10 +1732,7 @@ a plist, :method, :body and :content-type of a form submission, :reload
        (queue-task (lambda () (fire-frame-load element))))
       (t
        (frame-delays-load element)
-       (let* ((fetch (host-fetch (window-host parent)))
-              (controller (service-worker-for-navigation url-string))
-              (client-id (and controller (make-client-id)))
-             (method (or (getf request :method) "GET"))
+       (let ((method (or (getf request :method) "GET"))
              (body (getf request :body))
              (headers (if (getf request :content-type)
                           (cons (cons "Content-Type" (getf request :content-type))
@@ -1741,54 +1741,100 @@ a plist, :method, :body and :content-type of a form submission, :reload
          ;; (a reload of the document of a form submission sends it again)
          (setf (getf (node-plist element) :frame-request)
                (and (string/= method "GET") (list url-string method body headers)))
-         (fetch-through-service-worker
-          parent url-string
-          ;; (Fetch) the destination and the referrer of the request: servers
-          ;; answer an iframe differently (MDN's runner.html is a warning
-          ;; page at the top level, and forbidden without a Referer)
-          (lambda () (funcall fetch url-string :cache (string= method "GET") :headers headers
-                                                :method method :body body
-                                                :referrer (document-url (window-document parent))
-                                                :destination :iframe))
-          (lambda (&optional status reason headers body final &rest more)
-            (declare (ignore reason more))
-            (unless (or (window-closed parent)
-                        (/= generation (getf (node-plist element) :frame-generation 0)))
-              (with-window (parent)
-                (cond
-                  ;; (HTML: a 204 or 205 response is no document; the
-                  ;; navigation ends, the frame stays as it was)
-                  ((member status '(204 205))
-                   (frame-window element)
-                   (frame-stopped-delaying-load element))
-                  ((and status body (in-main-document-p element))
-                   (multiple-value-bind (kind html content-type xml)
-                       (funcall (host-frame-response (window-host parent))
-                                status headers body (or final url-string))
-                     (case kind
-                       (:document
-                        (let ((*navigation-controller* controller)
-                              (*navigation-client-id* client-id))
-                          (load-frame-document
-                           element html
-                           (or (handler-case (clairn/url:parse-url
-                                              (with-request-fragment final url-string url))
-                                 (error () nil))
-                               url)
-                           history content-type xml headers)))
-                       ;; as Chrome: a download leaves the frame as it was,
-                       ;; without a load event
-                       (:download (frame-window element)
-                        (frame-stopped-delaying-load element))
-                       ;; (an object shows no document for the others)
-                       (t (unless (object-element-p element) (frame-window element))
-                          (fire-frame-load element)))))
-                  (t (unless (object-element-p element) (frame-window element))
-                     (fire-frame-load element))))))
-          :headers headers :method method :body body :mode "navigate" :destination "iframe"
-          :worker controller :resulting-client-id (or client-id "")
-          :init (navigation-request-init :reload (getf request :reload)
-                                         :history (getf request :traverse))))))))
+         (fetch-frame-document element parent generation url-string method body headers
+                               request history (make-client-id) 0))))))
+
+(defun redirected-request (status method body headers)
+  "Fetch (HTTP-redirect fetch): the method, body and headers of the request
+that follows a redirect of STATUS of a request of METHOD: GET without a
+body after a 303 (but of HEAD), and after a 301 or 302 of a POST."
+  (if (or (and (= status 303) (not (member method '("GET" "HEAD") :test #'string=)))
+          (and (member status '(301 302)) (string= method "POST")))
+      (values "GET" nil (remove "Content-Type" headers :key #'car :test #'ascii-equal))
+      (values method body headers)))
+
+(defun fetch-frame-document (element parent generation url-string method body headers request
+                             history client-id redirects)
+  "Fetch URL-STRING for the iframe ELEMENT of PARENT (LOAD-FRAME-URL, whose
+navigation is GENERATION) and load its document.  CLIENT-ID is the id
+reserved for the client of the document (the resultingClientId of the
+fetch event); REDIRECTS, the redirects followed so far.  While some origin
+has a service worker, a redirect is a request of its own (HTML: the
+redirect mode of a navigation is manual): the service worker of its URL
+answers it, and the reserved client goes when the origin changes."
+  (let ((url (handler-case (clairn/url:parse-url url-string) (error () nil)))
+        (fetch (host-fetch (window-host parent)))
+        (manual (service-workers-registered-p))
+        (controller (service-worker-for-navigation url-string)))
+    (fetch-through-service-worker
+     parent url-string
+     ;; (Fetch) the destination and the referrer of the request: servers
+     ;; answer an iframe differently (MDN's runner.html is a warning page at
+     ;; the top level, and forbidden without a Referer)
+     (lambda () (funcall fetch url-string :cache (and (not manual) (string= method "GET"))
+                                          :headers headers :method method :body body
+                                          :referrer (document-url (window-document parent))
+                                          :destination :iframe
+                                          :redirect (if manual :manual :follow)))
+     (lambda (&optional status reason response-headers response-body final &rest more)
+       (declare (ignore reason more))
+       (unless (or (window-closed parent)
+                   (/= generation (getf (node-plist element) :frame-generation 0)))
+         (with-window (parent)
+           (let* ((location (and manual (member status '(301 302 303 307 308))
+                                 (cdr (assoc "location" response-headers
+                                             :test #'ascii-equal))))
+                  (next (and location url (< redirects 20)
+                             (handler-case (clairn/url:parse-url location url)
+                               (error () nil)))))
+             (cond
+               (next
+                ;; (the fragment of the URL asked stays)
+                (when (and (null (clairn/url:url-fragment next)) (clairn/url:url-fragment url))
+                  (setf (clairn/url:url-fragment next) (clairn/url:url-fragment url)))
+                (multiple-value-bind (method body headers)
+                    (redirected-request status method body headers)
+                  (fetch-frame-document
+                   element parent generation (clairn/url:url-string next) method body headers
+                   request history
+                   (if (equal (clairn/url:url-origin next) (clairn/url:url-origin url))
+                       client-id
+                       (make-client-id))
+                   (1+ redirects))))
+               ;; (HTML: a 204 or 205 response is no document; the
+               ;; navigation ends, the frame stays as it was)
+               ((member status '(204 205))
+                (frame-window element)
+                (frame-stopped-delaying-load element))
+               ((and status response-body (in-main-document-p element))
+                (multiple-value-bind (kind html content-type xml)
+                    (funcall (host-frame-response (window-host parent))
+                             status response-headers response-body (or final url-string))
+                  (case kind
+                    (:document
+                     (let ((*navigation-controller* controller)
+                           (*navigation-client-id* client-id))
+                       (load-frame-document
+                        element html
+                        (or (handler-case (clairn/url:parse-url
+                                           (with-request-fragment final url-string url))
+                              (error () nil))
+                            url)
+                        history content-type xml response-headers)))
+                    ;; as Chrome: a download leaves the frame as it was,
+                    ;; without a load event
+                    (:download (frame-window element)
+                     (frame-stopped-delaying-load element))
+                    ;; (an object shows no document for the others)
+                    (t (unless (object-element-p element) (frame-window element))
+                       (fire-frame-load element)))))
+               (t (unless (object-element-p element) (frame-window element))
+                  (fire-frame-load element)))))))
+     :headers headers :method method :body body :mode "navigate" :destination "iframe"
+     :worker controller :resulting-client-id (if controller client-id "")
+     :init (cons '("redirect" . "manual")
+                 (navigation-request-init :reload (getf request :reload)
+                                          :history (getf request :traverse))))))
 
 (defun default-frame-response (headers body)
   "The FRAME-RESPONSE of a host without a browser: an HTML (or XML)
