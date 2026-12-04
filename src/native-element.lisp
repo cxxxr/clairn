@@ -30,11 +30,13 @@
   (:import-from :clairn.dom #:node-plist #:node-document #:element-p)
   (:import-from :clairn.css #:make-color #:color-p)
   (:import-from :clairn.platform)
+  (:import-from :clairn/layout/box #:style-font)
   (:export #:attach-native-element #:detach-native-element #:native-object #:native-element-p
            #:native-invalidate #:native-size-changed
            #:native-paint #:native-intrinsic-size #:native-event #:native-caret-rect
            #:*native-items* #:native-item #:native-rect #:native-rrect #:native-border
-           #:native-text #:native-image #:native-clip #:native-unclip #:native-font #:native-color
+           #:native-text #:native-image #:native-clip #:native-unclip #:native-font
+           #:native-element-font #:native-color
            #:native-element-items #:paint-native-element))
 
 (in-package :clairn/native-element)
@@ -189,6 +191,13 @@ of 0-255 and an alpha from 0 to 1."
 list of names, and keywords for the generic families: (\"Noto Sans\"
 :monospace)), at SIZE px."
   (clairn.platform:open-font families (as-px size) weight italic))
+
+(defun native-element-font (element)
+  "The font that the computed style of ELEMENT gives (to draw its text in
+NATIVE-PAINT with what CSS says: font-family, font-size ...), or NIL when
+it has no style."
+  (let ((style (clairn.dom:element-style element)))
+    (and style (style-font style))))
 
 (defun native-text (x baseline string font color &key (start 0) (end (length string)))
   "The characters of STRING from START below END, drawn with FONT and COLOR

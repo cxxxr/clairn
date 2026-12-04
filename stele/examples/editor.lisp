@@ -184,7 +184,7 @@ that the window goes on drawing frames meanwhile).")
 (defun body-view-font (view)
   (or (body-view-cached-font view)
       (setf (body-view-cached-font view)
-            (or (clairn.browser:native-element-font (body-view-element view))
+            (or (clairn.native-element:native-element-font (body-view-element view))
                 (clairn.native-element:native-font '(:monospace) 13)))))
 
 (defun body-view-changed (&optional (view *body-view*))
