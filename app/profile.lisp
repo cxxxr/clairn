@@ -8,6 +8,7 @@
 
 (defpackage :clairn-app/profile
   (:use :cl :clairn.util)
+  (:import-from :clairn) (:import-from :clairn/net) (:import-from :clairn/platform)
   (:export #:default-profile-directory #:call-with-profile #:use-window-profile))
 
 (in-package :clairn-app/profile)

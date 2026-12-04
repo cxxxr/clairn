@@ -43,6 +43,8 @@
 
 (defpackage :stele/menus
   (:use :cl)
+  (:import-from :stele/ui) (:import-from :clairn/platform) (:import-from :clairn/dom)
+  (:import-from :clairn/css)
   (:import-from :stele/backend
                 #:clairn-backend #:backend-primary #:backend-primary-p #:backend-document
                 #:backend-browser #:backend-owner #:backend-platform-window #:backend-popups

@@ -13,6 +13,11 @@
 ;;;;
 ;;;; Clairn's backend, which draws an application in a native window, is
 ;;;; clairn/stele (clairn.asd).  docs/stele/ is the manual.
+;;;;
+;;;; stele is a package-inferred system whose directory is stele/: the files of
+;;;; Clairn's backend and of stele/dev are one package for each file
+;;;; (docs/packages.md), and the package stele/backend is stele/backend.lisp.
+;;;; The framework itself (stele/ui/) is the system's own components.
 
 ;;; An application that is a package-inferred-system uses the package
 ;;; STELE/UI: ASDF infers the system stele from (:use #:stele/ui).
@@ -20,11 +25,13 @@
 
 (defsystem "stele"
   :description "Stele's GUI framework, without a backend"
-  :pathname "stele/ui/"
-  :serial t
-  :components ((:file "ui") (:file "command") (:file "present") (:file "pane")
-               (:file "dialog") (:file "graphics") (:file "stream")
-               (:static-file "ui.css")))
+  :class :package-inferred-system
+  :pathname "stele/"
+  :components ((:module "ui"
+                :serial t
+                :components ((:file "ui") (:file "command") (:file "present") (:file "pane")
+                             (:file "dialog") (:file "graphics") (:file "stream")
+                             (:static-file "ui.css")))))
 
 (defsystem "stele/sexp"
   :description "The framework with the backend of S-expressions (for tests)"
@@ -52,9 +59,6 @@
   :components ((:file "buffer") (:file "syntax") (:file "commands") (:file "view")
                (:static-file "editor.css")))
 
-(defsystem "stele/dev"
-  :description "Running a project of Stele from a REPL on SBCL: (stele/dev:run \"notes\")"
-  :depends-on ("clairn/stele")
-  :pathname "stele/"
-  :serial t
-  :components ((:file "project") (:file "dev")))
+;;; stele/dev (stele/dev.lisp, SBCL only) and Clairn's backend (stele/backend,
+;;; stele/window...) use Clairn's packages: clairn.asd names their systems.
+(find-system "clairn" nil)

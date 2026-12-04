@@ -4,6 +4,7 @@
 
 (defpackage :clairn-app/downloads
   (:use :cl :clairn.util)
+  (:import-from :clairn/platform)
   (:import-from :clairn.browser #:save-download)
   (:export #:*downloads-directory* #:downloads-directory #:save-to-downloads))
 

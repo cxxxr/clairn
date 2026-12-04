@@ -24,6 +24,9 @@
 
 (defpackage :stele/dev
   (:use :cl)
+  (:import-from :stele/ui) (:import-from :stele/backend) (:import-from :stele/window)
+  ;; the menus of the windows (clairn/stele loads them too)
+  (:import-from :stele/menus) (:import-from :clairn/platform)
   (:import-from :stele/project
                 #:find-project #:project-system #:project-asd #:project-title
                 #:project-width #:project-height #:project-entry #:project-css-files

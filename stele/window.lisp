@@ -23,6 +23,9 @@
 
 (defpackage :stele/window
   (:use :cl)
+  (:import-from :stele/ui) (:import-from :clairn) (:import-from :clairn/util)
+  (:import-from :clairn/platform) (:import-from :clairn/encoding) (:import-from :clairn/dom)
+  (:import-from :clairn/stages) (:import-from :clairn/layout) (:import-from :clairn/json)
   (:import-from :stele/backend
                 #:clairn-backend #:backend-browser #:backend-flush-requested
                 #:backend-take-title #:backend-ended #:backend-main-interface
