@@ -1,0 +1,15 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><style>
+body { margin: 8px; font: 16px sans-serif; }
+.v { writing-mode: vertical-rl; border: 1px solid #036; }
+.l { writing-mode: vertical-lr; border: 1px solid #036; }
+.h { writing-mode: horizontal-tb; border: 1px solid #0a0; }
+td { border: 1px solid #c00; }
+</style></head><body>
+<div class="v" id="a"><div class="h" style="display:flex; flex-wrap: wrap; width: 90px"><span>あいう</span><span>えお</span><span>かきくけこ</span><span>さ</span></div></div>
+<div class="l" id="b" style="height: 150px"><div class="h" style="display:flex; flex-direction: column; width: 50%"><span>一</span><span>二二</span></div><div class="h" style="width: 40%; padding: 5%">パーセントの幅と余白</div></div>
+<div class="v" id="c"><div class="h">高さを指定しない縦書きの中の横書きの段落はどこで折り返すか</div></div>
+<div class="v" id="d" style="height: 120px"><div class="h" style="display:grid; grid-template-columns: repeat(auto-fill, 30px); gap: 2px"><b>1</b><b>2</b><b>3</b><b>4</b><b>5</b></div></div>
+<div class="l" id="e" style="height: 100px"><table class="h"><tr><td>長いセルの中身が折り返す</td><td>短</td></tr></table></div>
+<div class="v" id="f" style="height: 140px"><span class="h" style="display:inline-flex; gap: 2px"><i>ab</i><i>cd</i></span>の後の文<span class="h" style="display:inline-grid">格子</span></div>
+</body></html>

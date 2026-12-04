@@ -21,7 +21,8 @@
   (:import-from :clairn/dom #:document-p #:element-local-name #:element-namespace #:element-p
                 #:element-style #:node-parent)
   (:import-from :clairn/platform)
-  (:export #:*imposed-height* #:*in-vertical-layout* #:*nested-roots* #:*orthogonal-inline-size*
+  (:export #:*edge-basis* #:*imposed-height* #:*in-vertical-layout* #:*nested-roots*
+           #:*orthogonal-inline-size*
            #:absolutely-positioned-p #:block-justification #:border-box-p #:box-aspect-ratio
            #:box-gutter #:clamp-height #:content-box-width #:content-size #:distribute-auto-margins
            #:element-scrollbar-gutter #:gutter-width #:has-inline-content-p #:height-limits
@@ -66,10 +67,19 @@ like."
                    value
                    (resolve-lp value basis 0d0))))
 
+(defvar *edge-basis* nil
+  "NIL, or (BOX . PX): the percentages of the margins and paddings of BOX
+refer to PX, not to the width of its containing block.  The box of a
+writing mode orthogonal to its container's resolves them against the
+inline size of the container, in the container's writing mode.")
+
 (defun resolve-edges (box cb-width)
   "Set the padding, border and margins of BOX from its style (auto
-margins are 0 for now).  Percentages refer to CB-WIDTH."
-  (let ((style (box-style box)))
+margins are 0 for now).  Percentages refer to CB-WIDTH (see *EDGE-BASIS*)."
+  (let ((style (box-style box))
+        (cb-width (if (and *edge-basis* (eq (car *edge-basis*) box))
+                      (cdr *edge-basis*)
+                      cb-width)))
     (declare (simple-vector style))
     (setf (box-padding-top box) (max 0d0 (px (sref style +padding-top+) cb-width))
           (box-padding-right box) (max 0d0 (px (sref style +padding-right+) cb-width))
