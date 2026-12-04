@@ -1575,15 +1575,62 @@ rows of 1 px), its left side at X."
         (when (> w 0.2d0)
           (emit :rect x (+ (- center-y half) i) w 1d0 color))))))
 
+;; The volume and fullscreen icons are Material's volume_up and
+;; fullscreen (24 units square), drawn 20 px square as Chrome does.  Each
+;; is given by its spans: for a height in the square, the parts of the
+;; row that are inked (from x to x, in units).
+
+(defun volume-icon-spans (u)
+  (let ((dy (abs (- u 12d0)))
+        (spans '()))
+    ;; the speaker: a box and its cone
+    (cond ((<= dy 3d0) (push (cons 3d0 12d0) spans))
+          ((<= dy 8d0) (push (cons (+ 4d0 dy) 12d0) spans)))
+    ;; the small wave: half an ellipse
+    (when (< dy 4.03d0)
+      (push (cons 14d0 (+ 14d0 (* 2.5d0 (sqrt (- 1d0 (expt (/ dy 4.03d0) 2)))))) spans))
+    ;; the big wave: a ring about the center, radii 7 and 9, right of 14
+    (when (< dy 9d0)
+      (push (cons (if (< dy 7d0) (max 14d0 (+ 12d0 (sqrt (- 49d0 (* dy dy))))) 14d0)
+                  (+ 12d0 (sqrt (- 81d0 (* dy dy)))))
+            spans))
+    spans))
+
+(defun fullscreen-icon-spans (u)
+  ;; four corners, 2 units thick and 5 long
+  (cond ((or (<= 5d0 u 7d0) (<= 17d0 u 19d0))
+         (list (cons 5d0 10d0) (cons 14d0 19d0)))
+        ((or (<= 7d0 u 10d0) (<= 14d0 u 17d0))
+         (list (cons 5d0 7d0) (cons 17d0 19d0)))))
+
+(defun media-icon (spans center-x center-y color)
+  "The icon given by the function SPANS (see VOLUME-ICON-SPANS), its
+20 px square centered on CENTER-X, CENTER-Y: drawn as rows a device
+pixel tall."
+  (let ((scale (/ 20d0 24d0))
+        (left (- center-x 10d0)) (top (- center-y 10d0))
+        (step (/ 1d0 (max 1d0 *device-pixel-ratio*))))
+    (loop for row-y from top below (+ top 20d0) by step
+          do (dolist (span (funcall spans (/ (+ (- row-y top) (/ step 2)) scale)))
+               (let ((x0 (+ left (* (car span) scale)))
+                     (x1 (+ left (* (cdr span) scale))))
+                 (when (> x1 x0)
+                   (emit :rect x0 row-y (- x1 x0) step color)))))))
+
 (defun menu-dots (x center-y color)
   "The three dots of the menu button, centered on X, CENTER-Y."
   (dolist (dy '(-6d0 0d0 6d0))
     (circle (- x 2d0) (+ center-y dy -2d0) 4d0 color)))
 
+;; Which buttons Chrome shows depends on the width of the element (those
+;; that do not fit go into the menu); the widths are Chrome's for its
+;; 13 px font.
+
 (defun paint-media-controls (audio x y w h)
   "Chrome's controls of a media element that is not playing, in the
 content box X, Y, W, H: for AUDIO a gray pill, for a video a bar over
-the bottom of the frame (play, the time, the timeline, the menu)."
+the bottom of the frame (play, the time, volume, fullscreen, the menu,
+and under them the timeline)."
   (let ((font (clairn/platform:open-font '(:sans-serif) 13d0 400 nil)))
     (flet ((time-text (string tx center-y color)
              (let ((ascent (clairn/platform:font-ascent font))
@@ -1594,20 +1641,30 @@ the bottom of the frame (play, the time, the timeline, the menu)."
                      (+ (- center-y (/ (+ ascent descent) 2)) ascent))
                (+ tx tw))))
       (if audio
-          (let ((center (+ y (/ h 2)))
-                (ink (make-color 32 33 36 1d0)))
+          (let* ((center (+ y (/ h 2)))
+                 (ink (make-color 32 33 36 1d0))
+                 (dim (gray 150))
+                 (volume (>= w 144))
+                 (time (cond ((>= w 212) "0:00 / 0:00")
+                             ((>= w 176) "0:00")))
+                 (track-end (- (+ x w) (if volume 91 59))))
             (pill x y w h (make-color 241 243 244 1d0))
-            (play-triangle (+ x 22) center 12d0 (gray 150))
-            (let* ((end (time-text "0:00 / 0:00" (+ x 47) center ink))
-                   (track-x (+ end 16))
-                   (track-end (- (+ x w) 90)))
+            (when (>= w 100)
+              (play-triangle (+ x 22) center 12d0 dim))
+            (let ((track-x (if time
+                               (+ (time-text time (+ x 47) center ink) 17)
+                               (+ x 59))))
               (when (> track-end track-x)
                 (pill track-x (- center 2) (- track-end track-x) 4d0
                       (make-color 192 194 195 1d0))))
-            (menu-dots (+ x w -28) center ink))
+            (when volume
+              (media-icon #'volume-icon-spans (+ x w -58) center dim))
+            (menu-dots (+ x w -26) center ink))
           (let ((shade (min h 108d0))
                 (center (- (+ y h) 49))
-                (dim (make-color 255 255 255 0.5d0)))
+                (dim (make-color 255 255 255 0.5d0))
+                (fullscreen (>= w 200))
+                (volume (>= w 172)))
             ;; the frame darkens toward the bottom, under the controls
             (emit :gradient x (- (+ y h) shade) w shade
                   (gradient-tile-spec
@@ -1615,8 +1672,15 @@ the bottom of the frame (play, the time, the timeline, the menu)."
                                   :stops (mapcar (lambda (a) (cons (make-color 0 0 0 a) nil))
                                                  '(0d0 0.12d0 0.4d0 0.66d0 0.9d0 1d0)))
                    +black+ '(:auto . :auto) '(0d0 . 0d0) '(:no-repeat . :no-repeat) w shade))
-            (play-triangle (+ x 20) center 12d0 dim)
-            (time-text "0:00" (+ x 48) center +white+)
+            (when (>= w 124)
+              (play-triangle (+ x 20) center 12d0 dim))
+            (when (>= w 248)
+              (time-text "0:00" (+ x 48) center +white+))
+            ;; the buttons from the right: menu, fullscreen, volume, 48 px each
+            (when fullscreen
+              (media-icon #'fullscreen-icon-spans (+ x w -72) (1+ center) dim))
+            (when volume
+              (media-icon #'volume-icon-spans (+ x w (if fullscreen -120 -72)) (1+ center) dim))
             (menu-dots (+ x w -24) center dim)
             (when (> w 32)
               (pill (+ x 16) (- (+ y h) 25) (- w 32) 3d0
