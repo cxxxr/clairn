@@ -30,7 +30,7 @@ git config core.hooksPath scripts/hooks   # コミットのたびに lint とテ
 1. 新しい変更は worktree で行う: `git worktree add .claude/worktrees/NAME -b NAME`。main で直接編集しない。
 2. main に merge する前に、worktree で `scripts/review --base main`(Code Contractor の `contractor-cli validate --ai`)を実行する。
    error の違反は直す。warning は直すか、直さない理由を merge のコミットメッセージに書く。
-3. main に merge して push し、worktree とブランチを消す(`git worktree remove`、`git branch -d`)。
+3. main に merge して push し、worktree とブランチを消す(submodule があるので `git worktree remove --force`、`git branch -d`)。
 
 ## コアとアプリ
 
