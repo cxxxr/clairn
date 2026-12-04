@@ -218,7 +218,7 @@ Clairn のコアを、ブラウザとしてだけでなく、**ネイティブ�
 - レイアウトでは置換要素(`<img>` と同じ)になり、子は描かない。CSS の width と height が決めないところは
   `(native-intrinsic-size object)` が返す `(values w h)` を使う(NIL なら 300×150)。
 - `(native-paint object width height)` は内容の箱の大きさを受け取り、`native-rect`、`native-rrect`、`native-border`、
-  `native-text`(`native-font` か `native-element-font` のフォントで書き、幅を返す)、`native-image`、`native-clip`、
+  `native-text`(`native-font` か、要素の CSS の font-family と font-size から作る `native-element-font` のフォントで書き、幅を返す。どちらも `clairn.native-element` にあり、`native-element-font` は `clairn.browser` からも同じ名前で使える)、`native-image`、`native-clip`、
   `native-item`(任意の項目)で、内容の箱の左上を原点とする座標の項目を出す。項目はページの表示リストに
   `:clip` と `:origin` で囲んで入るので、内容の箱の外は切られ、あとに描くもの(位置指定したポップアップ)が上に重なる。
 - 項目は要素ごとに保存し、大きさが変わらないかぎり使い回す。`(native-invalidate element)` は描き直しだけを求め、

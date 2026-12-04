@@ -329,6 +329,7 @@ Clairn は Chrome と同じ結果になるように作られていますが、CS
 | `native-invalidate (element)` | 描き直させる |
 | `native-size-changed (element)` | 中身の大きさが変わったことを知らせる |
 | `native-font (families size &key weight italic)` | フォント。幅は `clairn.platform:text-width`、`font-ascent`、`font-descent` |
+| `native-element-font (element)` | 要素の CSS（`font-family`、`font-size` など）のフォント。スタイルがまだなければ `nil` |
 
 `(:key name ctrl alt shift)` の `name` はキーワードです。文字を打つキーは、Shift を当てない文字で名前を付けます（`:A`、`:|1|`、`:|,|`、`:/`）。Shift を押した `<` は `:|,|` で、`shift` が真になります（Emacs の `M-<` は `(:key :|,| nil t t)`）。ほかのキーは `:return`、`:escape`、`:backspace`、`:tab`、`:space`、`:delete`、`:left`、`:right`、`:up`、`:down`、`:home`、`:end`、`:page-up`、`:page-down`、`:f1`〜`:f12` です。英字はいつも `:key` で来ます（打った文字の `:text` も来ます）。数字と記号は、Ctrl か Alt を押しているときだけ `:key` で来て、押していないときは `:text` だけが来ます。
 
@@ -350,7 +351,7 @@ Stele の外から（Clairn のブラウザを直接使うとき）は `(setf (c
   ...)
 ```
 
-`"stele"` だけだと、`stele run` では動いても（先に Clairn を読むため）、REPL からプロジェクトを先に読むときや、プロジェクトのテストのシステムでは `Package CLAIRN.NATIVE-ELEMENT does not exist` になります。`"clairn/native-element"` はブラウザ全体ではなく、DOM、CSS、プラットフォームの層だけを読みます。`stele build` も、Clairn のシステムのあとにプロジェクトを読むので、この依存のまま作れます。
+`"stele"` だけだと、`stele run` では動いても（先に Clairn を読むため）、REPL からプロジェクトを先に読むときや、プロジェクトのテストのシステムでは `Package CLAIRN.NATIVE-ELEMENT does not exist` になります。`"clairn/native-element"` はブラウザ全体ではなく、DOM、CSS、プラットフォームの層と、要素の CSS からフォントを作る部分（レイアウトの箱の定義）だけを読みます。`native-element-font` もこの依存で使えます（`clairn.browser` は読まれないので、`clairn.native-element:native-element-font` と書きます）。`stele build` も、Clairn のシステムのあとにプロジェクトを読むので、この依存のまま作れます。
 
 使った例は Clairn の `stele/examples/editor.lisp`（`CLAIRN_NATIVE_BODY=1` のとき本文をこの方法で描きます）です。同じエディタで、要素で描く本文とネイティブ要素の本文を比べると、最初のフレームが 595 ms から 14 ms に、1文字の入力が 4 ms から 1 ms になりました。
 

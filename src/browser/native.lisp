@@ -20,7 +20,7 @@
   (:import-from :clairn/browser/embedder #:browser-view-top)
   (:import-from :clairn/browser/window #:*pointer* #:browser-page #:browser-scroll-x
                 #:browser-scroll-y #:browser-zoom #:click-count #:native-caret-window-rect
-                #:native-element-font #:native-focused-element #:native-page-event #:node-at
+                #:native-focused-element #:native-page-event #:node-at
                 #:view-rect-in-window)
   (:import-from :clairn/browser/document #:browser-window-of-page)
   (:import-from :clairn/dom)
@@ -50,13 +50,6 @@ done in PAGE."
     (:size
      (note-layout-dirty page element :native)
      (request-redraw page))))
-
-(defun native-element-font (element)
-  "The font that the computed style of ELEMENT gives (to draw its text in
-NATIVE-PAINT with what CSS says: font-family, font-size ...), or NIL when
-it has no style."
-  (let ((style (clairn.dom:element-style element)))
-    (and style (clairn.layout:style-font style))))
 
 (defun native-element-at (node)
   "The native element that is NODE or around it, or NIL."

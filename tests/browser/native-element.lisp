@@ -331,6 +331,13 @@
         (is (= 39 (length texts)))
         (is (every (lambda (item) (find item new :test #'eq)) texts))))))
 
+;;; native-element-font is clairn.native-element's (a program that depends on
+;;; clairn/native-element only uses it), with its old name in clairn.browser.
+(deftest native-element-font-is-in-native-element
+  (is (eq 'native-element-font
+          (find-symbol "NATIVE-ELEMENT-FONT" "CLAIRN.NATIVE-ELEMENT")))
+  (is (eq :external (nth-value 1 (find-symbol "NATIVE-ELEMENT-FONT" "CLAIRN.NATIVE-ELEMENT")))))
+
 ;;; An object that writes "MMMM" with a font, and keeps its width.
 (defstruct label font width)
 

@@ -32,6 +32,7 @@
   (:import-from :clairn/json)
   (:import-from :clairn/layout)
   (:import-from :clairn/loop)
+  (:import-from :clairn/native-element #:native-element-font)
   (:import-from :clairn/net)
   (:import-from :clairn/paint)
   (:import-from :clairn/platform)
@@ -50,9 +51,12 @@
            #:click-count #:element-center #:install-page-hooks #:leave-page #:make-browser
            #:make-headless-embedder #:node-at #:prepare-page #:selected-element #:shown-element
            #:view-height #:view-rect-in-window #:view-width)
+  ;; (defined in clairn/native-element: a program with native elements uses it
+  ;; without the browser; the name stays here and in clairn.browser)
+  (:export #:native-element-font)
   ;; Forward declarations: this file uses these first; their definitions are in
   ;; native.lisp (which import them from here).
-  (:export #:native-caret-window-rect #:native-element-font #:native-focused-element
+  (:export #:native-caret-window-rect #:native-focused-element
            #:native-page-event))
 (in-package :clairn/browser/window)
 
