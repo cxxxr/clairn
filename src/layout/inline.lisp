@@ -58,7 +58,9 @@
   (ascent nil)
   (descent nil)
   ;; of a fullwidth bracket or comma set half-width next to another one
-  ;; (text-spacing-trim): :open (drawn half an em to the left) or :close
+  ;; (text-spacing-trim): :open (drawn half an em to the left) or :close;
+  ;; :combine: of digits set across a vertical line in 1em
+  ;; (text-combine-upright: digits)
   (trim nil)
   ;; of the hyphen shown where a line breaks at a soft hyphen: the string
   ;; drawn (START = END)
@@ -450,6 +452,11 @@ white space as its white-space property says."
            (cond ((eq (sref style +text-combine-upright+) :vertical-all) :combine)
                  ((eq (sref style +text-orientation+) :vertical-upright)
                   (clairn/platform:font-size font))))
+         ;; text-combine-upright: digits N in a vertical line: a run of at
+         ;; most N ASCII digits is a part of its own, set in 1em
+         (combine-digits (let ((v (sref style +text-combine-upright+)))
+                           (and (consp v) (eq (car v) :vertical-digits) (cdr v))))
+         (combine-end nil)              ; the end of the run of digits being combined
          (small nil)                    ; the current part is in SMALL-FONT
          (letter-spacing (px (sref style +letter-spacing+) 0d0))
          (word-spacing (px (sref style +word-spacing+) 0d0))
@@ -471,11 +478,15 @@ white space as its white-space property says."
                      (font (if small small-font font)))
                  (when (> end part-start)
                    (let ((width (cond
+                                  ((eq trim :combine)
+                                   (+ (clairn/platform:font-size font) letter-spacing))
                                   ((eq vertical-advance :combine)
                                    (/ (* (clairn/platform:font-size font) (- end part-start))
                                       (max 1 (length (string-trim " " raw)))))
                                   (vertical-advance
-                                   (* (- end part-start) (+ vertical-advance letter-spacing)))
+                                   ;; (a punctuation set half-width: half its em)
+                                   (- (* (- end part-start) (+ vertical-advance letter-spacing))
+                                      (if trim (* 0.5d0 vertical-advance) 0d0)))
                                   (t
                                    (+ (clairn/platform:text-width font out part-start end)
                                    (* letter-spacing (- end part-start))
@@ -626,12 +637,21 @@ white space as its white-space property says."
                      (end-part)
                      (setf small smaller))
                    (setf c (char-upcase c)))) ; unicode-case (font-variant-caps)
+               (when (and combine-digits (null combine-end) (ascii-digit-p c)
+                          (not (and (> i 0) (ascii-digit-p (char raw (1- i))))))
+                 (let ((run-end (or (position-if-not #'ascii-digit-p raw :start i) n)))
+                   (when (<= (- run-end i) combine-digits)
+                     (end-part)
+                     (setf combine-end run-end))))
                (cond (trim
                       ;; the character is a part of its own, in the same word
                       (end-part (and *last-char* (autospace-class (char-code *last-char*)) c))
                       (vector-push-extend c out)
                       (end-part next trim))
                      (t (vector-push-extend c out)))
+               (when (and combine-end (= (1+ i) combine-end))
+                 (end-part nil :combine)
+                 (setf combine-end nil))
                (setf *last-autospace* class))
              (setf *hyphen-in-word* (and (char= c #\-) *last-char*
                                          (let ((last *last-char*))

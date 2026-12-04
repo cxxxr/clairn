@@ -91,8 +91,11 @@
     ;; (what the text of a vertical line is measured by: INLINE.LISP)
     (when (eq (svref s +text-orientation+) :upright)
       (setf (svref s +text-orientation+) :vertical-upright))
-    (when (eq (svref s +text-combine-upright+) :all)
-      (setf (svref s +text-combine-upright+) :vertical-all))
+    (let ((combine (svref s +text-combine-upright+)))
+      (cond ((eq combine :all)
+             (setf (svref s +text-combine-upright+) :vertical-all))
+            ((consp combine)
+             (setf (svref s +text-combine-upright+) (cons :vertical-digits (cdr combine))))))
     s))
 
 (defvar *subtree-rl* nil

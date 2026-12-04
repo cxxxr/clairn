@@ -12,7 +12,8 @@
            #:font-x-height #:font-cap-height #:font-underline-offset #:font-underline-thickness
            #:font-data #:font-families #:font-weight #:font-italic #:font-space-width #:open-font
            #:text-width #:char-width #:default-font-family #:register-web-font #:text-extent
-           #:text-control-width #:text-area-width #:font-stretch-score #:image #:image-p
+           #:text-control-width #:text-area-width #:font-stretch-score #:font-with-features
+           #:glyphs-differ-p #:image #:image-p
            #:image-width #:image-height #:image-data #:decode-image #:make-image #:canvas
            #:make-canvas #:canvas-width #:canvas-height #:canvas-pixels #:canvas-clear
            #:canvas-fill-rect #:canvas-draw-text #:canvas-stroke-text #:canvas-draw-image
@@ -77,6 +78,17 @@
   (underline-offset 0d0 :type double-float)      ; px below the baseline
   (underline-thickness 1d0 :type double-float)
   data)                      ; what the platform needs
+
+;;; (glyphs-differ-p font other string) is true when FONT and OTHER (the
+;;; same font with other OpenType features) draw STRING with different
+;;; glyphs: whether a feature such as vert has an alternate for it.
+
+(defun font-with-features (font features)
+  "FONT with the OpenType FEATURES (a list of (tag . value)) applied after
+its own, as open-font makes it (and keeps it)."
+  (destructuring-bind (families size weight italic &optional own variations (stretch 100))
+      (font-key font)
+    (open-font families size weight italic (append own features) variations stretch)))
 
 ;;; The font matching of CSS Fonts by font-stretch (the same on every host).
 

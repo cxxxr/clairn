@@ -1007,6 +1007,17 @@ end not given is the range of a start with a name, else normal."
   "none, or the component values as they are."
   (if (eq (value-keyword (single values)) :none) :none (p-raw values)))
 
+(defun p-text-combine-upright (values)
+  "none | all | digits <integer [2,4]>?: the digits as (:digits . N)."
+  (let ((k (value-keyword (first values))))
+    (case k
+      ((:none :all) (and (null (rest values)) k))
+      (:digits (cond ((null (rest values)) (cons :digits 2))
+                     ((null (cddr values))
+                      (let ((n (parse-integer-value (second values))))
+                        (and (integerp n) (<= 2 n 4) (cons :digits n))))))
+      (t nil))))
+
 (defun p-kw-words (&rest keywords)
   "One or more different keywords of KEYWORDS: the keyword, or a list of them."
   (lambda (values)
@@ -1264,7 +1275,7 @@ position, alternates).")
      (lambda (values)
        (let ((k (funcall kw values)))
          (if (eq k :sideways-right) :sideways k)))))
-  ("text-combine-upright" t :none (p-kw :none :all))
+  ("text-combine-upright" t :none #'p-text-combine-upright)
   ("tab-size" t '(:multiplier . 8) #'p-tab-size)
   ("hyphens" t :manual (p-kw :none :manual :auto))
   ("font-feature-settings" t :normal #'p-raw)
