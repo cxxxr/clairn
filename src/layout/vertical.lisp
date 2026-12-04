@@ -25,7 +25,7 @@
                 #:line-baseline #:line-fragments #:line-height #:line-width #:line-x #:line-y
                 #:sref)
   (:import-from :clairn/layout/tree #:html-element-named)
-  (:import-from :clairn/layout/sizing #:*in-vertical-layout* #:*nested-roots*
+  (:import-from :clairn/layout/sizing #:*edge-basis* #:*in-vertical-layout* #:*nested-roots*
                 #:*orthogonal-inline-size* #:horizontal-edges #:resolve-edges #:specified-height
                 #:vertical-rl-style-p #:vertical-style-p)
   (:import-from :clairn/layout/intrinsic #:*nested-horizontal-intrinsic-widths*
@@ -251,7 +251,14 @@ coordinates: FN is called with the logical width and height of the
 containing block (the height NIL when it is not known)."
   (let ((rl (vertical-rl-style-p (box-style box)))
         (outer *positioned*)
-        (*positioned* '()))
+        (*positioned* '())
+        ;; (the percentages of its margins and paddings refer to the
+        ;; inline size of its horizontal container, its width; the root
+        ;; element's container, the initial containing block, has the
+        ;; root's writing mode)
+        (*edge-basis* (if (and cb-width (box-container box) (box-container (box-container box)))
+                          (cons box cb-width)
+                          *edge-basis*)))
     (call-on-logical-styles
      box rl
      (lambda ()
@@ -402,7 +409,10 @@ physical ones)."
     (setf (box-min-content box) nil (box-max-content box) nil
           (box-style box) (gethash box *nested-roots*))
     (unwind-protect
-         (let ((*in-vertical-layout* nil) (*vertical-root* nil) (*nested-roots* nil))
+         (let ((*in-vertical-layout* nil) (*vertical-root* nil) (*nested-roots* nil)
+               ;; (its percentages of margins and paddings refer to the
+               ;; inline size of the vertical container: its height)
+               (*edge-basis* (and logical-cb-width (cons box logical-cb-width))))
            (layout-independent box (or logical-cb-height *viewport-width*) logical-cb-width))
       (setf (box-min-content box) min (box-max-content box) max
             (box-style box) logical))

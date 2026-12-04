@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><style>
+body { margin: 8px; font: 16px sans-serif; }
+.v { writing-mode: vertical-rl; border: 1px solid #036; }
+.l { writing-mode: vertical-lr; border: 1px solid #036; }
+.h { writing-mode: horizontal-tb; border: 1px solid #0a0; }
+.hf { writing-mode: horizontal-tb; display: flex; gap: 4px; border: 1px solid #0a0; }
+.hg { writing-mode: horizontal-tb; display: grid; grid-template-columns: 30px auto; gap: 3px; border: 1px solid #0a0; }
+.ht { writing-mode: horizontal-tb; border: 1px solid #0a0; }
+td { border: 1px solid #c00; }
+</style></head><body>
+<div class="v" id="v1" style="height: 160px"><p>縦の中の</p><div class="hf" id="hf"><span>横</span><span>の</span><span>flex</span></div><p>続く</p></div>
+<div class="v" id="v2" style="height: 160px"><div class="hg" id="hg"><div>一</div><div>二番目</div><div>三</div></div></div>
+<div class="v" id="v3" style="height: 160px"><table class="ht" id="ht"><tr><td>横の</td><td>表</td></tr></table></div>
+<div class="v" id="v4" style="height: 200px"><div class="h" id="h4" style="width: 120px">横の箱の<div class="v" id="v5" style="height: 60px">縦の箱</div>終わり</div></div>
+<div class="h" id="h6"><div class="l" id="l6" style="height: 120px"><div class="h" id="h7" style="width: 80px">三段の<div class="v" id="v8" style="height: 50px">縦</div></div></div></div>
+</body></html>
