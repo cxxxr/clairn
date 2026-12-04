@@ -1118,6 +1118,7 @@ result are those of LAYOUT-FLEX-CONTENTS."
 arguments are those of LAYOUT-FLEX-BOX."
   (layout-container-box box cb-width cb-height fctx bfc-x bfc-y shrink border-width
                         #'layout-grid-contents))
+(setf *layout-grid-box* #'layout-grid-box)
 
 (defun grid-intrinsic-widths (box)
   "Min-content and max-content widths of the content box of the grid container BOX."
@@ -1131,3 +1132,4 @@ arguments are those of LAYOUT-FLEX-BOX."
       (let ((min (size :min-content))
             (max (size :max-content)))
         (values min max)))))
+(setf *grid-intrinsic-widths* #'grid-intrinsic-widths)

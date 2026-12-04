@@ -3,6 +3,19 @@
 
 (in-package :clairn.layout)
 
+;;; ---- the functions of files loaded later that this file calls: those
+;;; files call the functions here, so they set these variables when loaded
+;;; (docs/packages.md)
+
+(defvar *flex-intrinsic-widths* nil "FLEX-INTRINSIC-WIDTHS of flex.lisp.")
+(defvar *grid-intrinsic-widths* nil "GRID-INTRINSIC-WIDTHS of grid.lisp.")
+(defvar *inline-intrinsic-widths* nil "INLINE-INTRINSIC-WIDTHS of inline.lisp.")
+(defvar *layout-ruby* nil "LAYOUT-RUBY of inline.lisp.")
+(defvar *table-intrinsic-widths* nil "TABLE-INTRINSIC-WIDTHS of table.lisp.")
+(defvar *nested-horizontal-intrinsic-widths* nil
+  "NESTED-HORIZONTAL-INTRINSIC-WIDTHS of vertical.lisp.")
+(defvar *orthogonal-intrinsic-widths* nil "ORTHOGONAL-INTRINSIC-WIDTHS of vertical.lisp.")
+
 (defun fixed-length (value)
   "The px of a computed length that is not a percentage; else NIL."
   (and (floatp value) value))
@@ -149,17 +162,17 @@ of its element), else the length."
     (when w
       (return-from compute-intrinsic-widths (values w w))))
   (when (orthogonal-root-p box)
-    (return-from compute-intrinsic-widths (orthogonal-intrinsic-widths box)))
+    (return-from compute-intrinsic-widths (funcall *orthogonal-intrinsic-widths* box)))
   (when (nested-root-p box)
-    (return-from compute-intrinsic-widths (nested-horizontal-intrinsic-widths box)))
+    (return-from compute-intrinsic-widths (funcall *nested-horizontal-intrinsic-widths* box)))
   (case (box-kind box)
     ((:replaced :inline-replaced)
      (let ((w (replaced-intrinsic-width box)))
        (values (if (pct-p (sref (box-style box) +max-width+)) 0d0 w) w)))
-    ((:table :inline-table) (table-intrinsic-widths box))
-    ((:flex :inline-flex) (flex-intrinsic-widths box))
-    ((:grid :inline-grid) (grid-intrinsic-widths box))
-    (:ruby (layout-ruby box 0d0) (values (box-width box) (box-width box)))
+    ((:table :inline-table) (funcall *table-intrinsic-widths* box))
+    ((:flex :inline-flex) (funcall *flex-intrinsic-widths* box))
+    ((:grid :inline-grid) (funcall *grid-intrinsic-widths* box))
+    (:ruby (funcall *layout-ruby* box 0d0) (values (box-width box) (box-width box)))
     (t
      (cond ((getf (box-plist box) :field-size)
             ;; a text field: its intrinsic width (it can shrink when its
@@ -171,7 +184,7 @@ of its element), else the length."
                           w)
                       w)))
            ((null (box-children box)) (values 0d0 0d0))
-           ((has-inline-content-p box) (inline-intrinsic-widths box))
+           ((has-inline-content-p box) (funcall *inline-intrinsic-widths* box))
            (t (values (block-children-intrinsic box :min)
                       (block-children-intrinsic box :max)))))))
 

@@ -184,6 +184,7 @@ state (JUDGE-CONTENT-VISIBILITY)."
                                                 engine :width (car size)
                                                        :height (cdr size)))))))
     (values viewport events)))
+(setf *settle-content-visibility* #'settle-content-visibility)
 
 (defun take-cv-events (document)
   "The changes of state of the elements with content-visibility: auto of

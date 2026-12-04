@@ -789,6 +789,7 @@ then percentage widths of the columns make the maximum larger."
       ;; the callers add the padding and border of the style
       (values (max 0d0 (- (max (+ min edges) captions) style-edges))
               (max 0d0 (- (max (+ max edges) captions) style-edges))))))
+(setf *table-intrinsic-widths* #'table-intrinsic-widths)
 
 (defun table-used-width (g box available cb-width)
   "The width of the border box of the table BOX, whose edges are set,
@@ -861,6 +862,7 @@ the available width."
       (setf (box-x box) (+ (box-margin-left box) float-shift))
       (layout-table-grid g box cb-height))
     shift))
+(setf *layout-table-box* #'layout-table-box)
 
 (defun cell-vertical-align (box)
   (let ((v (sref (box-style box) +vertical-align+)))

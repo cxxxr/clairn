@@ -1045,6 +1045,7 @@ line (or NIL when it is empty)."
       ;; keep the base box reachable for painting
       (setf (box-children box) (cons base annotations))))
   box)
+(setf *layout-ruby* #'layout-ruby)
 
 ;;; ---- building lines
 
@@ -2239,6 +2240,7 @@ is one text fragment of all the text of TEXT."
                 (t (setf *last-template* (cons box tt))
                    height)))
         (layout-inline-content-1 box content-width definite-height fctx cx cy))))
+(setf *layout-inline-content* #'layout-inline-content)
 
 (defun layout-inline-content-1 (box content-width definite-height fctx cx cy)
   "Lay out the inline-level children of BOX.  Returns the content height."
@@ -2392,6 +2394,7 @@ under edge.  Returns the content height."
                  max (max max (outer-intrinsic-width (seg-box segment) :max))))))
       (end-run) (end-line))
     (values min max)))
+(setf *inline-intrinsic-widths* #'inline-intrinsic-widths)
 
 (defun widest-char-width (segment)
   "The widest character of SEGMENT, with the space of text-autospace next

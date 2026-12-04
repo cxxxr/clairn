@@ -264,6 +264,7 @@ size) is that of its content when auto.  Returns the shift beside floats."
                 (+ (box-margin-left box)
                    (or (getf (box-plist box) :float-shift) 0d0))))
       shift)))
+(setf *layout-vertical-block* #'layout-vertical-block)
 
 (defun layout-vertical-independent (box cb-width cb-height available-width)
   "LAYOUT-INDEPENDENT for a box in a vertical writing mode in a horizontal
@@ -273,6 +274,7 @@ container."
    box cb-width cb-height
    (lambda (logical-width logical-height)
      (layout-independent box logical-width logical-height))))
+(setf *layout-vertical-independent* #'layout-vertical-independent)
 
 ;;; ---- in the sizing of a horizontal container
 
@@ -292,6 +294,7 @@ to keep."
     (setf (box-x box) x (box-y box) y)
     (let ((w (max 0d0 (- (box-width box) (horizontal-edges box)))))
       (values w w))))
+(setf *orthogonal-intrinsic-widths* #'orthogonal-intrinsic-widths)
 
 (defun layout-orthogonal-item (box width height cb-width cb-height)
   "DO-LAYOUT-ITEM for a flex or grid item BOX in a vertical writing mode:
@@ -317,6 +320,7 @@ the viewport)."
                     (+ (clamp-width box w logical-width) edges)))))
        (do-layout-item box inline width logical-width logical-height nil))))
   box)
+(setf *layout-orthogonal-item* #'layout-orthogonal-item)
 
 ;;; ---- a horizontal writing mode in a vertical subtree
 
@@ -381,6 +385,7 @@ physical ones)."
            (box-scroll-height box) (box-scroll-width box))
     (logical-edges box rl)
     box))
+(setf *layout-nested-horizontal* #'layout-nested-horizontal)
 
 (defun restore-nested-physical (box)
   "Give BOX (LAYOUT-NESTED-HORIZONTAL) back its physical size and edges."
@@ -406,3 +411,4 @@ its physical height."
      (and c (box-style c) (specified-height c nil))))
   (let ((w (max 0d0 (- (box-width box) (horizontal-edges box)))))
     (values w w)))
+(setf *nested-horizontal-intrinsic-widths* #'nested-horizontal-intrinsic-widths)

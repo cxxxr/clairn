@@ -2,6 +2,22 @@
 
 (in-package :clairn.layout)
 
+;;; ---- the functions of files loaded later that this file calls: those
+;;; files call the functions here, so they set these variables when loaded
+;;; (docs/packages.md)
+
+(defvar *layout-flex-box* nil "LAYOUT-FLEX-BOX of flex.lisp.")
+(defvar *layout-item* nil "LAYOUT-ITEM of flex.lisp.")
+(defvar *measure-item* nil "MEASURE-ITEM of flex.lisp.")
+(defvar *layout-grid-box* nil "LAYOUT-GRID-BOX of grid.lisp.")
+(defvar *layout-inline-content* nil "LAYOUT-INLINE-CONTENT of inline.lisp.")
+(defvar *layout-table-box* nil "LAYOUT-TABLE-BOX of table.lisp.")
+(defvar *layout-nested-horizontal* nil "LAYOUT-NESTED-HORIZONTAL of vertical.lisp.")
+(defvar *layout-vertical-block* nil "LAYOUT-VERTICAL-BLOCK of vertical.lisp.")
+(defvar *layout-vertical-independent* nil "LAYOUT-VERTICAL-INDEPENDENT of vertical.lisp.")
+(defvar *settle-content-visibility* nil
+  "SETTLE-CONTENT-VISIBILITY of content-visibility.lisp.")
+
 (defstruct (item-cache (:conc-name ic-))
   ;; the layout that the box holds now
   (valid nil)
@@ -400,9 +416,9 @@ move down (clearance beside floats)."
   (ecase (box-kind box)
     (:block (layout-block box cb-width cb-height fctx bfc-x bfc-y))
     (:replaced (layout-replaced-block box cb-width cb-height) 0d0)
-    ((:table) (layout-table-box box cb-width cb-height fctx bfc-x bfc-y))
-    ((:flex) (layout-flex-box box cb-width cb-height fctx bfc-x bfc-y))
-    ((:grid) (layout-grid-box box cb-width cb-height fctx bfc-x bfc-y))
+    ((:table) (funcall *layout-table-box* box cb-width cb-height fctx bfc-x bfc-y))
+    ((:flex) (funcall *layout-flex-box* box cb-width cb-height fctx bfc-x bfc-y))
+    ((:grid) (funcall *layout-grid-box* box cb-width cb-height fctx bfc-x bfc-y))
     ((:table-row-group :table-row :table-cell :table-caption :table-column
       :table-column-group)
      ;; a table part outside a table: lay it out as a block
@@ -530,13 +546,13 @@ below the legend; the border is drawn through its middle, around it)."
 (defun layout-block (box cb-width cb-height fctx bfc-x bfc-y)
   (when (nested-root-p box)
     ;; a horizontal writing mode in a vertical subtree (vertical.lisp)
-    (layout-nested-horizontal box cb-width cb-height)
+    (funcall *layout-nested-horizontal* box cb-width cb-height)
     (setf (box-x box) (box-margin-left box))
     (return-from layout-block 0d0))
   (when (orthogonal-root-p box)
     ;; a vertical writing mode in a horizontal container (vertical.lisp)
     (return-from layout-block
-      (layout-vertical-block box cb-width cb-height fctx bfc-x bfc-y)))
+      (funcall *layout-vertical-block* box cb-width cb-height fctx bfc-x bfc-y)))
   (let ((style (box-style box))
          (new-bfc (establishes-bfc-p box))
          (shift 0d0))
@@ -628,7 +644,7 @@ Returns the height of the content."
          (height (cond
                    ((null (box-children box)) 0d0)
                    ((has-inline-content-p box)
-                    (layout-inline-content box content-width definite-height fctx cx cy))
+                    (funcall *layout-inline-content* box content-width definite-height fctx cx cy))
                    (t
                     (layout-block-children box content-width definite-height fctx cx cy)))))
     ;; -webkit-line-clamp: the box ends after the last line shown, also when
@@ -894,10 +910,10 @@ inline-block, an absolutely positioned box, a table cell): its width
 shrinks to fit when auto.  Sets its size and margins; not its position."
   (when (nested-root-p box)
     (return-from layout-independent
-      (layout-nested-horizontal box cb-width cb-height)))
+      (funcall *layout-nested-horizontal* box cb-width cb-height)))
   (when (orthogonal-root-p box)
     (return-from layout-independent
-      (layout-vertical-independent box cb-width cb-height available-width)))
+      (funcall *layout-vertical-independent* box cb-width cb-height available-width)))
   (let ((available (or available-width cb-width)))
     (ecase (box-kind box)
       ((:block :inline-block :table-cell :table-caption :table-row-group :table-row
@@ -923,11 +939,11 @@ shrinks to fit when auto.  Sets its size and margins; not its position."
       ((:replaced :inline-replaced)
        (layout-replaced-block box cb-width cb-height))
       ((:table :inline-table)
-       (layout-table-box box available cb-height nil 0d0 0d0))
+       (funcall *layout-table-box* box available cb-height nil 0d0 0d0))
       ((:flex :inline-flex)
-       (layout-flex-box box available cb-height nil 0d0 0d0 t))
+       (funcall *layout-flex-box* box available cb-height nil 0d0 0d0 t))
       ((:grid :inline-grid)
-       (layout-grid-box box available cb-height nil 0d0 0d0 t)))
+       (funcall *layout-grid-box* box available cb-height nil 0d0 0d0 t)))
     box))
 
 (defun finish-independent-block (box content-width cb-height)
@@ -1075,10 +1091,10 @@ positioned BOX."
            (setf (box-width box) (+ width edges))
            (case (box-kind box)
              ((:flex :inline-flex)
-              (layout-flex-box box (+ (box-width box) margins) cb-height nil 0d0 0d0 nil
+              (funcall *layout-flex-box* box (+ (box-width box) margins) cb-height nil 0d0 0d0 nil
                                (box-width box)))
              ((:grid :inline-grid)
-              (layout-grid-box box (+ (box-width box) margins) cb-height nil 0d0 0d0 nil
+              (funcall *layout-grid-box* box (+ (box-width box) margins) cb-height nil 0d0 0d0 nil
                                (box-width box)))
              (t (finish-independent-block box width cb-height)))))
         (t (layout-independent box cb-width cb-height available)))
@@ -1415,8 +1431,9 @@ WIDTH x HEIGHT px.  Returns the :viewport box; its height is the height of
 the page.  The elements with content-visibility: auto are judged with the
 page scrolled to SCROLL-X, SCROLL-Y (SETTLE-CONTENT-VISIBILITY); the second
 value is the changes of their states."
-  (settle-content-visibility (layout-document-whole document engine :width width :height height)
-                             engine :scroll-x scroll-x :scroll-y scroll-y))
+  (funcall *settle-content-visibility*
+           (layout-document-whole document engine :width width :height height)
+           engine :scroll-x scroll-x :scroll-y scroll-y))
 
 (defun layout-document-whole (document engine &key (width 1280) (height 720))
   "LAYOUT-DOCUMENT without judging content-visibility: auto."
@@ -1554,11 +1571,11 @@ margins and baseline)."
                   (destructuring-bind ((width height cbw cbh) . answer) entry
                     (and (realp width)
                          (let ((args (getf (box-plist old) :item-args)))
-                           (= answer (measure-item new width height
+                           (= answer (funcall *measure-item* new width height
                                                    (or cbw (third args)) (or cbh (fourth args))))))))
                 (ic-measures ic))
          (destructuring-bind (width height cb-width cb-height) (getf (box-plist old) :item-args)
-           (layout-item new width height cb-width cb-height)
+           (funcall *layout-item* new width height cb-width cb-height)
            t)
          (= (box-width old) (box-width new))
          (= (box-height old) (box-height new))
@@ -1783,7 +1800,7 @@ cache (layouts and measures) was made for its new content and is kept."
                 (return-from relayout-container nil)))
             (destructuring-bind (w h cb-width cb-height) (getf (box-plist container) :item-args)
               (remf (box-plist container) :item-cache)
-              (layout-item container w h cb-width cb-height)))
+              (funcall *layout-item* container w h cb-width cb-height)))
         (setf (box-x container) x (box-y container) y)
         (and (null *positioned*)
              (= width (box-width container)) (= height (box-height container))
