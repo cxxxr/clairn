@@ -35,7 +35,7 @@
                 #:make-style-decl #:parse-entries)
   (:import-from :clairn/script/context #:context-link-click-fn #:current-url-string
                 #:element-target #:follow-hyperlink #:link-open-flags #:navigate-target
-                #:*navigation-source* #:navigate-to #:note-user-activation #:sandboxed-p #:target-self-p #:top-context)
+                #:*navigation-source* #:*user-activation* #:navigate-to #:note-user-activation #:sandboxed-p #:target-self-p #:top-context)
   (:import-from :clairn/script/window #:focus-fragment-target #:form-encode #:notify-popstate
                 #:run-javascript-url #:set-current-url)
   (:import-from :clairn/script/range #:char-offset-units #:contained-p #:control-selected-text
@@ -151,7 +151,8 @@ a modifier key or the middle button (LINK-CLICK-NEW-CONTEXT)."
     (when href
       (if (and download (not user-new-context))
           ;; the browser saves the file; the page stays
-          (navigate-to href :download download)
+          (let ((*navigation-source* (list :source element :user *user-activation*)))
+            (navigate-to href :download download))
           (let ((url (resolve-url href (node-owner element))))
             (when url
               (follow-hyperlink element url :user-new-context user-new-context)))))))
@@ -213,6 +214,10 @@ ELEMENT asks for with its modifier keys (LINK-CLICK-NEW-CONTEXT), or NIL."
         (set-text-content pre (if (eq pretty :null) source (lisp-string pretty)))))))
 
 (defun activate (element event)
+  (let ((*user-activation* (event-trusted event)))
+    (activate-1 element event)))
+
+(defun activate-1 (element event)
   (cond
     ((html-named-p element "a" "area")
      ;; modifier keys with the click: the link may open in another browsing
@@ -418,7 +423,7 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
                         ;; (the navigate event: the submitter or the form,
                         ;; and for a POST the data)
                         (*navigation-source*
-                          (list :source (or submitter form) :form t
+                          (list :source (or submitter form) :form t :user *user-activation*
                                 :form-data (if (and (string= method "post")
                                                     (not (wdata :scripts-off window)))
                                                (call-helper "formDataOf" (wrap form) (wrap submitter))
@@ -2508,8 +2513,9 @@ in its document leaves the scroll where it is."
 (defun notify-popstate (window url-string state &optional nav-target)
   "The user went back or forward to an entry of this document (NAV-TARGET:
 its NAV-ENTRY).  As HTML (traverse the history): the navigate event first,
-which may cancel it (then NIL); popstate fires now, before the window
-restores the scroll; hashchange is a task, so it sees the restored scroll."
+which may cancel it (then NIL) or take it over (then :INTERCEPTED);
+popstate fires now, before the window restores the scroll; hashchange is
+a task, so it sees the restored scroll."
   (unless (navigation-traverse window nav-target)
     ;; (the microtasks of the event (its precommit handlers, the promises
     ;; of a canceled traversal) run in a task, after the browser has put
@@ -2533,7 +2539,9 @@ restores the scroll; hashchange is a task, so it sees the restored scroll."
              (fire-event *window* "hashchange" :iface "HashChangeEvent"
                                                :fields (list "oldURL" (js-string old)
                                                              "newURL" (js-string url-string)))))))))
-  t)
+  ;; (:INTERCEPTED: the scripts took the traversal over; the window does not
+  ;; restore the scroll now: NAVIGATION-SCROLL-RESTORER)
+  (if (shiftf (wdata :nav-traverse-intercepted window) nil) :intercepted t))
 
 (defun run-animation-frames (window)
   (declare (ignore window))

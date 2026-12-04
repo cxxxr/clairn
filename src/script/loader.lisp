@@ -431,9 +431,11 @@ it; the report of its first error goes in the document)."
       (set-ready-state window "complete")
       (call-helper "setTiming" (js-string "domComplete"))
       (call-helper "setTiming" (js-string "loadEventStart"))
-      (fire-event window "load")
+      ;; (with the document as their target: the legacy target override)
+      (fire-event window "load" :legacy-target (window-document window))
       (call-helper "setTiming" (js-string "loadEventEnd"))
-      (fire-event window "pageshow" :iface "PageTransitionEvent")
+      (fire-event window "pageshow" :iface "PageTransitionEvent"
+                                    :legacy-target (window-document window))
       ;; (a navigation of the frame from now on is not replaced:
       ;; FRAME-NAVIGATION-HISTORY)
       (setf (wdata :load-event-finished) t)

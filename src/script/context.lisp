@@ -25,7 +25,9 @@
                 #:element-local-name #:element-p #:get-attribute #:node-plist)
   (:import-from :clairn/js #:define-accessor #:define-property #:js-object-p #:make-function)
   (:import-from :clairn/url)
-  (:export #:*block-popups* #:*following-hyperlink* #:*navigation-source* #:attach-context #:browsing-context
+  (:export #:*block-popups* #:*following-hyperlink* #:*navigation-source* #:*termination-nesting*
+           #:*user-activation*
+           #:attach-context #:browsing-context
            #:browsing-context-p #:close-window-from-script #:context-agent-cluster-keys
            #:context-by-script #:context-closed #:context-focus-fn #:context-link-click-fn
            #:context-loading #:context-name #:context-window #:frame-current-window
@@ -135,8 +137,20 @@
 (defun frame-window-proxy (element window)
   "The WindowProxy of the frame ELEMENT, whose window is WINDOW."
   (or (getf (node-plist element) :window-proxy)
-      (let ((proxy (make-window-proxy (lambda () (frame-current-window element))))
-            (top (top-window window)))
+      ;; (once the frame is removed, the WindowProxy stands for the last
+      ;; window that it showed, as HTML: its document is no longer fully
+      ;; active, but a script that keeps it sees its members; BOX is
+      ;; (last-window . removed))
+      (let* ((box (cons nil nil))
+             (proxy (make-window-proxy
+                     (lambda ()
+                       (if (cdr box)
+                           (car box)
+                           (let ((w (frame-current-window element)))
+                             (when w (setf (car box) w))
+                             w)))))
+             (top (top-window window)))
+        (setf (getf (node-plist element) :window-proxy-box) box)
         (setf (gethash proxy (or (wdata :window-proxies top)
                                  (setf (wdata :window-proxies top)
                                        (make-hash-table :test 'eq))))
@@ -155,6 +169,9 @@ longer in the table of the top-level window."
     (when proxy
       (let ((proxies (wdata :window-proxies (top-window window))))
         (when proxies (remhash proxy proxies)))
+      (let ((box (getf (node-plist element) :window-proxy-box)))
+        (when box (setf (cdr box) t)))
+      (remf (node-plist element) :window-proxy-box)
       (remf (node-plist element) :window-proxy))))
 
 (defun proxy-window (object)
@@ -413,11 +430,16 @@ element (the sourceElement of the navigate event, Navigation API),
 document has loaded, the navigation replaces the entry).  NAVIGATE-TO
 takes it.")
 
+(defvar *user-activation* nil
+  "True while the activation behavior of an element runs for an event that
+the user caused (a trusted click): the navigation of a link or a form it
+starts is user-initiated (the navigate event, Navigation API).")
+
 (defun follow-hyperlink (element url &key user-new-context)
   "Follow the link ELEMENT (a or area) to URL (resolved), in its target."
   (let ((target (element-target element))
         (*following-hyperlink* t)
-        (*navigation-source* (list :source element)))
+        (*navigation-source* (list :source element :user *user-activation*)))
     (multiple-value-bind (noopener noreferrer) (link-open-flags element target)
       (navigate-target *window* target url
                        :noopener noopener :noreferrer noreferrer
@@ -455,9 +477,16 @@ takes it.")
                (let ((n (parse-integer value :junk-allowed t)))
                  (and n (/= n 0))))))))
 
+(defvar *termination-nesting* 0
+  "HTML, the termination nesting level of the event loop: above 0 while
+beforeunload, pagehide or unload is dispatched (window.open does nothing).")
+
 (defun open-window-from-script (window url target features)
   "window.open(URL, TARGET, FEATURES) in WINDOW: the WindowProxy of the
-new browsing context, or null (noopener, the popup blocker, no browser)."
+new browsing context, or null (noopener, the popup blocker, no browser,
+an unload in progress)."
+  (when (plusp *termination-nesting*)
+    (return-from open-window-from-script :null))
   (let* ((tokens (window-features (or features "")))
          (noreferrer (feature-true-p tokens "noreferrer"))
          (noopener (or noreferrer (feature-true-p tokens "noopener")))

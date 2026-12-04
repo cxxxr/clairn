@@ -475,7 +475,7 @@ streams, its promises) still settles."
                (let ((frame (getf (node-plist n) :content-window)))
                  ;; the window of a removed frame goes (and its workers)
                  (when (and frame (not (window-closed frame)))
-                   (destroy-window frame)
+                   (destroy-window frame :detached t)
                    (hand-over-microtasks frame window)
                    (setf frames-removed t
                          (wdata :frames window) (remove frame (wdata :frames window))))

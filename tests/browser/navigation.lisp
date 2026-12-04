@@ -152,3 +152,43 @@ addEventListener('popstate', () => log.push('popstate'));
                            "navigate push q.html?n=v false, push q.html?n=v f , error AbortError, "
                            "navigate push p.html#x true, push p.html#x l , error AbortError")
               (browser-js browser "log.join(', ')"))))
+
+#-(and clysm (not clysm-native))
+(deftest navigation-api-frame-window-reused-and-detached
+  ;; the Window of the initial about:blank of a frame stays for the
+  ;; document of its origin that the frame loads (a listener set on it
+  ;; then still hears); once the frame is removed, the window that a
+  ;; script keeps is still there, and its navigations are aborted
+  (with-navigation-browser (browser `(("https://a.test/p.html" "text/html"
+                                       "<iframe id=i src=f.html></iframe><script>window.w0 = i.contentWindow; w0.navigation.onnavigate = e => window.heard = e.destination.url.split('/').pop(); window.o0 = w0.Object;</script>")
+                                      ("https://a.test/f.html" "text/html" "<p>f</p>")))
+    (is-equal "true true"
+              (browser-js browser "[w0.Object === o0, i.contentWindow.Object === o0].join(' ')"))
+    (browser-js browser "i.contentWindow.location.hash = 'x'; 1")
+    (is-equal "f.html#x" (browser-js browser "heard"))
+    (browser-js browser "window.errs = []; const w = i.contentWindow; w.navigation.onnavigate = () => i.remove(); const r = w.navigation.navigate('#y'); r.committed.catch(e => errs.push(e.name)); r.finished.catch(e => errs.push(e.name)); 1")
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "AbortError,AbortError" (browser-js browser "errs.join()"))
+    (is-equal "true object true 0"
+              (browser-js browser "[typeof w0.DOMException === 'function', typeof w0.navigation, w0.parent === null, w0.length].join(' ')"))))
+
+#-(and clysm (not clysm-native))
+(deftest navigation-api-beforeunload-and-unload-counter
+  ;; a navigation to another document fires beforeunload first; while it
+  ;; and pagehide are dispatched, the methods of navigation reject with
+  ;; InvalidStateError and window.open gives null
+  (with-navigation-browser (browser `(("https://a.test/p.html" "text/html"
+                                       "<iframe id=i src=f.html></iframe><script>window.out = [];</script>")
+                                      ("https://a.test/f.html" "text/html"
+                                       "<script>const add = (k) => { navigation.navigate('#z').committed.catch(e => parent.out.push(k + ' ' + e.name)); parent.out.push(k + ' ' + open('q.html')); }; onbeforeunload = () => add('beforeunload'); onpagehide = () => add('pagehide');</script>")
+                                      ("https://a.test/q.html" "text/html" "<p>q</p>")))
+    (browser-js browser "i.contentWindow.location.href = 'q.html'; 1")
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "beforeunload InvalidStateError,beforeunload null,pagehide InvalidStateError,pagehide null"
+              (browser-js browser "out.sort().join()"))
+    ;; navigation.reload() fires beforeunload too
+    (browser-js browser "out = []; i.contentWindow.location.href = 'f.html'; 1")
+    (clairn/browser::browser-run-loop browser)
+    (browser-js browser "out = []; i.contentWindow.navigation.reload(); 1")
+    (clairn/browser::browser-run-loop browser)
+    (is (search "beforeunload" (browser-js browser "out.join()")))))

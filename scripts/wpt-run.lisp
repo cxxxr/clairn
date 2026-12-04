@@ -58,6 +58,22 @@ table that testharness.js later fills).")
       queue.push({ element: element, keys: String(keys), resolve: resolve, reject: reject });
     });
   };
+  // test_driver.click: as WebDriver, the element is scrolled into view and
+  // the runner clicks the middle of it, in the coordinates of the top window
+  window.test_driver_internal.click = function (element) {
+    return new Promise(function (resolve, reject) {
+      element.scrollIntoView({ block: 'center', inline: 'center' });
+      var r = element.getClientRects()[0] || element.getBoundingClientRect();
+      var x = r.left + r.width / 2, y = r.top + r.height / 2;
+      for (var w = element.ownerDocument.defaultView; w && w !== w.parent; w = w.parent) {
+        var f = w.frameElement;
+        if (!f) break;
+        var fr = f.getBoundingClientRect();
+        x += fr.left + f.clientLeft; y += fr.top + f.clientTop;
+      }
+      queue.push({ element: element, click: [x, y], resolve: resolve, reject: reject });
+    });
+  };
 })();
 "
   "The testdriver-vendor.js of the run: the actions that it does as the user.")
@@ -69,14 +85,28 @@ table that testharness.js later fills).")
     (#\U+E010 . :end) (#\U+E011 . :home) (#\U+E012 . :left) (#\U+E013 . :up)
     (#\U+E014 . :right) (#\U+E015 . :down)))
 
-(defun run-actions (window)
-  "Do the actions that testdriver-vendor.js asked for (send_keys) in WINDOW."
+(defun run-actions (window browser)
+  "Do the actions that testdriver-vendor.js asked for (send_keys, click) in
+WINDOW, the top window of BROWSER."
   (loop
     (when (clairn/script/host::window-closed window) (return))
     (let ((element (clairn/script/binding::unwrap-node
                     (clairn/script:window-eval
                      window "(window.__wptActions && window.__wptActions.length) ? window.__wptActions[0].element : null"))))
       (unless element (return))
+      (when (string= (clairn/script:window-eval-string
+                      window "window.__wptActions[0].click ? 'click' : ''")
+                     "click")
+        ;; (the press and the release of the main button, as the user)
+        (let ((x (clairn/script:window-eval window "window.__wptActions[0].click[0]"))
+              (y (+ (clairn/script:window-eval window "window.__wptActions[0].click[1]")
+                    (clairn/browser/window::browser-view-top browser))))
+          (clairn/script:window-eval window "window.__wptActions.__clicking = window.__wptActions.shift()")
+          (clairn/browser/window::browser-mouse-down browser x y 1 1)
+          (clairn/browser/window::browser-mouse-up browser x y 1)
+          (unless (clairn/script/host::window-closed window)
+            (clairn/script:window-eval window "window.__wptActions.__clicking.resolve()")))
+        (return))
       (let ((keys (clairn/script:window-eval-string window "window.__wptActions[0].keys")))
         (unless (eq (clairn/script:focused-element window) element)
           (clairn/script:focus-element window element))
@@ -295,7 +325,7 @@ and (status name message) for each subtest; or (:error message)."
                  (result ""))
              (loop
                (clairn/browser:browser-wait browser 200)
-               (run-actions window)
+               (run-actions window browser)
                (setf result (read-results window))
                (when (or (plusp (length result))
                          (clairn/script/host::window-closed window)
@@ -324,15 +354,40 @@ and (status name message) for each subtest; or (:error message)."
            (and (or (string-suffix-p ".html" path) (string-suffix-p ".htm" path))
                 (search "testharness.js" (read-text (concat *root* path)))))))
 
+(defun variants (path)
+  "PATH, once for each of its variants (as wptserve: <meta name=variant
+content=?QUERY> of an HTML test, // META: variant=?QUERY of a .js one), or
+alone when it has none or names its query."
+  (if (position #\? path)
+      (list path)
+      (let* ((text (read-text (concat *root* path)))
+             (found
+               (if (string-suffix-p ".js" path)
+                   (loop for line in (split-string text #\Newline)
+                         when (string-prefix-p "// META: variant=" line)
+                           collect (strip-ascii-whitespace
+                                    (subseq line (length "// META: variant="))))
+                   (loop with start = 0
+                         for at = (search "<meta name=\"variant\" content=\"" text :start2 start)
+                         while at
+                         collect (let* ((from (+ at (length "<meta name=\"variant\" content=\"")))
+                                        (end (position #\" text :start from)))
+                                   (setf start (or end from))
+                                   (subseq text from end))))))
+        (if found
+            (mapcar (lambda (query) (concat path query)) found)
+            (list path)))))
+
 (defun files-under (path)
   (let ((full (concat *root* (subseq path 0 (position #\? path)))))
     (if (and (probe-file full) (pathname-name (probe-file full)))
-        (list path)
-        (sort (loop for f in (directory (concat full (if (string-suffix-p "/" full) "" "/")
-                                                "**/*.*"))
-                    for rel = (subseq (namestring f) (length (namestring (truename *root*))))
-                    when (test-file-p rel) collect rel)
-              #'string<))))
+        (variants path)
+        (loop for rel in (sort (loop for f in (directory (concat full (if (string-suffix-p "/" full) "" "/")
+                                                                 "**/*.*"))
+                                     for rel = (subseq (namestring f) (length (namestring (truename *root*))))
+                                     when (test-file-p rel) collect rel)
+                               #'string<)
+              append (variants rel)))))
 
 ;;; ---- running the files
 ;;;
@@ -461,7 +516,7 @@ as each worker finishes."
             (dolist (record (read-records output))
               (setf (gethash (first record) done) t)
               (funcall on-result (first record) (rest record)))
-            (ignore-errors (delete-file output))
+            (when (probe-file output) (delete-file output))
             ;; a worker that died: the first file without a result killed it,
             ;; and the rest go to another worker
             (let ((missing (remove-if (lambda (f) (gethash f done)) batch)))
