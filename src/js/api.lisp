@@ -63,7 +63,8 @@
 ;;;;        do (setf (property (global-object realm) name) (host-class-constructor c)))
 ;;;;        and its prototype object, which inherits from the prototype of
 ;;;;        PARENT (a HOST-CLASS) or from Object.prototype.
-;;;;        CONSTRUCTOR: (lambda (new-target args)) -> object, called by `new`;
+;;;;        CONSTRUCTOR: (lambda (new-target args)) -> object, called by `new`
+;;;;        (LENGTH: the length of the constructor function, 0 by default);
 ;;;;        without it `new Name` throws "Illegal constructor".
 ;;;;        The hooks make the instances exotic; all are optional.  KEY is a
 ;;;;        string (UTF-16) or a non-negative integer; symbols never reach them:
@@ -501,7 +502,8 @@ the spec does, with a stack overflow, not in an endless loop."
       (set-on-receiver receiver key value)))
 
 (defun define-host-class (realm name &key parent constructor get set has delete own-keys override
-                                          get-prototype-of set-prototype-of prevent-extensions)
+                                          get-prototype-of set-prototype-of prevent-extensions
+                                          (length 0))
   "Define a class of host objects; see the head of this file."
   (let* ((*realm* realm)
          (name (js-string name))
@@ -515,7 +517,7 @@ the spec does, with a stack overflow, not in an endless loop."
                                   :set-prototype-of set-prototype-of
                                   :prevent-extensions prevent-extensions))
          (ctor (make-native-constructor
-                name 0
+                name length
                 (lambda (fn new-target argc a0 a1 a2 a3 rest)
                   (declare (ignore fn))
                   (cond ((eq new-target :undefined)

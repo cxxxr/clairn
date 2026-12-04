@@ -53,7 +53,8 @@
                 #:node #:node-plist #:outer-html #:text)
   (:import-from :clairn/js #:call-function #:callable-p #:catching-js-exceptions #:define-accessor
                 #:define-method #:define-property #:delete-property #:evaluate #:global-object
-                #:has-property-p #:host-class-prototype #:host-object-data #:invoke-method
+                #:has-property-p #:host-class-prototype #:host-object-data #:host-object-p
+                #:invoke-method
                 #:js-array-to-list #:js-array-to-vector #:js-condition #:js-number #:js-object-p
                 #:js-string #:lisp-string #:make-function #:make-host-object #:make-js-object
                 #:make-realm #:module-loader #:object-prototype #:property #:realm-hook
@@ -83,7 +84,7 @@
            #:navigation-request-init #:navigation-traverse-away #:navigation-url-update
            #:notify-popstate #:resolve-module-specifier #:run-javascript-url
            #:service-worker-client-gone #:service-worker-for-navigation #:set-initial-controller
-           #:terminate-worker #:window-nav-entry))
+           #:run-destroy-hooks #:terminate-worker #:window-nav-entry))
 (in-package :clairn/script/window)
 
 ;;; ---- natives for the prelude
@@ -999,13 +1000,23 @@ NIL for one that is not given."
 (defnative "cssEscape" ((ident :str))
   (js-string (with-output-to-string (out) (clairn/css:css-escape-ident ident out))))
 
+(defun handler-target-data (this)
+  "The event target of THIS for an on* property of a class of the prelude:
+an instance, or a global object; another object (the prototype) throws,
+which THIS-DATA would take for the current window."
+  (when (and (js-object-p this) (not (host-object-p this))
+             (not (eq this (window-js *window*)))
+             (eq (this-data this) *window*))
+    (js-type-error "Illegal invocation"))
+  (event-target-data this))
+
 (defnative "setHandlers" (prototype types)
-  ;; give a class of the prelude its on* properties
+  ;; give a class of the prelude its on* properties (WebIDL: enumerable)
   (dolist (type (mapcar #'str (js-array-to-list types)))
     (let ((type (intern-name type)))
       (define-accessor prototype (concat "on" type)
-        (lambda (this) (get-handler (event-target-data this) type))
-        (lambda (this value) (set-handler (event-target-data this) type value)))))
+        (lambda (this) (get-handler (handler-target-data this) type))
+        (lambda (this value) (set-handler (handler-target-data this) type value)))))
   :undefined)
 
 (defnative "queueTask" ((function :fn))
@@ -1972,6 +1983,17 @@ document is loaded from a task."
                for w = (getf (node-plist e) :content-window)
                when w collect w))))
 
+(defun run-destroy-hooks (window)
+  "Run the functions that the scripts of WINDOW asked to run when it goes
+(a page that is left, a worker that stops): the connections of IndexedDB
+close, and their transactions abort."
+  (let ((hooks (wdata :destroy-hooks window)))
+    (setf (wdata :destroy-hooks window) nil)
+    (when hooks
+      (with-window (window)
+        (dolist (f hooks)
+          (catching-js-exceptions ((call-function f :undefined)) (lambda (e) e)))))))
+
 (defun destroy-window (window &key detached)
   "The page is left: its timers and tasks no longer run, nor do those of
 its workers and frames.  DETACHED: its frame was removed (the navigations
@@ -1981,13 +2003,7 @@ that its scripts wait for are aborted first)."
       (handler-case (call-helper "navDetached")
         (js-condition (c) (report-js-condition c)))))
   (setf (window-closed window) t)
-  ;; (the connections of IndexedDB close)
-  (let ((hooks (wdata :destroy-hooks window)))
-    (setf (wdata :destroy-hooks window) nil)
-    (when hooks
-      (with-window (window)
-        (dolist (f hooks)
-          (catching-js-exceptions ((call-function f :undefined)) (lambda (e) e))))))
+  (run-destroy-hooks window)
   (dolist (worker (wdata :workers window))
     (terminate-worker worker))
   (service-worker-client-gone window)

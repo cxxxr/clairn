@@ -121,7 +121,7 @@ value.  LEGACY-TARGET: the target that scripts see (a document)."
   "An interface of events with the FIELDS (name type default) of its init dictionary."
   `(progn
      (setf (gethash ,name *event-fields*) (cons ,parent ',fields))
-     (definterface ,name (:parent ,parent :type event
+     (definterface ,name (:parent ,parent :type event :length 1
                           :constructor (lambda (new-target args)
                                          (construct-event ,name new-target args)))
        ,@(loop for (fname ftype default) in fields
@@ -130,7 +130,7 @@ value.  LEGACY-TARGET: the target that scripts see (a document)."
                                                      `(js-string ,default)
                                                      default)))))))
 
-(definterface "Event" (:type event
+(definterface "Event" (:type event :length 1
                        :constructor (lambda (new-target args)
                                       (construct-event "Event" new-target args)))
   (:const "NONE" 0) (:const "CAPTURING_PHASE" 1) (:const "AT_TARGET" 2)

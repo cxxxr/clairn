@@ -143,7 +143,7 @@ or its parent); else the current window."
 (defstruct iface
   name parent type (members '()) constructor
   get set has delete own-keys override get-prototype-of set-prototype-of prevent-extensions
-  (global t))
+  (global t) (length 0))
 
 (defvar *ifaces* (make-hash-table :test 'equal))
 (defvar *iface-types* (make-hash-table :test 'equal)
@@ -173,6 +173,7 @@ or its parent); else the current window."
                  (:get-prototype-of (setf (iface-get-prototype-of iface) value))
                  (:set-prototype-of (setf (iface-set-prototype-of iface) value))
                  (:prevent-extensions (setf (iface-prevent-extensions iface) value))
+                 (:length (setf (iface-length iface) value))
                  (:hidden (setf (iface-global iface) nil)))))
     iface))
 
@@ -328,7 +329,7 @@ interface IFACE of the window DATA."
 LISP-TYPE (of the data of its instances; checked on each call),
 :constructor (lambda (new-target args)), the hooks :get :set :has :delete
 :own-keys :override :get-prototype-of :set-prototype-of and :prevent-extensions of
-DEFINE-HOST-CLASS, :hidden T (no global), :brand T (with :type window: a
+DEFINE-HOST-CLASS, :length N (of the constructor), :hidden T (no global), :brand T (with :type window: a
 member called on anything but an instance throws, as on the global object,
 whose data is also the window: the members of Location).
 MEMBERS:
@@ -380,7 +381,8 @@ with *METHOD-WINDOW* WINDOW."
                       :own-keys (iface-own-keys iface) :override (iface-override iface)
                       :get-prototype-of (iface-get-prototype-of iface)
                       :set-prototype-of (iface-set-prototype-of iface)
-                      :prevent-extensions (iface-prevent-extensions iface)))
+                      :prevent-extensions (iface-prevent-extensions iface)
+                      :length (iface-length iface)))
              (proto (host-class-prototype class))
              (ctor (host-class-constructor class)))
         (setf (gethash name classes) class)
@@ -620,7 +622,14 @@ removed frame) queued meanwhile."
   (let ((top (queue-window window)))
     (if (or (eq top window) (window-closed top))
         (%microtask-checkpoint window)
-        (with-window (top) (%microtask-checkpoint top))))
+        (progn
+          (with-window (top) (%microtask-checkpoint top))
+          ;; (the cleanups that a frame sharing the queue asked for: its
+          ;; IndexedDB transactions become inactive)
+          (dolist (w (page-windows top))
+            (when (and (not (eq w top)) (not (window-closed w))
+                       (wdata :checkpoint-cleanups w))
+              (with-window (w) (run-checkpoint-cleanups w)))))))
   (unless *draining-frames*
     (let ((*draining-frames* t))
       (loop repeat 1000

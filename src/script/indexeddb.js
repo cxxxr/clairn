@@ -547,7 +547,8 @@
         const v = shared && shared.upgradeFrom !== undefined ? shared.upgradeFrom : version;
         if (v > 0) list.push({ name, version: v });
       }
-      return Promise.resolve(list);
+      // (the promise is resolved by a task, as the steps run in parallel)
+      return new Promise((resolve) => $host.queueTask(() => resolve(list)));
     }
     cmp(a, b) {
       if (arguments.length < 2) throw new TypeError("Failed to execute 'cmp' on 'IDBFactory': 2 arguments required, but only " + arguments.length + " present.");
@@ -1490,8 +1491,24 @@
   // of the object, which makes what it gives in that realm.
   const classes = { IDBFactory, IDBDatabase, IDBTransaction, IDBObjectStore, IDBIndex, IDBCursor,
     IDBCursorWithValue, IDBKeyRange, IDBRequest, IDBOpenDBRequest, IDBRecord, DOMStringList };
+  // (WebIDL: the members are enumerable, and the constructors, which
+  // throw, have length 0; the length of an operation counts its required
+  // arguments, which ARITY gives where the function has more parameters)
+  const opArity = { open: 1, put: 1, add: 1, getAll: 0, getAllKeys: 0, getAllRecords: 0, count: 0,
+    openCursor: 0, openKeyCursor: 0, continue: 0, transaction: 1, createObjectStore: 1, createIndex: 2,
+    advance: 1, continuePrimaryKey: 2, lowerBound: 1, upperBound: 1, bound: 2, only: 1, includes: 1 };
   for (const iface of Object.keys(classes)) {
-    const proto = classes[iface].prototype, table = impl[iface] = {};
+    const C = classes[iface];
+    Object.defineProperty(C, "length", { value: 0, configurable: true });
+    for (const key of Object.getOwnPropertyNames(C))
+      if (!["length", "name", "prototype"].includes(key)) {
+        const d = Object.getOwnPropertyDescriptor(C, key);
+        d.enumerable = true;
+        if (typeof d.value === "function" && key in opArity)
+          Object.defineProperty(d.value, "length", { value: opArity[key], configurable: true });
+        Object.defineProperty(C, key, d);
+      }
+    const proto = C.prototype, table = impl[iface] = {};
     for (const key of Reflect.ownKeys(proto)) {
       if (key === "constructor") continue;
       const d = Object.getOwnPropertyDescriptor(proto, key);
@@ -1501,21 +1518,29 @@
         const id = part + " " + String(key);
         table[id] = f;
         const w = { m(...args) {
+          // (an IDBFactory method called on anything else throws, or rejects)
+          if (iface === "IDBFactory" && !(isObj(this) && owners.has(this))) {
+            const e = new TypeError("Illegal invocation");
+            if (key === "databases") return Promise.reject(e);
+            throw e;
+          }
           if (isObj(this) && !ownSlots.has(this)) {
             const other = owners.get(this);
             if (other && other !== impl && other[iface]) return Reflect.apply(other[iface][id], this, args);
           }
           return Reflect.apply(f, this, args);
         } }.m;
-        Object.defineProperty(w, "length", { value: f.length, configurable: true });
+        Object.defineProperty(w, "length", { value: part === "value" && key in opArity ? opArity[key] : f.length, configurable: true });
         Object.defineProperty(w, "name", { value: f.name, configurable: true });
         d[part] = w;
       }
+      if (typeof key === "string") d.enumerable = true;
       Object.defineProperty(proto, key, d);
     }
   }
 
   const factory = new IDBFactory(TOKEN);
+  slotsOf.set(factory, { kind: "factory" });
   return {
     indexedDB: factory, IDBFactory, IDBDatabase, IDBTransaction, IDBObjectStore, IDBIndex, IDBCursor,
     IDBCursorWithValue, IDBKeyRange, IDBRequest, IDBOpenDBRequest, IDBRecord, DOMStringList,
