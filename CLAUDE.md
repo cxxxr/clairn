@@ -14,6 +14,7 @@ scripts/test-native               # テスト(clysm のネイティブ版)
 scripts/test-stele-ui             # Stele の GUI フレームワークのテスト
 scripts/clairn-sbcl fetch URL     # コマンドを SBCL で実行(clysm は scripts/clysm-build && scripts/clairn-clysm)
 scripts/native-build && scripts/clairn-native open URL  # ネイティブ版
+git config core.hooksPath scripts/hooks   # コミットのたびに lint とテスト、worktree に submodule
 ```
 
 ## 決まり
@@ -22,7 +23,7 @@ scripts/native-build && scripts/clairn-native open URL  # ネイティブ版
 - 1 つのファイルが 1 つのパッケージを定義する(決まりは `docs/packages.md`)。
 - 依存ライブラリは増やさない。
 - コードの規約は `contract.yml`。
-- コミットの前に `scripts/test-sbcl` と `scripts/lint` を通す。コミットメッセージは日本語。
+- コミットメッセージは日本語。
 
 ## 変更の進め方
 
