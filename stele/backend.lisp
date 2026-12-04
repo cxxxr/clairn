@@ -284,7 +284,17 @@ keyword in lower case.")
     (clairn.script:event-stop-propagation event)))
 
 (defmethod stele/ui:node-call ((backend clairn-backend) node method &rest arguments)
-  (apply #'clairn.script:dom-call (backend-window backend) node method arguments))
+  ;; (on a native element, "focus" and "blur" also give and take the focus
+  ;; of the keys of its object: clairn.browser:native-focused-element)
+  (multiple-value-prog1
+      (apply #'clairn.script:dom-call (backend-window backend) node method arguments)
+    (when (and (clairn.native-element:native-element-p node) (clairn.dom:connected-p node))
+      (let ((browser (backend-browser backend)))
+        (cond ((string= method "focus")
+               (setf (clairn.browser:native-focused-element browser) node))
+              ((and (string= method "blur")
+                    (eq (clairn.browser:native-focused-element browser) node))
+               (setf (clairn.browser:native-focused-element browser) nil)))))))
 
 (defmethod stele/ui:overlay-container ((backend clairn-backend))
   (backend-root backend))

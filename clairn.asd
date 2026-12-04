@@ -387,7 +387,8 @@
                (:file "windows")
                (:file "desktop")
                (:file "drag")
-               (:file "menus")))
+               (:file "menus")
+               (:file "native")))
 
 ;;; the projects of Stele's applications (stele/project.lisp; SBCL only)
 (defsystem "clairn/stele-dev-tests"

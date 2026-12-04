@@ -13,6 +13,8 @@
 (defsystem "__NAME__"
   :description "__NAME__: Hello, world!"
   :version "0.1.0"
+  ;; (a program that draws with native elements, clairn.native-element, or
+  ;; uses clairn.platform: ("stele" "clairn/native-element"); guide 18.7)
   :depends-on ("stele")
   ;; the function that shows the window's contents when the program starts
   :entry-point "__NAME__:main"
