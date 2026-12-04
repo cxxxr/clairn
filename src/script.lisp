@@ -37,7 +37,8 @@
                 #:browsing-context-p #:context-by-script #:context-closed #:context-name
                 #:context-opener #:element-target #:link-open-flags #:make-browsing-context)
   (:import-from :clairn/script/origin #:apply-document-policies)
-  (:import-from :clairn/script/window #:*load-frames* #:*navigation-controller* #:*navigation-load*
+  (:import-from :clairn/script/window #:*load-frames* #:*navigation-client-id*
+                #:*navigation-controller* #:*navigation-load* #:make-client-id
                 #:focus-fragment-target #:frame-at-path #:frame-path #:freeze-window
                 #:load-document-with-scripts #:make-window #:navigation-init
                 #:navigation-traverse-away #:notify-popstate #:restore-frame-entries
@@ -80,7 +81,8 @@
                 #:user-finish-composition)
   (:import-from :clairn/script/canvas #:element-canvas-image)
   (:import-from :clairn/script/media #:element-video-image)
-  (:export #:*block-popups* #:*console-to-stderr* #:*load-frames* #:*navigation-controller*
+  (:export #:*block-popups* #:*console-to-stderr* #:*load-frames* #:*navigation-client-id*
+           #:make-client-id #:*navigation-controller*
            #:*navigation-load* #:*window* #:add-lisp-listener #:apply-document-policies
            #:attach-context #:blur-focused #:browsing-context #:browsing-context-p
            #:char-offset-units #:choose-select-option #:close-select #:composing-p

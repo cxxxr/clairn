@@ -27,7 +27,9 @@
   (:import-from :clairn/url)
   (:export #:*block-popups* #:*following-hyperlink* #:attach-context #:browsing-context
            #:browsing-context-p #:close-window-from-script #:context-agent-cluster-keys
-           #:context-by-script #:context-closed #:context-link-click-fn #:context-name
+           #:context-by-script #:context-closed #:context-focus-fn #:context-link-click-fn
+           #:context-name #:context-window #:frame-current-window #:navigate-window
+           #:open-in-new-context
            #:context-opener #:element-target #:focus-window-from-script #:follow-hyperlink
            #:link-open-flags #:make-browsing-context #:navigate-target #:note-user-activation
            #:open-window-from-script #:target-self-p #:top-context #:user-activation-p

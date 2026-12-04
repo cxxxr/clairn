@@ -99,6 +99,12 @@ Request: \"no-cors\" ...), else DEFAULT."
          (option (lambda (name) (cdr (assoc name init :test #'string=))))
          (mode (or (funcall option "mode") "cors"))
          (destination (or (funcall option "destination") ""))
+         ;; (Fetch: the Accept header that fetch() and XMLHttpRequest do
+         ;; not set, which the fetch event of a service worker sees too)
+         (headers (if (or (string/= destination "")
+                          (assoc "accept" headers :test #'ascii-equal))
+                      headers
+                      (append headers (list (cons "Accept" "*/*")))))
          (credentials (keyword-option (funcall option "credentials")
                                       '(:omit :same-origin :include) :same-origin))
          (redirect (keyword-option (funcall option "redirect")

@@ -296,7 +296,7 @@ CONTROLLED: its navigation went through the service worker of its scope."
         (is-equal "x" (run "log = []; var x = new XMLHttpRequest(); x.open('GET', 'hello'); x.onload = () => log.push(x.status + ' ' + x.responseText); x.send(); 'x'"))
         (is-equal "201 from sw GET  cors true true" (run "log.join()"))
         (is-equal "x" (run "var f = document.createElement('iframe'); f.src = 'frame.html'; f.onload = () => log.push(f.contentDocument.body.textContent + ' ' + (f.contentWindow.navigator.serviceWorker.controller !== null)); document.body.append(f); 'x'"))
-        (is-equal "201 from sw GET  cors true true,framed navigate iframe true true" (run "log.join()"))
+        (is-equal "201 from sw GET  cors true true,framed navigate iframe false true" (run "log.join()"))
         ;; the caches of the origin, filled by the worker or by the page
         (is-equal "x" (run "log = []; caches.open('page').then(c => c.put('put', new Response('put by the page'))).then(() => Promise.all(['pre', 'put', 'none'].map(p => fetch(p).then(r => r.text())))).then(l => log.push(l.join())); 'x'"))
         (is-equal "precached,put by the page,none" (run "log.join()"))))
@@ -385,6 +385,7 @@ self.addEventListener('fetch', e => {
   if (e.data === 'who') reply(e.constructor.name + ' ' + e.source.constructor.name + ' ' + e.source.type + ' ' + e.source.frameType + ' ' + new URL(e.source.url).pathname + ' ' + e.origin);
   else if (e.data === 'claim') e.waitUntil(clients.claim().then(() => reply('claimed')));
   else if (e.data === 'list') e.waitUntil(Promise.all([clients.matchAll(), clients.matchAll({includeUncontrolled: true}), clients.get(e.source.id)]).then(([a, b, c]) => reply(a.length + ' ' + b.map(c => new URL(c.url).pathname).join(' ') + ' ' + (c.id === e.source.id))));
+  else if (e.data === 'errors') e.waitUntil(Promise.all([clients.openWindow('about:blank'), clients.openWindow('/x'), e.source.focus(), e.source.navigate('about:blank'), e.source.navigate('ftp://example.com/')].map(p => p.then(() => 'ok', x => x.name))).then(a => reply(a.join(' '))));
 });")
 
 (deftest service-worker-clients
@@ -418,6 +419,11 @@ self.addEventListener('fetch', e => {
         (is-equal "x" (run "log = []; reg.active.postMessage('claim'); 'x'"))
         (is-equal "change activated|claimed true https://example.com" (run "log.sort().join('|')"))
         (is-equal "activated" (js other "navigator.serviceWorker.controller.state"))
+        ;; (as Chrome: about:blank and a URL that is not http(s) are a
+        ;; TypeError; openWindow() and focus() need a notificationclick)
+        (is-equal "x" (run "log = []; reg.active.postMessage('errors'); 'x'"))
+        (is-equal "TypeError InvalidAccessError InvalidAccessError TypeError TypeError true https://example.com"
+                  (run "log.join('|')"))
         (is-equal "x" (run "log = []; reg.active.postMessage('list'); 'x'"))
         (is-equal "2 /a/page.html /a/other.html true true https://example.com" (run "log.join('|')"))
         (fetch-sw-window :url "https://example.com/b.html")

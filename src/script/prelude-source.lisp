@@ -3058,9 +3058,37 @@ class WindowClient extends Client {
 get focused() { return this._info[3]; }
 get visibilityState() { return this._info[4]; }
 get ancestorOrigins() { return Object.freeze([]); }
-focus() { return Promise.reject(new DOMException(\"Failed to execute 'focus' on 'WindowClient': Not allowed to focus a window.\", \"InvalidAccessError\")); }
-navigate() { return Promise.reject(new TypeError(\"Failed to execute 'navigate' on 'WindowClient': Cannot navigate a client.\")); }
+focus() {
+const info = $host.serviceWorkerClientFocus(this._info[0]);
+if (!info) return Promise.reject(new DOMException(\"Failed to execute 'focus' on 'WindowClient': Not allowed to focus a window.\", \"InvalidAccessError\"));
+return new Promise((resolve) => $host.queueTask(() => resolve(makeClient(info))));
 }
+navigate(url) {
+if (arguments.length === 0) return Promise.reject(new TypeError(\"Failed to execute 'navigate' on 'WindowClient': 1 argument required, but only 0 present.\"));
+const href = resolveClientURL(url, \"navigate\", \"WindowClient\");
+if (href instanceof TypeError) return Promise.reject(href);
+return awaitClient($host.serviceWorkerClientNavigate(this._info[0], href), \"navigate\", \"WindowClient\");
+}
+}
+const resolveClientURL = (url, method, iface) => {
+let href;
+try { href = new URL(String(url), G.location.href).href; } catch (e) { href = null; }
+if (href === null || href === \"about:blank\")
+return new TypeError(\"Failed to execute '\" + method + \"' on '\" + iface + \"': Cannot navigate to URL: \" + String(url));
+return href;
+};
+const awaitClient = (token, method, iface) => {
+if (typeof token === \"string\") return Promise.reject(new TypeError(\"Failed to execute '\" + method + \"' on '\" + iface + \"': \" + token));
+return new Promise((resolve, reject) => {
+const poll = () => {
+const r = $host.serviceWorkerNavigated(token);
+if (r === undefined) G.setTimeout(poll, 10);
+else if (r === false) reject(new TypeError(\"Failed to execute '\" + method + \"' on '\" + iface + \"': The navigation failed.\"));
+else resolve(r === null ? null : makeClient(r));
+};
+G.setTimeout(poll, 0);
+});
+};
 const makeClient = (info) => { const c = new WindowClient(clientToken); c._info = info; return c; };
 helpers.serviceWorkerClient = makeClient;
 class Clients {
@@ -3081,7 +3109,14 @@ claim() {
 if (!$host.serviceWorkerClaim()) return Promise.reject(new DOMException(\"Failed to execute 'claim' on 'Clients': Only the active worker can claim clients.\", \"InvalidStateError\"));
 return Promise.resolve();
 }
-openWindow() { return Promise.reject(new DOMException(\"Failed to execute 'openWindow' on 'Clients': Not allowed to open a window.\", \"InvalidAccessError\")); }
+openWindow(url) {
+if (arguments.length === 0) return Promise.reject(new TypeError(\"Failed to execute 'openWindow' on 'Clients': 1 argument required, but only 0 present.\"));
+const href = resolveClientURL(url, \"openWindow\", \"Clients\");
+if (href instanceof TypeError) return Promise.reject(href);
+const token = $host.serviceWorkerOpenWindow(href);
+if (token === false) return Promise.reject(new DOMException(\"Failed to execute 'openWindow' on 'Clients': Not allowed to open a window.\", \"InvalidAccessError\"));
+return awaitClient(token, \"openWindow\", \"Clients\");
+}
 }
 for (const [name, C] of [[\"Client\", Client], [\"WindowClient\", WindowClient], [\"Clients\", Clients]]) {
 Object.defineProperty(C.prototype, Symbol.toStringTag, { value: name, configurable: true });
