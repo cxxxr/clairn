@@ -1,9 +1,10 @@
 ;;;; AV1 decoding (AV1 Bitstream & Decoding Process Specification): the syntax
 ;;;; tables of section 5, read as the specification writes them, and the
 ;;;; frame-level processes of section 7 that tie the other av1-* files together.
-;;;; The syntax tables were translated mechanically from the specification;
-;;;; their variables are the specials of av1-state, named after the
-;;;; specification's.
+;;;; The syntax tables were translated from the specification by a one-off
+;;;; script; this file is the source now and is edited by hand (there is no
+;;;; generator).  Their variables are the specials of av1-state, named after
+;;;; the specification's.
 
 (defpackage :clairn/media/av1-decode
   (:use :cl :clairn/util)

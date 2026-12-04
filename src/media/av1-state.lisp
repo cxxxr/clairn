@@ -1,8 +1,10 @@
 ;;;; The variables of the AV1 decoding process, named after the variables
 ;;;; and the syntax elements of the AV1 specification (MiRow is *mi-row*,
-;;;; use_intrabc is *use-intrabc*).  Generated from the text of the
-;;;; specification by a script; the decoder binds them all while it decodes
-;;;; a frame and keeps their values between frames in the decoder object.
+;;;; use_intrabc is *use-intrabc*).  The list was taken from the text of
+;;;; the specification once; this file is the source now and is edited by
+;;;; hand (there is no generator).  The decoder binds them all while it
+;;;; decodes a frame and keeps their values between frames in the decoder
+;;;; object.
 
 (defpackage :clairn/media/av1-state
   (:use :cl)
