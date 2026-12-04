@@ -18,8 +18,8 @@
                 #:style-font)
   (:import-from :clairn/layout/tree #:*quirks* #:anonymous-style #:control-input-type
                 #:html-element-named #:listbox-rows #:make-box #:out-of-flow-p)
-  (:import-from :clairn/layout/sizing #:*in-vertical-layout* #:nested-root-p #:pair-kerning #:px
-                #:resolve-edges #:vertical-style-p)
+  (:import-from :clairn/layout/sizing #:*in-vertical-layout* #:cjk-char-p #:nested-root-p
+                #:pair-kerning #:px #:resolve-edges #:vertical-style-p #:vertical-text-width)
   (:import-from :clairn/layout/intrinsic #:*inline-intrinsic-widths* #:*layout-ruby*
                 #:outer-intrinsic-width)
   (:import-from :clairn/layout/block #:*inline-templates* #:*last-template* #:*layout-inline-content*
@@ -94,20 +94,6 @@
                              ; (line-break: anywhere) filling the line
 
 ;;; ---- characters
-
-(declaim (inline cjk-char-p))
-(defun cjk-char-p (code)
-  "Characters between which lines may break (ideographs, kana, fullwidth forms)."
-  (declare (fixnum code))
-  (and (>= code #x2E80)
-       (or (<= #x2E80 code #x9FFF)       ; radicals, kana, CJK symbols, ideographs
-           (<= #xA960 code #xA97F)
-           (<= #xAC00 code #xD7FF)       ; hangul
-           (<= #xF900 code #xFAFF)
-           (<= #xFE30 code #xFE4F)
-           (<= #xFF00 code #xFFEF)
-           (<= #x1F000 code #x1FAFF)     ; emoji
-           (<= #x20000 code #x3FFFF))))
 
 (defun autospace-class (code)
   "For text-autospace: :IDEOGRAPH (Han, kana) or :LETTER (letters and
@@ -477,11 +463,18 @@ white space as its white-space property says."
                                   (vertical-advance
                                    (* (- end part-start) (+ vertical-advance letter-spacing)))
                                   (t
-                                   (+ (clairn/platform:text-width font out part-start end)
+                                   (+ (if *in-vertical-layout*
+                                          (vertical-text-width font out part-start end)
+                                          (clairn/platform:text-width font out part-start end))
                                    (* letter-spacing (- end part-start))
                                    ;; the font may kern the two characters
-                                   ;; that the parts are split between (kana)
-                                   (if (and next (zerop letter-spacing) (not trim))
+                                   ;; that the parts are split between (kana;
+                                   ;; not down a vertical line)
+                                   (if (and next (zerop letter-spacing) (not trim)
+                                            (not (and *in-vertical-layout*
+                                                      (or (cjk-char-p (char-code next))
+                                                          (cjk-char-p
+                                                           (char-code (char out (1- end))))))))
                                        (pair-kerning font (char out (1- end)) next)
                                        0d0)
                                    (if trim
