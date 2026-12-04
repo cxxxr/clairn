@@ -2,10 +2,22 @@
 ;;;; (src/browser/svg-image.lisp).  On SBCL the rasterizer draws neither and
 ;;;; Clairn does; on clysm the host draws them (and the tests have no canvas).
 
-(defpackage :clairn.svg-image.tests
-  (:use :cl :clairn.test))
+(defpackage :clairn-tests/browser/svg-image
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/browser/stacking)
+  (:import-from :clairn-tests/browser/window)
+  (:import-from :clairn/browser/loader)
+  (:import-from :clairn/browser/media)
+  (:import-from :clairn/browser/svg-image)
+  (:import-from :clairn/canvas)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/html)
+  (:import-from :clairn/net)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/url)
+  (:import-from :clairn/util))
 
-(in-package :clairn.svg-image.tests)
+(in-package :clairn-tests/browser/svg-image)
 
 (defun rounded-vertices (data)
   (mapcar (lambda (v) (mapcar (lambda (x) (and x (round x))) v))
@@ -105,11 +117,11 @@
 ;;; ---- in an inline <svg> (drawn in segments with the shapes)
 
 (defun page-pixel (browser x y)
-  (logand #xffffff (clairn.browser.tests::window-pixel browser x y)))
+  (logand #xffffff (clairn-tests/browser/window::window-pixel browser x y)))
 
 (defun open-svg (content)
   ;; (the page is a data: URL: a "%" in it is written %25)
-  (clairn.browser.tests::open-test-browser
+  (clairn-tests/browser/window::open-test-browser
    (format nil "<body style='margin:0'><svg width=200 height=100 style='display:block'>~{~A~^%25~}</svg>"
            (clairn.util:split-string content #\%))))
 
@@ -268,11 +280,11 @@
 (deftest svg-opacity-attribute-is-the-opacity-of-its-box
   ;; as in Chrome: the opacity attribute of the outer <svg> fades its
   ;; box, the border too, and the picture is not faded again
-  (let ((browser (clairn.browser.tests::open-test-browser
+  (let ((browser (clairn-tests/browser/window::open-test-browser
                   "<body style='margin:0'><svg width=60 height=60 opacity=0.5 style='display:block;border:2px solid black'><rect width=50 height=50 fill=blue /></svg>")))
-    (is (color-near-p (clairn.browser.tests::page-pixel browser 1 1) 127 127 127))
-    (is (color-near-p (clairn.browser.tests::page-pixel browser 20 20) 127 127 255))
-    (is-equal "0.5" (clairn.browser.tests::browser-js
+    (is (color-near-p (clairn-tests/browser/stacking::page-pixel browser 1 1) 127 127 127))
+    (is (color-near-p (clairn-tests/browser/stacking::page-pixel browser 20 20) 127 127 255))
+    (is-equal "0.5" (clairn-tests/browser/window::browser-js
                      browser "getComputedStyle(document.querySelector('svg')).opacity"))))
 
 #-(and clysm (not clysm-native))

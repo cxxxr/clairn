@@ -1,7 +1,11 @@
 ;;;; crypto.subtle as scripts see it: CryptoKey, the formats of keys and
 ;;;; the errors (as Chrome gives them).
 
-(in-package :clairn.script.tests)
+(defpackage :clairn-tests/script/crypto
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/script/support #:js #:js-all #:make-test-window))
+
+(in-package :clairn-tests/script/crypto)
 
 (defmacro js-async (window source)
   "The value that the async function body SOURCE gives (or \"!\" and the name

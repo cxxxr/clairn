@@ -4,14 +4,18 @@
 ;;;; (recently-used.xbel) and the name of the program.  Nothing here lays
 ;;;; out (scripts/ui-sbcl --main, as lifecycle.lisp).
 
-(defpackage :stele.desktop-tests
+(defpackage :clairn-tests/stele/desktop
   (:use :cl :clairn.test)
+  (:import-from :stele/backend #:*application-id* #:*data-directory* #:*message-box-function*
+                              #:application-id)
+  (:import-from :stele/recent #:file-uri #:mime-type #:update-recent-text)
   (:import-from :stele/window #:make-application #:with-application)
-  (:import-from :stele/backend #:*message-box-function* #:*data-directory*
-                #:*application-id* #:application-id)
-  (:import-from :stele/recent #:update-recent-text #:file-uri #:mime-type))
+  (:import-from :clairn/encoding)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/util)
+  (:import-from :stele/ui))
 
-(in-package :stele.desktop-tests)
+(in-package :clairn-tests/stele/desktop)
 
 (defun temporary-directory ()
   (format nil "/var/tmp/stele-test-~D-~D/" (clairn.platform:current-time-ms) (random 1000000)))

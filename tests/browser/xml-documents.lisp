@@ -1,7 +1,17 @@
 ;;;; XHTML, SVG and XML documents: read by the XML parser, shown as Chrome
 ;;;; shows them.
 
-(in-package :clairn.browser.tests)
+(defpackage :clairn-tests/browser/xml-documents
+  (:use :cl :clairn.test)
+  (:import-from :clairn/browser)
+  (:import-from :clairn/browser/loader)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/layout)
+  (:import-from :clairn/net)
+  (:import-from :clairn/script)
+  (:import-from :clairn/util))
+
+(in-package :clairn-tests/browser/xml-documents)
 
 (defun xml-test-page (type text &key scripting)
   (clairn.browser:load-page (format nil "data:~A,~{~A~^%23~}" type

@@ -1,14 +1,14 @@
 ;;;; The wptserve substitution of scripts/wpt-run (src/wpt.lisp) and the
 ;;;; host resolver rules of the HTTP client.
 
-(defpackage :clairn.tests.wpt
-  (:use :cl :clairn.test :clairn.util)
-  (:import-from :clairn/wpt
-                #:substitute-template #:template-error #:wpt-host-p #:wpt-port-p
-                #:sub-path-p #:parse-headers-file #:handler-response #:pipe-headers #:pipe-status)
-  (:import-from :clairn/net/http #:*host-resolver-rules* #:map-host))
+(defpackage :clairn-tests/wpt
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn/net/http #:*host-resolver-rules* #:map-host)
+  (:import-from :clairn/wpt #:handler-response #:parse-headers-file #:pipe-headers #:pipe-status
+                           #:sub-path-p #:substitute-template #:template-error #:wpt-host-p
+                           #:wpt-port-p))
 
-(in-package :clairn.tests.wpt)
+(in-package :clairn-tests/wpt)
 
 (defparameter *page* "http://web-platform.test:8000/html/a/b.sub.html?x=1&y=a+b&x=2")
 

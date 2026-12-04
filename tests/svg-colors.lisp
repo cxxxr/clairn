@@ -1,11 +1,11 @@
 ;;;; Tests of the SVG color keywords written as #rrggbb for the rasterizer
 ;;;; (src/platform/svg-colors.lisp).
 
-(defpackage :clairn.tests.svg-colors
+(defpackage :clairn-tests/svg-colors
   (:use :cl :clairn.test)
   (:import-from :clairn/platform/svg-colors #:svg-with-hex-colors))
 
-(in-package :clairn.tests.svg-colors)
+(in-package :clairn-tests/svg-colors)
 
 (deftest svg-color-attributes-as-hex
   (is-equal "<svg><rect fill=\"#000080\" stroke='#800080'/></svg>"

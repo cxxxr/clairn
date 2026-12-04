@@ -3,17 +3,29 @@
 ;;;; The helpers of the tests of the core (tests/browser/window.lisp) make
 ;;;; the pages; here a browser is the browsing context of a tab.
 
-(defpackage :clairn-app/tests/window
+(defpackage :clairn-tests/app/window
   (:use :cl :clairn.test)
-  (:import-from :clairn.browser.tests
-                #:browser-js #:drawn-image-widths #:*png-20x20* #:request-header
-                #:requests-for #:svg-rect-url #:test-data-url #:window-pixel #:with-fake-sites)
-  (:import-from :clairn-app/tabs
-                #:tab-browser #:tab-set #:tab-set-tabs #:tab-set-current #:tab-downloads
-                #:make-window-tabs)
-  (:import-from :clairn-app/window #:window-event))
+  (:import-from :clairn-app/tabs #:make-window-tabs #:tab-browser #:tab-downloads #:tab-set
+                                #:tab-set-current #:tab-set-tabs)
+  (:import-from :clairn-app/window #:window-event)
+  (:import-from :clairn-tests/browser/window #:*png-20x20* #:browser-js #:drawn-image-widths
+                                            #:request-header #:requests-for #:svg-rect-url
+                                            #:test-data-url #:window-pixel #:with-fake-sites)
+  (:import-from :clairn-app/downloads)
+  (:import-from :clairn-app/script)
+  (:import-from :clairn-app/toolbar)
+  (:import-from :clairn-app/zoom)
+  (:import-from :clairn-tests/browser/svg-image)
+  (:import-from :clairn/browser)
+  (:import-from :clairn/browser/window)
+  (:import-from :clairn/css)
+  (:import-from :clairn/net)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/script)
+  (:import-from :clairn/url)
+  (:import-from :clairn/util))
 
-(in-package :clairn-app/tests/window)
+(in-package :clairn-tests/app/window)
 
 (defvar *test-sets* '()
   "The tabs of the windows the tests opened (to find the tab of a browser).")
@@ -158,7 +170,7 @@
                                               expression id)))
                 ;; (a frame of a data: URL is of another origin: its own script)
                 (inside (id expression)
-                  (clairn.browser.tests::frame-js
+                  (clairn-tests/browser/window::frame-js
                    browser id (format nil "(function (d) { return ~A })(document)" expression))))
            (clairn.browser::browser-run-loop browser)
            (is-equal "f,i,t" (browser-js browser "log.slice().sort().join()"))
@@ -497,7 +509,7 @@
                            (mapcar #'cookie '("https://b.test/f.html" "https://b.test/i.png"
                                               "https://b.test/api" "https://a.test/j.png"))))
                ;; (the frame is of another origin: its own script)
-               (clairn.browser.tests::frame-js browser "y" "document.getElementById('d').click()")
+               (clairn-tests/browser/window::frame-js browser "y" "document.getElementById('d').click()")
                (clairn.browser::browser-run-loop browser)
                (is-equal "https://www.a.test/g.html"
                          (request-header (first (requests-for log "https://www.a.test/file.txt"))
@@ -559,7 +571,7 @@
                       (format nil "<body style='margin:0'><svg width=200 height=100 style='display:block'>~{~A~^%25~}</svg>"
                               (clairn.util:split-string
                                (format nil "<clipPath id=c><rect width=10 height=10 /></clipPath><rect width=30 height=30 fill='#0000ff' /><image x=10 y=10 width=40 height=20 href=\"~A\" /><rect x=40 y=0 width=20 height=40 fill='#ffff00' /><image width=40 height=20 clip-path='url(#c)' transform='translate(100 50)' href=\"~A\" />"
-                                       clairn.svg-image.tests::+square+ clairn.svg-image.tests::+square+)
+                                       clairn-tests/browser/svg-image::+square+ clairn-tests/browser/svg-image::+square+)
                                #\%)))))
         (dotimes (k 5) (press-key browser :+ :ctrl t))
         (is-equal #x0000ff (page-pixel browser 10 10))

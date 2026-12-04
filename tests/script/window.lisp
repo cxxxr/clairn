@@ -1,6 +1,23 @@
 ;;;; The window: timers, location, storage, URL, fetch, observers, scripts.
 
-(in-package :clairn.script.tests)
+(defpackage :clairn-tests/script/window
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/script/dom #:fonts-available-p)
+  (:import-from :clairn-tests/script/support #:js #:js-all #:make-test-window)
+  (:import-from :clairn/css)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/encoding)
+  (:import-from :clairn/loop)
+  (:import-from :clairn/net)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/script)
+  (:import-from :clairn/script/context)
+  (:import-from :clairn/script/origin)
+  (:import-from :clairn/script/window)
+  (:import-from :clairn/url)
+  (:import-from :clairn/util))
+
+(in-package :clairn-tests/script/window)
 
 (deftest window-basics
   (js-all "<!doctype html><body><div id=named></div></body>"

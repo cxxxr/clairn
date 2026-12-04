@@ -1,7 +1,28 @@
-(defpackage :clairn.tests.css
-  (:use :cl :clairn.test :clairn.css :clairn.util))
+(defpackage :clairn-tests/css/syntax
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn/css #:*media-height* #:*media-width* #:+rotate+ #:+scale+ #:+state-focus+
+                           #:+state-focus-visible+ #:+state-hover+ #:at-rule-name #:at-rule-prelude
+                           #:at-rule-rules #:color #:component-values-from-string
+                           #:container-condition-matches-p #:container-query-axes
+                           #:container-query-name #:container-query-scroll-state-p
+                           #:csel-specificity #:decl-important #:decl-name #:decl-value #:gradient
+                           #:individual-transform-functions #:make-specificity #:make-style-engine
+                           #:media-matches-p #:parse-container-prelude #:parse-stylesheet
+                           #:property-value-string #:query-selector-all #:restyle-containers
+                           #:rule-selectors #:selector-list-from-string
+                           #:serialize-component-values #:style-document #:style-rule-children
+                           #:style-rule-declarations #:style-rule-p #:stylesheet-rules #:tokenize
+                           #:update-container-scroll-states #:update-container-sizes)
+  (:import-from :clairn/css/cascade)
+  (:import-from :clairn/css/properties)
+  (:import-from :clairn/css/selector)
+  (:import-from :clairn/css/syntax)
+  (:import-from :clairn/css/values)
+  (:import-from :clairn/css/vars)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/html))
 
-(in-package :clairn.tests.css)
+(in-package :clairn-tests/css/syntax)
 
 (defun tok (string) (coerce (tokenize string) 'list))
 

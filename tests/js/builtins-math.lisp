@@ -1,7 +1,11 @@
 ;;;; Tests of the built-ins: Math.
 ;;;; The expected values are those of Node.js (V8).
 
-(in-package :clairn.js.tests)
+(defpackage :clairn-tests/js/builtins-math
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn-tests/js/unicode #:js))
+
+(in-package :clairn-tests/js/builtins-math)
 
 (deftest builtins-math-object
   (is-equal "'2.718281828459045,2.302585092994046,0.6931471805599453,0.4342944819032518,1.4426950408889634,3.141592653589793,0.7071067811865476,1.4142135623730951'"

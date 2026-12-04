@@ -3,7 +3,13 @@
 ;;;; window.  The pages come from FAKE-SITE-TRANSPORT (window.lisp): the API
 ;;;; is off in documents of an opaque origin (data: URLs).
 
-(in-package :clairn.browser.tests)
+(defpackage :clairn-tests/browser/navigation
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/browser/window #:+view-top+ #:browser-js #:with-fake-sites)
+  (:import-from :clairn/browser)
+  (:import-from :clairn/util))
+
+(in-package :clairn-tests/browser/navigation)
 
 (defmacro with-navigation-browser ((browser routes) &body body)
   "Run BODY with BROWSER at the first URL of ROUTES (see WITH-FAKE-SITES)."

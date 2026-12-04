@@ -1,6 +1,13 @@
 ;;;; Quirks mode: what a document without a doctype lays out differently.
 
-(in-package :clairn.browser.tests)
+(defpackage :clairn-tests/browser/quirks
+  (:use :cl :clairn.test)
+  (:import-from :clairn/browser)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/layout)
+  (:import-from :clairn/util))
+
+(in-package :clairn-tests/browser/quirks)
 
 #-(and clysm (not clysm-native))
 (defun quirks-box-height (element)

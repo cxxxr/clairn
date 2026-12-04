@@ -2,7 +2,18 @@
 ;;;; the window shows, and what elementFromPoint finds, which must agree.
 ;;;; SBCL only (layout needs fonts; the pixels come from the SBCL canvas).
 
-(in-package :clairn.browser.tests)
+(defpackage :clairn-tests/browser/stacking
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/browser/window #:+view-top+ #:browser-js #:open-test-browser
+                                            #:page-pixel)
+  (:import-from :clairn/browser)
+  (:import-from :clairn/browser/window)
+  (:import-from :clairn/css)
+  (:import-from :clairn/css/syntax)
+  (:import-from :clairn/paint/paint)
+  (:import-from :clairn/platform))
+
+(in-package :clairn-tests/browser/stacking)
 
 #-(and clysm (not clysm-native))
 (defun page-pixel (browser x y)

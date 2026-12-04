@@ -4,7 +4,11 @@
 ;;;; strings are what Node.js gives (scripts that Node cannot finish, the
 ;;;; ones about very long sparse objects, follow ECMA-262).
 
-(in-package :clairn.js.tests)
+(defpackage :clairn-tests/js/builtins-array
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn-tests/js/unicode #:js))
+
+(in-package :clairn-tests/js/builtins-array)
 
 (defun array-js (body)
   "The result of the function body BODY, without the quotes."

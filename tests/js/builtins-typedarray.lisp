@@ -5,7 +5,13 @@
 ;;;; script from a list of snippets; see the two differences noted below).
 ;;;; A long result is compared by its length and a checksum.
 
-(in-package :clairn.js.tests)
+(defpackage :clairn-tests/js/builtins-typedarray
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn-tests/js/unicode #:js)
+  (:import-from :clairn/js/builtins-typedarray)
+  (:import-from :clairn/js/float))
+
+(in-package :clairn-tests/js/builtins-typedarray)
 
 (defvar *typedarray-prelude*
   " function J(){var s='';for(var i=0;i<arguments.length;i++)s+=(i?'|':'')+String(arguments[i]);return s} function E(f){try{return String(f())}catch(e){return e.name}} function Z(v){return Object.is(v,-0)?'-0':String(v)} var seed = 12345; function rnd(){ seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648 } function P2(n){ var r = 1; while (n >= 1) { r *= 2; n-- } return r * (1 + n) } var KINDS = [Int8Array, Uint8Array, Uint8ClampedArray, Int16Array, Uint16Array, Int32Array, Uint32Array, Float32Array, Float64Array]; var BIG = [BigInt64Array, BigUint64Array]; var SPECIAL = [0, -0, 1, -1, 0.5, -0.5, 1.5, 2.5, -1.5, -2.5, 127, 128, 129, 255, 256, 254.5, 255.5, 32767, 32768, 65535, 65536, 2147483647, 2147483648, -2147483648, -2147483649, 4294967295, 4294967296, 4294967297, 1e10, -1e10, 1e21, -1e21, 1e300, 5e-324, 1.4e-45, 3.4028234663852886e38, 3.4028235677973366e38, 3.5e38, 16777217, 0.1, 1/3, NaN, Infinity, -Infinity, 9007199254740993, 2**53, -(2**63), 2**64, 123456789.123];  function H7(r){ if (r.length <= 300) return r; var h = 7; for (var i = 0; i < r.length; i++) h = (h * 31 + r.charCodeAt(i)) % 1000000007; return r.length + ':' + h }")

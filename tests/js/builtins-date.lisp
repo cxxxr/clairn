@@ -3,7 +3,16 @@
 ;;;; The local zone of the tests is the default one (UTC+9, "Japan Standard
 ;;;; Time") unless a test binds *DEFAULT-TIME-ZONE-OFFSET*.
 
-(in-package :clairn.js.tests)
+(defpackage :clairn-tests/js/builtins-date
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn-tests/js/builtins-json #:def-jdi-test)
+  (:import-from :clairn-tests/js/engine #:*test-realm*)
+  (:import-from :clairn-tests/js/unicode #:js)
+  (:import-from :clairn/js/builtins-date)
+  (:import-from :clairn/js/realm)
+  (:import-from :clairn/js/types))
+
+(in-package :clairn-tests/js/builtins-date)
 
 (defun js-utc (text)
   "Like JS, with UTC as the local zone."

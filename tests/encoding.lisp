@@ -1,7 +1,9 @@
-(defpackage :clairn.tests.encoding
-  (:use :cl :clairn.test :clairn.encoding :clairn.util))
+(defpackage :clairn-tests/encoding
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn/encoding #:decode #:decode-utf8-strict #:get-encoding #:invalid-utf8
+                                #:make-stream-decoder #:sniff-bom #:stream-decode))
 
-(in-package :clairn.tests.encoding)
+(in-package :clairn-tests/encoding)
 
 (defun octets (&rest bytes)
   (make-array (length bytes) :element-type '(unsigned-byte 8) :initial-contents bytes))

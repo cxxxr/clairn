@@ -2,7 +2,13 @@
 ;;;; what is drawn, read back through getImageData.  Text needs the
 ;;;; platform's fonts, which the tests on clysm (Node.js) do not have.
 
-(in-package :clairn.script.tests)
+(defpackage :clairn-tests/script/canvas
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/script/support #:js-all)
+  (:import-from :clairn/canvas)
+  (:import-from :clairn/compress))
+
+(in-package :clairn-tests/script/canvas)
 
 (defparameter +canvas-page+
   "<!doctype html><canvas id=c width=100 height=60></canvas>

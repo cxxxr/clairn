@@ -1,6 +1,10 @@
 ;;;; Tests of the built-ins: String.  (The expected values agree with Node.js.)
 
-(in-package :clairn.js.tests)
+(defpackage :clairn-tests/js/builtins-string
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn-tests/js/unicode #:js))
+
+(in-package :clairn-tests/js/builtins-string)
 
 (deftest string-constructor
   (is-equal "'12nullSymbol(s)string'"

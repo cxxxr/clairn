@@ -4,7 +4,16 @@
 ;;;; Node.js (V8) and checked against the specification.  The scripts of
 ;;;; one test share the global object, and the microtasks run after each.
 
-(in-package :clairn.js.tests)
+(defpackage :clairn-tests/js/builtins-promise
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn-tests/js/unicode #:js)
+  (:import-from :clairn/js/eval)
+  (:import-from :clairn/js/promise)
+  (:import-from :clairn/js/realm)
+  (:import-from :clairn/js/types)
+  (:import-from :clairn/js/unicode))
+
+(in-package :clairn-tests/js/builtins-promise)
 
 (deftest promise-basics
   (is-equal "'ok'"

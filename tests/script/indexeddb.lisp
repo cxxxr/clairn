@@ -2,7 +2,11 @@
 ;;;; indexes, cursors, key ranges, transactions and the order of the events
 ;;;; (as Chrome gives them).
 
-(in-package :clairn.script.tests)
+(defpackage :clairn-tests/script/indexeddb
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/script/support #:js #:make-test-window))
+
+(in-package :clairn-tests/script/indexeddb)
 
 (defmacro idb-script (window source)
   "Run SOURCE (the body of a function of OPEN, which opens a database with

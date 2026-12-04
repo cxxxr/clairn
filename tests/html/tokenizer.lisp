@@ -1,9 +1,18 @@
 ;;;; The tokenizer against html5lib-tests/tokenizer/*.test.
 
-(defpackage :clairn.tests.html
-  (:use :cl :clairn.test :clairn.util :clairn.dom :clairn.html))
+(defpackage :clairn-tests/html/tokenizer
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn/dom #:attr-name #:attr-value #:text)
+  (:import-from :clairn/html #:lookup-entity #:make-tokenizer #:parser #:run-tokenizer
+                            #:token-attributes #:token-data #:token-force-quirks #:token-name
+                            #:token-public-id #:token-self-closing #:token-system-id #:token-text
+                            #:token-type)
+  (:import-from :clairn/encoding)
+  (:import-from :clairn/json)
+  (:import-from :clairn/platform)
+  (:export #:read-test-file))
 
-(in-package :clairn.tests.html)
+(in-package :clairn-tests/html/tokenizer)
 
 (defparameter *html5lib* "third_party/html5lib-tests/")
 

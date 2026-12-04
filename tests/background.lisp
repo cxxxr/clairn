@@ -1,9 +1,10 @@
 ;;;; Tests of the work in the background (clairn.platform:run-in-background).
 
-(defpackage :clairn.tests.background
-  (:use :cl :clairn.test))
+(defpackage :clairn-tests/background
+  (:use :cl :clairn.test)
+  (:import-from :clairn/platform))
 
-(in-package :clairn.tests.background)
+(in-package :clairn-tests/background)
 
 (defun wait-for (handle)
   "The result of the work HANDLE, asked until it is done (at most 10 s)."

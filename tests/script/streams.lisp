@@ -3,7 +3,11 @@
 ;;;; strategies, TextEncoderStream and TextDecoderStream, and the bodies of
 ;;;; Response, Request, Blob and fetch as streams.
 
-(in-package :clairn.script.tests)
+(defpackage :clairn-tests/script/streams
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/script/support #:js-all))
+
+(in-package :clairn-tests/script/streams)
 
 (defparameter *streams-helpers*
   "var out = [];

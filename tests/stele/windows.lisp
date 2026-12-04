@@ -6,17 +6,21 @@
 ;;;; out, which needs fonts: SBCL (scripts/ui-sbcl --main) and the native
 ;;;; program.
 
-(defpackage :stele.windows-tests
+(defpackage :clairn-tests/stele/windows
   (:use :cl :clairn.test)
-  (:import-from :stele/window
-                #:make-application #:application-event #:application-browser
-                #:application-backend #:application-flush #:with-application
-                #:application-windows #:backend-application)
-  (:import-from :stele/backend
-                #:backend-document #:backend-closed #:backend-ended #:backend-take-title
-                #:backend-primary #:backend-main-interface))
+  (:import-from :stele/backend #:backend-closed #:backend-document #:backend-ended
+                              #:backend-main-interface #:backend-primary #:backend-take-title)
+  (:import-from :stele/window #:application-backend #:application-browser #:application-event
+                             #:application-flush #:application-windows #:backend-application
+                             #:make-application #:with-application)
+  (:import-from :clairn/browser)
+  (:import-from :clairn/browser/window)
+  (:import-from :clairn/css)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/platform)
+  (:import-from :stele/ui))
 
-(in-package :stele.windows-tests)
+(in-package :clairn-tests/stele/windows)
 
 (defun body-text (application)
   (with-output-to-string (out)

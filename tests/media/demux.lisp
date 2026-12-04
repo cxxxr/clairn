@@ -1,14 +1,14 @@
 ;;;; The demuxers against the files of tests/data/media/ (from WPT's media/).
 ;;;; The durations and sizes are what Chrome reports for them.
 
-(defpackage :clairn.tests.media
-  (:use :cl :clairn.test :clairn.util)
-  (:import-from :clairn.platform #:read-file-octets)
-  (:import-from :clairn.media
-                #:parse-media #:media-duration #:media-width #:media-height
-                #:media-video-codec #:media-audio-codec #:media-frames
-                #:frame-time #:frame-key #:frame-index-at))
-(in-package :clairn.tests.media)
+(defpackage :clairn-tests/media/demux
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn/media #:frame-index-at #:frame-key #:frame-time #:media-audio-codec
+                             #:media-duration #:media-frames #:media-height #:media-video-codec
+                             #:media-width #:parse-media)
+  (:import-from :clairn/platform #:read-file-octets)
+  (:export #:media-file))
+(in-package :clairn-tests/media/demux)
 
 (defun media-file (name)
   (parse-media (read-file-octets (concatenate 'string "tests/data/media/" name))))

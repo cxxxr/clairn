@@ -2,10 +2,19 @@
 ;;;; (src/browser/svg-geometry.lisp): getBBox() and getBoundingClientRect().
 ;;;; The expected values are Chrome's.
 
-(defpackage :clairn.svg-geometry.tests
-  (:use :cl :clairn.test))
+(defpackage :clairn-tests/browser/svg-geometry
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/browser/window)
+  (:import-from :clairn/browser/media)
+  (:import-from :clairn/browser/svg-geometry)
+  (:import-from :clairn/browser/svg-paint)
+  (:import-from :clairn/css)
+  (:import-from :clairn/css/values)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/html)
+  (:import-from :clairn/url))
 
-(in-package :clairn.svg-geometry.tests)
+(in-package :clairn-tests/browser/svg-geometry)
 
 (defun rounded-extent (data)
   (mapcar (lambda (v) (/ (round (* v 100)) 100))
@@ -39,9 +48,9 @@
 
 #-(and clysm (not clysm-native))
 (deftest svg-element-boxes
-  (let ((browser (clairn.browser.tests::open-test-browser +svg-geometry-page+)))
+  (let ((browser (clairn-tests/browser/window::open-test-browser +svg-geometry-page+)))
     (flet ((box (id method)
-             (clairn.browser.tests::browser-js
+             (clairn-tests/browser/window::browser-js
               browser
               (format nil "(b => [b.x, b.y, b.width, b.height].map(v => Math.round(v * 100) / 100).join(','))(document.getElementById('~A').~A())"
                       id method))))

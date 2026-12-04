@@ -3,13 +3,18 @@
 ;;;; functions, the files and the dialog that asks for a path.  Nothing here
 ;;;; lays out, so they run without fonts (and on SBCL: scripts/ui-sbcl --main).
 
-(defpackage :stele.lifecycle-tests
+(defpackage :clairn-tests/stele/lifecycle
   (:use :cl :clairn.test)
-  (:import-from :stele/window
-                #:make-application #:application-backend #:application-flush #:with-application)
-  (:import-from :stele/backend #:backend-ended #:backend-main-interface))
+  (:import-from :stele/backend #:backend-ended #:backend-main-interface)
+  (:import-from :stele/window #:application-backend #:application-flush #:make-application
+                             #:with-application)
+  (:import-from :clairn/css)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/script)
+  (:import-from :clairn/util)
+  (:import-from :stele/ui))
 
-(in-package :stele.lifecycle-tests)
+(in-package :clairn-tests/stele/lifecycle)
 
 (stele/ui:define-interface note ()
   ()

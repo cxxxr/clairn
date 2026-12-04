@@ -2,7 +2,13 @@
 ;;;; events, values and carets expected are those of Chrome, driven through
 ;;;; the DevTools protocol (Input.imeSetComposition, Input.insertText).
 
-(in-package :clairn.script.tests)
+(defpackage :clairn-tests/script/composition
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/script/support #:js #:make-test-window)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/script))
+
+(in-package :clairn-tests/script/composition)
 
 (defparameter *composition-page*
   "<!doctype html><body><input id=i value=ab><textarea id=t>xy</textarea><div id=d contenteditable>pq</div><div id=e contenteditable></div><input id=o>

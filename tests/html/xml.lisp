@@ -1,6 +1,18 @@
 ;;;; The XML parser.
 
-(in-package :clairn.tests.html)
+(defpackage :clairn-tests/html/xml
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn/dom #:attr-local-name #:attr-namespace #:cdata-section-p #:children
+                           #:comment-p #:doctype-name #:doctype-p #:document-body
+                           #:document-content-type #:document-element #:document-title #:element
+                           #:element-local-name #:element-namespace #:element-prefix
+                           #:element-template-content #:find-attr #:first-element-child
+                           #:get-attribute #:html-element-p #:last-element-child
+                           #:next-element-sibling #:node-first-child #:processing-instruction-p
+                           #:processing-instruction-target #:text #:text-content #:text-data)
+  (:import-from :clairn/html #:insert-xml-error-report #:parse-xml #:parser #:xml-declared-encoding))
+
+(in-package :clairn-tests/html/xml)
 
 (deftest xml-parser-tree
   (multiple-value-bind (doc errors)

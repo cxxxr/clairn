@@ -3,13 +3,27 @@
 ;;;; element are where a whole layout puts them.  Laying out needs fonts:
 ;;;; SBCL and the native program only.
 
-(defpackage :clairn.browser.partial-layout-tests
+(defpackage :clairn-tests/browser/partial-layout
   (:use :cl :clairn.test)
-  (:import-from :clairn.browser
-                #:make-browser #:browser-show-document #:browser-document #:browser-settle
-                #:make-blank-document #:browser-page))
+  (:import-from :clairn/browser #:browser-document #:browser-page #:browser-settle
+                               #:browser-show-document #:make-blank-document #:make-browser)
+  (:import-from :clairn/browser/loader)
+  (:import-from :clairn/browser/scripting)
+  (:import-from :clairn/browser/window)
+  (:import-from :clairn/css)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/layout)
+  (:import-from :clairn/layout/block)
+  (:import-from :clairn/layout/box)
+  (:import-from :clairn/layout/intrinsic)
+  (:import-from :clairn/paint)
+  (:import-from :clairn/paint/paint)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/script)
+  (:import-from :clairn/script/element)
+  (:import-from :clairn/script/interaction))
 
-(in-package :clairn.browser.partial-layout-tests)
+(in-package :clairn-tests/browser/partial-layout)
 
 (defun partial-browser (sheet html)
   "A browser of 600x400 showing HTML (the body's inner HTML) styled by SHEET."

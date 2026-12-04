@@ -2,10 +2,11 @@
 ;;;; alt shift): SDL's key codes (src/platform/sbcl-window.lisp) and the DOM's
 ;;;; keyboard events (src/platform/clysm-canvas.lisp) have the same names.
 
-(defpackage :clairn.tests.platform-keys
-  (:use :cl :clairn.test))
+(defpackage :clairn-tests/platform-keys
+  (:use :cl :clairn.test)
+  (:import-from :clairn/platform))
 
-(in-package :clairn.tests.platform-keys)
+(in-package :clairn-tests/platform-keys)
 
 #+(or sbcl clysm-native)
 (deftest sdl-key-names

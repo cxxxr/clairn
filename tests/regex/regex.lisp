@@ -1,6 +1,14 @@
 ;;;; The interface of clairn.regex, and subjects too long for a stack.
 
-(in-package :clairn.tests.regex)
+(defpackage :clairn-tests/regex/regex
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn-tests/regex/cases #:match #:utf16)
+  (:import-from :clairn/regex #:*backtrack-limit* #:compile-regex #:regex
+                             #:regex-backtrack-limit-exceeded #:regex-error-message #:regex-flag-p
+                             #:regex-flags #:regex-group-count #:regex-group-names #:regex-match
+                             #:regex-p #:regex-source #:regex-syntax-error))
+
+(in-package :clairn-tests/regex/regex)
 
 (defun match (pattern flags string &optional (start 0) &rest args)
   (let ((m (apply #'regex-match (compile-regex pattern flags) (utf16 string) start args)))

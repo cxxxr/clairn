@@ -1,7 +1,13 @@
 ;;;; Tests of the colors of inset, outset, groove and ridge borders
 ;;;; (src/paint/paint.lisp), as Chrome draws them.
 
-(in-package :clairn.browser.tests)
+(defpackage :clairn-tests/browser/borders
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/browser/window #:open-test-browser #:page-pixel)
+  (:import-from :clairn/css)
+  (:import-from :clairn/paint/paint))
+
+(in-package :clairn-tests/browser/borders)
 
 (defun three-d (r g b)
   "The dark and the light color of a 3D border of R G B, as (r g b) lists."

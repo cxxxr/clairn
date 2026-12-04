@@ -2,7 +2,11 @@
 ;;;; vertical-lr).  SBCL only: the pages are laid out, which needs the fonts
 ;;;; of the host canvas.
 
-(in-package :clairn.browser.tests)
+(defpackage :clairn-tests/browser/writing-mode
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/browser/window #:browser-js #:open-test-browser))
+
+(in-package :clairn-tests/browser/writing-mode)
 
 #-(and clysm (not clysm-native))
 (defun element-rect (browser id)

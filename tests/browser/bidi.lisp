@@ -3,7 +3,11 @@
 ;;;; SBCL only: the pages are laid out, which needs the fonts of the host
 ;;;; canvas, and Node (scripts/test-clysm) has none.
 
-(in-package :clairn.browser.tests)
+(defpackage :clairn-tests/browser/bidi
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/browser/window #:browser-js #:open-test-browser))
+
+(in-package :clairn-tests/browser/bidi)
 
 #-(and clysm (not clysm-native))
 (defun computed (browser id property)

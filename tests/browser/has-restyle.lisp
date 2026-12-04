@@ -2,7 +2,16 @@
 ;;;; only the elements whose :has() the change can touch are restyled
 ;;;; again, and the result is that of restyling the whole document.
 
-(in-package :clairn.browser.tests)
+(defpackage :clairn-tests/browser/has-restyle
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/browser/window #:test-data-url)
+  (:import-from :clairn/browser)
+  (:import-from :clairn/browser/loader)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/script)
+  (:import-from :clairn/util))
+
+(in-package :clairn-tests/browser/has-restyle)
 
 (defparameter *has-restyle-sheet*
   "<style>

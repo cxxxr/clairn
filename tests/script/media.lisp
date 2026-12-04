@@ -1,7 +1,11 @@
 ;;;; HTMLMediaElement: its state, the playing and the order of its events
 ;;;; (as Chrome).
 
-(in-package :clairn.script.tests)
+(defpackage :clairn-tests/script/media
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/script/support #:js #:make-test-window))
+
+(in-package :clairn-tests/script/media)
 
 (defparameter *rgb100-webm*
   ;; tests/data/media/rgb100.webm: VP8, 100x100, three frames, 0.6 s
