@@ -203,8 +203,8 @@
 
 (defun replicate (default extra)
   "An array of dimensions EXTRA followed by those of DEFAULT, each part a copy of DEFAULT."
-  (let* ((size (array-total-size default))
-         (b (make-array (append extra (array-dimensions default)))))
+  (let ((size (array-total-size default))
+        (b (make-array (append extra (array-dimensions default)))))
     (dotimes (i (array-total-size b) b)
       (setf (row-major-aref b i) (row-major-aref default (mod i size))))))
 
