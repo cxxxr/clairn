@@ -129,3 +129,36 @@
     (clairn/browser::browser-run-loop browser)
     (is-equal "400x300 400x300 3"
               (browser-js browser "var r = v.getBoundingClientRect(); [v.videoWidth + 'x' + v.videoHeight, r.width + 'x' + r.height, resizes].join(' ')"))))
+
+#-(and clysm (not clysm-native))
+(deftest video-controls-draw-volume-and-fullscreen
+  ;; the buttons right of the time: volume, fullscreen and the menu, 48
+  ;; px each from the right; a narrow video puts fullscreen in the menu
+  ;; and volume takes its place
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div><video src=x.mp4 width=320 height=240 controls></video></div>
+<div><video src=x.mp4 width=180 height=100 controls></video></div>")))
+    (flet ((lit-p (x y) (> (logand (page-pixel browser x y) #xFF) 100)))
+      ;; volume: the speaker left of 200, the waves right of it
+      (is (lit-p 196 192))
+      (is (lit-p 206 192))
+      ;; fullscreen: the corners of a square about 248, its middle empty
+      (is (lit-p 243 187))
+      (is (lit-p 253 197))
+      (is (not (lit-p 248 192)))
+      ;; the narrow video: volume about 108, no fullscreen
+      (is (lit-p 104 (+ 240 52)))
+      (is (not (lit-p 60 (+ 240 52)))))))
+
+#-(and clysm (not clysm-native))
+(deftest audio-controls-draw-volume-when-wide-enough
+  ;; audio's volume button is 58 px from the right; under 144 px it goes
+  ;; into the menu
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><audio src=x.mp3 controls style='display: block'></audio>
+<audio src=x.mp3 controls style='display: block; width: 140px'></audio>")))
+    (flet ((inked-p (x y) (< (logand (page-pixel browser x y) #xFF) 200)))
+      ;; the speaker left of 242
+      (is (inked-p 240 24))
+      ;; the narrow one: nothing about 82 (140 less 58) above the timeline
+      (is (not (inked-p 78 (+ 54 24)))))))
