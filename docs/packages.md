@@ -21,9 +21,9 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
 - **部品の入口は `src/<部品>.lisp`(パッケージ `clairn/<部品>`)。** 部品の外が使う名前を中のファイルから
   `:import-from` して `:export` し直すだけで、コードは書かない。今までの名前(`clairn.encoding` など)は
   入口の `:nicknames` に残すので、呼ぶ側はそのまま動く。呼ぶ側を新しい名前に直し終えたら nickname を消してよい。
-- **まだ移していない部品は今の形のまま。** `clairn.asd` に `:components` で並べ、移した部品は
-  `:depends-on` に入口の名前(`"clairn/encoding"`)で書く。移した部品が使う、まだ移していないパッケージは
-  `register-system-packages` でシステムの名前を教える(例: `clairn.util` は `"clairn/util"`)。
+- **主システム `clairn` は `:components` を持たない。** `:depends-on` に入口の名前(`"clairn/browser"`、
+  `"clairn/main"` など)を書くだけ。今までの名前のパッケージ(nickname)は `register-system-packages` で
+  システムの名前を教える(例: `clairn.util` は `"clairn/util"`)。
   名前を `:import-from` できないとき(同じ名前をそのファイルでも定義するなど)は、接頭辞 `pkg:name` のまま参照し、
   依存だけを名前のない `(:import-from :pkg)` で書く(例: `src/crypto/hash.lisp` の `clairn.platform`)。
 - **部品の中の名前を外から `::` で使っていたら**(テストなど)、入口ではなく、定義しているファイルのパッケージで書く
@@ -40,8 +40,8 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
 4. `scripts/test-sbcl`、`scripts/test-clysm`、`scripts/lint`、`scripts/check-layout-tests`、`scripts/clysm-build` を通す。
 
 順は葉から根へ: encoding、bidi、compress、crypto、regex、url/json/util、net、html、canvas、css、layout、paint、js、script。
-`src/browser/` と `src/main.lisp`(アプリケーションの層)は、コアとアプリの層を分ける担当が同じ決まりで移すので、この作業では触らない。
-テスト(`tests/`)は本体が終わってから同じ形にする。
+その後に browser、main、check を移し、`src/` はすべて移し終えた。
+テスト(`tests/`)はまだ従来の形(`clairn.asd` に `:components` で並べる)で、次に同じ形にする。
 
 ## 移した部品
 
@@ -53,7 +53,7 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
 | crypto | `clairn/crypto`(nickname `clairn.crypto`) | `clairn/crypto` の従来のシステムを消した。`clairn.platform` は `"clairn/core"` に登録 |
 | regex | `clairn/regex`(nickname `clairn.regex`) | `gen-regex-unicode.js` が `defpackage` を出す。`clairn/core` に依存しなくなった(`clairn.util` だけ) |
 | util、url、json | `clairn/util`、`clairn/url`、`clairn/json`(nickname `clairn.util` など) | 1 ファイルの部品なので、ファイルがそのまま入口。`clairn/util` の従来のシステムは消した(`register-system-packages` は残す)。`clairn/core` は `clairn/url` と `clairn/json` に依存する |
-| net | `clairn/net`(nickname `clairn.net`) | `clairn/core` の `:components` から外した。`clairn/core-tests`、`clairn/script`、`clairn` が `"clairn/net"` に依存する。`gen-public-suffixes` が `defpackage` を出す。`src/browser/loader.lisp` が `clairn.net::as-url` を使うので、入口は `as-url` を export せずに import している(browser を移すときに `clairn/net/fetch::as-url` に直して消す) |
+| net | `clairn/net`(nickname `clairn.net`) | `clairn/core` の `:components` から外した。`clairn/core-tests`、`clairn/script`、`clairn` が `"clairn/net"` に依存する。`gen-public-suffixes` が `defpackage` を出す。`src/browser/loader.lisp` の `as-url` は `clairn/net/fetch::as-url` で書く(入口は持たない) |
 | html | `clairn/html`(nickname `clairn.html`) | 従来のシステム `clairn/html` は消した(package-inferred の入口がその名前になる)。`clairn.dom` と `clairn.stages` は `"clairn/core"` に登録。`gen-html-entities.py` が `defpackage` を出す |
 | canvas | `clairn/canvas`(nickname `clairn.canvas`) | 従来のシステム `clairn/canvas` は消した。`color-paint` を `context.lisp` から `raster.lisp` へ移した(`filter` と `context` が使い、循環を避けるため)。`clairn.css` は `"clairn/css"` に登録(css を移すまで接頭辞のまま参照)。`src/script/canvas.lisp` の `canvas-gradient` などの型は `clairn/canvas/context::` で書く |
 | media | `clairn/media`(nickname `clairn.media`) | 新しく package-inferred で書いた(WebM と MP4 の demuxer)。`clairn/script` が依存する
@@ -63,7 +63,9 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
 | paint | `clairn/paint`(nickname `clairn.paint`) | 従来のシステム `clairn/paint` は消した。`gradient-color.lisp` は `paint.lisp` を使わないので先に読む。layout の名前は入口 `clairn/layout` から `:import-from` し、入口が出さない名前(`cjk-char-p`、`hit-index`)は `clairn/layout/inline::` のように書く。`sref` は今までどおり paint が自分で定義する |
 | js | `clairn/js`(nickname `clairn.js`) | 従来のシステム `clairn/js` は消した。コードは動かさず、循環は前方宣言で切った(下の「js の循環の切り方」)。`stubs.lisp`(中身なし)は消した。`api.lisp` の `(export ...)` は消して入口の `:export` に移した。`gen-js-unicode.py` と `gen-js-unicode-id.py` が `defpackage` を出す。`clairn.platform:` と `clairn.regex:` は接頭辞のまま参照し、名前のない `(:import-from ...)` で依存を書く(`clairn/encoding` の名前は import)。部品の外の `clairn.js::`(script、tests/js、`scripts/test262.lisp` など)は定義しているファイルのパッケージで書く |
 | script | `clairn/script`(nickname `clairn.script`) | 従来のシステム `clairn/script` は消した(テストの `clairn/script-tests` はそのまま)。`package.lisp` は `host.lisp`(`clairn/script/host`、構造体 `host` と `window`)にした。コードは動かさず、循環は js と同じく前方宣言で切った(下の「script の循環の切り方」)。`gen-script-prelude` が `prelude-source.lisp` と `indexeddb-source.lisp` の `defpackage` を出す。古い export の `make-scripting-parser`、`run-document-scripts`、`host-resolve-url` はどこにも定義がないので落とした。部品の外の `clairn.script::`(browser、tests、`scripts/wpt-run.lisp`)は、入口が export する名前は `clairn.script:`、ほかは定義しているファイルのパッケージで書く。`scripts/bench-prelude.lisp` は自分のパッケージ(`clairn/scripts/bench-prelude`)を持つ |
-| app、stele | `clairn/app`、`clairn/stele`(従来の名前のまま。中身は各ファイルのシステムへの依存だけ) | ファイルは前から 1 ファイル 1 パッケージ(`clairn-app/<ファイル>`、`stele/<ファイル>`)。ASDF は `clairn-app/tabs` を主システム `clairn-app` の `.asd` から探すので、新しい `clairn-app.asd`(package-inferred、`:pathname "app/"`)を置いた(`clairn.asd` の中に置くと、`clairn.asd` を先に読んでいないときに見つからない。clysm の `--asd` は同じディレクトリの `.asd` をすべて読む)。`stele.asd` の `stele` を package-inferred にし、`:pathname` を `stele/` に、フレームワーク(`stele/ui/`)は自分の `:components` の `(:module "ui")` にした(`stele/sexp`、`stele/editor` などの明示のシステムはそのまま先に見つかる。パッケージ `stele/ui` はこれまでどおり `stele` に登録)。`stele/dev` の明示のシステムは消して推論に任せた(`stele/menus` を前は `clairn/stele` 経由で読んでいたので、`dev.lisp` が名前のない import で読む)。2 つの `.asd` は Clairn のパッケージの登録のために `(find-system "clairn" nil)` で `clairn.asd` を読ませる。`clairn.browser` は `"clairn"` に登録した。接頭辞だけで使う移した部品は新しい名前(`clairn/platform` など)の名前のない `(:import-from ...)` で書き、`clairn.script` はまだ `"clairn"` 経由。`scripts/lint` の「コアがアプリと Stele に依存しない」の検査は `clairn-app/...` と `stele/backend` なども見る |
+| app、stele | `clairn/app`、`clairn/stele`(従来の名前のまま。中身は各ファイルのシステムへの依存だけ) | ファイルは前から 1 ファイル 1 パッケージ(`clairn-app/<ファイル>`、`stele/<ファイル>`)。ASDF は `clairn-app/tabs` を主システム `clairn-app` の `.asd` から探すので、新しい `clairn-app.asd`(package-inferred、`:pathname "app/"`)を置いた(`clairn.asd` の中に置くと、`clairn.asd` を先に読んでいないときに見つからない。clysm の `--asd` は同じディレクトリの `.asd` をすべて読む)。`stele.asd` の `stele` を package-inferred にし、`:pathname` を `stele/` に、フレームワーク(`stele/ui/`)は自分の `:components` の `(:module "ui")` にした(`stele/sexp`、`stele/editor` などの明示のシステムはそのまま先に見つかる。パッケージ `stele/ui` はこれまでどおり `stele` に登録)。`stele/dev` の明示のシステムは消して推論に任せた(`stele/menus` を前は `clairn/stele` 経由で読んでいたので、`dev.lisp` が名前のない import で読む)。2 つの `.asd` は Clairn のパッケージの登録のために `(find-system "clairn" nil)` で `clairn.asd` を読ませる。接頭辞だけで使う移した部品は新しい名前(`clairn/platform`、`clairn/script`、`clairn/browser` など)の名前のない `(:import-from ...)` で書く。`scripts/lint` の「コアがアプリと Stele に依存しない」の検査は `clairn-app/...` と `stele/backend` なども見る |
+| browser | `clairn/browser`(nickname `clairn.browser`) | `src/browser/` の 14 のファイルをそれぞれ `clairn/browser/<ファイル>` にした。入口 `src/browser.lisp` が全ファイルを読む順に `:import-from` し、従来の export をそのまま出し直す。コードは動かさず、循環は前方宣言で切った(下の「browser の循環の切り方」)。`document`、`embedder`、`fonts`、`native`、`window` の `(export ...)` は消して `defpackage` の `:export` に移した。`loader.lisp` の `clairn.net::as-url` は `clairn/net/fetch::as-url` に直し、net の入口の import から消した。部品の外(テスト、`stele/`、`scripts/*.lisp`)の `clairn.browser::` は、入口が export しない名前だけ定義しているファイルのパッケージ(`clairn/browser/window::` など)で書いた |
+| main、check | `clairn/main`(nickname `clairn`)、`clairn/check` | `src/main.lisp` と `src/check.lisp`。主システム `clairn` は `:components` をなくし、`clairn/core`、`clairn/browser`、`clairn/main`、`clairn/check` に依存するだけにした。パッケージ `clairn` は `"clairn/main"` に登録しない: `(:import-from :clairn)`(`app/commands.lisp`、`app/profile.lisp`、`stele/window.lisp`)は今までどおりシステム `clairn` 全体を読む(`check.lisp` のコマンドも含む)。`stele/window.lisp` の `clairn::element-label` などは `clairn/main::` で書いた |
 
 ## js の循環の切り方
 
@@ -87,6 +89,23 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
   `objects` の関数 `js-set`)は、後のファイルが前のファイルから import する。
 - 確かめたこと: SBCL のコンパイルの警告が移す前と同じ(未定義の関数や変数はない)、`*realm-initializers*` の順が同じ、
   `gen-js-unicode*.py` の出力が今のファイルと同じ。
+
+## browser の循環の切り方
+
+`src/browser/` は 1 つのパッケージ(`clairn.browser`)で、読む順の先のファイル(`loader`、`scripting`)が後のファイル
+(`window`、`native`、`fonts`、`media`、`svg-*`)の関数を呼んでいた。js と script と同じく **前方宣言** で切った
+(後で定義する名前を最初に使うファイルが「Forward declarations」の注釈を付けた別の `:export` に書き、定義するファイルが
+そこから `:import-from` して定義する)。前方宣言は 6 つのファイルに 62 個(`loader` の 28、`media` の 20、`svg-text` の 6、
+`window` の 4、`embedder` と `scripting` の 2 ずつ)。読む順は従来の `:serial` の順のまま。
+
+- `defstruct` が定義する名前も前方宣言にした(`embedder` が使う `browser-embedder` は `window` の `browser` 構造体の
+  アクセサ)。Mallet は使っていない import と言うので、`window.lisp` の `defpackage` で抑えた。
+- `define-condition` の名前とアクセサ(`loader` の `download-response`)も定義として集めた。
+- 依存の解析は script と同じスクリプトで出した。`let` で束縛するだけの特殊変数(`*svg-css-engine*`、`*load-history-position*`
+  など)は使う名前として集まらず、別のシンボルになると動的な束縛が効かなくなる。コンパイルの警告(「lexical binding of
+  the symbol」)で見つけ、定義するファイルから import した。
+- 確かめたこと: `src/browser/`、`main`、`check` を SBCL でコンパイルしたときの警告が移す前と同じ
+  (`loader` の `VIEWPORT`、`window` の inline できない STYLE-WARNING の 2 つ、`media` の `NODE`)。
 
 ## script の循環の切り方
 

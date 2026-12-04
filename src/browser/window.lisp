@@ -6,16 +6,55 @@
 ;;;; (:mouse-down x y button)) and BROWSER-DRAW-PAGE draws the page area of
 ;;;; a canvas.  The application feeds it the events of its window.
 
-(in-package :clairn.browser)
-
-(export '(browser make-browser browser-page browser-navigate browser-back browser-forward
-          browser-reload browser-event browser-page-event browser-draw browser-draw-page
-          browser-scroll-x browser-scroll-y browser-url
-          browser-width browser-height browser-title browser-error browser-hover
-          browser-scripting browser-live-animations browser-resize browser-settle
-          browser-run-loop browser-wait browser-can-go-p browser-dragging-p browser-cancel-press
-          browser-script-context browser-name browser-closed-p browser-discard make-headless-embedder browser-script-command browser-record-frames
-          browser-navigate-soon browser-pending-p browser-run-ready browser-zoom browser-set-zoom))
+; mallet:suppress unused-imported-symbols -- browser-embedder: an accessor of (defstruct browser)
+(defpackage :clairn/browser/window
+  (:use :cl :clairn.util)
+  (:import-from :clairn/browser/loader #:*page-context* #:*verify-reused-paint*
+                #:clear-resource-cache #:download-response #:download-response-filename
+                #:download-response-response #:element-image-items #:layout-page #:load-images
+                #:load-page #:note-scroll-anchor #:note-scroll-timelines #:page-boxes #:page-data
+                #:page-display-list #:page-document #:page-engine #:page-flush #:page-height
+                #:page-hooks #:page-loop #:page-paint-dirty #:page-response #:page-scripting
+                #:page-scroll-x #:page-scroll-y #:page-style-dirty #:page-url #:page-width
+                #:page-window #:paint-page #:refresh-scroll-states #:resolve-url #:restyle-page
+                #:schedule-animation-tick)
+  (:import-from :clairn/browser/scripting #:*frame-restore* #:*load-history-position*
+                #:*restore-form-state* #:animation-tick-due-p #:attach-scriptless-window
+                #:frame-page #:note-content-visibility-change #:note-layout-dirty #:note-time
+                #:page-dirty-p #:page-errors #:page-eval #:page-invalidate #:page-timings
+                #:reveal-element #:run-page-loop #:scroll-frame-page #:tick-animations)
+  (:import-from :clairn/browser/embedder #:*default-embedder* #:browser-embedder #:browser-view-top
+                #:make-embedder #:note-url-changed #:related-contexts #:request-close
+                #:request-download #:request-find #:request-focus #:request-key
+                #:request-link-click #:request-open #:request-zoom)
+  (:import-from :clairn/css)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/json)
+  (:import-from :clairn/layout)
+  (:import-from :clairn/loop)
+  (:import-from :clairn/net)
+  (:import-from :clairn/paint)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/script)
+  (:import-from :clairn/url)
+  (:export #:*cache-left-page* #:*pointer* #:browser #:browser-back #:browser-can-go-p
+           #:browser-cancel-press #:browser-closed-p #:browser-discard #:browser-dragging-p
+           #:browser-draw #:browser-draw-page #:browser-error #:browser-event #:browser-forward
+           #:browser-height #:browser-history #:browser-hover #:browser-index
+           #:browser-live-animations #:browser-name #:browser-navigate #:browser-navigate-soon
+           #:browser-page #:browser-page-event #:browser-pending-p #:browser-record-frames
+           #:browser-reload #:browser-resize #:browser-run-loop #:browser-run-ready
+           #:browser-script-command #:browser-script-context #:browser-scripting #:browser-scroll-x
+           #:browser-scroll-y #:browser-set-zoom #:browser-settle #:browser-title #:browser-url
+           #:browser-user-scrolls #:browser-wait #:browser-width #:browser-window #:browser-zoom
+           #:click-count #:element-center #:install-page-hooks #:leave-page #:make-browser
+           #:make-headless-embedder #:node-at #:prepare-page #:selected-element #:shown-element
+           #:view-height #:view-rect-in-window #:view-width)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; native.lisp (which import them from here).
+  (:export #:native-caret-window-rect #:native-element-font #:native-focused-element
+           #:native-page-event))
+(in-package :clairn/browser/window)
 
 (defstruct browser
   (page nil)

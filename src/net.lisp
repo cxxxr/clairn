@@ -23,9 +23,7 @@
                 #:*fetch-hook* #:data-url-response #:request-referrer #:request-headers
                 #:cross-site-p #:frame-site-for-cookies #:same-site-p #:registrable-domain
                 #:*http-transport* #:clear-preflight-cache
-                #:register-blob-url #:revoke-blob-url #:blob-url-entry #:blob-url-response
-                ;; Not exported: src/browser/loader.lisp still calls clairn.net::as-url.
-                #:as-url)
+                #:register-blob-url #:revoke-blob-url #:blob-url-entry #:blob-url-response)
   (:export #:response #:make-response #:response-status #:response-reason #:response-headers
            #:response-body #:response-url #:response-type #:response-header
            #:response-headers-all

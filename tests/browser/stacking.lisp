@@ -783,7 +783,7 @@ div { width: 100px; height: 100px }
 <body style='margin:0'><div id=h></div>
 <script>h.attachShadow({mode: 'open'}).innerHTML = '<div part=b style=\"height:50px\">b</div><div part=b style=\"height:50px\">c</div>';</script>")))
     (clairn.browser:browser-event browser (list :mouse-move 10 (+ 20 +view-top+)))
-    (clairn.browser::apply-pending-hover browser)
+    (clairn/browser/window::apply-pending-hover browser)
     (is-equal "rgb(0, 128, 0) rgb(0, 0, 0)"
               (browser-js browser "[...h.shadowRoot.children].map(e => getComputedStyle(e).color).join(' ')"))))
 
@@ -796,11 +796,11 @@ div { width: 100px; height: 100px }
 <body style='margin:0'><div id=h><span slot=s>light</span></div>
 <script>h.attachShadow({mode: 'open'}).innerHTML = '<div id=a part=a style=\"height:50px\">b</div><div id=b><slot name=s></slot></div>';</script>")))
     (clairn.browser:browser-event browser (list :mouse-move 10 (+ 20 +view-top+)))
-    (clairn.browser::apply-pending-hover browser)
+    (clairn/browser/window::apply-pending-hover browser)
     (is-equal "true,true,false,rgb(0, 128, 0),\"H\""
               (browser-js browser "var r = h.shadowRoot; [h.matches(':hover'), r.getElementById('a').matches(':hover'), r.getElementById('b').matches(':hover'), getComputedStyle(h).color, getComputedStyle(r.getElementById('a'), '::after').content].join()"))
     (clairn.browser:browser-event browser (list :mouse-move 10 (+ 60 +view-top+)))
-    (clairn.browser::apply-pending-hover browser)
+    (clairn/browser/window::apply-pending-hover browser)
     (is-equal "true,false,true,true"
               (browser-js browser "var r = h.shadowRoot; [h.matches(':hover'), r.getElementById('a').matches(':hover'), r.getElementById('b').matches(':hover'), h.firstChild.matches(':hover')].join()"))))
 

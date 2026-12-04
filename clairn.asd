@@ -9,8 +9,11 @@
 ;;; The source is moving to one package for each file (docs/packages.md):
 ;;; "clairn" is a package-inferred system, and the system of a file is the
 ;;; name of its package, clairn/ and its path under src/ (clairn/encoding/decode
-;;; is src/encoding/decode.lisp).  The parts not moved yet are listed below as
-;;; ever; register-system-packages names the system of their packages.
+;;; is src/encoding/decode.lisp).  Every part of src/ is moved; the tests
+;;; are listed below as ever.  register-system-packages names the system of
+;;; the old names of the packages (clairn.util, ...).  The package clairn
+;;; (src/main.lisp, clairn/main) is not registered: (:import-from :clairn)
+;;; loads the whole system clairn.
 
 (register-system-packages "clairn/util" '(:clairn.util))
 (register-system-packages "clairn/platform" '(:clairn.platform))
@@ -21,6 +24,7 @@
 (register-system-packages "clairn/css" '(:clairn.css))
 (register-system-packages "clairn/layout" '(:clairn.layout))
 (register-system-packages "clairn/paint" '(:clairn.paint))
+(register-system-packages "clairn/browser" '(:clairn.browser))
 
 ;;; The platform layer (package-inferred: src/platform.lisp, whose host files
 ;;; follow the features), the DOM, the event loop, the stages and the test
@@ -151,28 +155,8 @@
   :description "A web browser written from scratch in Common Lisp"
   :class :package-inferred-system
   :license "MIT"
-  :depends-on ("clairn/core" "clairn/net" "clairn/html" "clairn/css" "clairn/layout"
-               "clairn/paint" "clairn/script")
   :pathname "src/"
-  :serial t
-  :components ((:module "browser"
-                :serial t
-                :components ((:file "loader")
-                             (:file "scripting")
-                             (:file "embedder")
-                             (:file "window")
-                             (:file "document")
-                             (:file "native")
-                             (:file "fonts")
-                             (:file "media")
-                             (:file "svg-text")
-                             (:file "svg-image")
-                             (:file "svg-paint")
-                             (:file "svg-filter")
-                             (:file "svg-geometry")
-                             (:file "bench")))
-               (:file "main")
-               (:file "check")))
+  :depends-on ("clairn/core" "clairn/browser" "clairn/main" "clairn/check"))
 
 (defsystem "clairn/tests"
   :depends-on ("clairn" "clairn/core-tests" "clairn/html-tests" "clairn/css-tests"
@@ -208,10 +192,7 @@
 ;;; The application (docs/architecture.md): the window with its tabs and
 ;;; toolbar, on the core above.  Nothing of the core refers to it.  Its files
 ;;; are the package-inferred system clairn-app (clairn-app.asd, app/): the
-;;; package clairn-app/tabs is app/tabs.lisp.  The packages of the browser
-;;; not moved yet (docs/packages.md) are in the system clairn.
-
-(register-system-packages "clairn" '(:clairn.browser))
+;;; package clairn-app/tabs is app/tabs.lisp.
 
 (defsystem "clairn/app"
   :description "The browser application: its window, tabs and toolbar"

@@ -27,7 +27,7 @@
         (write-string (clairn.dom:text-data node) out)))))
 
 (defun center-of (application element)
-  (clairn.browser::element-center (application-browser application) element))
+  (clairn/browser/window::element-center (application-browser application) element))
 
 (defun click (application element)
   (multiple-value-bind (x y) (center-of application element)

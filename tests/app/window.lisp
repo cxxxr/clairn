@@ -369,8 +369,8 @@
 
 (defun mouse-click (browser selector &key (button 1) ctrl shift)
   (let* ((tab (active-tab browser))
-         (element (clairn.browser::shown-element tab selector)))
-    (multiple-value-bind (x y) (clairn.browser::element-center tab element)
+         (element (clairn/browser/window::shown-element tab selector)))
+    (multiple-value-bind (x y) (clairn/browser/window::element-center tab element)
       (app-event browser (list :mouse-move x y))
       (app-event browser (list :mouse-down x y button 1 ctrl shift nil nil))
       (app-event browser (list :mouse-up x y button ctrl shift nil nil)))

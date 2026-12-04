@@ -6,7 +6,44 @@
 ;;;; -LAYOUT-DIRTY).  PAGE-FLUSH brings it up to date: before a
 ;;;; layout-dependent API answers, and before painting.
 
-(in-package :clairn.browser)
+(defpackage :clairn/browser/scripting
+  (:use :cl :clairn.util)
+  (:import-from :clairn/browser/loader #:*base-url-cache* #:*document-referrer* #:*image-cache*
+                #:*log-fetches* #:*page-context* #:*svg-css-engine* #:*trace-partial-layout*
+                #:cached-image #:collect-stylesheets #:controlled-response #:document-base-url
+                #:document-site-for-cookies #:download-response #:download-response-filename
+                #:download-response-response #:element-image-url #:ensure-animation-hook
+                #:fetch-image #:fetch-resource #:finish-page #:frame-page-laid-out #:layout-page
+                #:load-images #:load-page #:load-page-with-scripts #:load-static-frames #:make-page
+                #:note-client-window #:note-scroll-anchor #:note-scroll-timelines #:page-boxes
+                #:page-data #:page-document #:page-engine #:page-flush #:page-flushing #:page-height
+                #:page-hooks #:page-image #:page-layout-dirty #:page-loop #:page-paint-dirty
+                #:page-scroll-x #:page-scroll-y #:page-sheets-dirty #:page-style-dirty #:page-url
+                #:page-width #:page-window #:resolve-url #:response-document-text
+                #:response-mime-type #:restore-scriptless-form-state #:restyle-page
+                #:schedule-animation-tick #:timeline-progress #:with-cv-selection
+                #:xml-response-text)
+  (:import-from :clairn/css)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/html)
+  (:import-from :clairn/layout)
+  (:import-from :clairn/loop)
+  (:import-from :clairn/net)
+  (:import-from :clairn/paint)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/script)
+  (:import-from :clairn/script/window)
+  (:import-from :clairn/stages)
+  (:import-from :clairn/url)
+  (:export #:*frame-restore* #:*load-history-position* #:*restore-form-state* #:animation-tick-due-p
+           #:attach-scriptless-window #:frame-page #:load-page-settled
+           #:note-content-visibility-change #:note-layout-dirty #:note-time #:page-dirty-p
+           #:page-element-rect #:page-errors #:page-eval #:page-invalidate #:page-timings
+           #:request-redraw #:reveal-element #:run-page-loop #:scroll-frame-page #:tick-animations)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; svg-geometry.lisp (which import them from here).
+  (:export #:svg-element-bbox #:svg-root-content-size))
+(in-package :clairn/browser/scripting)
 
 (defvar *script-log* t "When true, alerts are written to *ERROR-OUTPUT*.")
 

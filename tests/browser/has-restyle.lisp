@@ -38,7 +38,7 @@ section:has(> p[data-x]) { color: rgb(0, 0, 255) }
   "Run SCRIPT in PAGE and flush: whether the restyle was not of the whole
 document, and whether the colors are those of a whole restyle."
   (clairn.browser:page-eval page script)
-  (let ((full (clairn.browser::page-style-dirty page)))
+  (let ((full (clairn/browser/loader::page-style-dirty page)))
     (clairn.browser::page-flush page)
     (let ((incremental (has-restyle-colors page)))
       (clairn.browser::restyle-page page)

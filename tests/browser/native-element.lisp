@@ -62,7 +62,7 @@
   (mapcar #'round (multiple-value-list (clairn.layout:element-rect element))))
 
 (defun timing-count (browser name)
-  (car (getf (clairn.browser::page-timings (browser-page browser)) name '(0))))
+  (car (getf (clairn/browser/scripting::page-timings (browser-page browser)) name '(0))))
 
 (defparameter *sheet*
   "body { margin: 0 }
@@ -175,7 +175,7 @@
                 (:wheel 0 30 34d0 44d0))
               (reverse (swatch-events swatch)))
     ;; a press elsewhere takes the focus away
-    (multiple-value-bind (x y) (clairn.browser::element-center browser (by-id browser "field"))
+    (multiple-value-bind (x y) (clairn/browser/window::element-center browser (by-id browser "field"))
       (browser-event browser (list :mouse-down x y 1))
       (browser-event browser (list :mouse-up x y 1)))
     (is (null (native-focused-element browser)))
@@ -206,7 +206,7 @@
     (multiple-value-bind (x y) (clairn.layout:element-rect element)
       ;; (the content box: inside a border of 2px and a padding of 4px)
       (is-equal (list (round (+ x 6 7)) (round (+ y 6 3)) 1 12)
-                (clairn.browser::text-input-caret browser)))))
+                (clairn/browser/window::text-input-caret browser)))))
 
 (deftest native-element-loses-the-keys-to-a-focused-field
   ;; (a field that the program focuses, as the input of a palette that a
@@ -306,7 +306,7 @@
           (paints (timing-count browser :paint))
           (painted (swatch-paints swatch)))
       ;; the page painted again for another reason: the object's items are kept
-      (clairn.browser::page-invalidate (browser-page browser) :paint nil)
+      (clairn/browser/scripting::page-invalidate (browser-page browser) :paint nil)
       (browser-settle browser)
       (is-equal painted (swatch-paints swatch))
       ;; its picture changes

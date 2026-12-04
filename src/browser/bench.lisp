@@ -1,6 +1,17 @@
 ;;;; Measuring how fast pages open and answer the user (scripts/bench-pages).
 
-(in-package :clairn.browser)
+(defpackage :clairn/browser/bench
+  (:use :cl :clairn.util)
+  (:import-from :clairn/browser/loader #:*image-cache* #:clear-resource-cache #:page-window)
+  (:import-from :clairn/browser/window #:browser-draw #:browser-error #:browser-event
+                #:browser-navigate #:browser-page #:browser-run-loop #:browser-settle
+                #:browser-user-scrolls #:browser-wait #:browser-window #:element-center
+                #:make-browser #:selected-element #:shown-element)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/script)
+  (:import-from :clairn/stages))
+(in-package :clairn/browser/bench)
 
 (defun elapsed-ms (start)
   "ms since START (from CLAIRN.STAGES:NOW-MS)."

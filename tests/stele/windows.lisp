@@ -107,7 +107,7 @@ window's application and its interface."
   (multiple-value-bind (application other) (open-two)
     (flet ((click (app element)
              (multiple-value-bind (x y)
-                 (clairn.browser::element-center (application-browser app) element)
+                 (clairn/browser/window::element-center (application-browser app) element)
                (application-event app (list :mouse-down x y 1))
                (application-event app (list :mouse-up x y 1)))))
       ;; the button of the other window: its listener runs with its backend

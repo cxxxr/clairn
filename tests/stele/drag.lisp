@@ -22,7 +22,7 @@
   (make-application :width 400 :height 300))
 
 (defun center-of (application element)
-  (clairn.browser::element-center (application-browser application) element))
+  (clairn/browser/window::element-center (application-browser application) element))
 
 (defun drag-to (application from to)
   "Press on the element FROM, move to the element TO in steps and a little
@@ -137,4 +137,4 @@ the next one its dragover), release."
                                                                  ".ui-title-pane")))
         (application-event application (list :drop-files x y paths)))
       (is-equal '() (dropped interface))
-      (is-equal nil (clairn.browser::browser-pending browser)))))
+      (is-equal nil (clairn/browser/window::browser-pending browser)))))

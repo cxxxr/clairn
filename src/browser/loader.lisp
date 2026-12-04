@@ -1,18 +1,48 @@
 ;;;; Loading a page: fetch the document, parse it, fetch its style sheets
 ;;;; and compute styles.
 
-(defpackage :clairn.browser
+(defpackage :clairn/browser/loader
   (:use :cl :clairn.util)
-  (:export #:page #:page-p #:page-url #:page-document #:page-engine #:page-response
-           #:page-encoding #:page-width #:page-height #:page-scripting #:page-data
-           #:load-page #:load-page-from-string #:document-base-url #:resolve-url
-           #:fetch-resource #:clear-resource-cache #:restyle-page #:collect-stylesheets
-           #:*log-fetches* #:layout-page #:page-boxes #:load-images #:page-image
-           #:page-display-list #:paint-page #:element-image-url
-           #:page-window #:page-loop #:page-flush #:page-dirty-p #:run-page-loop
-           #:page-scroll-x #:page-scroll-y #:page-element-rect #:page-hooks #:page-errors #:page-eval #:load-page-settled #:frame-page #:frame-page-laid-out))
-
-(in-package :clairn.browser)
+  (:import-from :clairn/css)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/encoding)
+  (:import-from :clairn/html)
+  (:import-from :clairn/layout)
+  (:import-from :clairn/layout/block)
+  (:import-from :clairn/net)
+  (:import-from :clairn/net/fetch)
+  (:import-from :clairn/paint)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/script)
+  (:import-from :clairn/stages)
+  (:import-from :clairn/url)
+  (:export #:*base-url-cache* #:*document-referrer* #:*image-cache* #:*log-fetches* #:*page-context*
+           #:*svg-css-engine* #:*svg-root-box* #:*trace-partial-layout* #:*verify-reused-paint*
+           #:cached-image #:clear-resource-cache #:collect-stylesheets #:controlled-response
+           #:document-base-url #:document-site-for-cookies #:download-response
+           #:download-response-filename #:download-response-response #:element-image-items
+           #:element-image-url #:fetch-image #:fetch-image-resource #:fetch-resource #:finish-page
+           #:layout-page #:load-images #:load-page #:load-page-from-string #:make-page
+           #:note-client-window #:note-scroll-anchor #:page #:page-boxes #:page-data
+           #:page-display-list #:page-document #:page-encoding #:page-engine #:page-flushing
+           #:page-height #:page-hooks #:page-image #:page-layout-dirty #:page-loop #:page-p
+           #:page-paint-dirty #:page-response #:page-scripting #:page-scroll-x #:page-scroll-y
+           #:page-sheets-dirty #:page-style-dirty #:page-url #:page-width #:page-window #:paint-page
+           #:refresh-scroll-states #:resolve-url #:response-document-text #:response-mime-type
+           #:restyle-page #:save-download #:svg-element-image #:svg-image-at-scale
+           #:timeline-progress #:with-cv-selection #:xml-response-text)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; scripting.lisp, native.lisp, fonts.lisp, media.lisp, svg-text.lisp, svg-image.lisp
+  ;; (which import them from here).
+  (:export #:*viewport-for-images* #:add-svg-file-images #:add-svg-file-text
+           #:draw-svg-image-element #:draw-svg-images #:draw-svg-text-placement
+           #:element-image-source #:ensure-animation-hook #:expand-svg-file #:frame-page-laid-out
+           #:install-native-hook #:load-page-with-scripts #:load-static-frames #:load-web-fonts
+           #:note-scroll-timelines #:page-flush #:restore-scriptless-form-state
+           #:schedule-animation-tick #:svg-css-mask #:svg-file-viewports-image #:svg-has-image-p
+           #:svg-image-url #:svg-markup #:svg-multiply #:svg-octets-search #:svg-scale-clip
+           #:svg-segments-affordable-p #:svg-segments-image))
+(in-package :clairn/browser/loader)
 
 (defstruct page
   url                        ; the URL of the document (after redirects)
@@ -67,7 +97,7 @@ for clairn.net:fetch (part of the key when of another site)."
       (setf key (concat key " cross-site:" (if (eq site-for-cookies :opaque)
                                                "opaque"
                                                (clairn.url:url-origin
-                                                (clairn.net::as-url site-for-cookies))))))
+                                                (clairn/net/fetch::as-url site-for-cookies))))))
     (and url
          (or (clairn.platform:with-global-lock (gethash key *resource-cache*))
              (let ((response
@@ -431,7 +461,8 @@ fetched (several at a time)."
                           (let* ((url (clairn.net:response-url response))
                                  (clairn.css:*base-url* url)
                                  (clairn.css:*url-referrer*
-                                   (clairn.url:url-string (clairn.net::as-url url) :fragment nil))
+                                   (clairn.url:url-string (clairn/net/fetch::as-url url)
+                                                          :fragment nil))
                                  (sheet (clairn.css:parse-stylesheet
                                          (decode-css response
                                                      (or (clairn.encoding:get-encoding

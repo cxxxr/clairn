@@ -127,7 +127,7 @@
                                      (lambda (event)
                                        (declare (ignore event))
                                        (push (clairn.script:control-value input) keys)))
-    (multiple-value-bind (x y) (clairn.browser::element-center browser input)
+    (multiple-value-bind (x y) (clairn/browser/window::element-center browser input)
       (browser-event browser (list :mouse-down x y 1))
       (browser-event browser (list :mouse-up x y 1)))
     (browser-event browser (list :key :a))

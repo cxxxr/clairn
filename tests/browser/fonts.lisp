@@ -40,7 +40,7 @@
               (clairn.browser.tests::browser-js
                browser "[s, t, u].map(e => Math.round(e.getBoundingClientRect().width)).join(' ')"))
     (is (notany (lambda (key) (search "unused=1" (first key)))
-                clairn.browser::*registered-fonts*))))
+                clairn/browser/fonts::*registered-fonts*))))
 
 #-(and clysm (not clysm-native))
 (deftest emoji-sequences-are-one-glyph

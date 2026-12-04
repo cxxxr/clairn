@@ -7,7 +7,28 @@
 ;;;; picture, or under it when no shape comes before them (a picture in the
 ;;;; back with shapes over it).
 
-(in-package :clairn.browser)
+(defpackage :clairn/browser/svg-image
+  (:use :cl :clairn.util)
+  (:import-from :clairn/browser/loader #:add-svg-file-images #:document-site-for-cookies
+                #:draw-svg-image-element #:draw-svg-images #:fetch-image #:fetch-image-resource
+                #:resolve-url #:svg-has-image-p #:svg-image-at-scale #:svg-image-url #:svg-multiply
+                #:svg-octets-search)
+  (:import-from :clairn/browser/media #:+svg-hidden-elements+ #:+svg-identity+
+                #:make-svg-text-style #:svg-context-paint #:svg-element-transform
+                #:svg-file-element #:svg-image-data-url #:svg-length #:svg-marker-placements
+                #:svg-numbers #:svg-own-opacity #:svg-property #:svg-url-target
+                #:svg-viewport-matrix #:write-svg-marker-group)
+  (:import-from :clairn/browser/svg-text #:svg-blend #:svg-child-style #:svg-invert
+                #:svg-scan-number #:svg-ts-matrix #:svg-ts-opacity #:svg-ts-visible
+                #:svg-view-box-matrix)
+  (:import-from :clairn/canvas)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/net)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/script/canvas)
+  (:import-from :clairn/url)
+  (:export #:svg-image-href))
+(in-package :clairn/browser/svg-image)
 
 ;;; ---- the vertices of shapes
 

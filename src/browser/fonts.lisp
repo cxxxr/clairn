@@ -4,9 +4,15 @@
 ;;;; range (icon fonts in the private use area, the hundred subsets of a
 ;;;; CJK family of Google Fonts).
 
-(in-package :clairn.browser)
-
-(export '(load-web-fonts))
+(defpackage :clairn/browser/fonts
+  (:use :cl :clairn.util)
+  (:import-from :clairn/browser/loader #:controlled-response #:document-site-for-cookies
+                #:fetch-resource #:load-web-fonts #:page-document #:page-engine #:page-url)
+  (:import-from :clairn/css)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/net)
+  (:import-from :clairn/platform))
+(in-package :clairn/browser/fonts)
 
 (defparameter *font-formats* '("woff2" "woff" "truetype" "opentype")
   "The formats of font files that can be used, best first.")

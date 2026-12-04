@@ -9,7 +9,7 @@
 
 (defun rounded-vertices (data)
   (mapcar (lambda (v) (mapcar (lambda (x) (and x (round x))) v))
-          (clairn.browser::svg-path-vertices data)))
+          (clairn/browser/svg-image::svg-path-vertices data)))
 
 (deftest svg-path-vertices-and-directions
   ;; (x y in out): the directions of the segments around each vertex
@@ -24,8 +24,8 @@
   ;; an arc (clockwise, from the left of a circle to its right)
   (is-equal '((0 0 nil -90) (20 0 90 nil))
             (rounded-vertices "M0 0 A10 10 0 0 1 20 0"))
-  (is-equal 45 (round (clairn.browser::svg-bisect 0d0 90d0)))
-  (is-equal 180 (round (clairn.browser::svg-bisect 170d0 -170d0))))
+  (is-equal 45 (round (clairn/browser/svg-image::svg-bisect 0d0 90d0)))
+  (is-equal 180 (round (clairn/browser/svg-image::svg-bisect 170d0 -170d0))))
 
 (defparameter +marked-line+
   "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"20\">
@@ -36,8 +36,8 @@
 
 (defun file-image (text)
   (let ((octets (clairn.util:string-to-utf8 text)))
-    (clairn.browser::add-svg-file-images
-     (clairn.platform:decode-image (clairn.browser::expand-svg-file octets))
+    (clairn/browser/svg-image::add-svg-file-images
+     (clairn.platform:decode-image (clairn/browser/media::expand-svg-file octets))
      octets)))
 
 (defun pixel (image x y)
@@ -97,10 +97,10 @@
 #-(and clysm (not clysm-native))
 (deftest svg-image-of-an-svg-file-loads-only-data-urls
   ;; an SVG shown as an image loads nothing else
-  (let ((svg (clairn.browser::svg-file-element
+  (let ((svg (clairn/browser/media::svg-file-element
                (clairn.util:string-to-utf8
                 "<svg xmlns=\"http://www.w3.org/2000/svg\"><image href=\"a.png\"/></svg>"))))
-    (is-equal '() (clairn.browser::svg-image-urls svg nil))))
+    (is-equal '() (clairn/browser/svg-image::svg-image-urls svg nil))))
 
 ;;; ---- in an inline <svg> (drawn in segments with the shapes)
 
@@ -247,19 +247,19 @@
                   doc (lambda (e) (string= (clairn.dom:element-local-name e) "image"))))
          (body (clairn.util:string-to-utf8 "<svg xmlns='http://www.w3.org/2000/svg'/>")))
     (setf (clairn.dom:document-url doc) (clairn.url:parse-url "http://svg-image.test/a/"))
-    (clrhash clairn.browser::*svg-image-data-urls*)
-    (setf (gethash "http://svg-image.test/a/pic.svg" clairn.browser::*resource-cache*)
+    (clrhash clairn/browser/svg-image::*svg-image-data-urls*)
+    (setf (gethash "http://svg-image.test/a/pic.svg" clairn/browser/loader::*resource-cache*)
           (clairn.net:make-response :status 200 :headers '() :body body))
     (is-equal (concat-base64 "data:image/svg+xml;base64," body)
-              (clairn.browser::svg-image-data-url (first images) doc))
+              (clairn/browser/svg-image::svg-image-data-url (first images) doc))
     (is-equal "data:image/png;base64,AA=="
-              (clairn.browser::svg-image-data-url (second images) doc))
-    (setf (gethash "http://svg-image.test/a/missing.png" clairn.browser::*resource-cache*)
+              (clairn/browser/svg-image::svg-image-data-url (second images) doc))
+    (setf (gethash "http://svg-image.test/a/missing.png" clairn/browser/loader::*resource-cache*)
           (clairn.net:make-response :status 404 :headers '() :body body))
-    (is-equal nil (clairn.browser::svg-image-data-url (third images) doc))
-    (remhash "http://svg-image.test/a/pic.svg" clairn.browser::*resource-cache*)
-    (remhash "http://svg-image.test/a/missing.png" clairn.browser::*resource-cache*)
-    (clrhash clairn.browser::*svg-image-data-urls*)))
+    (is-equal nil (clairn/browser/svg-image::svg-image-data-url (third images) doc))
+    (remhash "http://svg-image.test/a/pic.svg" clairn/browser/loader::*resource-cache*)
+    (remhash "http://svg-image.test/a/missing.png" clairn/browser/loader::*resource-cache*)
+    (clrhash clairn/browser/svg-image::*svg-image-data-urls*)))
 
 (defun concat-base64 (prefix octets)
   (concatenate 'string prefix (clairn.canvas:base64-encode octets)))

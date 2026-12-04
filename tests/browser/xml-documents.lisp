@@ -54,7 +54,7 @@
 (deftest xml-document-in-a-frame-is-shown-as-itself
   (flet ((frame-text (type text)
            (multiple-value-list
-            (clairn.browser::response-document-text
+            (clairn/browser/loader::response-document-text
              (clairn.net:make-response :status 200 :url "http://example.com/a"
                                        :headers (list (cons "content-type" type))
                                        :body (clairn.util:string-to-utf8 text))
@@ -117,9 +117,9 @@
 
 (deftest xml-stylesheet-pseudo-attributes-are-read
   (is-equal '(("type" . "text/css") ("href" . "a&b.css") ("title" . "x<y"))
-            (clairn.browser::xml-stylesheet-pseudo-attributes
+            (clairn/browser/loader::xml-stylesheet-pseudo-attributes
              " type=\"text/css\"  href='a&amp;b.css' title=\"x&#60;y\""))
-  (is-equal nil (clairn.browser::xml-stylesheet-pseudo-attributes "href=a.css")))
+  (is-equal nil (clairn/browser/loader::xml-stylesheet-pseudo-attributes "href=a.css")))
 
 (deftest xml-stylesheet-of-css-styles-the-document
   ;; (the sheets are data: URLs; an alternate sheet and one for print do

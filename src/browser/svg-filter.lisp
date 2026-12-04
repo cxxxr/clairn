@@ -10,7 +10,21 @@
 ;;;; on.  The result of each is clipped to its subregion (x, y, width,
 ;;;; height).
 
-(in-package :clairn.browser)
+(defpackage :clairn/browser/svg-filter
+  (:use :cl :clairn.util)
+  (:import-from :clairn/browser/loader #:draw-svg-image-element #:svg-image-url #:svg-multiply)
+  (:import-from :clairn/browser/media #:+svg-identity+ #:svg-apply-filter #:svg-blank-image
+                #:svg-bounding-fraction #:svg-file-element #:svg-filter-target #:svg-length
+                #:svg-numbers #:svg-property #:svg-resource-markup #:svg-transformed-rect
+                #:svg-url-target #:svg-viewport-length)
+  (:import-from :clairn/browser/svg-text #:svg-alpha-box #:svg-invert #:svg-opacity #:svg-paint
+                #:svg-scan-number)
+  (:import-from :clairn/browser/svg-image #:svg-image-href)
+  (:import-from :clairn/browser/svg-paint #:svg-gradient-attribute)
+  (:import-from :clairn/css)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/platform))
+(in-package :clairn/browser/svg-filter)
 
 (defun svg-filter-target (element)
   "The <filter> element that the filter property of ELEMENT refers to, or
