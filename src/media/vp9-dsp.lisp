@@ -9,7 +9,7 @@
 ;;;; format requires of a valid stream.
 
 (defpackage :clairn/media/vp9-dsp
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:export #:s16-vector #:make-s16 #:make-transform-scratch #:inverse-transform-add
            #:make-intra-edges #:predict-intra
            #:filter-edge
