@@ -1,7 +1,12 @@
 ;;;; The time to read prelude.js in a new realm (the window of a page, a
 ;;;; frame or a worker).  Run by scripts/bench-prelude on SBCL and clysm.
 
-(in-package :clairn.script)
+(defpackage :clairn/scripts/bench-prelude
+  (:use :cl)
+  (:import-from :clairn/script/window #:make-window #:*prelude-function*)
+  (:import-from :clairn/script/prelude-source #:*prelude-source*)
+  (:export #:bench-prelude))
+(in-package :clairn/scripts/bench-prelude)
 
 (defmacro bench-prelude-add (place form)
   "FORM, adding the milliseconds it takes to PLACE."

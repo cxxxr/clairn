@@ -7,7 +7,15 @@
 ;;;; (clairn.net:save-profile), in the file caches: a record per entry, and
 ;;;; a record for an empty cache.
 
-(in-package :clairn.script)
+(defpackage :clairn/script/cache
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/binding #:int #:js-list #:str)
+  (:import-from :clairn/script/context #:window-origin)
+  (:import-from :clairn/script/window #:defnative)
+  (:import-from :clairn/script/net #:octets-object)
+  (:import-from :clairn/js #:js-array-to-list #:js-array-to-vector #:js-number #:js-string)
+  (:import-from :clairn/net))
+(in-package :clairn/script/cache)
 
 (defstruct (cache-entry (:conc-name entry-))
   (id 0)

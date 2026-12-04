@@ -22,7 +22,7 @@
 
 (defun set-html (browser element html)
   (clairn.script:with-window ((clairn.browser:browser-window-of-page browser))
-    (clairn.script::set-inner-html element html)))
+    (clairn/script/element::set-inner-html element html)))
 
 (defun all-rects (document)
   (let ((rects '()))
@@ -433,7 +433,7 @@ of the page (nothing left out as out of view: CLAIRN.PAINT::*INK-ROOM*)."
       ;; (as a listener of the key changes the document)
       (let ((window (clairn.browser:browser-window-of-page browser)))
         (clairn.script:with-window (window)
-          (clairn.script::keyboard-input window)))
+          (clairn/script/interaction::keyboard-input window)))
       (clairn.dom:set-text-content (nth-element browser ".t" 3) "changed")
       (browser-settle browser)
       (is (> (partial-count browser) before))

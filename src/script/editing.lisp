@@ -2,7 +2,35 @@
 ;;;; does with the keyboard (as Chrome does).  The caret is the selection
 ;;;; of the window (getSelection()); the positions are DOM boundary points.
 
-(in-package :clairn.script)
+(defpackage :clairn/script/editing
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*window* #:host #:host-editable-row-edge
+                #:host-editable-vertical-caret #:host-flush-layout #:wdata #:window #:window-data
+                #:window-focus #:window-host)
+  (:import-from :clairn/script/binding #:unwrap #:with-window)
+  (:import-from :clairn/script/node #:cd-replace #:cd-units #:exec-command #:in-main-document-p
+                #:invalidate #:split-text)
+  (:import-from :clairn/script/element #:focused-element)
+  (:import-from :clairn/script/html #:control-value #:html-named-p #:input-type)
+  (:import-from :clairn/script/range #:dom-range-end-node #:dom-range-end-offset
+                #:dom-range-start-node #:dom-range-start-offset #:make-live-range #:point-compare
+                #:range-collapsed-p #:range-delete-contents #:range-extract-contents
+                #:selection-object #:selection-set #:selection-state-direction
+                #:selection-state-range)
+  (:import-from :clairn/script/interaction #:block-element-p #:caret-step #:delete-edit-selection
+                #:edit-host-input #:edit-selection #:editing-host-p #:editing-key #:editing-type
+                #:find-editing-host #:fire-input-event #:focus-editing-host #:insert-text-at-caret
+                #:leaf-after #:leaf-before #:placeholder-br-p #:replace-selection #:set-caret
+                #:set-edit-selection #:text-control-p #:word-end-after #:word-start-before)
+  (:import-from :clairn/dom #:append-child #:child-count #:children #:clone-node #:connected-p
+                #:contains-p #:do-descendants #:document #:element #:element-local-name #:element-p
+                #:get-attribute #:insert-before #:make-element #:make-text #:node #:node-document
+                #:node-first-child #:node-index #:node-last-child #:node-next-sibling #:node-parent
+                #:node-previous-sibling #:remove-attribute #:remove-node #:text #:text-p)
+  (:import-from :clairn/js #:host-object-data #:js-string #:lisp-string)
+  (:export #:editable-caret #:ensure-line-open #:point-before #:point-block
+           #:user-select-in-editing-host))
+(in-package :clairn/script/editing)
 
 (defun editable-value-p (value)
   (and value (or (string= value "") (ascii-equal value "true")

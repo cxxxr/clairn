@@ -1,7 +1,26 @@
 ;;;; The network for scripts: the native under XMLHttpRequest and fetch
 ;;;; (which the prelude writes in JavaScript), and text decoding.
 
-(in-package :clairn.script)
+(defpackage :clairn/script/net
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*window* #:default-fetch #:default-load-image #:host-fetch
+                #:host-get-cookies #:window #:window-closed #:window-document #:window-host
+                #:window-loop)
+  (:import-from :clairn/script/binding #:call-reporting #:js-list #:nullish #:str #:with-window)
+  (:import-from :clairn/script/node #:node-owner #:resolve-url)
+  (:import-from :clairn/script/context #:window-origin)
+  (:import-from :clairn/script/origin #:current-url)
+  (:import-from :clairn/script/window #:defnative #:fetch-through-service-worker)
+  (:import-from :clairn/dom #:document-url #:element #:get-attribute)
+  (:import-from :clairn/js #:callable-p #:js-array-to-list #:js-array-to-vector #:js-number
+                #:js-object-p #:js-string #:lisp-string #:make-function #:value-to-boolean)
+  (:import-from :clairn/compress)
+  (:import-from :clairn/encoding)
+  (:import-from :clairn/loop)
+  (:import-from :clairn/net)
+  (:import-from :clairn/url)
+  (:export #:octets-object))
+(in-package :clairn/script/net)
 
 (defun default-fetch (url &key (method "GET") headers body cache referrer (destination :empty)
                              mode (credentials :same-origin) (redirect :follow) origin

@@ -2,7 +2,50 @@
 ;;;; and Lisp ones, interfaces (DEFINTERFACE), wrappers, and entering
 ;;;; JavaScript from Lisp.
 
-(in-package :clairn.script)
+(defpackage :clairn/script/binding
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*console-to-stderr* #:*window* #:wdata #:window
+                #:window-classes #:window-closed #:window-console-hook #:window-data
+                #:window-deadline #:window-depth #:window-document #:window-errors #:window-helpers
+                #:window-js #:window-loop #:window-p #:window-realm #:window-tag-classes)
+  (:import-from :clairn/dom #:cdata-section-p #:comment #:doctype #:document #:document-fragment
+                #:document-p #:element #:element-local-name #:element-namespace #:element-p
+                #:make-document-fragment #:node #:node-js #:node-p #:node-plist
+                #:processing-instruction #:text)
+  (:import-from :clairn/js #:call-function #:callable-p #:catching-js-exceptions #:construct
+                #:define-accessor #:define-host-class #:define-method #:define-property
+                #:host-class-constructor #:host-class-prototype #:host-object-data #:host-object-p
+                #:interrupt-hook #:invoke-method #:js-array-to-vector #:js-condition
+                #:js-condition-message #:js-condition-stack #:js-condition-value #:js-number
+                #:js-object-p #:js-string #:lisp-string #:make-host-object #:make-js-array
+                #:make-js-object #:property #:realm-hook #:step-budget #:throw-js-error
+                #:throw-js-value #:value-to-boolean #:value-to-number #:with-realm)
+  (:import-from :clairn/js/builtins-intl)
+  (:import-from :clairn/js/realm)
+  (:import-from :clairn/js/types)
+  (:import-from :clairn/loop)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/stages)
+  ;; The variables that the methods DEFINTERFACE makes bind (%THIS, %ARGS)
+  ;; and the marker of the rest of the arguments in its parameter lists.
+  (:export #:%args #:%this #:&args)
+  (:export #:*accessing-window* #:*calling-window* #:*element-interface-function* #:*entry-window*
+           #:*iface-types* #:*ifaces* #:*method-window* #:*reported-exceptions* #:*script-entries*
+           #:add-member #:arg #:arm-watchdog #:call-helper #:call-reporting #:console-output
+           #:definterface #:describe-exception #:dict-bool #:dict-get #:dom-throw #:iface
+           #:iface-get #:iface-members #:illegal-invocation #:install-interfaces #:instance-for
+           #:int #:javascript-running-p #:jbool #:jnum #:js-entry #:js-list #:js-object
+           #:js-type-error #:jstr #:lstr #:make-target #:make-wrapper #:microtask-checkpoint
+           #:nan-p #:new-promise #:nullish #:num #:parse-params #:report-exception
+           #:report-js-condition #:resolved-promise #:str #:target #:target-js #:target-listeners
+           #:target-p #:target-plist #:this-data #:unwrap #:unwrap-node #:wclass #:with-window
+           #:wrap #:wrap-target)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; events.lisp, node.lisp, collections.lisp, context.lisp, worker.lisp (which import them from here).
+  (:export #:attr-ref #:document-realm-window #:exception-position #:exception-text
+           #:fire-error-event #:frame-tree-windows #:node-window #:proxy-window #:watch-document
+           #:worker-error-to-parent))
+(in-package :clairn/script/binding)
 
 ;;; ---- conversions
 

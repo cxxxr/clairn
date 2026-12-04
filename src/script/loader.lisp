@@ -2,7 +2,45 @@
 ;;;; hook), deferred and asynchronous ones, modules, scripts that scripts
 ;;;; insert; and the life cycle of the document (DOMContentLoaded, load).
 
-(in-package :clairn.script)
+(defpackage :clairn/script/loader
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*window* #:host-fetch #:host-load-style-sheets #:wdata
+                #:window #:window-closed #:window-current-script #:window-data #:window-document
+                #:window-helpers #:window-host #:window-js #:window-loop #:window-parser
+                #:window-ready-state #:window-realm #:window-url)
+  (:import-from :clairn/script/binding #:*calling-window* #:*entry-window* #:call-helper
+                #:console-output #:js-entry #:str #:target #:with-window)
+  (:import-from :clairn/script/events #:fire-event #:listeners-of)
+  (:import-from :clairn/script/node #:document-base #:document-close #:document-open
+                #:document-window #:document-write #:in-main-document-p #:node-owner #:resolve-url
+                #:script-connected #:with-mutation-batch)
+  (:import-from :clairn/script/element #:fragment-from-markup #:queue-task)
+  (:import-from :clairn/script/html #:focus-element-1)
+  (:import-from :clairn/script/style #:finish-document-load #:preload-module #:sheet-owner-p)
+  (:import-from :clairn/script/context #:current-url-string)
+  (:import-from :clairn/script/origin #:current-url)
+  (:import-from :clairn/script/window #:*prelude-function* #:decode-script
+                #:fetch-through-service-worker #:frame-loaded #:load-document-with-scripts
+                #:load-module #:resolve-module-specifier #:run-javascript-url)
+  (:import-from :clairn/script/traversal #:install-collection-protocols)
+  (:import-from :clairn/script/prelude-source #:*prelude-source*)
+  (:import-from :clairn/dom #:connected-p #:do-children #:do-descendants #:document #:document-body
+                #:document-encoding #:document-mode #:document-url #:element #:find-element
+                #:get-attribute #:has-attribute #:insert-before #:node #:node-first-child
+                #:node-plist #:remove-child #:text #:text-content #:text-data #:text-p)
+  (:import-from :clairn/js #:call-function #:evaluate #:evaluate-module #:js-object-p #:js-string
+                #:lisp-string #:module-loader #:own-property-names #:property #:throw-js-error)
+  (:import-from :clairn/encoding)
+  (:import-from :clairn/html)
+  (:import-from :clairn/loop)
+  (:import-from :clairn/net)
+  (:import-from :clairn/url)
+  (:export #:execute-script-text #:run-module-script)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; worker.lisp, interaction.lisp (which import them from here).
+  (:export #:restore-form-state #:service-worker-response-now #:window-client-id
+           #:worker-terminated))
+(in-package :clairn/script/loader)
 
 (setf *prelude-function*
       (lambda (window host-object)

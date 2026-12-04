@@ -4,7 +4,52 @@
 ;;;; ranges follow the mutations of the tree (RANGES-NODE-INSERTED and the
 ;;;; like, called from the mutation hook in node.lisp).
 
-(in-package :clairn.script)
+(defpackage :clairn/script/range
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*window* #:host #:host-caret-position #:host-element-rect
+                #:host-element-rects #:host-flush-layout #:host-text-rects #:live-ranges #:wdata
+                #:window #:window-data #:window-document #:window-focus)
+  (:import-from :clairn/script/binding #:arg #:attr-ref #:definterface #:dom-throw #:instance-for
+                #:js-list #:js-type-error #:node-window #:unwrap #:unwrap-node #:wclass
+                #:with-window)
+  (:import-from :clairn/script/events #:fire-event #:node-host)
+  (:import-from :clairn/script/node #:*data-replacement* #:cd-replace #:cd-units #:check-insertion
+                #:compare-position #:document-window #:dom-clone #:dom-insert #:hierarchy-error
+                #:in-main-document-p #:invalidate #:node-owner #:ranges-data-replaced
+                #:ranges-node-inserted #:ranges-node-removed #:ranges-text-merged #:split-text
+                #:u32)
+  (:import-from :clairn/script/collections #:attr-ref-p)
+  (:import-from :clairn/script/element #:flush-layout #:fragment-from-markup #:make-dom-rect
+                #:queue-task #:viewport-rects)
+  (:import-from :clairn/script/html #:*replaced-elements* #:control-selection-changed
+                #:dom-range-js #:rendered-text #:selection-range)
+  (:import-from :clairn/script/style #:computed-style-vector)
+  (:import-from :clairn/dom #:append-child #:character-data-p #:child-count #:children #:comment-p
+                #:connected-p #:contains-p #:do-descendants #:doctype-p #:document #:document-body
+                #:document-element #:document-fragment-host #:document-fragment-p #:document-p
+                #:element #:element-box #:element-local-name #:element-namespace #:element-p
+                #:element-style #:insert-before #:make-document-fragment #:make-element #:make-text
+                #:next-in-tree #:next-skipping-children #:node #:node-document #:node-first-child
+                #:node-index #:node-js #:node-last-child #:node-next-sibling #:node-p #:node-parent
+                #:node-plist #:node-previous-sibling #:node-root #:parent-element
+                #:processing-instruction-p #:remove-all-children #:remove-node #:text #:text-data
+                #:text-p)
+  (:import-from :clairn/js #:host-object-data #:host-object-p #:js-object-p #:js-string
+                #:lisp-string #:make-host-object #:property)
+  (:import-from :clairn/css)
+  (:export #:char-offset-units #:contained-p #:dom-range #:dom-range-end-node
+           #:dom-range-end-offset #:dom-range-p #:dom-range-start-node #:dom-range-start-offset
+           #:has-selection-p #:make-live-range #:partially-contained-p #:point-compare
+           #:range-client-rects #:range-collapsed-p #:range-common-ancestor #:range-contents
+           #:range-delete-contents #:range-extract-contents #:selection-enter-control
+           #:selection-intersection-test #:selection-intersects-p #:selection-node-span
+           #:selection-object #:selection-set #:selection-state-direction #:selection-state-range
+           #:selection-string #:selection-text-spans #:take-selection-dirty #:units-offset-chars
+           #:user-select-all #:user-select-at #:user-select-none #:user-select-to #:word-bounds)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; interaction.lisp (which import them from here).
+  (:export #:control-selected-text))
+(in-package :clairn/script/range)
 
 (defstruct dom-range
   start-node (start-offset 0) end-node (end-offset 0)

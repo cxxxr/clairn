@@ -2,7 +2,27 @@
 ;;;; CanvasPattern and Path2D over clairn.canvas.  ImageData, TextMetrics,
 ;;;; ImageBitmap and OffscreenCanvas are in the prelude.
 
-(in-package :clairn.script)
+(defpackage :clairn/script/canvas
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*window* #:host-image-for-url #:host-invalidate #:window
+                #:window-closed #:window-host)
+  (:import-from :clairn/script/binding #:&args #:arg #:call-helper #:call-reporting #:definterface
+                #:dict-get #:dom-throw #:iface #:instance-for #:int #:jnum #:js-list #:js-object
+                #:js-type-error #:make-wrapper #:nan-p #:nullish #:num #:str #:unwrap-node #:wrap)
+  (:import-from :clairn/script/node #:canvas-size-changed #:finite #:in-main-document-p)
+  (:import-from :clairn/script/element #:queue-task)
+  (:import-from :clairn/script/html #:define-reflections #:html-named-p)
+  (:import-from :clairn/script/style #:image-state)
+  (:import-from :clairn/dom #:element #:element-namespace #:element-p #:get-attribute #:node
+                #:node-p #:node-plist #:text)
+  (:import-from :clairn/js #:callable-p #:host-object-data #:host-object-p #:js-array-p
+                #:js-array-to-list #:js-object-p #:js-string #:property #:throw-js-error
+                #:value-to-boolean)
+  (:import-from :clairn/canvas)
+  (:import-from :clairn/canvas/context)
+  (:import-from :clairn/platform)
+  (:export #:element-canvas-image))
+(in-package :clairn/script/canvas)
 
 ;;; ---- numbers
 

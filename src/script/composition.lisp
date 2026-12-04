@@ -15,7 +15,25 @@
 ;;;; the keys).  The browser draws the text being composed underlined
 ;;;; (COMPOSITION-SPANS).
 
-(in-package :clairn.script)
+(defpackage :clairn/script/composition
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*window* #:host #:wdata #:window #:window-js)
+  (:import-from :clairn/script/binding #:jstr #:with-window)
+  (:import-from :clairn/script/events #:fire-event)
+  (:import-from :clairn/script/node #:cd-replace #:cd-units #:invalidate)
+  (:import-from :clairn/script/element #:focused-element)
+  (:import-from :clairn/script/html #:control-value #:opaque-ranges-replaced #:selection-range)
+  (:import-from :clairn/script/range #:units-offset-chars)
+  (:import-from :clairn/script/interaction #:delete-edit-selection #:edit-selection
+                #:editing-host-p #:finish-composition #:insert-text-at-caret #:keyboard-input
+                #:set-caret #:set-edit-selection #:text-control-p #:user-cancel-composition
+                #:user-commit-composition #:window-composition)
+  (:import-from :clairn/script/editing #:ensure-line-open #:point-before #:point-block)
+  (:import-from :clairn/dom #:child-count #:connected-p #:contains-p #:node #:node-plist
+                #:remove-node #:text)
+  (:import-from :clairn/js #:js-string #:lisp-string)
+  (:export #:composing-p #:composition-spans #:user-compose #:user-finish-composition))
+(in-package :clairn/script/composition)
 
 (defstruct composition
   host                ; the text control or the editing host that has the text

@@ -39,7 +39,7 @@ box (with a stack): what SCROLL-CONTAINER-AT must find."
         (document (make-blank-document)))
     (browser-show-document browser document :app-sheets (list sheet))
     (clairn.script:with-window ((clairn.browser:browser-window-of-page browser))
-      (clairn.script::set-inner-html (clairn.dom:document-body document) html))
+      (clairn/script/element::set-inner-html (clairn.dom:document-body document) html))
     (browser-settle browser)
     browser))
 
@@ -164,11 +164,11 @@ every STEP px of WIDTH x HEIGHT (from -20, -20), and it found some."
     ;; (a line changed (laid out again in part): the reach of its new box)
     (let ((line (nth 3 (clairn.css:query-selector-all (browser-document browser) ".line"))))
       (clairn.script:with-window ((clairn.browser:browser-window-of-page browser))
-        (clairn.script::set-inner-html
+        (clairn/script/element::set-inner-html
          line "<div class=s style='margin-left: 300px; height: 30px'><div></div></div>"))
       (browser-settle browser)
       (is (same-everywhere-p browser))
       (clairn.script:with-window ((clairn.browser:browser-window-of-page browser))
-        (clairn.script::set-inner-html line "plain text"))
+        (clairn/script/element::set-inner-html line "plain text"))
       (browser-settle browser)
       (is (same-everywhere-p browser)))))

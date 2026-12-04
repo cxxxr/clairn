@@ -3,7 +3,24 @@
 ;;;; (clairn.css's animation.lisp has the timing model).  Animations are
 ;;;; known to the scripts by their ids.
 
-(in-package :clairn.script)
+(defpackage :clairn/script/animations
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*window* #:host #:host-flush-layout #:host-style-engine
+                #:window #:window-host #:window-js #:window-start-time)
+  (:import-from :clairn/script/binding #:call-helper #:dict-get #:dom-throw #:int #:jbool #:js-entry
+                #:js-list #:js-object #:js-type-error #:nan-p #:nullish #:num #:str #:target
+                #:unwrap-node #:with-window #:wrap)
+  (:import-from :clairn/script/events #:fire-event)
+  (:import-from :clairn/script/node #:invalidate)
+  (:import-from :clairn/script/style #:current-style-engine #:own-style-engine)
+  (:import-from :clairn/script/origin #:current-url)
+  (:import-from :clairn/script/window #:defnative)
+  (:import-from :clairn/dom #:connected-p #:element #:element-p)
+  (:import-from :clairn/js #:js-array-to-list #:js-number #:js-string #:property #:value-to-boolean)
+  (:import-from :clairn/css)
+  (:import-from :clairn/css/animation)
+  (:export #:dispatch-animation-events #:window-time-origin))
+(in-package :clairn/script/animations)
 
 (defun animation-engine ()
   "The style engine that the animations of the window run in."

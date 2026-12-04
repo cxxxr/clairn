@@ -2071,7 +2071,7 @@ content box; NIL when the frame has no document of its own."
 
 (defparameter *static-frame-depth-limit* 3
   "How deep LOAD-STATIC-FRAMES goes into frames in frames (as the frames of
-pages with scripts: clairn.script::*frame-depth-limit*).")
+pages with scripts: clairn/script/window::*frame-depth-limit*).")
 
 (defun static-frame-source (element)
   "What the iframe ELEMENT shows when no script runs: (:srcdoc HTML),

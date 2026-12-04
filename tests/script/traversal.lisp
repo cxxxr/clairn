@@ -99,8 +99,8 @@
   ;; typing moves the boundaries before the input event is dispatched
   (let ((w (make-test-window "<!doctype html><body><textarea id=t>abcdef</textarea></body>")))
     (js w "var t = document.getElementById('t'), q = t.createValueRange(2, 4), log = []; t.addEventListener('beforeinput', () => log.push('b' + q.startOffset + '-' + q.endOffset)); t.addEventListener('input', () => log.push('i' + q.startOffset + '-' + q.endOffset)); t.focus(); t.setSelectionRange(0, 0)")
-    (clairn.script::user-type-text w "XY")
+    (clairn.script:user-type-text w "XY")
     (is-equal "b2-4,i3-5,b3-5,i4-6" (js w "log.join()"))
     (js w "t.setSelectionRange(3, 5)")
-    (clairn.script::user-key w :backspace)
+    (clairn.script:user-key w :backspace)
     (is-equal "3,4" (js w "q.startOffset + ',' + q.endOffset"))))

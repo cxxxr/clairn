@@ -10,7 +10,32 @@
 ;;;; (NAVIGATION-INIT), and the same-document navigations of its scripts
 ;;;; change it (NAVIGATION-COMMIT).
 
-(in-package :clairn.script)
+(defpackage :clairn/script/navigation
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/host #:*window* #:host-history-go #:host-history-go-to
+                #:host-history-push #:host-navigate #:wdata #:window #:window-closed
+                #:window-document #:window-host #:window-js)
+  (:import-from :clairn/script/binding #:call-helper #:exception-position #:exception-text #:jbool
+                #:js-list #:report-js-condition #:target #:unwrap #:with-window)
+  (:import-from :clairn/script/events #:dispatch-event #:event #:event-canceled #:event-dispatching
+                #:event-target-data #:event-trusted)
+  (:import-from :clairn/script/node #:resolve-url)
+  (:import-from :clairn/script/element #:scroll-viewport)
+  (:import-from :clairn/script/context #:current-url-string #:navigate-to
+                #:navigation-origin-changed #:window-origin #:window-origin-key)
+  (:import-from :clairn/script/origin #:current-url)
+  (:import-from :clairn/script/window #:*navigation-api-state* #:defnative #:navigation-commit
+                #:navigation-fire #:navigation-init #:navigation-pending-state #:navigation-reload
+                #:navigation-traverse-away #:navigation-url-update #:scroll-to-fragment
+                #:set-current-url #:url-rewritable-p #:window-nav-entry)
+  (:import-from :clairn/script/interaction #:navigation-traverse #:navigation-traverse-commit)
+  (:import-from :clairn/dom #:document #:node-plist)
+  (:import-from :clairn/js #:call-function #:js-condition #:js-string #:lisp-string #:property
+                #:value-to-boolean)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/url)
+  (:export #:make-nav-history #:navigation-prune-forward #:navigation-restored #:window-nav-history))
+(in-package :clairn/script/navigation)
 
 (defstruct nav-entry
   (url "")

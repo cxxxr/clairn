@@ -31,7 +31,7 @@ of the one that leaves it (NIL when there is none)."
                  (unless (fourth last) (setf (fourth last) out-of-last))))
              (vector-push-extend (list nx ny in nil) vertices)
              (setf x nx y ny)))
-      (dolist (command (clairn.script::parse-svg-path data))
+      (dolist (command (clairn/script/canvas::parse-svg-path data))
         (case (first command)
           (:move-to
            (destructuring-bind (nx ny) (rest command)

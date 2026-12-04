@@ -3,7 +3,17 @@
 ;;;; the arithmetic is clairn.crypto's.  A key travels as its parts, as a
 ;;;; JWK names them: EC (d x y), OKP (d x), RSA (n e d p q dp dq qi).
 
-(in-package :clairn.script)
+(defpackage :clairn/script/crypto
+  (:use :cl :clairn.util)
+  (:import-from :clairn/script/binding #:dom-throw #:jbool #:js-list #:nullish #:str)
+  (:import-from :clairn/script/window #:defnative)
+  (:import-from :clairn/script/net #:octets-object)
+  (:import-from :clairn/js #:js-array-to-list #:js-condition #:js-string)
+  (:import-from :clairn/crypto)
+  (:import-from :clairn/crypto/der)
+  (:import-from :clairn/crypto/pk)
+  (:import-from :clairn/net/fetch))
+(in-package :clairn/script/crypto)
 
 (defun crypto-bytes (value)
   "The octets of the BufferSource VALUE (a copy), or an empty vector."

@@ -56,7 +56,7 @@ than the page when it is a data: URL."
   (let ((window (clairn.browser::page-window (clairn.browser:browser-page browser))))
     (dolist (id (if (listp ids) ids (list ids)))
       (let ((element (and window
-                          (clairn.dom:get-element-by-id (clairn.script::window-document window) id))))
+                          (clairn.dom:get-element-by-id (clairn.script:window-document window) id))))
         (setf window (and element (getf (clairn.dom:node-plist element) :content-window)))))
     (if window
         (handler-case (clairn.script:window-eval-string window source)
@@ -468,7 +468,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     (clairn.browser:browser-reload browser)
     (clairn.browser::browser-run-loop browser :max-ms 50)
     (is (not (eq old (clairn.browser:browser-page browser))))
-    (is (clairn.script::window-closed (clairn.browser:page-window old)))
+    (is (clairn/script/host::window-closed (clairn.browser:page-window old)))
     (let ((count (clairn.browser:page-eval old "n")))
       (clairn.browser:run-page-loop old :max-ms 50)
       (is-equal count (clairn.browser:page-eval old "n")))
@@ -1037,8 +1037,8 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
         (is-equal "true" (browser-js browser "String(n > 0)"))
         (browser-js browser "f.remove(); g.srcdoc = 'other'; 1")
         (clairn.browser::browser-run-loop browser)
-        (is (clairn.script::worker-terminated (first wf)))
-        (is (clairn.script::worker-terminated (first wg)))))))
+        (is (clairn/script/worker::worker-terminated (first wf)))
+        (is (clairn/script/worker::worker-terminated (first wg)))))))
 
 #-(and clysm (not clysm-native))
 (deftest element-scroll-methods-scroll-the-box
@@ -3486,10 +3486,10 @@ self.addEventListener('fetch', e => {
                           ("https://a.test/p.html" "text/html"
                            "<link rel=stylesheet href=s.css><link rel=stylesheet href=c.css crossorigin><link rel=stylesheet href=net.css><ps>s</ps><pi>i</pi><pc>c</pc><pn>n</pn>")
                           ("https://a.test/net.css" "text/css" "pn { --d: \"network\" }")))
-    (let ((saved (list clairn.script::*service-worker-registrations*
-                       clairn.script::*service-workers-loaded-from*)))
-      (setf clairn.script::*service-worker-registrations* '()
-            clairn.script::*service-workers-loaded-from* nil)
+    (let ((saved (list clairn/script/worker::*service-worker-registrations*
+                       clairn/script/worker::*service-workers-loaded-from*)))
+      (setf clairn/script/worker::*service-worker-registrations* '()
+            clairn/script/worker::*service-workers-loaded-from* nil)
       (unwind-protect
            (let ((browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600
                                                        :scripting t)))
@@ -3501,10 +3501,10 @@ self.addEventListener('fetch', e => {
                        (browser-js browser "['ps', 'pi', 'pc', 'pn'].map(n => getComputedStyle(document.querySelector(n)).getPropertyValue('--d')).join()"))
              (is (null (requests-for log "https://a.test/s.css")))
              (is (requests-for log "https://a.test/net.css")))
-        (dolist (reg clairn.script::*service-worker-registrations*)
-          (clairn.script::make-redundant (clairn.script::registration-active reg)))
-        (setf clairn.script::*service-worker-registrations* (first saved)
-              clairn.script::*service-workers-loaded-from* (second saved))))))
+        (dolist (reg clairn/script/worker::*service-worker-registrations*)
+          (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))
+        (setf clairn/script/worker::*service-worker-registrations* (first saved)
+              clairn/script/worker::*service-workers-loaded-from* (second saved))))))
 
 #-(and clysm (not clysm-native))
 (deftest urls-in-a-style-sheet-have-the-sheet-as-referrer
