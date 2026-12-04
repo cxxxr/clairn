@@ -21,6 +21,7 @@
            #:cached-image #:clear-resource-cache #:collect-stylesheets #:controlled-response
            #:document-base-url #:document-site-for-cookies #:download-response
            #:download-response-filename #:download-response-response #:element-image-items
+           #:no-content-response
            #:element-image-url #:fetch-image #:fetch-image-resource #:fetch-resource #:finish-page
            #:layout-page #:load-images #:load-page #:load-page-from-string #:make-page
            #:note-client-window #:note-scroll-anchor #:page #:page-boxes #:page-data
@@ -514,6 +515,13 @@ fetched (several at a time)."
              (format stream "~A is a download"
                      (let ((url (clairn.net:response-url (download-response-response c))))
                        (if (stringp url) url (and url (clairn.url:url-string url))))))))
+
+(define-condition no-content-response (error)
+  ((status :initarg :status :reader no-content-response-status))
+  (:report (lambda (c stream)
+             (format stream "the response is ~D (no content)" (no-content-response-status c))))
+  (:documentation "LOAD-PAGE got a 204 or 205 response: HTML says it is no
+document, the navigation ends and the page that was shown stays."))
 
 (defparameter *image-types*
   '("image/png" "image/jpeg" "image/pjpeg" "image/jpg" "image/gif" "image/webp" "image/bmp"
@@ -1009,7 +1017,8 @@ has followed.")
 SCRIPTING its scripts run (see scripting.lisp); the caller then drives the
 event loop of the page (RUN-PAGE-LOOP, or the ticks of the window).
 Signals DOWNLOAD-RESPONSE when the response is a file to save, or when
-DOWNLOAD (a link's download attribute: T or a file name) says so.
+DOWNLOAD (a link's download attribute: T or a file name) says so, and
+NO-CONTENT-RESPONSE when it is a 204 or 205.
 REFERRER: the URL of the page that navigates (a link, a form, a script),
 NIL for a URL that the user gave.  RELOAD: the navigation reloads the page;
 HISTORY: it goes to an entry of the session history (what the fetch event
@@ -1060,6 +1069,9 @@ of a service worker sees)."
                               :method (and keep method) :body (and keep body)
                               :content-type (and keep content-type) :download download
                               :referrer referrer :reload reload :history history))))))
+    ;; (HTML: a 204 or 205 response is no document; the navigation ends)
+    (when (member (clairn.net:response-status response) '(204 205))
+      (error 'no-content-response :status (clairn.net:response-status response)))
     (when download
       (error 'download-response
              :response response

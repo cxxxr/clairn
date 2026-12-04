@@ -13,6 +13,7 @@
                 #:cached-image #:collect-stylesheets #:controlled-response #:document-base-url
                 #:document-site-for-cookies #:download-response #:download-response-filename
                 #:download-response-response #:element-image-url #:ensure-animation-hook
+                #:no-content-response
                 #:fetch-image #:fetch-resource #:finish-page #:frame-page-laid-out #:layout-page
                 #:load-images #:load-page #:load-page-with-scripts #:load-static-frames #:make-page
                 #:note-client-window #:note-scroll-anchor #:note-scroll-timelines #:page-boxes
@@ -2392,10 +2393,17 @@ scripts ask for meanwhile is followed."
             do (run-page-loop page :max-ms max-ms)
                (let ((pending (getf (page-data page) :pending-navigation)))
                  (unless pending (return))
-                 (clairn.script:destroy-window (page-window page))
-                 (setf page (apply #'load-page (first pending)
-                                   :width width :height height :scripting t
-                                   (loop for (k v) on (rest pending) by #'cddr
-                                         unless (member k '(:replace :download))
-                                           append (list k v)))))))
+                 (let ((next (handler-case
+                                 (apply #'load-page (first pending)
+                                        :width width :height height :scripting t
+                                        (loop for (k v) on (rest pending) by #'cddr
+                                              unless (member k '(:replace :download))
+                                                append (list k v)))
+                               ;; (a 204 or 205: the page stays)
+                               (no-content-response () nil))))
+                   (unless next
+                     (remf (page-data page) :pending-navigation)
+                     (return))
+                   (clairn.script:destroy-window (page-window page))
+                   (setf page next)))))
     page))

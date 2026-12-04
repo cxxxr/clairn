@@ -28,8 +28,8 @@
   (:export #:*block-popups* #:*following-hyperlink* #:attach-context #:browsing-context
            #:browsing-context-p #:close-window-from-script #:context-agent-cluster-keys
            #:context-by-script #:context-closed #:context-focus-fn #:context-link-click-fn
-           #:context-name #:context-window #:frame-current-window #:navigate-window
-           #:open-in-new-context
+           #:context-loading #:context-name #:context-window #:frame-current-window
+           #:navigate-window #:open-in-new-context
            #:context-opener #:element-target #:focus-window-from-script #:follow-hyperlink
            #:link-open-flags #:make-browsing-context #:navigate-target #:note-user-activation
            #:open-window-from-script #:target-self-p #:top-context #:user-activation-p
@@ -45,6 +45,9 @@
   (name "")                     ; window.name: it stays when the context navigates
   (opener nil)                  ; the window that opened the context, or NIL (noopener)
   (current (lambda () nil))     ; -> the window that the context shows now, or NIL
+  ;; the window of the document that the context loads (ATTACH-CONTEXT):
+  ;; its document is the active one while the browser makes the page
+  (loading nil)
   (proxy nil)                   ; its WindowProxy, made when a script first needs it
   (closed nil)                  ; true once the context is closed (or is being closed)
   (by-script nil)               ; opened by a script or a link: scripts may close it
@@ -79,8 +82,10 @@
   (window-context (top-window window)))
 
 (defun context-window (context)
-  "The window that CONTEXT shows now, or NIL."
-  (let ((window (funcall (context-current context))))
+  "The window that CONTEXT shows now (or whose document it loads), or NIL."
+  (let ((window (or (let ((loading (context-loading context)))
+                      (and loading (not (window-closed loading)) loading))
+                    (funcall (context-current context)))))
     (and window (not (window-closed window)) window)))
 
 (defun make-window-proxy (current)
@@ -199,7 +204,9 @@ use only some of it)."
 (defun attach-context (window context)
   "WINDOW is shown in the browsing context CONTEXT: its name, its opener.  Called before
 its scripts run."
-  (setf (wdata :context window) context)
+  (setf (wdata :context window) context
+        ;; (until the browser shows its page: then CONTEXT-CURRENT gives it)
+        (context-loading context) window)
   ;; (HTML: the popup sandboxing flag set of a context, from the document
   ;; that opened it, goes to each of its documents)
   (when (eq (context-sandbox-flags context) :unset)
@@ -215,7 +222,10 @@ its scripts run."
       ;; (also when it waits for the response of another URL, or got a 204)
       (let* ((document (window-document window))
              (url (or (document-url document) (window-url window))))
+        ;; (not about:srcdoc: a top-level one is an error page, of an
+        ;; opaque origin)
         (when (and url (not (stringp url)) (string= (clairn.url:url-scheme url) "about")
+                   (string/= (clairn.url:url-path-string url) "srcdoc")
                    (not (window-closed opener)))
           (setf (getf (node-plist document) :creator-origin) (window-origin opener)
                 (getf (node-plist document) :creator-key) (window-origin-key opener)
