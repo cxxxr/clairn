@@ -2081,6 +2081,7 @@ entries() { return this._list.map((p) => [p[0], p[1]])[Symbol.iterator](); }
 [Symbol.iterator]() { return this.entries(); }
 }
 def(\"FormData\", FormData);
+helpers.formDataOf = (form, submitter) => new FormData(form, submitter);
 helpers.formEntries = (form, submitter) => new FormData(form, submitter)._list.map((p) =>
 typeof p[1] === \"string\" ? p : [p[0], p[1].name, p[1]._bytes, p[1].type || \"application/octet-stream\"]);
 class Headers {
@@ -5399,7 +5400,8 @@ this._download = init.downloadRequest === undefined ? null : init.downloadReques
 this._info = init.info;
 this._uaTransition = !!init.hasUAVisualTransition;
 this._source = init.sourceElement === undefined ? null : init.sourceElement;
-eventStates.set(this, { state: \"none\", handlers: [], focusReset: undefined, scroll: undefined });
+eventStates.set(this, { state: \"none\", handlers: [], precommit: [], precommitPhase: false,
+focusReset: undefined, scroll: undefined });
 }
 get navigationType() { return this._type; }
 get destination() { return this._destination; }
@@ -5419,10 +5421,14 @@ if (!this._canIntercept) throw new DOMException(\"Failed to execute 'intercept' 
 if (!isDispatching(this)) throw new DOMException(\"Failed to execute 'intercept' on 'NavigateEvent': intercept() may only be called while the navigate event is being dispatched.\", \"InvalidStateError\");
 if (options === null || options === undefined) options = {};
 const handler = options.handler;
-if (handler !== undefined) {
-if (typeof handler !== \"function\") throw new TypeError(\"Failed to execute 'intercept' on 'NavigateEvent': The provided value is not a function.\");
-st.handlers.push(handler);
+if (handler !== undefined && typeof handler !== \"function\") throw new TypeError(\"Failed to execute 'intercept' on 'NavigateEvent': The provided value is not a function.\");
+const precommit = options.precommitHandler;
+if (precommit !== undefined) {
+if (typeof precommit !== \"function\") throw new TypeError(\"Failed to execute 'intercept' on 'NavigateEvent': The provided value is not a function.\");
+if (!this.cancelable) throw new DOMException(\"Failed to execute 'intercept' on 'NavigateEvent': Cannot use precommitHandler for non-cancelable navigations.\", \"InvalidStateError\");
+st.precommit.push(precommit);
 }
+if (handler !== undefined) st.handlers.push(handler);
 if (options.focusReset !== undefined) {
 const v = String(options.focusReset);
 if (v !== \"after-transition\" && v !== \"manual\") throw new TypeError(\"The provided value '\" + v + \"' is not a valid enum value of type NavigationFocusReset.\");
@@ -5442,6 +5448,47 @@ if (st.state !== \"committed\") throw new DOMException(\"Failed to execute 'scro
 processScroll(this, st);
 }
 }
+class NavigationPrecommitController {
+constructor(token, event, tracker) {
+if (token !== navToken) throw new TypeError(\"Illegal constructor\");
+this._event = event; this._tracker = tracker;
+}
+redirect(url, options = {}) {
+const e = this._event, st = eventStates.get(e);
+const fail = (m) => new DOMException(\"Failed to execute 'redirect' on 'NavigationPrecommitController': \" + m, \"InvalidStateError\");
+if (!$host.navActive()) throw fail(\"The document is not fully active.\");
+if (!st.precommitPhase) throw fail(\"redirect() may only be called before the navigation commits.\");
+if (e._type === \"reload\" || e._type === \"traverse\") throw fail(\"redirect() cannot be called for a \" + e._type + \" navigation.\");
+url = String(url);
+const resolved = $host.navResolve(url);
+if (resolved === null) throw new DOMException(\"Failed to execute 'redirect' on 'NavigationPrecommitController': Invalid URL '\" + url + \"'.\", \"SyntaxError\");
+if (!$host.navRewritable(resolved)) throw new DOMException(\"Failed to execute 'redirect' on 'NavigationPrecommitController': A navigation with URL '\" + resolved + \"' cannot be redirected to in a document with URL '\" + G.location.href + \"'.\", \"SecurityError\");
+if (options === null || options === undefined) options = {};
+let history = \"auto\";
+if (options.history !== undefined) {
+history = String(options.history);
+if (![\"auto\", \"push\", \"replace\"].includes(history))
+throw new TypeError(\"The provided value '\" + history + \"' is not a valid enum value of type NavigationHistoryBehavior.\");
+}
+let state, hasState = false;
+if (options.state !== undefined) { state = $host.navSerialize(options.state); hasState = true; }
+const t = this._tracker;
+if (hasState) {
+if (t) { t.state = state; t.hasState = true; }
+e._destination._getState = () => $host.navSerialize(state);
+}
+if (options.info !== undefined) { e._info = options.info; if (t) t.info = options.info; }
+if (history !== \"auto\") e._type = history;
+e._destination._url = resolved;
+}
+addHandler(handler) {
+const st = eventStates.get(this._event);
+if (!$host.navActive()) throw new DOMException(\"Failed to execute 'addHandler' on 'NavigationPrecommitController': The document is not fully active.\", \"InvalidStateError\");
+if (!st.precommitPhase) throw new DOMException(\"Failed to execute 'addHandler' on 'NavigationPrecommitController': addHandler() may only be called before the navigation commits.\", \"InvalidStateError\");
+if (typeof handler !== \"function\") throw new TypeError(\"Failed to execute 'addHandler' on 'NavigationPrecommitController': The provided value is not a function.\");
+st.handlers.push(handler);
+}
+}
 const sharedChecks = (e) => {
 if (!$host.navActive()) throw new DOMException(\"The document is not fully active.\", \"InvalidStateError\");
 if (!e.isTrusted) throw new DOMException(\"intercept() may only be called on a trusted event.\", \"SecurityError\");
@@ -5454,19 +5501,16 @@ $host.navScroll(e._type, e._destination._url);
 const finishEvent = (e, didFulfill) => {
 const st = eventStates.get(e);
 if (!st || st.state === \"none\" || st.state === \"finished\") { if (st) st.state = \"finished\"; return; }
-if ((st.state === \"committed\" || st.state === \"scrolled\") && st.focusReset !== \"manual\" && $host.navActive()) {
-const doc = G.document;
-const active = doc.activeElement;
-if (active === st.focusAtCommit && active && active !== doc.body && active !== doc.documentElement && typeof active.blur === \"function\")
-active.blur();
-}
+if ((st.state === \"committed\" || st.state === \"scrolled\") && st.focusReset !== \"manual\" && $host.navActive()
+&& $host.navFocusChanges() === st.focusChanges)
+$host.navFocusReset();
 if (didFulfill && st.state === \"committed\" && st.scroll !== \"manual\") processScroll(e, st);
 st.state = \"finished\";
 };
 const makeTracker = (info, state) => {
 const committed = deferred(), finished = deferred();
 markHandled(finished.promise);
-return { info, state, key: null, entry: null, committed, finished, finishedValue: false };
+return { info, state, hasState: false, key: null, entry: null, committed, finished, finishedValue: false };
 };
 const trackerResult = (t) => ({ committed: t.committed.promise, finished: t.finished.promise });
 const earlyError = (error) => {
@@ -5478,6 +5522,7 @@ let upcoming = null;                     // the upcoming non-traverse tracker
 const traverseTrackers = new Map();      // key -> tracker
 let ongoingTracker = null;
 let ongoingEvent = null;
+let crossDocument = null;
 let ongoingController = null;
 let transition = null;
 let theNavigation = null;
@@ -5500,15 +5545,17 @@ t.committed.reject(error);
 t.finished.reject(error);
 cleanUp(t);
 };
-const fireNavError = (nav, error) => {
+const fireNavError = (nav, error, ours) => {
 let info = [\"\", \"\", 0, 0];
-try { info = $host.navErrorInfo(error); } catch (e) { }
+if (ours) info = [String(error), String(G.location.href), 0, 0];
+else try { info = $host.navErrorInfo(error); } catch (e) { }
 const ev = new G.ErrorEvent(\"navigateerror\", { error, message: info[0], filename: info[1], lineno: info[2], colno: info[3] });
 $host.navDispatch(nav, ev);
 };
 const abortOngoing = (nav, error) => {
 const event = ongoingEvent;
 if (!event) return;
+const ours = !error;
 error = error || new DOMException(\"Navigation was aborted\", \"AbortError\");
 ongoingEvent = null;
 const controller = ongoingController;
@@ -5516,7 +5563,7 @@ ongoingController = null;
 if (isDispatching(event)) $host.navCancel(event);
 controller.abort(error);
 finishEvent(event, false);
-fireNavError(nav, error);
+fireNavError(nav, error, ours);
 if (ongoingTracker) rejectFinished(ongoingTracker, error);
 if (transition) { transition._finishedDeferred.reject(error); transition = null; }
 };
@@ -5577,6 +5624,7 @@ try { state = $host.navSerialize(options.state); } catch (e) { return earlyError
 }
 if (!$host.navActive()) return earlyError(new DOMException(\"Failed to execute 'navigate' on 'Navigation': Cannot navigate in a detached window.\", \"InvalidStateError\"));
 const tracker = makeTracker(options.info, hasState ? state : undefined);
+tracker.hasState = hasState;
 if (!disabled()) upcoming = tracker;
 $host.navNavigate(resolvedURL, history, hasState, state);
 if (upcoming === tracker) {
@@ -5594,6 +5642,7 @@ try { state = $host.navSerialize(options.state); } catch (e) { return earlyError
 }
 if (!$host.navActive()) return earlyError(new DOMException(\"Failed to execute 'reload' on 'Navigation': Cannot navigate in a detached window.\", \"InvalidStateError\"));
 const tracker = makeTracker(options.info, hasState ? state : undefined);
+tracker.hasState = hasState;
 if (!disabled()) upcoming = tracker;
 $host.navReload(hasState, state);
 if (upcoming === tracker) {
@@ -5647,6 +5696,7 @@ def(\"NavigationTransition\", NavigationTransition);
 def(\"NavigationActivation\", NavigationActivation);
 def(\"NavigationCurrentEntryChangeEvent\", NavigationCurrentEntryChangeEvent);
 def(\"NavigateEvent\", NavigateEvent);
+def(\"NavigationPrecommitController\", NavigationPrecommitController);
 const theNav = () => theNavigation || (theNavigation = new Navigation(navToken));
 defGetter(\"navigation\", theNav);
 helpers.navFire = (type, url, key, id, index, sameDocument, cancelable, canIntercept, userInitiated,
@@ -5664,7 +5714,7 @@ upcoming = null;
 ongoingTracker = tracker;
 let getState;
 if (type === \"traverse\") getState = () => $host.navGetState(id);
-else if (tracker && tracker.state !== undefined) { const s = tracker.state; getState = () => $host.navSerialize(s); }
+else if (tracker && tracker.hasState) { const s = tracker.state; getState = () => $host.navSerialize(s); }
 else if (type === \"reload\" && stateId !== null) getState = () => $host.navGetState(stateId);
 else getState = () => undefined;
 const destination = new NavigationDestination(navToken, url, type === \"traverse\" ? key : \"\", type === \"traverse\" ? id : \"\",
@@ -5687,19 +5737,26 @@ if (ongoingEvent !== event) {
 return st.state === \"none\" ? \"continue\" : \"cancel\";
 }
 const sameDocumentEnd = st.state !== \"none\" || sameDocument;
-if (st.state !== \"none\") {
-st.state = \"committed\";
-st.focusAtCommit = G.document ? G.document.activeElement : null;
+const intercepted = st.state !== \"none\";
+if (intercepted) {
+st.focusChanges = $host.navFocusChanges();
 const finished = deferred();
 markHandled(finished.promise);
 transition = new NavigationTransition(navToken, type, nav.currentEntry, finished.promise,
 tracker ? tracker.committed.promise : newResolved(undefined));
 transition._finishedDeferred = finished;
-if (type === \"push\" || type === \"replace\") $host.navUpdate(url, type, classicState);
-else if (type === \"reload\") $host.navUpdate(url, type, null);
 }
+const commit = () => {
+st.state = \"committed\";
+st.precommitPhase = false;
+const t = event._type, dest = event._destination._url;
+const hasState = !!(tracker && tracker.hasState);
+if (t === \"push\" || t === \"replace\") $host.navUpdate(dest, t, classicState, hasState, hasState ? tracker.state : undefined);
+else if (t === \"reload\") $host.navUpdate(dest, t, null, hasState, hasState ? tracker.state : undefined);
+};
+let run = null;
 if (sameDocumentEnd) {
-const run = () => {
+run = () => {
 if (ongoingEvent !== event) return;
 const promises = [];
 for (const h of st.handlers) {
@@ -5729,16 +5786,64 @@ if (transition) { transition._finishedDeferred.reject(reason); transition = null
 };
 for (const p of promises) pthen(p, () => { if (--remaining === 0) success(); }, failure);
 };
-if (type === \"traverse\" || st.state === \"none\") st.run = run;
+}
+if (intercepted && st.precommit.length > 0) {
+st.precommitPhase = true;
+const pc = new NavigationPrecommitController(navToken, event, tracker);
+const promises = st.precommit.map((h) => {
+try { return newResolved(h(pc)); } catch (e) { return rejected(e); }
+});
+let remaining = promises.length, done = false;
+const fulfilled = () => {
+if (done || ongoingEvent !== event || controller.signal.aborted || !$host.navActive()) return;
+done = true;
+if (type === \"traverse\") {
+st.state = \"committed\";
+st.precommitPhase = false;
+st.run = run;
+$host.navTraverseCommit(key);
+} else {
+commit();
+run();
+}
+};
+const failed = (reason) => {
+if (done || ongoingEvent !== event || controller.signal.aborted) return;
+done = true;
+st.precommitPhase = false;
+abortOngoing(nav, reason);
+};
+for (const p of promises) pthen(p, () => { if (--remaining === 0) fulfilled(); }, failed);
+return type === \"traverse\" ? \"defer\" : \"intercept\";
+}
+if (intercepted) {
+if (type === \"traverse\") st.state = \"committed\";
+else commit();
+}
+if (sameDocumentEnd) {
+if (type === \"traverse\" || !intercepted) st.run = run;
 else run();
-} else if (tracker) {
+} else {
+if (tracker) {
 cleanUp(tracker);
 if (ongoingTracker === tracker) ongoingTracker = null;
 }
+if (!intercepted && download === null) crossDocument = { controller, tracker };
+}
 if (!sameDocumentEnd) { ongoingEvent = null; ongoingController = null; }
-return st.state === \"none\" ? \"continue\" : \"intercept\";
+return intercepted ? \"intercept\" : \"continue\";
 };
-helpers.navStop = () => { if (ongoingEvent) abortOngoing(theNav()); };
+helpers.navStop = () => {
+if (ongoingEvent) { abortOngoing(theNav()); return; }
+const pending = crossDocument;
+crossDocument = null;
+if (!pending) return;
+$host.navStopLoad();
+const error = new DOMException(\"Navigation was aborted\", \"AbortError\");
+pending.controller.abort(error);
+fireNavError(theNav(), error, true);
+if (pending.tracker) rejectFinished(pending.tracker, error);
+};
 helpers.navCommitted = (type, fromId, disposed) => {
 const nav = theNav();
 const current = nav.currentEntry;

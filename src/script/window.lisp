@@ -21,7 +21,7 @@
                 #:microtask-checkpoint #:nan-p #:nullish #:num #:parse-params #:proxy-window
                 #:report-exception #:report-js-condition #:str #:target #:this-data #:watch-document
                 #:wclass #:with-window #:wrap)
-  (:import-from :clairn/script/events #:define-event-handlers #:event-js #:event-target-data
+  (:import-from :clairn/script/events #:retarget #:define-event-handlers #:event-js #:event-target-data
                 #:fire-event #:get-handler #:now-ms #:set-handler)
   (:import-from :clairn/script/node #:build-html-document #:destroy-window #:document-base
                 #:document-close #:document-open #:document-write
@@ -38,7 +38,7 @@
                 #:url-component #:url-with-component)
   (:import-from :clairn/script/style #:computed-style-object #:defer-lazy-image
                 #:finish-document-load #:frame-connected #:reselect-images)
-  (:import-from :clairn/script/context #:*following-hyperlink* #:add-sandbox-flags
+  (:import-from :clairn/script/context #:*following-hyperlink* #:*navigation-source* #:add-sandbox-flags
                 #:allowed-to-navigate-p #:close-window-from-script #:connected-frames
                 #:context-closed #:context-name #:current-url-string #:focus-window-from-script
                 #:navigate-to #:open-window-from-script #:origin-domain-document #:sandboxed-p
@@ -337,10 +337,26 @@ the NAV-ENTRY it goes to.  NIL: a new navigable.")
   "While navigation.navigate() or reload() navigates: the state it gives
 the new entry, in a list.  :NONE: none (another navigation).")
 
-(defun navigate-to (string &key replace download)
+(defun navigate-to (string &key replace download request)
   "location.href = STRING and the like.  DOWNLOAD: the download attribute of
-the link followed (the file is saved, the document stays)."
+the link followed (the file is saved, the document stays).  REQUEST: the
+method, body and content type of a form submitted (HOST-NAVIGATE).  The
+link or form that navigates: *NAVIGATION-SOURCE*."
   (let* ((window *window*)
+         (from *navigation-source*)
+         (*navigation-source* nil)
+         ;; (the navigate event: the link or form, the data of a form POST)
+         (event-keys (append (and (getf from :source) (not (wdata :scripts-off window))
+                                  ;; (retargeted against the document: one in
+                                  ;; a shadow tree is its host)
+                                  (list :source (wrap (retarget (getf from :source)
+                                                                (window-document window)))))
+                             (and (getf from :form-data)
+                                  (list :form-data (getf from :form-data)))))
+         ;; (HTML: a form of a document that has not completely loaded
+         ;; replaces the entry)
+         (replace (or replace (and (getf from :form) (not (wdata :scripts-off window))
+                                   (not (wdata :load-event-finished window)))))
          ;; (relative to the document of the script that asked: a parent
          ;; that navigates its frame names a URL of its own)
          (resolved (resolve-url string (window-document (or *entry-window* *calling-window* window))))
@@ -351,17 +367,19 @@ the link followed (the file is saved, the document stays)."
       ((string= (clairn.url:url-scheme url) "javascript")
        (navigate-to-javascript-url window resolved))
       (download
-       (unless (eq (navigation-fire-for window :push resolved :download (js-string download))
+       (unless (eq (apply #'navigation-fire-for window :push resolved
+                          :download (js-string download) event-keys)
                    :cancel)
          (funcall (host-navigate (window-host window)) resolved :download download)))
-      ((same-document-url-p url)
+      ((and (null request) (same-document-url-p url))
        (let* ((old (current-url-string))
               (same (string= old resolved))
               (kind (if (or replace same) :replace :push)))
          ;; the navigate event (Navigation API): it may cancel the
          ;; navigation or take it over
-         (when (eq (navigation-fire-for window kind resolved :same-document t
-                                                             :hash-change (not same))
+         (when (eq (apply #'navigation-fire-for window kind resolved :same-document t
+                                                                    :hash-change (not same)
+                          event-keys)
                    :continue)
            (cond (same (navigation-commit window :replace nil t))
                  (t
@@ -386,9 +404,12 @@ the link followed (the file is saved, the document stays)."
                             :fields (list "oldURL" (js-string old)
                                           "newURL" (js-string resolved)))))))))
       (t
-       (when (eq (navigation-fire-for window (if replace :replace :push) resolved) :continue)
+       (when (eq (apply #'navigation-fire-for window
+(if replace :replace :push)
+                        resolved event-keys)
+                 :continue)
          (navigation-pending-state window)
-         (funcall (host-navigate (window-host window)) resolved :replace replace))))))
+         (apply (host-navigate (window-host window)) resolved :replace replace request))))))
 
 (defun navigation-fire-for (window kind url &rest keys)
   "NAVIGATION-FIRE for a navigation of WINDOW that a script or the user
@@ -427,7 +448,11 @@ browsing context does nothing.)"
     (when (and *calling-window* (not (eq *calling-window* *window*))
                (not (allowed-to-navigate-p *calling-window* *window*)))
       (dom-throw "SecurityError" "Failed to set the 'href' property on 'Location': The current window does not have permission to navigate the target frame to '~A'." string))
-    (navigate-to url :replace replace)))
+    ;; (HTML: before the document has completely loaded, a script that the
+    ;; user did not start replaces the entry)
+    (navigate-to url :replace (or replace
+                                  (and (not (wdata :load-event-finished *window*))
+                                       (not (user-activation-p (or *entry-window* *window*))))))))
 
 ;; (HTML: Location is exotic; its prototype cannot be changed, and it
 ;; cannot be made non-extensible)
@@ -1463,6 +1488,10 @@ after the script whatever it gives."
          (generation (and element (getf (node-plist element) :frame-generation 0))))
     (when (and element parent)
       (with-window (parent) (frame-delays-load element)))
+    ;; (HTML navigate: the ongoing navigation of the Navigation API is
+    ;; aborted now, before the task that runs the URL)
+    (when (wdata :nav-history window)
+      (with-window (window) (call-helper "navStop")))
     (with-window (window)
       (queue-task
        (lambda ()

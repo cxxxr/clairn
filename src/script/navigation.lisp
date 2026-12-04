@@ -28,7 +28,8 @@
                 #:navigation-fire #:navigation-init #:navigation-pending-state #:navigation-reload
                 #:navigation-traverse-away #:navigation-url-update #:scroll-to-fragment
                 #:set-current-url #:url-rewritable-p #:window-nav-entry)
-  (:import-from :clairn/script/interaction #:navigation-traverse #:navigation-traverse-commit)
+  (:import-from :clairn/script/interaction #:navigation-focus-reset #:navigation-traverse
+                #:navigation-traverse-commit)
   (:import-from :clairn/dom #:document #:node-plist)
   (:import-from :clairn/js #:call-function #:js-condition #:js-string #:lisp-string #:property
                 #:value-to-boolean)
@@ -117,6 +118,7 @@ its navigable (a new one when NIL): KIND (:push, :replace, :reload,
                (nav-entry-document entry) document
                (nav-entry-origin entry) origin))))
     (setf (wdata :nav-history window) history
+          (wdata :nav-load-entry window) entry
           (wdata :nav-activation window)
           (list (and old (not (nav-entry-initial old))
                      (equal (nav-entry-origin old) origin)
@@ -128,10 +130,15 @@ its navigable (a new one when NIL): KIND (:push, :replace, :reload,
 (defun window-nav-history (window)
   (wdata :nav-history window))
 
-(defun window-nav-entry (window)
-  "The current NAV-ENTRY of WINDOW, or NIL."
+(defun window-nav-entry (window &optional load)
+  "The current NAV-ENTRY of WINDOW, or NIL.  LOAD: the one its document got
+as it was loaded instead (the scripts may have pushed others since)."
   (let ((history (and window (wdata :nav-history window))))
-    (and history (nav-history-current history))))
+    (and history
+         (if load
+             (let ((entry (wdata :nav-load-entry window)))
+               (and entry (find entry (nav-history-entries history)) entry))
+             (nav-history-current history)))))
 
 (defun navigation-origin-changed (window)
   "The origin of the document of WINDOW is known only now (the initial
@@ -205,7 +212,9 @@ the current one of its origin), and where the current one is in them."
   "Fire the navigate event of WINDOW for a navigation KIND to URL (a
 string); TARGET: the NAV-ENTRY of a traversal.  :CONTINUE (the navigation
 goes on), :INTERCEPT (the scripts took it over: for :push, :replace and
-:reload, done) or :CANCEL."
+:reload, done or to be done when its precommit handlers fulfill), :DEFER (a
+traversal that the scripts took over with precommit handlers: it is done
+again once they fulfill, navTraverseCommit) or :CANCEL."
   (if (navigation-disabled-p window)
       :continue
       (with-window (window)
@@ -230,6 +239,7 @@ goes on), :INTERCEPT (the scripts took it over: for :push, :replace and
                 (cond ((not (stringp result)) :continue)
                       ((string= (lisp-string result) "cancel") :cancel)
                       ((string= (lisp-string result) "intercept") :intercept)
+                      ((string= (lisp-string result) "defer") :defer)
                       (t :continue)))
             (js-condition (c) (report-js-condition c) :continue))))))
 
@@ -302,13 +312,17 @@ whose classic history state is CLASSIC-STATE; no event but currententrychange."
   "The user (or history.back()) goes to TARGET, an entry of the document of
 WINDOW: the navigate event, before anything changes.  False when it was
 canceled."
-  (or (null target)
-      (eq target (window-nav-entry window))
-      (not (eq (navigation-fire window :traverse (nav-entry-url target)
-                                :same-document t :target target
-                                :hash-change (traverse-hash-change-p window target)
-                                :cancelable (null (wdata :parent-window window)))
-               :cancel))))
+  (cond ((or (null target) (eq target (window-nav-entry window))) t)
+        ;; (the traversal again, after the precommit handlers: no event)
+        ((and (wdata :nav-traverse-again window)
+              (eq target (shiftf (wdata :nav-traverse-again window) nil)))
+         t)
+        (t
+         (not (member (navigation-fire window :traverse (nav-entry-url target)
+                                       :same-document t :target target
+                                       :hash-change (traverse-hash-change-p window target)
+                                       :cancelable (null (wdata :parent-window window)))
+                      '(:cancel :defer))))))
 
 (defun traverse-hash-change-p (window target)
   (let ((old (current-url window))
@@ -441,6 +455,22 @@ the navigate event (it cannot be canceled nor intercepted)."
 
 (defnative "navTraverse" ((key :str))
   ;; navigation.traverseTo(): to the nearest entry with KEY
+  (nav-traverse-to-key key)
+  :undefined)
+
+(defnative "navStopLoad" ()
+  ;; window.stop(): the navigation to another document that the browser
+  ;; is to do is not done (HOST-NAVIGATE with no URL)
+  (funcall (host-navigate (window-host *window*)) nil)
+  :undefined)
+
+(defnative "navTraverseCommit" ((key :str))
+  ;; the precommit handlers of a traversal to KEY fulfilled: it is done
+  ;; now, without the navigate event (NAVIGATION-TRAVERSE)
+  (nav-traverse-to-key key t)
+  :undefined)
+
+(defun nav-traverse-to-key (key &optional again)
   (let* ((window *window*)
          (history (wdata :nav-history window))
          (v (nav-history-entries history))
@@ -453,18 +483,30 @@ the navigate event (it cannot be canceled nor intercepted)."
                             (setf best j))
                        finally (return best))))
     (when target
+      (when again (setf (wdata :nav-traverse-again window) (aref v target)))
       (let ((go-to (host-history-go-to (window-host window))))
         (unless (and go-to (funcall go-to (aref v target)))
-          (funcall (host-history-go (window-host window)) (- target i)))))
-    :undefined))
+          (funcall (host-history-go (window-host window)) (- target i)))))))
 
-(defnative "navUpdate" ((url :str) (type :str) classic)
+(defnative "navUpdate" ((url :str) (type :str) classic has-state state)
   ;; the scripts intercepted a navigation: it is done within the document
-  (let ((window *window*))
+  ;; (HAS-STATE: the state that navigation.navigate() or reload() gave)
+  (let ((window *window*)
+        (*navigation-api-state* (if (value-to-boolean has-state) (list state) *navigation-api-state*)))
     (if (string= type "reload")
         (navigation-commit window :reload)
         (navigation-url-update window url (if (string= type "push") :push :replace) classic))
     :undefined))
+
+(defnative "navRewritable" ((url :str))
+  (jbool (url-rewritable-p (current-url-string) url)))
+
+(defnative "navFocusChanges" ()
+  (or (wdata :focus-changes *window*) 0))
+
+(defnative "navFocusReset" ()
+  (navigation-focus-reset *window*)
+  :undefined)
 
 (defnative "navDispatch" (target event)
   (let ((e (unwrap event)))

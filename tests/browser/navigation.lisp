@@ -121,3 +121,34 @@ addEventListener('popstate', () => log.push('popstate'));
     (browser-js browser "navigation.updateCurrentEntry({state: 7}); 1")
     (is-equal "change null p.html" (navigation-log browser))
     (is-equal "7 null" (browser-js browser "navigation.currentEntry.getState() + ' ' + history.state"))))
+
+#-(and clysm (not clysm-native))
+(deftest navigation-api-precommit-handler-and-redirect
+  ;; intercept() with precommitHandler: the commit waits for it; redirect()
+  ;; changes where the navigation goes; a traversal waits too, and a
+  ;; rejected one stays where it was
+  (with-navigation-browser (browser `(("https://a.test/p.html" "text/html" ,*navigation-log-script*)))
+    (browser-js browser "navigation.onnavigate = e => { if (e.navigationType !== 'traverse') e.intercept({precommitHandler: c => { log.push('pre ' + name(location.href)); c.redirect('#r', {state: 3}); }}); }; navigation.navigate('#i').committed.then(e => log.push('committed ' + name(e.url) + ' ' + e.getState())); 1")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "navigate push p.html#i true, pre p.html, change push p.html, handler, committed p.html#r 3, success"
+              (navigation-log browser))
+    (browser-js browser "navigation.onnavigate = e => e.intercept({precommitHandler: () => Promise.reject(new Error('x'))}); navigation.back().finished.catch(e => log.push('rejected ' + e.message)); 1")
+    ;; (the traversal, then the task that runs the precommit handler's promise)
+    (clairn.browser::browser-run-loop browser)
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "navigate traverse p.html true, error Error, rejected x" (navigation-log browser))
+    (is-equal "1 p.html#r" (browser-js browser "[navigation.currentEntry.index, name(location.href)].join(' ')"))))
+
+#-(and clysm (not clysm-native))
+(deftest navigation-api-navigate-event-of-forms-and-links
+  ;; a form submitted fires navigate with the submitter (or the form) as
+  ;; sourceElement and, for a POST, its formData; a link, the link
+  (with-navigation-browser (browser `(("https://a.test/p.html" "text/html"
+                                       ,(concatenate 'string *navigation-log-script*
+                                                "<form id=f method=post action=q.html><input name=n value=v><button id=b>b</button></form><a id=l href=#x>l</a>"))))
+    (browser-js browser "navigation.onnavigate = e => { e.preventDefault(); log.push([e.navigationType, name(e.destination.url), e.sourceElement && e.sourceElement.id, e.formData && e.formData.get('n')].join(' ')); }; f.requestSubmit(b); f.method = 'get'; f.requestSubmit(); l.click(); 1")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal (concatenate 'string "navigate push q.html false, push q.html b v, error AbortError, "
+                           "navigate push q.html?n=v false, push q.html?n=v f , error AbortError, "
+                           "navigate push p.html#x true, push p.html#x l , error AbortError")
+              (browser-js browser "log.join(', ')"))))

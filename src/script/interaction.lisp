@@ -4,7 +4,7 @@
 (defpackage :clairn/script/interaction
   (:use :cl :clairn.util)
   (:import-from :clairn/script/host #:*window* #:host #:host-element-metric #:host-element-rect
-                #:host-flush-layout #:host-navigate #:host-reveal #:host-row-edge-caret
+                #:host-flush-layout #:host-reveal #:host-row-edge-caret
                 #:host-scroll-position #:host-vertical-caret #:wdata #:window #:window-data
                 #:window-closed #:window-document #:window-focus #:window-host #:window-js)
   (:import-from :clairn/script/binding #:call-helper #:frame-tree-windows #:jbool #:jnum #:js-entry
@@ -35,7 +35,7 @@
                 #:make-style-decl #:parse-entries)
   (:import-from :clairn/script/context #:context-link-click-fn #:current-url-string
                 #:element-target #:follow-hyperlink #:link-open-flags #:navigate-target
-                #:navigate-to #:note-user-activation #:sandboxed-p #:target-self-p #:top-context)
+                #:*navigation-source* #:navigate-to #:note-user-activation #:sandboxed-p #:target-self-p #:top-context)
   (:import-from :clairn/script/window #:focus-fragment-target #:form-encode #:notify-popstate
                 #:run-javascript-url #:set-current-url)
   (:import-from :clairn/script/range #:char-offset-units #:contained-p #:control-selected-text
@@ -68,6 +68,7 @@
   (:export #:blur-focused #:caret-step #:choose-select-option #:close-select #:dispatch-key-event
            #:dispatch-mouse-event #:dispatch-simple-event #:file-paths #:fire-input-event
            #:focus-element #:focus-start #:keyboard-input #:manual-scroll-restoration-p
+           #:navigation-focus-reset
            #:notify-layout-done #:notify-resize #:notify-scroll #:open-select #:replace-selection
            #:run-animation-frames #:save-form-state #:select-option-labels #:set-caret
            #:set-hover-target #:take-hover-stale #:text-control-p #:user-choose-files #:user-click
@@ -413,9 +414,17 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
          (flet ((send (url &rest request)
                   ;; in the form's target (context.lisp): this window, a
                   ;; frame, another browsing context or a new one
-                  (let ((target (element-target form submitter)))
+                  (let ((target (element-target form submitter))
+                        ;; (the navigate event: the submitter or the form,
+                        ;; and for a POST the data)
+                        (*navigation-source*
+                          (list :source (or submitter form) :form t
+                                :form-data (if (and (string= method "post")
+                                                    (not (wdata :scripts-off window)))
+                                               (call-helper "formDataOf" (wrap form) (wrap submitter))
+                                               :null))))
                     (if (target-self-p window target)
-                        (apply (host-navigate (window-host window)) url request)
+                        (navigate-to url :request request)
                         (multiple-value-bind (noopener noreferrer)
                             (link-open-flags form target)
                           (apply #'navigate-target window target url
@@ -810,6 +819,8 @@ user last focused something with the pointer (and pressed no key since)."
             (logior (element-state element) clairn.css:+state-focus-visible+))
       (invalidate :state element :focus))
     (unless (eq old element)
+      ;; (the Navigation API asks whether the focus moved during a navigation)
+      (setf (wdata :focus-changes window) (1+ (or (wdata :focus-changes window) 0)))
       ;; (what is composed with an input method stays, as Chrome)
       (when (wdata :composition window)
         (finish-composition window))
@@ -911,6 +922,25 @@ focused when it can be; otherwise nothing is, and Tab goes on from it."
           (t
            (focus-element-1 nil)
            (set-focus-start element)))))
+
+;; (HTML, potentially reset the focus: after a navigation that the scripts
+;; of the Navigation API intercepted)
+(defun navigation-focus-reset (window)
+  "Move the focus of WINDOW to the autofocus delegate of its document, or
+its body, or its document element (the viewport when that cannot be
+focused); Tab goes on from there."
+  (with-window (window)
+    (let* ((document (window-document window))
+           (root (document-element document))
+           (target (or (and root
+                            (find-element root (lambda (e) (and (has-attribute e "autofocus")
+                                                                 (focusable-p e)))))
+                       (document-body document)
+                       root)))
+      (if (and target (focusable-p target) (focus-rendered-p target))
+          (focus-element-1 target)
+          (focus-element-1 nil))
+      (when target (set-focus-start target)))))
 
 (defun focus-if-focusable (element &optional (scroll t))
   "element.focus(): nothing happens when ELEMENT cannot be focused."
@@ -2481,6 +2511,10 @@ its NAV-ENTRY).  As HTML (traverse the history): the navigate event first,
 which may cancel it (then NIL); popstate fires now, before the window
 restores the scroll; hashchange is a task, so it sees the restored scroll."
   (unless (navigation-traverse window nav-target)
+    ;; (the microtasks of the event (its precommit handlers, the promises
+    ;; of a canceled traversal) run in a task, after the browser has put
+    ;; the history back)
+    (with-window (window) (queue-task (lambda () nil)))
     (return-from notify-popstate nil))
   (with-window (window)
     (let ((old (current-url-string)))

@@ -25,7 +25,7 @@
                 #:element-local-name #:element-p #:get-attribute #:node-plist)
   (:import-from :clairn/js #:define-accessor #:define-property #:js-object-p #:make-function)
   (:import-from :clairn/url)
-  (:export #:*block-popups* #:*following-hyperlink* #:attach-context #:browsing-context
+  (:export #:*block-popups* #:*following-hyperlink* #:*navigation-source* #:attach-context #:browsing-context
            #:browsing-context-p #:close-window-from-script #:context-agent-cluster-keys
            #:context-by-script #:context-closed #:context-focus-fn #:context-link-click-fn
            #:context-loading #:context-name #:context-window #:frame-current-window
@@ -312,10 +312,8 @@ URL, as location.href = URL in it."
         (with-window (window) (apply #'navigate-in-self url keys)))))
 
 (defun navigate-in-self (url &key method body content-type replace)
-  (if method
-      (funcall (host-navigate (window-host *window*)) url
-               :method method :body body :content-type content-type)
-      (navigate-to url :replace replace)))
+  (navigate-to url :replace replace
+                   :request (and method (list :method method :body body :content-type content-type))))
 
 (defun open-in-new-context (window url &key name noopener noreferrer background method body
                                             content-type)
@@ -408,10 +406,18 @@ implies noopener unless rel=opener."
 navigates by a link before its load event ends is not replaced
 (FRAME-NAVIGATION-HISTORY).")
 
+(defvar *navigation-source* nil
+  "While a link is followed or a form submitted: a plist, :SOURCE the
+element (the sourceElement of the navigate event, Navigation API),
+:FORM-DATA (a FormData, or :NULL) and :FORM (from a form: before its
+document has loaded, the navigation replaces the entry).  NAVIGATE-TO
+takes it.")
+
 (defun follow-hyperlink (element url &key user-new-context)
   "Follow the link ELEMENT (a or area) to URL (resolved), in its target."
   (let ((target (element-target element))
-        (*following-hyperlink* t))
+        (*following-hyperlink* t)
+        (*navigation-source* (list :source element)))
     (multiple-value-bind (noopener noreferrer) (link-open-flags element target)
       (navigate-target *window* target url
                        :noopener noopener :noreferrer noreferrer
