@@ -19,15 +19,8 @@ scripts/native-build && scripts/clairn-native open URL  # ネイティブ版
 ## 決まり
 
 - **clysm と SBCL の両方で動くこと。** 中核のコードは ANSI Common Lisp だけで書く。処理系やホストに依存するものは `src/platform/` に置く。
-- clysm の fixnum は 31 ビット。ビット演算や乗算で 2^29 を超えうる値を fixnum と宣言しない。
-- 文字の大小変換は ASCII だけを対象にする(`ascii-downcase` など)。`string-equal` や `char-downcase` を HTML/CSS の名前に使わない。
-- 深い再帰を避ける。DOM の走査はループで書く(`do-descendants`)。Wasm のスタックは浅い。
-- 入力は `(unsigned-byte 8)` のベクタで受け、`clairn.encoding` でデコードする。ストリームの external-format に頼らない。
 - 1 つのファイルが 1 つのパッケージを定義する(決まりは `docs/packages.md`)。
 - 依存ライブラリは増やさない。
-- テストは `clairn.test`(`deftest`、`is`、`is-equal`)で書き、`clairn.asd` の `clairn/tests`(アプリは `clairn/app-tests`)の `:depends-on` に加える。
-- CL のシンボルと同じ名前でテストやローカル関数を作らない(`labels`、`phase` など)。
-- `clairn.util` が export している名前(`index`、`concat`、`while` など)を別のファイルで定義しない(上書きになる)。必要なら `:shadow` する。
 - コミットの前に `scripts/test-sbcl` と `scripts/lint` を通す。区切りごとに main にコミットして push する。コミットメッセージは日本語。
 
 ## コアとアプリ
