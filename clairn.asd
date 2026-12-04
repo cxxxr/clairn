@@ -68,7 +68,8 @@
                "clairn-tests/media/demux" "clairn-tests/media/vp8"
                "clairn-tests/media/av1-intra"
                "clairn-tests/media/av1-transform"
-               "clairn-tests/media/av1-mvpred"))
+               "clairn-tests/media/av1-mvpred"
+               "clairn-tests/media/av1-postfilter"))
 
 (defsystem "clairn/crypto-tests"
   :depends-on ("clairn/crypto"
