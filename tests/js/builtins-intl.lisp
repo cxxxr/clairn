@@ -3,7 +3,14 @@
 ;;;; The expected texts are what Node.js 24 prints (TZ=Asia/Tokyo), which is
 ;;;; the local zone of the tests.
 
-(in-package :clairn.js.tests)
+(defpackage :clairn-tests/js/builtins-intl
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn-tests/js/builtins-json #:def-jdi-test)
+  (:import-from :clairn-tests/js/unicode #:js)
+  (:import-from :clairn/js/builtins-date)
+  (:import-from :clairn/js/builtins-intl))
+
+(in-package :clairn-tests/js/builtins-intl)
 
 (defun intl-dtf (locale options)
   (js (format nil "new Intl.DateTimeFormat('~A', ~A).format(new Date(2024, 0, 5, 13, 4, 5, 678))"

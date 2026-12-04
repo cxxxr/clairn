@@ -2,7 +2,14 @@
 ;;;; SBCL only (the pixels come from the SBCL canvas; page-pixel is in
 ;;;; stacking.lisp).
 
-(in-package :clairn.browser.tests)
+(defpackage :clairn-tests/browser/media
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/browser/window #:browser-js #:open-test-browser #:page-pixel)
+  (:import-from :clairn/browser)
+  (:import-from :clairn/canvas)
+  (:import-from :clairn/platform))
+
+(in-package :clairn-tests/browser/media)
 
 (defparameter +blue-poster+
   "data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22100%22 height=%22100%22%3E%3Crect width=%22100%22 height=%22100%22 fill=%22blue%22/%3E%3C/svg%3E")

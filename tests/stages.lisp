@@ -1,9 +1,11 @@
 ;;;; Tests of the time counted for each stage (src/stages.lisp).
 
-(defpackage :clairn.tests.stages
-  (:use :cl :clairn.test :clairn.stages))
+(defpackage :clairn-tests/stages
+  (:use :cl :clairn.test)
+  (:import-from :clairn/stages #:*clock* #:reset-stage-times #:stage-times #:with-stage
+                              #:without-stages))
 
-(in-package :clairn.tests.stages)
+(in-package :clairn-tests/stages)
 
 (defmacro with-fake-clock ((advance) &body body)
   "Run BODY with a clock that moves only when (ADVANCE MS) is called."

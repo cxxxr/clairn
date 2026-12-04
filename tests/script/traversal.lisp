@@ -1,7 +1,12 @@
 ;;;; Traversal, ranges, the selection and aborting (written in Lisp:
 ;;;; src/script/traversal.lisp and range.lisp).
 
-(in-package :clairn.script.tests)
+(defpackage :clairn-tests/script/traversal
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/script/support #:js #:js-all #:make-test-window)
+  (:import-from :clairn/script))
+
+(in-package :clairn-tests/script/traversal)
 
 (defparameter *range-page*
   "<!doctype html><body><div id=d><p id=p1>Hello <b id=b>bold</b> world</p><p id=p2>second</p><!--c--></div></body>")

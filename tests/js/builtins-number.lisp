@@ -1,7 +1,11 @@
 ;;;; Tests of the built-ins: Number, BigInt, the global functions on numbers and URIs.
 ;;;; The expected values are those of Node.js (V8).
 
-(in-package :clairn.js.tests)
+(defpackage :clairn-tests/js/builtins-number
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn-tests/js/unicode #:js))
+
+(in-package :clairn-tests/js/builtins-number)
 
 (deftest builtins-number-constructor
   (is-equal "'31,12,10,0,0,5,NaN,0,1000,3,NaN,1,7'"

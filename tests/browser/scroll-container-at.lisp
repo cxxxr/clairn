@@ -4,13 +4,18 @@
 ;;;; box finds (the walk it had before, kept here), in the same order.
 ;;;; Laying out needs fonts: SBCL and the native program only.
 
-(defpackage :clairn.browser.scroll-container-at-tests
+(defpackage :clairn-tests/browser/scroll-container-at
   (:use :cl :clairn.test)
-  (:import-from :clairn.browser
-                #:make-browser #:browser-show-document #:browser-document #:browser-settle
-                #:make-blank-document #:browser-page))
+  (:import-from :clairn/browser #:browser-document #:browser-page #:browser-settle
+                               #:browser-show-document #:make-blank-document #:make-browser)
+  (:import-from :clairn/css)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/layout)
+  (:import-from :clairn/layout/dump)
+  (:import-from :clairn/script)
+  (:import-from :clairn/script/element))
 
-(in-package :clairn.browser.scroll-container-at-tests)
+(in-package :clairn-tests/browser/scroll-container-at)
 
 (defun walk-scroll-containers (viewport x y)
   "The scroll containers at X, Y, innermost first, found by going over every

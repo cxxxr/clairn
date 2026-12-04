@@ -1,6 +1,18 @@
 ;;;; Dedicated and shared workers: a realm of their own, messages both ways, errors.
 
-(in-package :clairn.script.tests)
+(defpackage :clairn-tests/script/worker
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/script/support #:js #:js-all)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/loop)
+  (:import-from :clairn/net)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/script)
+  (:import-from :clairn/script/cache)
+  (:import-from :clairn/script/worker)
+  (:import-from :clairn/url))
+
+(in-package :clairn-tests/script/worker)
 
 (defparameter *worker-page*
   "<!doctype html><body><script>

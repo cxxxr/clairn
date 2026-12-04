@@ -1,7 +1,12 @@
-(defpackage :clairn.tests.url
-  (:use :cl :clairn.test :clairn.url :clairn.util))
+(defpackage :clairn-tests/url
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn/url #:parse-url #:url #:url-fragment #:url-host #:url-p #:url-path
+                           #:url-port #:url-query #:url-scheme #:url-string #:url-username)
+  (:import-from :clairn/encoding)
+  (:import-from :clairn/json)
+  (:import-from :clairn/platform))
 
-(in-package :clairn.tests.url)
+(in-package :clairn-tests/url)
 
 (deftest parse-basic
   (let ((u (parse-url "HTTPS://User:Pw@Example.COM:8080/a/./b/../c?x=1#frag")))

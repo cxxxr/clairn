@@ -2,10 +2,19 @@
 ;;;; SBCL the rasterizer draws no text and Clairn draws it over the
 ;;;; picture; on clysm the host draws it (and the tests have no canvas).
 
-(defpackage :clairn.svg-text.tests
-  (:use :cl :clairn.test))
+(defpackage :clairn-tests/browser/svg-text
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/browser/window)
+  (:import-from :clairn/browser/media)
+  (:import-from :clairn/browser/svg-filter)
+  (:import-from :clairn/browser/svg-image)
+  (:import-from :clairn/browser/svg-text)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/html)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/util))
 
-(in-package :clairn.svg-text.tests)
+(in-package :clairn-tests/browser/svg-text)
 
 (defparameter +badge+
   ;; as shields.io writes it: font-size 110 scaled by .1, a textLength,
@@ -73,13 +82,13 @@
 ;;; ---- inline <svg>: its size and viewport
 
 (defun open-svg-page (html)
-  (clairn.browser.tests::open-test-browser html))
+  (clairn-tests/browser/window::open-test-browser html))
 
 (defun svg-pixel (browser x y)
-  (clairn.browser.tests::window-pixel browser x y))
+  (clairn-tests/browser/window::window-pixel browser x y))
 
 (defun svg-js (browser source)
-  (clairn.browser.tests::browser-js browser source))
+  (clairn-tests/browser/window::browser-js browser source))
 
 #-(and clysm (not clysm-native))
 (deftest svg-size-attributes-are-css-lengths

@@ -2,15 +2,15 @@
 ;;;; clips and layers that lie partly or wholly outside the canvas.  On
 ;;;; clysm the canvas is the Electron shell's, which the tests do not have.
 
-(defpackage :clairn.canvas.tests
+(defpackage :clairn-tests/browser/canvas
   (:use :cl :clairn.test)
-  (:import-from :clairn.platform
-   #:make-canvas #:canvas-width #:canvas-height #:canvas-pixels #:make-image
-   #:canvas-push-clip #:canvas-pop-clip #:canvas-push-layer #:canvas-pop-layer
-   #:canvas-fill-rect #:canvas-fill-rounded-rect #:canvas-fill-gradient
-   #:canvas-draw-image #:canvas-fill-mask #:canvas-draw-transformed))
+  (:import-from :clairn/platform #:canvas-draw-image #:canvas-draw-transformed
+                                #:canvas-fill-gradient #:canvas-fill-mask #:canvas-fill-rect
+                                #:canvas-fill-rounded-rect #:canvas-height #:canvas-pixels
+                                #:canvas-pop-clip #:canvas-pop-layer #:canvas-push-clip
+                                #:canvas-push-layer #:canvas-width #:make-canvas #:make-image))
 
-(in-package :clairn.canvas.tests)
+(in-package :clairn-tests/browser/canvas)
 
 (defparameter +canvas-width+ 40)
 (defparameter +canvas-height+ 30)

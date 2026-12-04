@@ -3,18 +3,26 @@
 ;;;; and that get the events.  Laying out needs fonts: SBCL and the native
 ;;;; program only.
 
-(defpackage :clairn.browser.native-element-tests
+(defpackage :clairn-tests/browser/native-element
   (:use :cl :clairn.test)
-  (:import-from :clairn.browser
-                #:make-browser #:browser-show-document #:browser-document #:browser-event
-                #:browser-settle #:browser-draw #:make-blank-document #:browser-page
-                #:browser-window-of-page #:native-element-font #:native-focused-element)
-  (:import-from :clairn.native-element
-                #:attach-native-element #:detach-native-element #:native-invalidate
-                #:native-size-changed #:native-paint #:native-intrinsic-size #:native-event
-                #:native-rect #:native-text))
+  (:import-from :clairn/browser #:browser-document #:browser-draw #:browser-event #:browser-page
+                               #:browser-settle #:browser-show-document #:browser-window-of-page
+                               #:make-blank-document #:make-browser #:native-element-font
+                               #:native-focused-element)
+  (:import-from :clairn/native-element #:attach-native-element #:detach-native-element
+                                      #:native-event #:native-intrinsic-size #:native-invalidate
+                                      #:native-paint #:native-rect #:native-size-changed
+                                      #:native-text)
+  (:import-from :clairn/browser/scripting)
+  (:import-from :clairn/browser/window)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/layout)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/script)
+  (:import-from :clairn/script/element)
+  (:import-from :clairn/script/interaction))
 
-(in-package :clairn.browser.native-element-tests)
+(in-package :clairn-tests/browser/native-element)
 
 ;;; An object that paints a rectangle of its color at 5, 5 (20 x 10) and
 ;;; one that goes out of its box, counts its paintings and keeps its events.

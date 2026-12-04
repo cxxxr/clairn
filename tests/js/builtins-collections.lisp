@@ -4,7 +4,11 @@
 ;;;; Node.js (V8) and checked against the specification.  The scripts of
 ;;;; one test share the global object, and the microtasks run after each.
 
-(in-package :clairn.js.tests)
+(defpackage :clairn-tests/js/builtins-collections
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn-tests/js/unicode #:js))
+
+(in-package :clairn-tests/js/builtins-collections)
 
 (deftest collections-map-basics
   (is-equal "'ok'"

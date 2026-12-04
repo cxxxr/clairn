@@ -1,6 +1,16 @@
 ;;;; Tests of the engine as a whole: scripts and their results.
 
-(in-package :clairn.js.tests)
+(defpackage :clairn-tests/js/engine
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn-tests/js/unicode #:js)
+  (:import-from :clairn/js/builtins-global)
+  (:import-from :clairn/js/eval)
+  (:import-from :clairn/js/promise)
+  (:import-from :clairn/js/realm)
+  (:import-from :clairn/js/unicode)
+  (:export #:*test-realm*))
+
+(in-package :clairn-tests/js/engine)
 
 (defvar *test-realm* nil)
 

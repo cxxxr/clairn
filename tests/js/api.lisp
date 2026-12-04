@@ -1,6 +1,20 @@
 ;;;; Tests of the embedding API and of modules.
 
-(in-package :clairn.js.tests)
+(defpackage :clairn-tests/js/api
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn/js #:call-function #:catching-js-exceptions #:construct #:define-accessor
+                          #:define-host-class #:define-method #:delete-property #:evaluate
+                          #:evaluate-module #:exception-location #:global-object #:has-property-p
+                          #:host-class-constructor #:host-class-prototype #:host-instance-p
+                          #:host-object-data #:interrupt-hook #:invoke-method #:js-array-to-list
+                          #:js-condition #:js-condition-message #:js-condition-value #:js-string
+                          #:lisp-string #:make-host-object #:make-js-array #:make-js-object
+                          #:make-realm #:module-loader #:own-property-names #:property #:realm-hook
+                          #:run-jobs #:step-budget #:throw-js-error #:type-of-value
+                          #:value-to-number #:with-realm)
+  (:import-from :clairn/js/float))
+
+(in-package :clairn-tests/js/api)
 
 (defmacro with-fresh-realm ((realm) &body body)
   `(let ((,realm (make-realm)))

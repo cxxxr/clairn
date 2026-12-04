@@ -3,14 +3,17 @@
 ;;;; in Lisp, with listeners of Lisp (docs/gui-engine.md 5.2).  Laying out
 ;;;; needs fonts: SBCL and the native program only.
 
-(defpackage :clairn.browser.lisp-document-tests
+(defpackage :clairn-tests/browser/lisp-document
   (:use :cl :clairn.test)
-  (:import-from :clairn.browser
-                #:make-browser #:browser-show-document #:browser-set-app-sheets
-                #:browser-document #:browser-window-of-page #:browser-event #:browser-settle
-                #:browser-draw #:make-blank-document))
+  (:import-from :clairn/browser #:browser-document #:browser-draw #:browser-event
+                               #:browser-set-app-sheets #:browser-settle #:browser-show-document
+                               #:browser-window-of-page #:make-blank-document #:make-browser)
+  (:import-from :clairn/browser/window)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/script))
 
-(in-package :clairn.browser.lisp-document-tests)
+(in-package :clairn-tests/browser/lisp-document)
 
 (defun lisp-browser (&rest sheets)
   "A browser of 400x300 showing a blank document with SHEETS."

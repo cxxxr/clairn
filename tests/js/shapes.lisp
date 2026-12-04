@@ -2,7 +2,12 @@
 ;;;; (arguments, iterator results, functions, regexps) must not depend on
 ;;;; how many transitions the program gave the shared root shapes.
 
-(in-package :clairn.js.tests)
+(defpackage :clairn-tests/js/shapes
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn-tests/js/engine #:*test-realm*)
+  (:import-from :clairn-tests/js/unicode #:js))
+
+(in-package :clairn-tests/js/shapes)
 
 (defun js-after-fill (make text &optional (setup ""))
   "The value of the script TEXT in a fresh realm, run after SETUP and after

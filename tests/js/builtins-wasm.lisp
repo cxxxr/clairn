@@ -2,7 +2,11 @@
 ;;;; were recorded from Chrome; the others follow the specification (the
 ;;;; modules are assembled byte by byte in the scripts).
 
-(in-package :clairn.js.tests)
+(defpackage :clairn-tests/js/builtins-wasm
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn-tests/js/unicode #:js))
+
+(in-package :clairn-tests/js/builtins-wasm)
 
 (deftest wasm-memory
   (is-equal "'ok'"

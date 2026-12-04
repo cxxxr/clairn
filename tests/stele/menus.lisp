@@ -7,17 +7,19 @@
 ;;;; window come (APPLICATION-EVENT).  Pointing lays out, which needs fonts:
 ;;;; SBCL (scripts/ui-sbcl --main) and the native program.
 
-(defpackage :stele.menus-tests
+(defpackage :clairn-tests/stele/menus
   (:use :cl :clairn.test)
-  (:import-from :stele/window
-                #:make-application #:application-event #:application-browser
-                #:application-backend #:application-flush #:with-application)
   (:import-from :stele/backend #:backend-document #:backend-errors #:element-rect)
-  (:import-from :stele/menus
-                #:state-levels #:state-bar #:level-kind #:level-x #:level-y
-                #:level-width #:level-height))
+  (:import-from :stele/menus #:level-height #:level-kind #:level-width #:level-x #:level-y
+                            #:state-bar #:state-levels)
+  (:import-from :stele/window #:application-backend #:application-browser #:application-event
+                             #:application-flush #:make-application #:with-application)
+  (:import-from :clairn/browser)
+  (:import-from :clairn/css)
+  (:import-from :clairn/dom)
+  (:import-from :stele/ui))
 
-(in-package :stele.menus-tests)
+(in-package :clairn-tests/stele/menus)
 
 (stele/ui:defstate *log* '() "What the items did, the latest first.")
 (stele/ui:defstate *saved* t)

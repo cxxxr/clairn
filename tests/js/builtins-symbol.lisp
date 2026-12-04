@@ -1,7 +1,11 @@
 ;;;; Tests of the built-ins: Symbol and Boolean.
 ;;;; The expected values are those of Node.js (V8).
 
-(in-package :clairn.js.tests)
+(defpackage :clairn-tests/js/builtins-symbol
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn-tests/js/unicode #:js))
+
+(in-package :clairn-tests/js/builtins-symbol)
 
 (deftest builtins-symbol-constructor
   (is-equal "'Symbol(x)Symbol()dundefined0'"

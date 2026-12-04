@@ -3,7 +3,15 @@
 ;;;; checkerboard); the sums are of the planes that Chrome's VideoDecoder
 ;;;; made of it, so the decoder has to match libvpx to the bit.
 
-(in-package :clairn.tests.media)
+(defpackage :clairn-tests/media/vp8
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn-tests/media/demux #:media-file)
+  (:import-from :clairn/media #:media-frames)
+  (:import-from :clairn/platform #:read-file-octets)
+  (:import-from :clairn/media/container)
+  (:import-from :clairn/media/vp8))
+
+(in-package :clairn-tests/media/vp8)
 
 (defun vp8-pixel (rgba width x y)
   (let ((o (* 4 (+ x (* y width)))))

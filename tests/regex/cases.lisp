@@ -1,10 +1,18 @@
 ;;;; clairn.regex against V8: tests/data/regex-cases.json, made by
 ;;;; scripts/gen-regex-tests.js.
 
-(defpackage :clairn.tests.regex
-  (:use :cl :clairn.test :clairn.regex :clairn.util))
+(defpackage :clairn-tests/regex/cases
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn/regex #:compile-regex #:regex #:regex-match #:regex-syntax-error)
+  (:import-from :clairn/encoding)
+  (:import-from :clairn/json)
+  (:import-from :clairn/platform)
+  (:export #:utf16)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; regex.lisp (which imports them from here).
+  (:export #:match))
 
-(in-package :clairn.tests.regex)
+(in-package :clairn-tests/regex/cases)
 
 (defun utf16 (string)
   "STRING with each character outside the BMP as a surrogate pair."

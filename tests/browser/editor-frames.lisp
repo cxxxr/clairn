@@ -4,13 +4,30 @@
 ;;;; of styling, laying out and finding again all of the page.  Laying out
 ;;;; needs fonts: SBCL and the native program only.
 
-(defpackage :clairn.browser.editor-frames-tests
+(defpackage :clairn-tests/browser/editor-frames
   (:use :cl :clairn.test)
-  (:import-from :clairn.browser
-                #:make-browser #:browser-show-document #:browser-document #:browser-settle
-                #:make-blank-document #:browser-page))
+  (:import-from :clairn/browser #:browser-document #:browser-page #:browser-settle
+                               #:browser-show-document #:make-blank-document #:make-browser)
+  (:import-from :clairn/browser/loader)
+  (:import-from :clairn/browser/scripting)
+  (:import-from :clairn/browser/window)
+  (:import-from :clairn/css)
+  (:import-from :clairn/css/style)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/html)
+  (:import-from :clairn/layout)
+  (:import-from :clairn/layout/block)
+  (:import-from :clairn/layout/tree)
+  (:import-from :clairn/paint)
+  (:import-from :clairn/paint/paint)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/script)
+  (:import-from :clairn/script/element)
+  (:import-from :clairn/script/host)
+  (:import-from :clairn/script/range)
+  (:import-from :clairn/util))
 
-(in-package :clairn.browser.editor-frames-tests)
+(in-package :clairn-tests/browser/editor-frames)
 
 (defun editor-browser (sheet html)
   "A browser of 600x400 showing HTML (the body's inner HTML) styled by SHEET."

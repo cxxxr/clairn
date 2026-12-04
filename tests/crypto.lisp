@@ -2,10 +2,20 @@
 ;;;; RFC 4231, 6070, 5869, FIPS 197, the GCM paper, RFC 3394, 6979, 8032,
 ;;;; 7748) and signatures that Chrome made.
 
-(defpackage :clairn.crypto.tests
-  (:use :cl :clairn.test :clairn.crypto))
+(defpackage :clairn-tests/crypto
+  (:use :cl :clairn.test)
+  (:import-from :clairn/crypto #:aes-cbc-decrypt #:aes-cbc-encrypt #:aes-ctr #:aes-gcm-decrypt
+                              #:aes-gcm-encrypt #:aes-kw-unwrap #:aes-kw-wrap #:curve-by-name
+                              #:decode-pkcs8 #:decode-spki #:digest #:ec-generate #:ec-public-key
+                              #:ec-valid-point-p #:ecdsa-sign #:ecdsa-verify #:ed25519-public-key
+                              #:ed25519-sign #:ed25519-verify #:encode-pkcs8 #:encode-spki #:hkdf
+                              #:hmac #:pbkdf2 #:random-octets #:rsa-generate #:rsa-oaep-decrypt
+                              #:rsa-oaep-encrypt #:rsa-pkcs1-sign #:rsa-pkcs1-verify #:rsa-pss-sign
+                              #:rsa-pss-verify #:x25519)
+  (:import-from :clairn/crypto/aes)
+  (:import-from :clairn/crypto/pk))
 
-(in-package :clairn.crypto.tests)
+(in-package :clairn-tests/crypto)
 
 (defun hex-octets (&rest strings)
   (let* ((s (apply #'concatenate 'string strings))

@@ -4,13 +4,13 @@
 ;;;; the same name elsewhere in ASDF's search (#303).  Each test writes its
 ;;;; projects in a temporary directory.  SBCL only (stele/dev).
 
-(defpackage :stele.project-tests
+(defpackage :clairn-tests/stele/project
   (:use :cl :clairn.test)
-  (:import-from :stele/project
-                #:find-project #:project-source-files #:project-css-files
-                #:project-directory))
+  (:import-from :stele/project #:find-project #:project-css-files #:project-directory
+                              #:project-source-files)
+  (:import-from :uiop/driver))
 
-(in-package :stele.project-tests)
+(in-package :clairn-tests/stele/project)
 
 (defun write-text (path text)
   (ensure-directories-exist path)

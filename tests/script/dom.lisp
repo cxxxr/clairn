@@ -1,6 +1,12 @@
 ;;;; Nodes, elements, collections, attributes, styles.
 
-(in-package :clairn.script.tests)
+(defpackage :clairn-tests/script/dom
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/script/support #:js-all)
+  (:import-from :clairn/platform)
+  (:export #:fonts-available-p))
+
+(in-package :clairn-tests/script/dom)
 
 (defparameter *page*
   "<!doctype html><html><head><title>Test  page</title>

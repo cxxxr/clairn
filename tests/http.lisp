@@ -1,7 +1,20 @@
-(defpackage :clairn.tests.http
-  (:use :cl :clairn.test :clairn.net :clairn.util))
+(defpackage :clairn-tests/http
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn/net #:*cookie-jar* #:*http-transport* #:*profile-directory*
+                           #:blob-url-entry #:clear-preflight-cache #:content-type-charset
+                           #:cookie-header-for #:fetch #:frame-site-for-cookies #:http-error
+                           #:make-response #:parse-response #:prescan-meta-charset #:read-records
+                           #:register-blob-url #:registrable-domain #:request-headers
+                           #:request-referrer #:response #:response-body #:response-header
+                           #:response-headers #:response-reason #:response-status #:response-type
+                           #:revoke-blob-url #:same-site-p #:save-profile #:store-cookie
+                           #:write-records)
+  (:import-from :clairn/encoding)
+  (:import-from :clairn/net/fetch)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/url))
 
-(in-package :clairn.tests.http)
+(in-package :clairn-tests/http)
 
 (defun crlf (&rest lines)
   (string-to-utf8

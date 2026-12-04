@@ -3,13 +3,18 @@
 ;;;; software rasterizer does (when a GPU device can be made: a window
 ;;;; system and SDL3's GPU API).
 
-(defpackage :clairn.browser.gpu-tests
+(defpackage :clairn-tests/browser/gpu
   (:use :cl :clairn.test)
-  (:import-from :clairn.browser
-                #:make-browser #:browser-show-document #:browser-settle
-                #:browser-draw #:make-blank-document))
+  (:import-from :clairn/browser #:browser-draw #:browser-settle #:browser-show-document
+                               #:make-blank-document #:make-browser)
+  (:import-from :clairn/css)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/paint/paint)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/script)
+  (:import-from :clairn/script/element))
 
-(in-package :clairn.browser.gpu-tests)
+(in-package :clairn-tests/browser/gpu)
 
 (defparameter *gpu-sheet*
   "body { margin: 0; font: 16px/20px sans-serif }

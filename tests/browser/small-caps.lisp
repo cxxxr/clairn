@@ -2,7 +2,12 @@
 ;;;; does (src/layout/inline.lisp).  SBCL only: the pages are laid out,
 ;;;; which needs the fonts of the host canvas.
 
-(in-package :clairn.browser.tests)
+(defpackage :clairn-tests/browser/small-caps
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/browser/cjk-spacing #:span-box)
+  (:import-from :clairn-tests/browser/window #:open-test-browser))
+
+(in-package :clairn-tests/browser/small-caps)
 
 #-(and clysm (not clysm-native))
 (deftest synthesized-small-caps-widths

@@ -6,14 +6,18 @@
 ;;;; window loop come (APPLICATION-EVENT).  The application needs a canvas:
 ;;;; SBCL and the native program.
 
-(defpackage :stele.native-tests
+(defpackage :clairn-tests/stele/native
   (:use :cl :clairn.test)
-  (:import-from :stele/window
-                #:make-application #:application-event #:application-browser
-                #:application-backend #:application-flush #:with-application)
-  (:import-from :stele/backend #:backend-document #:backend-window))
+  (:import-from :stele/backend #:backend-document #:backend-window)
+  (:import-from :stele/window #:application-backend #:application-browser #:application-event
+                             #:application-flush #:make-application #:with-application)
+  (:import-from :clairn/browser)
+  (:import-from :clairn/css)
+  (:import-from :clairn/native-element)
+  (:import-from :clairn/script)
+  (:import-from :stele/ui))
 
-(in-package :stele.native-tests)
+(in-package :clairn-tests/stele/native)
 
 ;;; An object that keeps its events and takes them.
 (defstruct (pad (:constructor make-pad ())) (events '()))

@@ -4,10 +4,39 @@
 ;;;; the Electron shell, which scripts/test-clysm does not have, so the
 ;;;; tests are for SBCL only.
 
-(defpackage :clairn.browser.tests
-  (:use :cl :clairn.test))
+(defpackage :clairn-tests/browser/window
+  (:use :cl :clairn.test)
+  (:import-from :clairn/browser)
+  (:import-from :clairn/browser/embedder)
+  (:import-from :clairn/browser/loader)
+  (:import-from :clairn/browser/media)
+  (:import-from :clairn/browser/scripting)
+  (:import-from :clairn/browser/window)
+  (:import-from :clairn/css)
+  (:import-from :clairn/css/animation)
+  (:import-from :clairn/css/values)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/layout)
+  (:import-from :clairn/layout/box)
+  (:import-from :clairn/layout/tree)
+  (:import-from :clairn/loop)
+  (:import-from :clairn/net)
+  (:import-from :clairn/net/fetch)
+  (:import-from :clairn/paint)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/script)
+  (:import-from :clairn/script/host)
+  (:import-from :clairn/script/worker)
+  (:import-from :clairn/url)
+  (:import-from :clairn/util)
+  (:export #:*png-20x20* #:+view-top+ #:browser-js #:drawn-image-widths #:open-test-browser
+          #:request-header #:requests-for #:svg-rect-url #:test-data-url #:window-pixel
+          #:with-fake-sites)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; stacking.lisp (which imports them from here).
+  (:export #:page-pixel))
 
-(in-package :clairn.browser.tests)
+(in-package :clairn-tests/browser/window)
 
 (defconstant +view-top+ 36
   "Where the page area starts in the window of the tests (as below the

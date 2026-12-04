@@ -36,9 +36,9 @@ scripts/ui-sbcl --main '(stele/bench:run)' '' stele/examples/editor.css stele/ex
 - 文字の大小変換は ASCII だけを対象にする(`clairn.util` の `ascii-downcase` など)。`string-equal` や `char-downcase` を HTML/CSS の名前に使わない。
 - 深い再帰を避ける。DOM の走査はループで書く(`do-descendants`)。Wasm のスタックは浅い。
 - 入力は `(unsigned-byte 8)` のベクタで受け、`clairn.encoding` でデコードする。ストリームの external-format に頼らない。
-- 1 つのファイルが 1 つのパッケージを定義する形に部品ごとに移している(`clairn/encoding/decode` のようにパスから名前を付け、`clairn` は package-inferred-system)。決まりと進み具合は `docs/packages.md`。
+- 1 つのファイルが 1 つのパッケージを定義する(`clairn/encoding/decode`、テストは `clairn-tests/js/api` のようにパスから名前を付け、`clairn`、`clairn-app`、`stele`、`clairn-tests` は package-inferred-system)。決まりは `docs/packages.md`。
 - 依存ライブラリは増やさない(今は SBCL だけ cl+ssl。圧縮は `src/compress/` に自前で書いている)。
-- テストは `clairn.test`(`deftest`、`is`、`is-equal`)で書き、`clairn.asd` の `clairn/tests` に加える(アプリのテストは `clairn/app-tests`)。
+- テストは `clairn.test`(`deftest`、`is`、`is-equal`)で書き、ファイル(`tests/` の下、パッケージ `clairn-tests/<パス>`)を `clairn.asd` の `clairn/tests` の `:depends-on` に加える(アプリのテストは `clairn/app-tests`)。
 - 名前の衝突に注意: テスト名は関数として定義されるので、CL のシンボル名(`labels` など)を使わない。
 - 区切りごとに main にコミットして push する。コミットメッセージは日本語。
 

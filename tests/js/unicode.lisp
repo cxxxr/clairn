@@ -5,7 +5,14 @@
 ;;;; ("41 D83D DE00"), so that this file is ASCII.  The expected values of
 ;;;; *UNICODE-CASES* are those of Node.js, for characters of Unicode 16.
 
-(in-package :clairn.js.tests)
+(defpackage :clairn-tests/js/unicode
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn/js/unicode)
+  ;; Forward declarations: this file uses these first; their definitions are in
+  ;; engine.lisp (which imports them from here).
+  (:export #:js))
+
+(in-package :clairn-tests/js/unicode)
 
 (defun unicode-units (text &key (start 0) (end (length text)))
   "The UTF-16 string whose code units are written in hexadecimal in TEXT."

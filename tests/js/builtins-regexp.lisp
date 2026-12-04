@@ -1,7 +1,11 @@
 ;;;; Tests of the built-ins: RegExp.  (The expected values agree with Node.js,
 ;;;; but where V8 does not read the property `flags`.)
 
-(in-package :clairn.js.tests)
+(defpackage :clairn-tests/js/builtins-regexp
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn-tests/js/unicode #:js))
+
+(in-package :clairn-tests/js/builtins-regexp)
 
 (deftest regexp-constructor
   (is-equal "'a+ gi truetruefalsefalsefalsefalsefalsefalse 0 /a+/gi'"

@@ -9,7 +9,12 @@
 ;;;; from 2^53 in a radix that is not a power of two, and parseInt of more
 ;;;; than 53 bits in such a radix (V8 approximates both).
 
-(in-package :clairn.js.tests)
+(defpackage :clairn-tests/js/numconv
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn/js/float)
+  (:import-from :clairn/js/numconv))
+
+(in-package :clairn-tests/js/numconv)
 
 (defun numconv-double (hex)
   "The double with the 64 bits HEX."

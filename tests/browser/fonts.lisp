@@ -1,10 +1,14 @@
 ;;;; Tests of web fonts (src/browser/fonts.lisp and the fonts of the
 ;;;; platform): faces with a unicode-range.
 
-(defpackage :clairn.fonts.tests
-  (:use :cl :clairn.test))
+(defpackage :clairn-tests/browser/fonts
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/browser/window)
+  (:import-from :clairn/browser/fonts)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/util))
 
-(in-package :clairn.fonts.tests)
+(in-package :clairn-tests/browser/fonts)
 
 ;;; Two tiny TrueType fonts (made by a script): each character is a box
 ;;; of its advance.  A: U+E000 and U+E001, 1 em wide; B: U+E001, 1/2 em.
@@ -24,7 +28,7 @@
   ;; fonts in the private use area, the subsets of CJK families); the
   ;; faces of a family are chosen character by character by their range,
   ;; and a face for characters the page does not use is not fetched
-  (let ((browser (clairn.browser.tests::open-test-browser
+  (let ((browser (clairn-tests/browser/window::open-test-browser
                   (concatenate
                    'string
                    "<style>"
@@ -37,7 +41,7 @@
                    "<span id=t style='font-family:T'>&#xE001;</span><br>"
                    "<span id=u style='font-family:Icon,sans-serif'>&#xE000;&#xE000;</span>"))))
     (is-equal "60 20 80"
-              (clairn.browser.tests::browser-js
+              (clairn-tests/browser/window::browser-js
                browser "[s, t, u].map(e => Math.round(e.getBoundingClientRect().width)).join(' ')"))
     (is (notany (lambda (key) (search "unused=1" (first key)))
                 clairn/browser/fonts::*registered-fonts*))))
@@ -49,7 +53,7 @@
   ;; and a line does not break inside them; U+2764 without VS16 is text
   (when (clairn/platform/sbcl-font::emoji-char
          (clairn.platform::open-font '("sans-serif") 16d0 400 nil) #x1F600)
-    (let ((browser (clairn.browser.tests::open-test-browser
+    (let ((browser (clairn-tests/browser/window::open-test-browser
                     (concatenate
                      'string
                      "<body style='margin:0;font:16px sans-serif'>"
@@ -64,11 +68,11 @@
                      "<div id=narrow style='width:1px'>&#x1F468;&#x200D;&#x1F469;&#x200D;&#x1F467;"
                      "&#x1F44D;&#x1F3FD;&#x1F1EF;&#x1F1F5;</div>"
                      "<span id=heart>&#x2764;</span>"))))
-      (let ((widths (clairn.browser.tests::browser-js
+      (let ((widths (clairn-tests/browser/window::browser-js
                      browser "[...document.querySelectorAll('br + span, body > span:first-child')].map(e => Math.round(e.getBoundingClientRect().width)).join(' ')"))
-            (lines (clairn.browser.tests::browser-js
+            (lines (clairn-tests/browser/window::browser-js
                     browser "Math.round(narrow.getBoundingClientRect().height / document.querySelector('span').getBoundingClientRect().height)"))
-            (heart (clairn.browser.tests::browser-js
+            (heart (clairn-tests/browser/window::browser-js
                     browser "heart.getBoundingClientRect().width < document.querySelector('span').getBoundingClientRect().width")))
         (is (= 1 (length (remove-duplicates (clairn.util:split-string widths #\Space)
                                             :test #'string=))))
@@ -80,7 +84,7 @@
 (deftest web-font-size-adjust
   ;; size-adjust of @font-face scales the glyphs of the face (and not
   ;; font-size: em units stay)
-  (let ((browser (clairn.browser.tests::open-test-browser
+  (let ((browser (clairn-tests/browser/window::open-test-browser
                   (concatenate
                    'string
                    "<style>"
@@ -89,7 +93,7 @@
                    "<span id=s style='font-family:H'>&#xE000;&#xE000;</span>"
                    "<div id=d style='font-family:H;width:1em'></div>"))))
     (is-equal "40 40"
-              (clairn.browser.tests::browser-js
+              (clairn-tests/browser/window::browser-js
                browser "[s, d].map(e => Math.round(e.getBoundingClientRect().width)).join(' ')"))))
 
 ;;; A variable font (made by a script): U+E000 is a box 1/2 em wide at
@@ -102,7 +106,7 @@
   ;; the wght axis takes font-weight (within the font-weight of the
   ;; @font-face, any weight without it), the opsz axis the font size
   ;; (font-optical-sizing: auto), with size-adjust
-  (let ((browser (clairn.browser.tests::open-test-browser
+  (let ((browser (clairn-tests/browser/window::open-test-browser
                   (concatenate
                    'string
                    "<style>"
@@ -116,7 +120,7 @@
                    "<span style='font-size:40px'>&#xE000;</span>"
                    "<span style='font-size:40px;font-family:W'>&#xE000;</span>"))))
     (is-equal "5.0 8.0 10.0 10.0 8.3"
-              (clairn.browser.tests::browser-js
+              (clairn-tests/browser/window::browser-js
                browser "[...document.querySelectorAll('span')].map(e => e.getBoundingClientRect().width.toFixed(1)).join(' ')"))))
 
 ;;; A variable font with more axes (made by a script): U+E000 is a box 1/2
@@ -139,7 +143,7 @@
 (deftest variable-font-variations
   ;; font-stretch sets wdth, font-optical-sizing: none leaves opsz at its
   ;; default, font-variation-settings sets any axis (over the others)
-  (let ((browser (clairn.browser.tests::open-test-browser
+  (let ((browser (clairn-tests/browser/window::open-test-browser
                   (concatenate
                    'string
                    "<style>"
@@ -153,7 +157,7 @@
                    "<span style=\"font-size:40px;font-variation-settings:'opsz' 10\">&#xE000;</span>"
                    "<span style=\"font-weight:900;font-variation-settings:'wght' 400\">&#xE000;</span>"))))
     (is-equal "7.5 4.4 20.0 20.0 15.0 20.0 5.0"
-              (clairn.browser.tests::browser-js
+              (clairn-tests/browser/window::browser-js
                browser "[...document.querySelectorAll('span')].map(e => e.getBoundingClientRect().width.toFixed(1)).join(' ')"))))
 
 #-(and clysm (not clysm-native))
@@ -161,7 +165,7 @@
   ;; font-stretch sets wdth within the font-stretch of the @font-face, and
   ;; chooses the face first (at or below 100% the narrower, above it the
   ;; wider; a face without font-stretch is for 100%)
-  (let ((browser (clairn.browser.tests::open-test-browser
+  (let ((browser (clairn-tests/browser/window::open-test-browser
                   (concatenate
                    'string
                    "<style>"
@@ -182,14 +186,14 @@
                    "<span style='font-family:SF;font-stretch:200%'>&#xE000;</span>"
                    "<span style=\"font-family:SA;font-stretch:200%;font-variation-settings:'wdth' 200\">&#xE000;</span>"))))
     (is-equal "5.00 6.25 6.25 5.00 7.50 5.00 4.38 7.50"
-              (clairn.browser.tests::browser-js
+              (clairn-tests/browser/window::browser-js
                browser "[...document.querySelectorAll('span')].map(e => e.getBoundingClientRect().width.toFixed(2)).join(' ')"))))
 
 #-(and clysm (not clysm-native))
 (deftest variable-font-mvar-metrics
   ;; the vertical metrics follow the axes (MVAR), of the typo values and
   ;; of hhea
-  (let ((browser (clairn.browser.tests::open-test-browser
+  (let ((browser (clairn-tests/browser/window::open-test-browser
                   (concatenate
                    'string
                    "<style>"
@@ -201,5 +205,5 @@
                    "<span style='font-family:HM;font-weight:900'>&#xE000;</span>"
                    "<span style=\"font-family:TM;font-variation-settings:'wght' 900\">&#xE000;</span>"))))
     (is-equal "20 26 26 26"
-              (clairn.browser.tests::browser-js
+              (clairn-tests/browser/window::browser-js
                browser "[...document.querySelectorAll('span')].map(e => Math.round(e.getBoundingClientRect().height)).join(' ')"))))

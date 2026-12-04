@@ -3,10 +3,13 @@
 ;;;; and contain-intrinsic-size: auto.  Laying out needs fonts: SBCL and
 ;;;; the native program only.
 
-(defpackage :clairn.browser.content-visibility-tests
-  (:use :cl :clairn.test))
+(defpackage :clairn-tests/browser/content-visibility
+  (:use :cl :clairn.test)
+  (:import-from :clairn/browser)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/script))
 
-(in-package :clairn.browser.content-visibility-tests)
+(in-package :clairn-tests/browser/content-visibility)
 
 (defun cv-browser (html)
   "A browser of 1280x720 showing HTML (no \"#\" in it), its scripts run."

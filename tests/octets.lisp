@@ -1,10 +1,10 @@
 ;;;; Tests of SEARCH-OCTETS (src/util.lisp): the fast way through simple
 ;;;; vectors of octets and the general one find the same.
 
-(defpackage :clairn.tests.octets
-  (:use :cl :clairn.test :clairn.util))
+(defpackage :clairn-tests/octets
+  (:use :cl :clairn.util :clairn.test))
 
-(in-package :clairn.tests.octets)
+(in-package :clairn-tests/octets)
 
 (defun ascii-octets (string)
   (map '(simple-array (unsigned-byte 8) (*)) #'char-code string))

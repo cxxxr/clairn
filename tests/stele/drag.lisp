@@ -5,14 +5,17 @@
 ;;;; (:drop-callback).  Laying out needs fonts: SBCL (scripts/ui-sbcl --main)
 ;;;; and the native program, not WebAssembly.
 
-(defpackage :stele.drag-tests
+(defpackage :clairn-tests/stele/drag
   (:use :cl :clairn.test)
-  (:import-from :stele/window
-                #:make-application #:application-event #:application-browser
-                #:application-backend #:application-flush #:with-application)
-  (:import-from :stele/backend #:backend-document))
+  (:import-from :stele/backend #:backend-document)
+  (:import-from :stele/window #:application-backend #:application-browser #:application-event
+                             #:application-flush #:make-application #:with-application)
+  (:import-from :clairn/browser/window)
+  (:import-from :clairn/css)
+  (:import-from :clairn/dom)
+  (:import-from :stele/ui))
 
-(in-package :stele.drag-tests)
+(in-package :clairn-tests/stele/drag)
 
 (defun select-1 (application selector)
   (first (clairn.css:query-selector-all (backend-document (application-backend application))

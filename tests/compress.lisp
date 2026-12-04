@@ -1,7 +1,12 @@
-(defpackage :clairn.tests.compress
-  (:use :cl :clairn.test :clairn.compress :clairn.util))
+(defpackage :clairn-tests/compress
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn/compress #:adler32 #:compress-octets #:compressor-feed #:crc32
+                                #:decompress-error #:decompress-octets #:decompressor-feed
+                                #:make-compressor #:make-decompressor)
+  (:import-from :clairn/encoding)
+  (:import-from :clairn/net))
 
-(in-package :clairn.tests.compress)
+(in-package :clairn-tests/compress)
 
 ;;; tests/data/compress/: sample.txt and its compressed forms, made by Node's
 ;;; zlib and Brotli (scripts/gen-compress-test-data.mjs)

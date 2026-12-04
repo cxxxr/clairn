@@ -1,11 +1,17 @@
 ;;;; Tests of clairn/script: the DOM and the Web APIs as scripts see them.
-;;;; No network: documents come from strings.
+;;;; No network: documents come from strings.  This file has the helpers
+;;;; of the other files of tests/script/.
 
-(defpackage :clairn.script.tests
+(defpackage :clairn-tests/script/support
   (:use :cl :clairn.test)
-  (:export #:make-test-window #:js #:js-all))
+  (:import-from :clairn/dom)
+  (:import-from :clairn/js)
+  (:import-from :clairn/loop)
+  (:import-from :clairn/script)
+  (:import-from :clairn/url)
+  (:export #:js #:js-all #:make-test-window))
 
-(in-package :clairn.script.tests)
+(in-package :clairn-tests/script/support)
 
 (defun make-test-window (html &key (url "https://example.com/dir/page.html?q=1#frag"))
   "A window whose document is parsed from HTML with its scripts run, and

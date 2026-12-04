@@ -3,7 +3,15 @@
 ;;;; text.  SBCL only: the pages are laid out and drawn, which needs the
 ;;;; fonts and the canvas of the host.
 
-(in-package :clairn.browser.tests)
+(defpackage :clairn-tests/browser/image-alt
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/browser/cjk-spacing #:span-box)
+  (:import-from :clairn-tests/browser/window #:browser-js #:open-test-browser #:page-pixel)
+  (:import-from :clairn/browser)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/layout))
+
+(in-package :clairn-tests/browser/image-alt)
 
 (defparameter *image-rect-js*
   "[...document.images].map(i => { const r = i.getBoundingClientRect(); return Math.round(r.top) + ',' + Math.round(r.width) + 'x' + Math.round(r.height); }).join(' ')")

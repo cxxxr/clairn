@@ -1,6 +1,13 @@
 ;;;; Events: dispatch, listeners, default actions, the user's input.
 
-(in-package :clairn.script.tests)
+(defpackage :clairn-tests/script/events
+  (:use :cl :clairn.test)
+  (:import-from :clairn-tests/script/support #:js #:js-all #:make-test-window)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/script)
+  (:import-from :clairn/script/html))
+
+(in-package :clairn-tests/script/events)
 
 (defparameter *event-page*
   "<!doctype html><body><div id=outer><p id=inner><a id=link href='#x'>link</a>

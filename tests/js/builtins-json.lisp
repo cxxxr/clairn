@@ -1,6 +1,13 @@
 ;;;; Tests of the built-ins: JSON.
 
-(in-package :clairn.js.tests)
+(defpackage :clairn-tests/js/builtins-json
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn-tests/js/engine #:*test-realm*)
+  (:import-from :clairn-tests/js/unicode #:js)
+  (:import-from :clairn/js/realm)
+  (:export #:def-jdi-test))
+
+(in-package :clairn-tests/js/builtins-json)
 
 ;;; The tests of JSON, Date and Intl run their scripts in a realm of their
 ;;; own (shared by the three files), so that their global variables do not

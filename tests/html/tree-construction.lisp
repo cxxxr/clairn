@@ -1,6 +1,17 @@
 ;;;; Tree construction against html5lib-tests/tree-construction/*.dat.
 
-(in-package :clairn.tests.html)
+(defpackage :clairn-tests/html/tree-construction
+  (:use :cl :clairn.util :clairn.test)
+  (:import-from :clairn-tests/html/tokenizer #:read-test-file)
+  (:import-from :clairn/dom #:document #:document-body #:document-fragment-host
+                           #:document-fragment-p #:document-head #:document-mode #:document-title
+                           #:dump-tree #:element #:element-named-p #:find-element
+                           #:get-element-by-id #:inner-html #:intern-name #:make-document
+                           #:make-element #:node-first-child #:node-plist #:text #:text-content
+                           #:text-data)
+  (:import-from :clairn/html #:insert-input #:parse-html #:parse-html-fragment #:parser))
+
+(in-package :clairn-tests/html/tree-construction)
 
 (defparameter *tree-construction-test-files*
   '("adoption01" "adoption02" "blocks" "comments01" "doctype01" "domjs-unsafe"
