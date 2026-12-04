@@ -1716,14 +1716,22 @@ scrollIntoView() aligns (CSSOM View): :start, :end, :center, :nearest."
 (defun physical-alignments (node block inline)
   "The alignments across and down, for scrollIntoView(), of the BLOCK and
 INLINE ones in the scroll container (or root element) NODE: in a vertical
-writing mode the block axis is across, from the right in vertical-rl."
+writing mode the block axis is across, from the right in vertical-rl; the
+inline axis goes from the right in a horizontal rtl one, and up in a
+vertical one where it starts at the bottom."
   (let* ((style (and node (clairn/dom:element-p node) (clairn/dom:element-style node)))
-         (mode (and style (svref style clairn/css:+writing-mode+))))
-    (cond ((not (and mode (clairn/css:vertical-writing-mode-p mode)))
-           (values inline block))
-          ((member mode '(:vertical-lr :sideways-lr))
-           (values block inline))
-          (t (values (case block (:start :end) (:end :start) (t block)) inline)))))
+         (mode (and style (svref style clairn/css:+writing-mode+)))
+         (rtl (and style (eq (svref style clairn/css:+direction+) :rtl))))
+    (flet ((flip (alignment)
+             (case alignment (:start :end) (:end :start) (t alignment))))
+      (cond ((not (and mode (clairn/css:vertical-writing-mode-p mode)))
+             (values (if rtl (flip inline) inline) block))
+            ;; (the inline axis starts at the top in sideways-lr when rtl,
+            ;; otherwise when ltr: as LOGICAL-EDGE in css/container.lisp)
+            (t (let ((down (if (eq (eq mode :sideways-lr) rtl) inline (flip inline))))
+                 (if (member mode '(:vertical-lr :sideways-lr))
+                     (values block down)
+                     (values (flip block) down))))))))
 
 (defun reveal-element (page element &key (block :if-needed) (inline :if-needed) scroll-to
                                           (behavior :instant) rect smooth-to)
