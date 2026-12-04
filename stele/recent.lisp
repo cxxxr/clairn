@@ -272,7 +272,7 @@ an XBEL file that can be changed."
   "The text of the file PATH: NIL when there is none, :BAD when it cannot be
 read as UTF-8."
   (when (clairn.platform:file-exists-p path)
-    (handler-case (clairn.encoding:decode-utf8 (clairn.platform:read-file-octets path))
+    (handler-case (clairn.encoding:decode-utf8-strict (clairn.platform:read-file-octets path))
       (error () :bad))))
 
 (defun directory-of (path)
@@ -294,11 +294,11 @@ windows), with the command EXEC.  True when FILE was written."
                                                      (princ-to-string (clairn.platform:current-time-ms)))))
                   (when directory (clairn.platform:ensure-directory directory))
                   (clairn.platform:write-file-octets temporary (clairn.encoding:encode-utf8 new))
-                  (handler-case (rename-file temporary file)
+                  (handler-case (clairn.platform:move-file temporary file)
                     (error ()
                       ;; (no rename: written in place)
                       (clairn.platform:write-file-octets file (clairn.encoding:encode-utf8 new))
-                      (handler-case (delete-file temporary) (file-error () nil))))
+                      (handler-case (clairn.platform:remove-file temporary) (error () nil))))
                   t)
               (error (e)
                 (format *error-output* "~&; stele: cannot add ~A to ~A: ~A~%" path file e)

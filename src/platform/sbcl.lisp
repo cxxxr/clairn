@@ -116,25 +116,47 @@ when it collected."
   (handler-case (namestring (truename "/proc/self/exe"))
     (error () nil)))
 
+(defun native-pathname (path)
+  "PATH as a pathname: a string is the name of the file as the system writes
+it (* ? [ are characters of the name, not wildcards)."
+  (if (stringp path) (sb-ext:parse-native-namestring path) path))
+
 (defun read-file-octets (path)
-  (with-open-file (in path :element-type '(unsigned-byte 8))
+  (with-open-file (in (native-pathname path) :element-type '(unsigned-byte 8))
     (let ((data (make-octets (file-length in))))
       (read-sequence data in)
       data)))
 
 (defun write-file-octets (path octets)
-  (with-open-file (out path :direction :output :if-exists :supersede
-                            :element-type '(unsigned-byte 8))
+  (with-open-file (out (native-pathname path) :direction :output :if-exists :supersede
+                                              :element-type '(unsigned-byte 8))
     (write-sequence octets out))
   path)
 
 (defun file-exists-p (path)
-  (and (probe-file path) t))
+  (and (probe-file (native-pathname path)) t))
 
 (defun ensure-directory (path)
   "Make the directory PATH (a string ending in /) and those above it."
-  (ensure-directories-exist path)
+  (ensure-directories-exist (native-pathname path))
   path)
+
+(defun move-file (from to)
+  "Rename the file FROM to TO (paths), replacing TO."
+  ;; (not RENAME-FILE: it merges TO with FROM, which may give TO a type)
+  (multiple-value-bind (ok errno)
+      (sb-unix:unix-rename (sb-ext:native-namestring (native-pathname from))
+                           (sb-ext:native-namestring (native-pathname to)))
+    (unless ok
+      (error 'sb-int:simple-file-error :pathname from
+                                :format-control "cannot rename ~A to ~A: ~A"
+                                :format-arguments (list from to (sb-int:strerror errno)))))
+  to)
+
+(defun remove-file (path)
+  "Delete the file PATH."
+  (delete-file (native-pathname path))
+  t)
 
 (defun current-time-ms ()
   "Milliseconds since the Unix epoch."

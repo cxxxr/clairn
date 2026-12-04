@@ -7,8 +7,8 @@
   (:use)
   (:import-from :clairn/encoding/decode
                 #:get-encoding #:decode #:sniff-bom #:decode-utf8 #:encode-utf8
-                #:utf8-decode-without-bom
+                #:utf8-decode-without-bom #:decode-utf8-strict #:invalid-utf8
                 #:make-stream-decoder #:stream-decode #:stream-decoder-reset)
   (:export #:get-encoding #:decode #:sniff-bom #:decode-utf8 #:encode-utf8
-           #:utf8-decode-without-bom
+           #:utf8-decode-without-bom #:decode-utf8-strict #:invalid-utf8
            #:make-stream-decoder #:stream-decode #:stream-decoder-reset))

@@ -60,9 +60,20 @@ const argvFiles = (argv) => argv.slice(2).filter((a) => !a.startsWith('-') && a 
 const filters = (list) => (list || []).map(({ name, extensions }) => ({ name, extensions }));
 
 const api = {
+  // {text, error}: the text (UTF-8); else why the file, which is there,
+  // cannot be read; both null when there is no such file
   readFile(file) {
-    try { return fs.readFileSync(file, 'utf8'); } catch { return null; }
+    let data;
+    try { data = fs.readFileSync(file); } catch (e) {
+      return (e.code === 'ENOENT' || e.code === 'ENOTDIR')
+        ? { text: null, error: null } : { text: null, error: e.message };
+    }
+    try {
+      return { text: new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data),
+               error: null };
+    } catch { return { text: null, error: 'not UTF-8' }; }
   },
+  fileExists(file) { return fs.existsSync(file); },
   // null, or the reason why the file could not be written
   writeFile(file, text) {
     try {

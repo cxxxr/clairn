@@ -97,10 +97,10 @@
 
 (defun refresh-files () (setf *files* (scan-files)))
 
-(defun read-text (path)
+(defun read-text (path &key (if-cannot-read :error))
   (if (virtual-p)
       (or (setting (concatenate 'string "file:" path)) "")
-      (read-file path)))
+      (read-file path :if-cannot-read if-cannot-read)))
 
 (defun write-text (path text)
   (if (virtual-p)
@@ -525,7 +525,7 @@
                 when (and line (buffer-path b)) return (list (buffer-path b) line))
           (loop for path in *files*
                 when (lisp-file-p path)
-                  do (let ((line (search-lines (lines-of (read-text path)))))
+                  do (let ((line (search-lines (lines-of (or (read-text path :if-cannot-read nil) "")))))
                        (when line (return (list path line)))))))))
 
 (defun split-string-keep (text)
@@ -1397,7 +1397,7 @@ IDE, those of the world's image, or a line (def… name of the project."
     (when (or (member path *files* :test #'string=)
               (and (desktop-p) (ignore-errors (probe-file path))))
       (unless (find path *buffers* :key #'buffer-path :test #'equal)
-        (make-buffer (file-name path) (read-text path) :path path))))
+        (make-buffer (file-name path) (read-text path :if-cannot-read nil) :path path))))
   (let ((current (setting "current")))
     (cond ((and current (plusp (length current))
                 (or (member current *files* :test #'string=)

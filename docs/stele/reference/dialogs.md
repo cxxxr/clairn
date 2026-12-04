@@ -4,7 +4,7 @@
 
 **Contents**
 
-- [`*ok-label*`](#xok-labelx), [`*yes-label*`](#xyes-labelx), [`*no-label*`](#xno-labelx), [`display-dialog`](#display-dialog), [`exit-dialog`](#exit-dialog), [`abort-dialog`](#abort-dialog), [`display-message`](#display-message), [`prompt-for-confirmation`](#prompt-for-confirmation), [`prompt-for-string`](#prompt-for-string), [`prompt-for-number`](#prompt-for-number), [`prompt-with-list`](#prompt-with-list), [`prompt-for-values`](#prompt-for-values), [`prompt-for-color`](#prompt-for-color), [`popup-confirmer`](#popup-confirmer), [`prompt-for-file`](#prompt-for-file), [`choose-file-to-open`](#choose-file-to-open), [`choose-file-to-save`](#choose-file-to-save), [`choose-directory`](#choose-directory), [`prompt-for-file-name`](#prompt-for-file-name), [`desktop-file-error`](#desktop-file-error), [`read-file`](#read-file), [`write-file`](#write-file), [`user-data-file`](#user-data-file), [`add-recent-document`](#add-recent-document), [`message-box`](#message-box), [`set-clipboard`](#set-clipboard), [`clipboard`](#clipboard), [`*paste-prompt*`](#xpaste-promptx)
+- [`*ok-label*`](#xok-labelx), [`*yes-label*`](#xyes-labelx), [`*no-label*`](#xno-labelx), [`display-dialog`](#display-dialog), [`exit-dialog`](#exit-dialog), [`abort-dialog`](#abort-dialog), [`display-message`](#display-message), [`prompt-for-confirmation`](#prompt-for-confirmation), [`prompt-for-string`](#prompt-for-string), [`prompt-for-number`](#prompt-for-number), [`prompt-with-list`](#prompt-with-list), [`prompt-for-values`](#prompt-for-values), [`prompt-for-color`](#prompt-for-color), [`popup-confirmer`](#popup-confirmer), [`prompt-for-file`](#prompt-for-file), [`choose-file-to-open`](#choose-file-to-open), [`choose-file-to-save`](#choose-file-to-save), [`choose-directory`](#choose-directory), [`prompt-for-file-name`](#prompt-for-file-name), [`desktop-file-error`](#desktop-file-error), [`read-file`](#read-file), [`write-file`](#write-file), [`file-exists-p`](#file-exists-p), [`user-data-file`](#user-data-file), [`add-recent-document`](#add-recent-document), [`message-box`](#message-box), [`set-clipboard`](#set-clipboard), [`clipboard`](#clipboard), [`*paste-prompt*`](#xpaste-promptx)
 - The command palette: every command by its name (as in the interactor: [`*command-palette-prompt*`](#xcommand-palette-promptx), [`command-palette`](#command-palette)
 
 <a id="xok-labelx"></a>
@@ -259,12 +259,13 @@ as for `choose-file-name`.
 
 Superclasses: `error`
 
-Signalled by `write-file` when a file cannot be written.
+Signalled by `write-file` when a file cannot be written, and by `read-file`
+when a file is there but cannot be read.
 
 | Slot | Initargs | Default | Accessors | Description |
 |---|---|---|---|---|
 | path | `:path` |  | [`desktop-file-error-path`](#desktop-file-error) | the file |
-| message | `:message` |  | [`desktop-file-error-message`](#desktop-file-error) | why it could not be written |
+| message | `:message` |  | [`desktop-file-error-message`](#desktop-file-error) | why it could not be read or written |
 
 
 <a id="read-file"></a>
@@ -273,10 +274,13 @@ Signalled by `write-file` when a file cannot be written.
 *Function*
 
 ```lisp
-(read-file path)
+(read-file path &key (if-cannot-read :error))
 ```
 
-The contents of the text file `path`, or `nil` if it cannot be read.
+The contents of the text file `path` (`utf-8`), or `nil` if there is no such file.
+When the file is there but cannot be read (no permission, a directory, not
+`utf-8`), signal `desktop-file-error` with `if-cannot-read` `:error` (the default),
+return `nil` with `if-cannot-read` `nil`.
 
 
 <a id="write-file"></a>
@@ -290,6 +294,19 @@ The contents of the text file `path`, or `nil` if it cannot be read.
 
 Write `text` to the file `path`; signal `desktop-file-error` if that fails.
 Return `path`.
+
+
+<a id="file-exists-p"></a>
+### file-exists-p
+
+*Function*
+
+```lisp
+(file-exists-p path)
+```
+
+True when there is a file (or a directory) `path`: what tells a file that is
+not there (`read-file` returns `nil`) from an empty one.
 
 
 <a id="user-data-file"></a>

@@ -24,7 +24,16 @@ desktop.lisp makes it *BACKEND* when the program runs there."))
 ;;; files
 
 (defmethod backend-read-file ((backend desktop-backend) path)
-  (desktop-call "readFile" path))
+  ;; {text, error}: the text, or why the file (which is there) cannot be read
+  (let* ((answer (desktop-call "readFile" path))
+         (text (js:get answer "text"))
+         (error (js:get answer "error")))
+    (cond ((stringp text) text)
+          ((stringp error) (values nil error))
+          (t nil))))
+
+(defmethod backend-file-exists-p ((backend desktop-backend) path)
+  (and (desktop-call "fileExists" path) t))
 
 (defmethod backend-write-file ((backend desktop-backend) path text)
   (let ((message (desktop-call "writeFile" path text)))
@@ -62,7 +71,7 @@ desktop.lisp makes it *BACKEND* when the program runs there."))
   (declare (ignore accept))
   (let ((path (choose-file-to-open)))
     (if path
-        (funcall continuation path (read-file path))
+        (funcall continuation path (read-file path :if-cannot-read nil))
         (funcall continuation nil nil))))
 
 (defun file-filters (filters)

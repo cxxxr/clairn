@@ -1121,6 +1121,7 @@ returned: NIL
 start: "/tmp/a.txt"
 answers: (("/tmp/a.txt") (("/tmp/b.txt")) (NIL))
 read: "hello" NIL
+exists: T NIL
 
 == message box
 

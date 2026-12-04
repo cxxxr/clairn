@@ -11,7 +11,7 @@
                 #:*gb18030-ranges*)
   (:import-from :clairn/encoding/labels #:*encoding-labels*)
   (:export #:get-encoding #:decode #:sniff-bom #:decode-utf8 #:encode-utf8
-           #:utf8-decode-without-bom
+           #:utf8-decode-without-bom #:decode-utf8-strict #:invalid-utf8
            #:make-stream-decoder #:stream-decode #:stream-decoder-reset))
 (in-package :clairn/encoding/decode)
 
@@ -161,6 +161,21 @@ appends a code point.  BODY may change INDEX to look ahead or back up."
                              (incf i 4)))))
                    (t (emit (replacement)) (incf i))))))
     (if (= j (length out)) out (subseq out 0 j))))
+
+(define-condition invalid-utf8 (error)
+  ()
+  (:documentation "Signalled by DECODE-UTF8-STRICT when the octets are not UTF-8.")
+  (:report "The octets are not valid UTF-8."))
+
+(defun decode-utf8-strict (octets &key (start 0) (end (length octets)))
+  "Decode OCTETS as UTF-8 like DECODE-UTF8, but signal INVALID-UTF8 where
+that would put U+FFFD for a malformed sequence.  A leading BOM is not
+removed."
+  (let* ((*errors* 0)
+         (string (decode-utf8 octets :start start :end end)))
+    (when (plusp *errors*)
+      (error 'invalid-utf8))
+    string))
 
 (defun encode-utf8 (string) (string-to-utf8 string))
 

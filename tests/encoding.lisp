@@ -24,6 +24,20 @@
   (is-equal '(#xFFFD) (codes (decode (octets #xF0 #x9F #x98) "UTF-8")))
   (is-equal '(#xFFFD #xFFFD) (codes (decode (octets #xC0 #xAF) "UTF-8"))))
 
+(deftest utf8-strict
+  (is-equal "aé日😀" (decode-utf8-strict (string-to-utf8 "aé日😀")))
+  ;; U+FFFD itself is valid
+  (is-equal '(#xFFFD) (codes (decode-utf8-strict (string-to-utf8 (string (code-char #xFFFD))))))
+  (is-equal "" (decode-utf8-strict (octets)))
+  (flet ((invalid-p (&rest bytes)
+           (typep (handler-case (decode-utf8-strict (apply #'octets bytes)) (error (e) e))
+                  'invalid-utf8)))
+    (is (invalid-p #xE9 #x74 #xE9 #x0A))     ; Latin-1
+    (is (invalid-p #x41 #x80))
+    (is (invalid-p #xED #xA0 #x80))          ; a surrogate
+    (is (invalid-p #xF0 #x9F #x98))          ; cut short
+    (is (invalid-p #xC0 #xAF))))             ; overlong
+
 (deftest shift-jis
   ;; 羅生門
   (is-equal "羅生門" (decode (octets #x97 #x85 #x90 #xB6 #x96 #xE5) "Shift_JIS"))

@@ -118,7 +118,8 @@
 | `(choose-file-to-open &key continuation title filters directory many)` | 開くファイルを選ばせ、パスを継続に渡す（キャンセルなら `nil`。`:many` なら パスのリスト） |
 | `(choose-file-to-save &key continuation title filters directory default-name)` | 保存するファイルの名前を選ばせ、パスを継続に渡す |
 | `(choose-directory &key continuation title directory)` | フォルダを選ばせ、パスを継続に渡す |
-| `(read-file path)` | テキストファイル（UTF-8）の中身。読めなければ `nil` |
+| `(read-file path &key if-cannot-read)` | テキストファイル（UTF-8）の中身。ファイルがなければ `nil`。あるのに読めない（読む権限がない、ディレクトリ、UTF-8 として正しくない）ときは `desktop-file-error` を通知（`:if-cannot-read nil` なら `nil`） |
+| `(file-exists-p path)` | ファイル（またはディレクトリ）があるか |
 | `(write-file path text)` | ファイルに書いて `path` を返す。書けなければ `desktop-file-error` を通知 |
 
 `filters` は `(("ノート" "md" "txt") ("すべて" "*"))` の形です。
@@ -127,6 +128,16 @@
 (choose-file-to-save :default-name "note.md" :filters '(("ノート" "md"))
                      :continuation (lambda (path)
                                      (when path (write-file path *text*))))
+```
+
+`read-file` が `nil` を返すのはファイルがないときだけなので、テキストエディタは「新しいファイル」として空のバッファを開けます。読めないファイルを空のバッファにして保存し、元のファイルを消してしまうことはありません。
+
+```lisp
+(defun open-file (path)
+  (handler-case (let ((text (read-file path)))
+                  (open-buffer path (or text "")))        ; なければ新しいファイル
+    (desktop-file-error (e)
+      (message-box (format nil "~A" e) :type "error"))))
 ```
 
 バックエンドごとの動きは次のとおりです。

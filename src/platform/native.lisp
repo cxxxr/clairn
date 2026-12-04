@@ -151,25 +151,57 @@ where /proc/self/exe is not (macOS)."
   (handler-case (namestring (truename "/proc/self/exe"))
     (error () nil)))
 
+(defun native-path (path)
+  "The name of the file PATH for the system: a string as it is.  (clysm's
+OPEN and PROBE-FILE parse a string as a pathname, where a name with * is
+wild: these functions call the runtime's functions of files with the name.)"
+  (if (stringp path) path (namestring path)))
+
+(defun file-error-with-errno (path what)
+  (error 'file-error :pathname path
+                     :format-control "cannot ~A ~A (error ~D)"
+                     :format-arguments (list what path (sys::%c-call "clysm_errno" "i()"))))
+
 (defun read-file-octets (path)
-  (with-open-file (in path :element-type '(unsigned-byte 8))
-    (let ((data (make-octets (file-length in))))
-      (read-sequence data in)
-      data)))
+  (let* ((name (native-path path))
+         (kind (sys::%native-file-kind name)))
+    (case kind
+      (0 (error 'file-error :pathname path
+                            :format-control "~A: no such file" :format-arguments (list name)))
+      (2 (error 'file-error :pathname path
+                            :format-control "~A is a directory" :format-arguments (list name))))
+    (let ((octets (sys::%fs-read-octets nil name)))
+      (unless octets
+        (file-error-with-errno name "read"))
+      (let ((data (make-octets (length octets))))
+        (replace data octets)
+        data))))
 
 (defun write-file-octets (path octets)
-  (with-open-file (out path :direction :output :if-exists :supersede
-                            :element-type '(unsigned-byte 8))
-    (write-sequence octets out))
+  (let ((name (native-path path)))
+    (unless (sys::%fs-write-octets nil name octets (length octets))
+      (file-error-with-errno name "write")))
   path)
 
 (defun file-exists-p (path)
-  (and (probe-file path) t))
+  (/= 0 (sys::%native-file-kind (native-path path))))
 
 (defun ensure-directory (path)
   "Make the directory PATH (a string ending in /) and those above it."
   (ensure-directories-exist path)
   path)
+
+(defun move-file (from to)
+  "Rename the file FROM to TO (paths), replacing TO."
+  (unless (sys::%host-rename-file (native-path from) (native-path to))
+    (file-error-with-errno from "rename"))
+  to)
+
+(defun remove-file (path)
+  "Delete the file PATH."
+  ;; (DELETE-FILE does not refuse a name with *)
+  (delete-file (native-path path))
+  t)
 
 (defun current-time-ms ()
   "Milliseconds since the Unix epoch."

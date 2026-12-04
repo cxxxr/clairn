@@ -80,6 +80,66 @@
                    (error (e) e))
                  'stele/ui:desktop-file-error)))))
 
+(defun file-error-of (thunk)
+  (handler-case (progn (funcall thunk) nil)
+    (stele/ui:desktop-file-error (e) e)))
+
+(deftest ui-read-file-tells-a-missing-file-from-an-unreadable-one
+  ;; no file: NIL; a file that is there but cannot be read (a directory, not
+  ;; UTF-8): DESKTOP-FILE-ERROR, or NIL with :IF-CANNOT-READ NIL (#304)
+  (let* ((application (make-application :width 300 :height 200))
+         (directory (format nil "/var/tmp/stele-test-~D/" (random 1000000)))
+         (latin1 (clairn.util:concat directory "latin1.txt")))
+    (with-application (application)
+      (clairn.platform:ensure-directory directory)
+      (unwind-protect
+           (progn
+             (is (null (stele/ui:read-file (clairn.util:concat directory "none.txt"))))
+             (is (not (stele/ui:file-exists-p (clairn.util:concat directory "none.txt"))))
+             (is (stele/ui:file-exists-p directory))
+             (is (file-error-of (lambda () (stele/ui:read-file directory))))
+             (is (null (stele/ui:read-file directory :if-cannot-read nil)))
+             (clairn.platform:write-file-octets
+              latin1 (make-array 4 :element-type '(unsigned-byte 8)
+                                   :initial-contents '(#xE9 #x74 #xE9 #x0A)))
+             (is (stele/ui:file-exists-p latin1))
+             (let ((e (file-error-of (lambda () (stele/ui:read-file latin1)))))
+               (is e)
+               (is-equal latin1 (and e (stele/ui:desktop-file-error-path e))))
+             (is (null (stele/ui:read-file latin1 :if-cannot-read nil))))
+        (handler-case (clairn.platform:remove-file latin1) (error () nil))
+        #+sbcl (handler-case (sb-ext:delete-directory directory) (error () nil))))))
+
+(deftest ui-files-with-wildcard-characters-in-their-names
+  ;; * ? [ are characters of a name, not wildcards of Lisp (#305)
+  (let ((application (make-application :width 300 :height 200))
+         (directory (format nil "/var/tmp/stele-test-~D/" (random 1000000)))
+         (names '("a[1].txt" "x*.txt" "q?.txt" "*")))
+    (with-application (application)
+      (clairn.platform:ensure-directory directory)
+      (unwind-protect
+           (progn
+             (dolist (name names)
+               (let ((path (clairn.util:concat directory name)))
+                 (is (null (stele/ui:read-file path)))
+                 (is (not (stele/ui:file-exists-p path)))
+                 (is-equal path (stele/ui:write-file path name))
+                 (is (stele/ui:file-exists-p path))
+                 (is-equal name (stele/ui:read-file path))))
+             ;; the other names were not touched by the one with *
+             (is-equal "a[1].txt" (stele/ui:read-file (clairn.util:concat directory "a[1].txt")))
+             (let ((from (clairn.util:concat directory "x*.txt"))
+                   (to (clairn.util:concat directory "y[*].txt")))
+               (clairn.platform:move-file from to)
+               (is (not (clairn.platform:file-exists-p from)))
+               (is-equal "x*.txt" (stele/ui:read-file to))
+               (clairn.platform:remove-file to)
+               (is (not (clairn.platform:file-exists-p to)))))
+        (dolist (name (cons "y[*].txt" names))
+          (handler-case (clairn.platform:remove-file (clairn.util:concat directory name))
+            (error () nil)))
+        #+sbcl (handler-case (sb-ext:delete-directory directory) (error () nil))))))
+
 (deftest ui-file-dialog-without-a-window-asks-for-the-path
   ;; no window is open (and so no dialog of the system): the dialog of the
   ;; application that asks for the path, with the directory and the name
