@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><style>
+body { margin: 8px; font: 16px sans-serif; }
+.v { writing-mode: vertical-rl; border: 1px solid #036; height: 300px; float: left; margin-right: 8px; }
+/* Chrome knows no "digits" and keeps "all", which the spans give the same
+   result: each wraps a run of digits that "digits" combines */
+.n2 { text-combine-upright: all; text-combine-upright: digits; }
+.n4 { text-combine-upright: all; text-combine-upright: digits 4; }
+</style></head><body>
+<div class="v" id="a">令和<span class="n2" id="a1">12</span>年<span class="n2" id="a2">3</span>月<span class="n4" id="a3">2024</span>日</div>
+<div class="v" id="b">第<span class="n2" id="b1">12</span>回と<span class="n2" id="b2">1</span>a<span class="n4" id="b3">2</span>、<span class="n4" id="b4">999</span>号</div>
+<div class="v" id="c" style="text-orientation: upright">第<span class="n2" id="c1">12</span>回<span class="n4" id="c2">2024</span>年</div>
+</body></html>

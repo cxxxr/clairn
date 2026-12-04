@@ -18,8 +18,8 @@
                 #:style-font)
   (:import-from :clairn/layout/tree #:*quirks* #:anonymous-style #:control-input-type
                 #:html-element-named #:listbox-rows #:make-box #:out-of-flow-p)
-  (:import-from :clairn/layout/sizing #:*in-vertical-layout* #:nested-root-p #:pair-kerning #:px
-                #:resolve-edges #:vertical-style-p)
+  (:import-from :clairn/layout/sizing #:*in-vertical-layout* #:cjk-char-p #:nested-root-p
+                #:pair-kerning #:px #:resolve-edges #:vertical-style-p #:vertical-text-width)
   (:import-from :clairn/layout/intrinsic #:*inline-intrinsic-widths* #:*layout-ruby*
                 #:outer-intrinsic-width)
   (:import-from :clairn/layout/block #:*inline-templates* #:*last-template* #:*layout-inline-content*
@@ -58,7 +58,9 @@
   (ascent nil)
   (descent nil)
   ;; of a fullwidth bracket or comma set half-width next to another one
-  ;; (text-spacing-trim): :open (drawn half an em to the left) or :close
+  ;; (text-spacing-trim): :open (drawn half an em to the left) or :close;
+  ;; :combine: of digits set across a vertical line in 1em
+  ;; (text-combine-upright: digits)
   (trim nil)
   ;; of the hyphen shown where a line breaks at a soft hyphen: the string
   ;; drawn (START = END)
@@ -94,20 +96,6 @@
                              ; (line-break: anywhere) filling the line
 
 ;;; ---- characters
-
-(declaim (inline cjk-char-p))
-(defun cjk-char-p (code)
-  "Characters between which lines may break (ideographs, kana, fullwidth forms)."
-  (declare (fixnum code))
-  (and (>= code #x2E80)
-       (or (<= #x2E80 code #x9FFF)       ; radicals, kana, CJK symbols, ideographs
-           (<= #xA960 code #xA97F)
-           (<= #xAC00 code #xD7FF)       ; hangul
-           (<= #xF900 code #xFAFF)
-           (<= #xFE30 code #xFE4F)
-           (<= #xFF00 code #xFFEF)
-           (<= #x1F000 code #x1FAFF)     ; emoji
-           (<= #x20000 code #x3FFFF))))
 
 (defun autospace-class (code)
   "For text-autospace: :IDEOGRAPH (Han, kana) or :LETTER (letters and
@@ -450,6 +438,11 @@ white space as its white-space property says."
            (cond ((eq (sref style +text-combine-upright+) :vertical-all) :combine)
                  ((eq (sref style +text-orientation+) :vertical-upright)
                   (clairn/platform:font-size font))))
+         ;; text-combine-upright: digits N in a vertical line: a run of at
+         ;; most N ASCII digits is a part of its own, set in 1em
+         (combine-digits (let ((v (sref style +text-combine-upright+)))
+                           (and (consp v) (eq (car v) :vertical-digits) (cdr v))))
+         (combine-end nil)              ; the end of the run of digits being combined
          (small nil)                    ; the current part is in SMALL-FONT
          (letter-spacing (px (sref style +letter-spacing+) 0d0))
          (word-spacing (px (sref style +word-spacing+) 0d0))
@@ -471,17 +464,28 @@ white space as its white-space property says."
                      (font (if small small-font font)))
                  (when (> end part-start)
                    (let ((width (cond
+                                  ((eq trim :combine)
+                                   (+ (clairn/platform:font-size font) letter-spacing))
                                   ((eq vertical-advance :combine)
                                    (/ (* (clairn/platform:font-size font) (- end part-start))
                                       (max 1 (length (string-trim " " raw)))))
                                   (vertical-advance
-                                   (* (- end part-start) (+ vertical-advance letter-spacing)))
+                                   ;; (a punctuation set half-width: half its em)
+                                   (- (* (- end part-start) (+ vertical-advance letter-spacing))
+                                      (if trim (* 0.5d0 vertical-advance) 0d0)))
                                   (t
-                                   (+ (clairn/platform:text-width font out part-start end)
+                                   (+ (if *in-vertical-layout*
+                                          (vertical-text-width font out part-start end)
+                                          (clairn/platform:text-width font out part-start end))
                                    (* letter-spacing (- end part-start))
                                    ;; the font may kern the two characters
-                                   ;; that the parts are split between (kana)
-                                   (if (and next (zerop letter-spacing) (not trim))
+                                   ;; that the parts are split between (kana;
+                                   ;; not down a vertical line)
+                                   (if (and next (zerop letter-spacing) (not trim)
+                                            (not (and *in-vertical-layout*
+                                                      (or (cjk-char-p (char-code next))
+                                                          (cjk-char-p
+                                                           (char-code (char out (1- end))))))))
                                        (pair-kerning font (char out (1- end)) next)
                                        0d0)
                                    (if trim
@@ -626,12 +630,21 @@ white space as its white-space property says."
                      (end-part)
                      (setf small smaller))
                    (setf c (char-upcase c)))) ; unicode-case (font-variant-caps)
+               (when (and combine-digits (null combine-end) (ascii-digit-p c)
+                          (not (and (> i 0) (ascii-digit-p (char raw (1- i))))))
+                 (let ((run-end (or (position-if-not #'ascii-digit-p raw :start i) n)))
+                   (when (<= (- run-end i) combine-digits)
+                     (end-part)
+                     (setf combine-end run-end))))
                (cond (trim
                       ;; the character is a part of its own, in the same word
                       (end-part (and *last-char* (autospace-class (char-code *last-char*)) c))
                       (vector-push-extend c out)
                       (end-part next trim))
                      (t (vector-push-extend c out)))
+               (when (and combine-end (= (1+ i) combine-end))
+                 (end-part nil :combine)
+                 (setf combine-end nil))
                (setf *last-autospace* class))
              (setf *hyphen-in-word* (and (char= c #\-) *last-char*
                                          (let ((last *last-char*))

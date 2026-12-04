@@ -18,7 +18,8 @@
                                         #:close-window #:current-window #:decode-image
                                         #:decode-image-now #:decode-svg #:default-font-family
                                         #:focused-os-window #:font #:font-ascent #:font-data
-                                        #:font-descent #:font-size #:image #:image-data
+                                        #:font-descent #:font-size #:glyphs-differ-p #:image
+                                        #:image-data
                                         #:image-decoder-available-p #:image-rgba-octets
                                         #:lazy-decoded-image #:main-window #:make-canvas #:make-font
                                         #:make-image #:make-image-from-rgba #:open-font
@@ -203,6 +204,20 @@
     const mc = this.measuring();
     if (font !== this.current) { mc.font = font; this.current = font; }
     return mc.measureText(this.featureText(font, text)).width;
+  },
+  // Whether the fonts A and B (the same with other OpenType features) draw
+  // TEXT with different glyphs: the canvas tells no glyphs, so their ink
+  // boxes are compared.
+  glyphsDiffer(a, b, text) {
+    const mc = this.measuring();
+    const box = (font) => {
+      mc.font = font; this.current = font;
+      const m = mc.measureText(text);
+      return [m.width, m.actualBoundingBoxLeft, m.actualBoundingBoxRight,
+              m.actualBoundingBoxAscent, m.actualBoundingBoxDescent];
+    };
+    const p = box(a), q = box(b);
+    return p.some((v, i) => Math.abs(v - q[i]) > 0.01);
   },
   makeCanvas(w, h) {
     const ctx = new OffscreenCanvas(w, h).getContext('2d');
@@ -1021,6 +1036,11 @@ be used."
           (t (setf (gethash code (font-data-chars data))
                    (coerce (js:call (gfx) "measure" (font-data-css data) (string char))
                            'double-float))))))
+
+(defun glyphs-differ-p (font other string)
+  (eq (js:call (gfx) "glyphsDiffer" (font-data-css (font-data font))
+               (font-data-css (font-data other)) string)
+      t))
 
 (defun text-width (font string &optional (start 0) (end (length string)))
   "The advance width in px of STRING[START,END) set in FONT."

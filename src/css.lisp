@@ -127,7 +127,7 @@
   (:import-from :clairn/css/container #:container-query #:container-query-p #:container-query-name
                 #:container-query-condition #:container-query-axes
                 #:container-query-scroll-state-p #:container-size-type
-                #:container-scroll-state-type-p #:vertical-writing-mode-p #:physical-axis
+                #:container-scroll-state-type-p #:vertical-writing-mode-p #:scrolls-from-the-right-p #:physical-axis
                 #:container-known-axes #:container-supports-query-p #:parse-container-prelude
                 #:container-condition-matches-p)
   (:import-from :clairn/css/ua #:*ua-stylesheet-source* #:*noscript-source*
@@ -281,7 +281,7 @@
            #:style-custom-property-text #:style-custom-property-source-text #:container-query
            #:container-query-p #:container-query-name #:container-query-condition
            #:container-query-axes #:container-query-scroll-state-p #:container-size-type
-           #:container-scroll-state-type-p #:vertical-writing-mode-p #:physical-axis
+           #:container-scroll-state-type-p #:vertical-writing-mode-p #:scrolls-from-the-right-p #:physical-axis
            #:container-known-axes #:container-supports-query-p #:parse-container-prelude
            #:container-condition-matches-p #:*ua-stylesheet-source* #:*noscript-source*
            #:*json-document-source* #:json-mime-type-p #:*quirks-stylesheet-source*

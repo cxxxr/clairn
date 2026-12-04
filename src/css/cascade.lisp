@@ -1719,6 +1719,8 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
                                            (serialize-value (cdr pair)))))
                              value)
                      ", "))
+      ((and (string= name "text-combine-upright") (consp value))
+       (format nil "digits ~D" (cdr value)))
       ((and (string= name "tab-size") (consp value) (eq (car value) :multiplier))
        (format-px (cdr value)))
       ((string= name "font-stretch")

@@ -1,10 +1,14 @@
 ;;;; Tests of vertical writing modes (writing-mode: vertical-rl and
-;;;; vertical-lr).  SBCL only: the pages are laid out, which needs the fonts
+;;;; vertical-lr) and of pages and scroll containers scrolled from the right
+;;;; (vertical-rl, direction: rtl).  SBCL only: the pages are laid out, which needs the fonts
 ;;;; of the host canvas.
 
 (defpackage :clairn-tests/browser/writing-mode
   (:use :cl :clairn/test)
-  (:import-from :clairn-tests/browser/window #:browser-js #:open-test-browser))
+  (:import-from :clairn-tests/browser/window #:+view-top+ #:browser-js #:open-test-browser
+                #:window-pixel)
+  (:import-from :clairn/paint/paint)
+  (:import-from :clairn/platform))
 
 (in-package :clairn-tests/browser/writing-mode)
 
@@ -75,3 +79,149 @@ p { margin: 0; block-size: 100px }
     (is-equal "100 600 -100" (browser-js browser "[(t.scrollLeft=100, t.scrollLeft), t.scrollWidth, ta.getBoundingClientRect().left].join(' ')"))
     (is-equal "100 150" (browser-js browser "tb.style.blockSize='150px', [t.scrollLeft, tc.getBoundingClientRect().left].join(' ')"))
     (is-equal "-450 0 100" (browser-js browser "s.scrollLeft=0, e.scrollIntoView(), [s.scrollLeft, scrollX, e.getBoundingClientRect().left].join(' ')"))))
+
+#-(and clysm (not clysm-native))
+(defparameter *vertical-text-page*
+  "<!DOCTYPE html><html lang=ja><meta charset=utf-8><style>
+body { margin: 0; font: 16px/20px sans-serif } div { margin: 0; outline: none }
+#rl { writing-mode: vertical-rl; height: 80px } #lr { writing-mode: vertical-lr; height: 80px }
+</style><div id=rl>あいうえおかきくけこ</div><div id=lr>さしすせそたちつてと</div>
+<div id=en style='writing-mode: vertical-rl; height: 200px'>Latin text here</div>
+<div id=kana style='writing-mode: vertical-lr'><span id=k>さしすせそ</span></div>
+<script>
+function rects(id, from, to) { const r = document.createRange(), t = document.getElementById(id).firstChild; r.setStart(t, from); r.setEnd(t, to); return [...r.getClientRects()].map(x => [x.left, x.top, x.width, x.height].map(Math.round).join(',')).join(' ') }
+function bounds(id, from, to) { const r = document.createRange(), t = document.getElementById(id).firstChild; r.setStart(t, from); r.setEnd(t, to); const b = r.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round).join(',') }
+function at(x, y) { const c = document.caretPositionFromPoint(x, y), r = document.caretRangeFromPoint(x, y); return c.offsetNode.parentNode.id + c.offset + '/' + r.startContainer.parentNode.id + r.startOffset }
+</script>"
+  "Two lines of five characters in vertical-rl (from x 40 to the left) and
+in vertical-lr (from x 0 to the right), Latin text turned in a column and
+a line of kana as long as it is.")
+
+#-(and clysm (not clysm-native))
+(deftest vertical-text-rects-go-down-the-columns
+  ;; the rectangles of a range in vertical lines go down the columns, as
+  ;; wide as the text (24px, the line is 20px), one for each line; the
+  ;; caret is across the column, of no height (values of Chrome)
+  (let ((browser (open-test-browser *vertical-text-page*)))
+    (is-equal "18,32,24,48 -2,0,24,32" (browser-js browser "rects('rl', 2, 7)"))
+    (is-equal "-2,0,44,80" (browser-js browser "bounds('rl', 2, 7)"))
+    (is-equal "-2,112,24,48 18,80,24,32" (browser-js browser "rects('lr', 2, 7)"))
+    ;; (the wide characters are not kerned down a column: し is 16px)
+    (is-equal "-2,96,24,16 -2,144,24,16" (browser-js browser "rects('lr', 1, 2) + ' ' + rects('lr', 4, 5)"))
+    ;; (nor in the length of the line)
+    (is-equal "80 80" (browser-js browser "[k.getBoundingClientRect().height, kana.getBoundingClientRect().height].map(h => Math.round(h * 10) / 10).join(' ')"))
+    ;; Latin text, turned: as on a horizontal line
+    (is-equal "-2,177,24,30" (browser-js browser "rects('en', 2, 7)"))
+    (is-equal "18,0,24,0 18,48,24,0 -2,128,24,0 -2,188,24,0"
+              (browser-js browser "[rects('rl', 0, 0), rects('rl', 3, 3), rects('lr', 3, 3), rects('en', 4, 4)].join(' ')"))))
+
+#-(and clysm (not clysm-native))
+(deftest vertical-text-is-hit-down-the-columns
+  ;; caretPositionFromPoint and caretRangeFromPoint measure the place in a
+  ;; vertical line by the y; the line by the x (values of Chrome)
+  (let ((browser (open-test-browser *vertical-text-page*)))
+    (is-equal "rl0/rl0 rl2/rl2 rl3/rl3 rl6/rl6 rl7/rl7 rl5/rl5"
+              (browser-js browser "[at(30, 5), at(30, 25), at(30, 41), at(10, 10), at(10, 30), at(39, 79)].join(' ')"))
+    (is-equal "lr1/lr1 lr6/lr6 lr8/lr8 en1/en1 en3/en3 en15/en15"
+              (browser-js browser "[at(5, 90), at(25, 90), at(25, 130), at(10, 170), at(10, 185), at(10, 300)].join(' ')"))))
+
+#-(and clysm (not clysm-native))
+(deftest dragging-down-a-vertical-line-selects-its-text
+  ;; a drag down a column selects its characters, highlighted down the
+  ;; column; the caret of a vertical contenteditable is a line 1px high
+  ;; across the column
+  (let ((browser (open-test-browser *vertical-text-page*)))
+    (clairn/browser:browser-event browser (list :mouse-down 30 (+ 5 +view-top+) 1))
+    (clairn/browser:browser-event browser (list :mouse-move 30 (+ 41 +view-top+)))
+    (clairn/browser:browser-event browser (list :mouse-up 30 (+ 41 +view-top+) 1))
+    (is-equal "あいう 0 3" (browser-js browser "[getSelection(), getSelection().anchorOffset, getSelection().focusOffset].join(' ')"))
+    ;; the highlight: in the column (on its side, out of the glyphs) to
+    ;; the end of う, not below
+    (is (/= #xFFFFFF (window-pixel browser 19 40)))
+    (is-equal #xFFFFFF (window-pixel browser 19 56)))
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><html lang=ja><meta charset=utf-8><body style='margin:0;font:16px/20px sans-serif'><div id=e contenteditable style='writing-mode:vertical-rl;height:80px;outline:none;caret-color:red'>あいうえお</div>")))
+    (browser-js browser "e.focus(); getSelection().collapse(e.firstChild, 2)")
+    (clairn/browser::browser-run-loop browser)
+    (is-equal #xFF0000 (window-pixel browser 2 32))
+    (is (/= #xFF0000 (window-pixel browser 2 40)))))
+
+(defparameter *rtl-page*
+  "<!DOCTYPE html><html dir=rtl><meta charset=utf-8>
+<style>body { font: 16px/20px sans-serif; margin: 0 } .r { display: flex } .r div { flex: none; width: 100px; height: 50px }</style>
+<body><div class=r><div id=a>a</div><div id=b>b</div><div id=c>c</div><div id=d>d</div><div id=e>e</div><div id=f>f</div><div id=g>g</div><div id=h>h</div><div id=i>i</div><div id=j>j</div><div id=k>k</div><div id=l>l</div></div>
+<div id=s style='overflow:auto;width:300px;height:100px'><div class=r><div id=sa>a</div><div id=sb>b</div><div id=sc>c</div><div id=sd>d</div><div id=se>e</div><div id=sf>f</div></div></div>"
+  "Twelve boxes 100px wide from the right, 1200px in an 800px wide view,
+and a scroll container of six.")
+
+#-(and clysm (not clysm-native))
+(deftest rtl-root-scrolls-to-the-left
+  ;; the page of a horizontal rtl root grows to the left: scrollX is 0 at
+  ;; its right and goes negative (as in Chrome)
+  (let ((browser (open-test-browser *rtl-page*)))
+    (is-equal "0 1200 0 700 -400" (browser-js browser "[scrollX, document.documentElement.scrollWidth, document.documentElement.scrollLeft, a.getBoundingClientRect().left, l.getBoundingClientRect().left].join(' ')"))
+    (is-equal "-150 850 -400 0 -30 -30"
+              (browser-js browser "[(scrollTo(-150,0), scrollX), a.getBoundingClientRect().left, (scrollTo(-100000,0), scrollX), (scrollTo(50,0), scrollX), (scrollBy(-30,0), scrollX), document.scrollingElement.scrollLeft].join(' ')"))
+    ;; scrollIntoView: the inline start is the right edge
+    (is-equal "-400 0,0 -200 -350 -300"
+              (browser-js browser "[(scrollTo(0,0), l.scrollIntoView({inline:'start'}), scrollX), (() => { const r = l.getBoundingClientRect(); return r.left + ',' + r.top })(), (scrollTo(0,0), j.scrollIntoView({inline:'end'}), scrollX), (scrollTo(0,0), h.scrollIntoView({inline:'center'}), scrollX), (scrollTo(0,0), k.scrollIntoView({inline:'nearest'}), scrollX)].join(' ')"))
+    ;; the user scrolls it between its left and right edges
+    (browser-js browser "scrollTo(0,0)")
+    (clairn/browser:browser-event browser '(:key :left))
+    (clairn/browser/window::finish-user-scrolls browser)
+    (clairn/browser:browser-event browser '(:key :left))
+    (clairn/browser/window::finish-user-scrolls browser)
+    (is-equal "-80" (browser-js browser "String(scrollX)"))
+    (dotimes (i 3)
+      (clairn/browser:browser-event browser '(:key :right))
+      (clairn/browser/window::finish-user-scrolls browser))
+    (is-equal "0" (browser-js browser "String(scrollX)"))))
+
+#-(and clysm (not clysm-native))
+(deftest rtl-scroll-containers-scroll-from-the-right
+  ;; an rtl scroll container is scrolled from its right edge (scrollLeft 0)
+  ;; to the left (negative), as Chrome
+  (let ((browser (open-test-browser *rtl-page*)))
+    (is-equal "0 600 300 700 200" (browser-js browser "[s.scrollLeft, s.scrollWidth, s.clientWidth, sa.getBoundingClientRect().left, sf.getBoundingClientRect().left].join(' ')"))
+    (is-equal "-100 800 -300 0" (browser-js browser "[(s.scrollLeft=-100, s.scrollLeft), sa.getBoundingClientRect().left, (s.scrollLeft=-10000, s.scrollLeft), (s.scrollLeft=50, s.scrollLeft)].join(' ')"))
+    (is-equal "-300 700 -100" (browser-js browser "se.scrollIntoView({inline:'start'}), [s.scrollLeft, se.getBoundingClientRect().left, scrollX].join(' ')"))))
+
+#-(and clysm (not clysm-native))
+(deftest text-combine-upright-sets-short-runs-of-numbers-in-1em
+  ;; text-combine-upright: digits N: in a vertical line a run of at most N
+  ;; ASCII digits is set across the line in 1em (as all would set it);
+  ;; a longer run stays sideways
+  (let ((browser (open-test-browser "<!DOCTYPE html><html lang=ja><meta charset=utf-8>
+<style>body { font: 16px sans-serif; margin: 0 } div { writing-mode: vertical-rl; height: 300px; float: left }</style>
+<div style='text-combine-upright: digits'>令和<span id=a>12</span>年<span id=b>3</span>月<span id=c>2024</span>日</div>
+<div style='text-combine-upright: digits 4'>令和<span id=d>2024</span>日<span id=e>12345</span><span id=f>第1a99号</span></div>")))
+    (is-equal "16 16 36 16 44 73"
+              (browser-js browser "['a','b','c','d','e','f'].map((id) => Math.round(document.getElementById(id).getBoundingClientRect().height)).join(' ')"))
+    (is-equal "digits 2|digits 4|none|all"
+              (browser-js browser "(() => { const d = document.createElement('div'); const v = []; for (const s of ['digits', 'digits 4', 'digits 5', 'all']) { d.style.textCombineUpright = ''; d.style.textCombineUpright = s; document.body.append(d); v.push(getComputedStyle(d).textCombineUpright); } return v.join('|'); })()"))))
+
+#-(and clysm (not clysm-native))
+(deftest upright-punctuation-is-set-half-width-next-to-other
+  ;; text-orientation: upright advances each character 1em, but fullwidth
+  ;; punctuation next to other punctuation is set in half of it (as Chrome)
+  (let ((browser (open-test-browser "<!DOCTYPE html><html lang=ja><meta charset=utf-8>
+<style>body { font: 16px sans-serif; margin: 0 } div { writing-mode: vertical-rl; text-orientation: upright; height: 300px }</style>
+<div><span id=a>、。</span><span id=b>縦」、</span></div>")))
+    (is-equal "24 40"
+              (browser-js browser "['a','b'].map((id) => Math.round(document.getElementById(id).getBoundingClientRect().height)).join(' ')"))))
+
+#-(and clysm (not clysm-native))
+(deftest vertical-lines-use-the-vertical-forms-of-the-font
+  ;; a vertical line draws brackets, the long vowel mark and the comma in
+  ;; the vertical forms of the font (vert) when it has them: the brackets
+  ;; then stand upright instead of being turned
+  (let ((font (clairn/platform:open-font '(:sans-serif) 16 400 nil)))
+    (when (clairn/paint/paint::vertical-form-p font #\「)
+      (is (clairn/paint/paint::upright-char-p #\「 :mixed font))
+      (is (clairn/paint/paint::upright-char-p #\ー :mixed font))
+      (is (clairn/paint/paint::vertical-form-p font #\、))
+      (is (not (clairn/paint/paint::vertical-form-p font #\縦)))
+      (is (not (clairn/paint/paint::upright-char-p #\a :mixed font))))
+    ;; without the font, the brackets are turned
+    (is (not (clairn/paint/paint::upright-char-p #\「 :mixed)))
+    (is (clairn/paint/paint::upright-char-p #\あ :mixed))))
