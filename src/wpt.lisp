@@ -11,7 +11,7 @@
   (:use :cl :clairn.util)
   (:import-from :clairn/url
                 #:parse-url #:url-scheme #:url-host #:url-effective-port
-                #:url-path-string #:url-query #:percent-decode-to-string)
+                #:url-path-string #:url-query #:percent-decode-to-string #:url-string)
   (:export #:*browser-host* #:*alternate-host* #:+ports+
            #:wpt-domains #:wpt-host-p #:wpt-port-p
            #:sub-path-p #:substitute-template #:template-error
@@ -1266,6 +1266,67 @@ away), as JSON: null when there is none."
                   (write-char #\" out))
                 "null"))))
 
+;;; ---- common/dispatcher (RemoteContextHelper and its executors)
+
+(defun dispatcher (url headers &key (method "GET") body &allow-other-keys)
+  "common/dispatcher/dispatcher.py: a queue of messages for each ?uuid= in
+the stash.  POST adds its body (\"done\"), GET takes the first (\"not
+ready\" when there is none); ?show-headers adds the request headers as a
+JSON object."
+  (let* ((get (query-parameters (url-query url)))
+         (out (list (cons "access-control-allow-credentials" "true")
+                    (cons "access-control-allow-methods" "OPTIONS, GET, POST")
+                    (cons "access-control-allow-headers" "Content-Type")
+                    (cons "access-control-allow-origin"
+                          (or (header-value headers "Origin") "*"))
+                    (cons "cache-control"
+                          (if (query-has-p get "cacheable")
+                              "max-age=31536000"
+                              "no-cache, no-store, must-revalidate")))))
+    (if (string= method "OPTIONS")
+        (values 200 out "")
+        (let* ((key (concat "/common/dispatcher/" (or (param get "uuid") "")))
+               (queue (stash-take key))
+               (answer
+                 (cond ((query-has-p get "show-headers")
+                        (setf queue (append queue
+                                            (list (json-object
+                                                   (lowercase-headers headers)))))
+                        "")
+                       ((string= method "POST")
+                        (setf queue (append queue (list (or body ""))))
+                        "done")
+                       ((null queue) "not ready")
+                       (t (pop queue)))))
+          (stash-put key queue)
+          (values 200 out answer)))))
+
+(defun executor-window (url headers &key &allow-other-keys)
+  "html/browsers/browsing-the-web/remote-context-helper/resources/executor-window.py:
+the page of an executor of RemoteContextHelper (?uuid=, ?script= that it
+loads first, ?startOn= the event that starts it, ?status=)."
+  (let* ((get (query-parameters (url-query url)))
+         (start-on (param get "startOn"))
+         (href (url-string url)))
+    (values (or (parse-integer (or (param get "status") "") :junk-allowed t) 200)
+            (list (cons "content-type" "text/html"))
+            (with-output-to-string (out)
+              (format out "~%<!DOCTYPE HTML>~%<base href=\"~A\">~%~
+<script src=\"/common/dispatcher/dispatcher.js\"></script>~%~
+<script src=\"./executor-common.js\"></script>~%~
+<script src=\"./executor-window.js\"></script>~%~%"
+                      (html-escape href))
+              (loop for (name . value) in get
+                    when (string= name "script")
+                      do (format out "<script src='~A'></script>~%" (html-escape value)))
+              (format out "<body>~%<script>~%window.__requestHeaders = new Headers();~%")
+              (loop for (name . value) in headers
+                    do (format out "window.__requestHeaders.append(~A, ~A);~%"
+                               (json-string (ascii-downcase name)) (json-string value)))
+              (format out "requestExecutor(\"~A\", ~A);~%</script>~%"
+                      (or (param get "uuid") "")
+                      (if start-on (concat "'" start-on "'") "null"))))))
+
 (defparameter +handlers+
   (list (cons "common/redirect.py" #'redirect)
         (cons "fetch/api/resources/stash-put.py" #'stash-put-handler)
@@ -1326,7 +1387,10 @@ away), as JSON: null when there is none."
         (cons "xhr/resources/access-control-preflight-request-allow-headers-returns-star.py"
               #'xhr-preflight-allow-headers-star)
         (cons "xhr/resources/access-control-allow-lists.py" #'xhr-allow-lists)
-        (cons "xhr/resources/access-control-auth-basic.py" #'xhr-auth-basic)))
+        (cons "xhr/resources/access-control-auth-basic.py" #'xhr-auth-basic)
+        (cons "common/dispatcher/dispatcher.py" #'dispatcher)
+        (cons "html/browsers/browsing-the-web/remote-context-helper/resources/executor-window.py"
+              #'executor-window)))
 
 (defun handler-response (path url &key headers (method "GET") body)
   "The response of the Python handler at PATH (relative to the root of the
