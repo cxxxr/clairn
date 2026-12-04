@@ -7,6 +7,7 @@
   (:import-from :clairn-tests/browser/window #:browser-js #:open-test-browser #:page-pixel)
   (:import-from :clairn/browser)
   (:import-from :clairn/canvas)
+  (:import-from :clairn/media)
   (:import-from :clairn/platform))
 
 (in-package :clairn-tests/browser/media)
@@ -107,6 +108,24 @@
     (browser-js browser "b.currentTime = 0.1; 'x'")
     (clairn/browser::browser-run-loop browser)
     (is (pixel-near-p (page-pixel browser 50 150) 255 0 0))))
+
+#-clysm
+(deftest video-paints-a-vp9-frame
+  ;; a VP9 WebM takes its size and paints the pixels its decoder makes
+  (let* ((browser (open-test-browser
+                   (format nil "<style>body { margin: 0 } video { display: block }</style>
+<video id=a src='~A'></video>" (media-data-url "vp9-170x126.webm" "video/webm"))))
+         (octets (clairn/platform:read-file-octets "tests/data/media/vp9-170x126.ivf"))
+         ;; the first frame: after the header of the file (32 octets) and of
+         ;; the frame (12, its size first)
+         (size (logior (aref octets 32) (ash (aref octets 33) 8) (ash (aref octets 34) 16)))
+         (rgba (clairn/media:vp9-decode-frame (clairn/media:make-vp9-decoder) octets
+                                              :start 44 :end (+ 44 size))))
+    (is-equal "170x126" (browser-js browser "var r = a.getBoundingClientRect(); r.width + 'x' + r.height"))
+    (dolist (p '((20 20) (85 63) (150 100)))
+      (let ((o (* 4 (+ (first p) (* 170 (second p))))))
+        (is (pixel-near-p (page-pixel browser (first p) (second p))
+                          (aref rgba o) (aref rgba (+ o 1)) (aref rgba (+ o 2))))))))
 
 (deftest video-follows-a-change-of-its-size
   ;; a key frame of another size in the stream (400x300, then 200x150 from

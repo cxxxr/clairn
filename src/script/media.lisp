@@ -87,20 +87,22 @@ element another resource to try."
 
 (defun video-size-at (media time)
   "The size of the video of MEDIA at TIME (seconds), as (width . height):
-the size its key frame before the frame at TIME says (a VP8 stream may
+the size its key frame before the frame at TIME says (a VP8 or VP9 stream may
 change its size at a key frame), else the size of the track; NIL when
 MEDIA has no video."
   (when (clairn/media:media-video-codec media)
     (let* ((frames (clairn/media:media-frames media))
            (index (clairn/media:frame-index-at media time))
            (key (and index
-                     (eq (clairn/media:media-video-codec media) :vp8)
+                     (member (clairn/media:media-video-codec media) '(:vp8 :vp9))
                      (loop for i downfrom index to 0
                            when (clairn/media:frame-key (aref frames i)) return i))))
       (multiple-value-bind (width height)
           (and key
                (let ((frame (aref frames key)))
-                 (clairn/media:vp8-key-frame-size
+                 (funcall (if (eq (clairn/media:media-video-codec media) :vp9)
+                              #'clairn/media:vp9-key-frame-size
+                              #'clairn/media:vp8-key-frame-size)
                   (clairn/media:media-data media)
                   :start (clairn/media:frame-offset frame)
                   :end (+ (clairn/media:frame-offset frame) (clairn/media:frame-size frame)))))
@@ -146,7 +148,9 @@ decoder; the RGBA octets, width and height of the last, or NIL."
     (loop for i from from to to
           do (let ((frame (aref frames i)))
                (multiple-value-setq (rgba width height)
-                 (clairn/media:vp8-decode-frame
+                 (funcall (if (eq (clairn/media:media-video-codec media) :vp9)
+                              #'clairn/media:vp9-decode-frame
+                              #'clairn/media:vp8-decode-frame)
                   decoder data :start (clairn/media:frame-offset frame)
                                :end (+ (clairn/media:frame-offset frame)
                                        (clairn/media:frame-size frame))))
@@ -166,7 +170,10 @@ from the key frame before it (or on from the frame decoded last)."
           (decode-video-frames media (1+ (cdr state)) index)
           (progn
             (setf (clairn/media:media-decoder media)
-                  (cons (clairn/media:make-vp8-decoder) nil))
+                  (cons (if (eq (clairn/media:media-video-codec media) :vp9)
+                            (clairn/media:make-vp9-decoder)
+                            (clairn/media:make-vp8-decoder))
+                        nil))
             (decode-video-frames media start index))))))
 
 (defun element-video-image (element)
@@ -175,7 +182,7 @@ shows (at its current position), or NIL (the poster frame shows, or the
 frames are not decoded)."
   (let* ((plist (node-plist element))
          (media (getf plist :media)))
-    (when (and media (eq (clairn/media:media-video-codec media) :vp8)
+    (when (and media (member (clairn/media:media-video-codec media) '(:vp8 :vp9))
                (or (not (getf plist :show-poster t))
                    (null (get-attribute element "poster"))))
       (let ((index (clairn/media:frame-index-at media (getf plist :media-time 0d0)))
