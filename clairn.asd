@@ -387,3 +387,9 @@
                (:file "desktop")
                (:file "drag")
                (:file "menus")))
+
+;;; the projects of Stele's applications (stele/project.lisp; SBCL only)
+(defsystem "clairn/stele-dev-tests"
+  :depends-on ("stele/dev" "clairn/core")
+  :pathname "tests/stele/"
+  :components ((:file "project")))

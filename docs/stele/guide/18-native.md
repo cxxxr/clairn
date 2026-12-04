@@ -146,6 +146,20 @@ notes/
                 :components ((:static-file "app.css")))))
 ```
 
+`:class :package-inferred-system` のシステムにもできます（ファイルごとに `notes/main` のようなパッケージを書く形）。`(:use #:stele/ui)` から、依存するシステム `stele` が推論されます。`stele run --watch` は、プロジェクトのシステムが依存する `notes/...` のファイルをたどって監視します。
+
+```lisp
+(defsystem "notes"
+  :class :package-inferred-system
+  :pathname "src/"
+  :depends-on ("notes/main")             ; src/main.lisp が他のファイルを :use する
+  :entry-point "notes/main:main"
+  :components ((:module "css" :pathname "../css/"
+                :components ((:static-file "app.css")))))
+```
+
+`stele run` と `stele build` は、カレントディレクトリ（`-C DIR`）の `.asd` を使います。同じ名前のシステムが ASDF の探す場所（`~/common-lisp/` など）にあっても、そちらは読みません（git の worktree やコピーで作業するとき）。
+
 `src/main.lisp` は、あいさつとボタンと押した回数だけのウィンドウです。`main` はブラウザで動かすプログラムと同じです。
 
 ```lisp

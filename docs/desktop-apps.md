@@ -46,6 +46,10 @@ REPL(SLIME、Lem、素の SBCL)からは、`(asdf:load-system "stele/dev")` の�
 すぐに戻る。端末の REPL からは閉じるまで戻らない。
 
 `run` と `build` は `-C DIR` で別のディレクトリのプロジェクトを、`--system NAME` で `.asd` が複数あるときのシステムを選べる。
+プロジェクトのディレクトリの `.asd` は、ASDF の探す場所(`~/common-lisp/` など)にある同じ名前のシステムより先に使う
+(git の worktree で作業しても、そのディレクトリのコードが動く。`run` は ASDF の検索関数で、`build` は `CL_SOURCE_REGISTRY` の先頭にディレクトリを置いて)。
+`.asd` は `:class :package-inferred-system` でもよい(`stele.asd` がパッケージ `stele/ui` をシステム `stele` のものとして登録している)。
+`run --watch` はプロジェクトのシステムが依存する `NAME/...` のシステムのファイルも監視する。
 clysm(`build` だけが使う)は `$CLYSM`(ディレクトリか `bin/clysm`)、なければ `~/src/clysm`。
 
 ## 複数のウィンドウ
