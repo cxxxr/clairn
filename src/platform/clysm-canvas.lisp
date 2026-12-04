@@ -1256,20 +1256,52 @@ of the host, or NIL when it cannot be decoded (see LAZY-DECODED-IMAGE)."
   (let ((host (host)))
     (when host (js:call host "setTitle" title))))
 
-(defun dom-key-name (key)
-  "The keyword for the `key` of a DOM keyboard event, or NIL."
-  (cond ((string= key "Enter") :return) ((string= key "Escape") :escape)
-        ((string= key "Backspace") :backspace) ((string= key "Tab") :tab)
-        ((string= key " ") :space) ((string= key "Delete") :delete)
-        ((string= key "ArrowLeft") :left) ((string= key "ArrowRight") :right)
-        ((string= key "ArrowUp") :up) ((string= key "ArrowDown") :down)
-        ((string= key "PageUp") :page-up) ((string= key "PageDown") :page-down)
-        ((string= key "Home") :home) ((string= key "End") :end) ((string= key "F5") :f5)
-        ;; (with Ctrl: the zoom)
-        ((member key '("=" "+" "-" "0") :test #'string=) (intern key :keyword))
-        ((and (= (length key) 1) (alpha-char-p (char key 0)) (< (char-code (char key 0)) 128))
-         (intern (string (char-upcase (char key 0))) :keyword))
-        (t nil)))
+(defparameter *dom-code-characters*
+  '(("Minus" . "-") ("Equal" . "=") ("BracketLeft" . "[") ("BracketRight" . "]")
+    ("Backslash" . "\\") ("Semicolon" . ";") ("Quote" . "'") ("Comma" . ",")
+    ("Period" . ".") ("Slash" . "/") ("Backquote" . "`") ("IntlRo" . "\\")
+    ("IntlYen" . "\\") ("NumpadAdd" . "+") ("NumpadSubtract" . "-")
+    ("NumpadMultiply" . "*") ("NumpadDivide" . "/") ("NumpadDecimal" . "."))
+  "The character of a key without Shift, for the `code` of a DOM keyboard
+event (a US keyboard; the digits are below).")
+
+(defun dom-code-character (code)
+  "The character that the key CODE (a DOM `code`) types without Shift, as a
+string, or NIL."
+  (cond ((not (stringp code)) nil)
+        ((and (= (length code) 6) (string= code "Digit" :end1 5) (digit-char-p (char code 5)))
+         (subseq code 5))
+        ((and (= (length code) 7) (string= code "Numpad" :end1 6) (digit-char-p (char code 6)))
+         (subseq code 6))
+        (t (cdr (assoc code *dom-code-characters* :test #'string=)))))
+
+(defun dom-key-name (key &optional code shift)
+  "The keyword for the `key` of a DOM keyboard event, or NIL: the names of
+SDL-KEY-NAME.  A key that types a character is named by that character
+without Shift (:A, :|1|, :|,|): with SHIFT the character comes from CODE
+(the event's `code`) when it is known, as `key` has Shift applied."
+  (flet ((printable-p (key)
+           (and (= (length key) 1) (< 32 (char-code (char key 0)) 127))))
+    (cond ((string= key "Enter") :return) ((string= key "Escape") :escape)
+          ((string= key "Backspace") :backspace) ((string= key "Tab") :tab)
+          ((string= key " ") :space) ((string= key "Delete") :delete)
+          ((string= key "ArrowLeft") :left) ((string= key "ArrowRight") :right)
+          ((string= key "ArrowUp") :up) ((string= key "ArrowDown") :down)
+          ((string= key "PageUp") :page-up) ((string= key "PageDown") :page-down)
+          ((string= key "Home") :home) ((string= key "End") :end)
+          ;; (F1 to F12)
+          ((and (<= 2 (length key) 3) (char= (char key 0) #\F)
+                (every #'digit-char-p (subseq key 1))
+                (<= 1 (parse-integer key :start 1) 12))
+           (intern key :keyword))
+          ((and (printable-p key) (alpha-char-p (char key 0)))
+           (intern (string (char-upcase (char key 0))) :keyword))
+          ((and (printable-p key) (not shift)) (intern key :keyword))
+          ;; (with Shift, or a character outside ASCII (as Alt types on some
+          ;; systems): the key's own character)
+          ((dom-code-character code) (intern (dom-code-character code) :keyword))
+          ((printable-p key) (intern key :keyword))
+          (t nil))))
 
 (defvar *clipboard* "" "The clipboard without the Electron shell.")
 
@@ -1464,7 +1496,9 @@ without asking.)"
       (listen window "keydown"
               (lambda (e)
                 (let* ((key (js:get e "key"))
-                       (name (dom-key-name key))
+                       (code (js:get e "code"))
+                       (name (dom-key-name key (and (stringp code) code)
+                                           (js:get e "shiftKey")))
                        (ctrl (js:get e "ctrlKey")) (alt (js:get e "altKey")))
                   (cond ((and (= (length key) 1) (not ctrl) (not alt)
                               (not (string= key " ")))

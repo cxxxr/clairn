@@ -449,27 +449,43 @@ executable.  True when it was set."
             t))))))
 
 (defun sdl-key-name (sym)
-  "The keyword for an SDL key code, or NIL."
+  "The keyword for an SDL key code, or NIL.  A key that types a character
+is named by that character without Shift (SDL's key codes do not have the
+modifiers applied): :A, :|1|, :|,|, :/ (Shift+, is :|,| with shift).  The
+function keys are :F1 to :F12; the keypad's digits and signs are named as
+the others."
   (cond ((= sym 13) :return) ((= sym 27) :escape) ((= sym 8) :backspace) ((= sym 9) :tab)
         ((= sym 32) :space) ((= sym 127) :delete)
         ((<= 97 sym 122) (intern (string (char-upcase (code-char sym))) :keyword))
+        ;; (digits and signs: the key codes are their ASCII codes)
+        ((<= 33 sym 126) (intern (string (code-char sym)) :keyword))
         ((= sym #x40000050) :left) ((= sym #x4000004F) :right)
         ((= sym #x40000052) :up) ((= sym #x40000051) :down)
         ((= sym #x4000004B) :page-up) ((= sym #x4000004E) :page-down)
         ((= sym #x4000004A) :home) ((= sym #x4000004D) :end)
-        ((= sym #x4000003E) :f5) ((= sym #x40000043) :f10) ((= sym #x40000044) :f11)
+        ((<= #x4000003A sym #x40000045)
+         (intern (format nil "F~D" (- sym #x40000039)) :keyword))
         ;; (Alt alone: the menu bar)
         ((or (= sym #x400000E2) (= sym #x400000E6)) :alt)
-        ;; (with Ctrl only: see CTRL-ONLY-KEY-P)
-        ((or (= sym 61) (= sym 43) (= sym 45) (= sym 48))
-         (intern (string (code-char sym)) :keyword))
-        ((= sym #x40000057) :+) ((= sym #x40000056) :-) ((= sym #x40000062) :|0|)
+        ;; (the keypad)
+        ((= sym #x40000054) :/) ((= sym #x40000055) :*)
+        ((= sym #x40000056) :-) ((= sym #x40000057) :+)
+        ((<= #x40000059 sym #x40000061)
+         (intern (string (code-char (+ 48 (- sym #x40000058)))) :keyword))
+        ((= sym #x40000062) :|0|) ((= sym #x40000063) :|.|)
         (t nil)))
 
-(defun ctrl-only-key-p (name)
-  "True for the printable keys that are reported as keys only with Ctrl
-(else they type text: a :text event).  What they do is the application's."
-  (member name '(:= :+ :- :|0|)))
+(defun text-key-p (name)
+  "True for the keys that type a character other than a letter (digits,
+signs): they come as keys (:key) only with Ctrl or Alt, else only as the
+text they type (:text).  What they do then is the application's."
+  (let ((string (symbol-name name)))
+    (and (= (length string) 1) (not (alpha-char-p (char string 0))))))
+
+(defun key-event-p (name mod)
+  "True when the key NAME (SDL-KEY-NAME) pressed with the modifiers MOD
+(SDL_Keymod) is to come as a key event (:key)."
+  (and name (or (not (text-key-p name)) (logtest mod #x03C0))))
 
 ;;; ---- input methods: the window draws the text being composed (SDL's
 ;;; IME_IMPLEMENTED_UI "composition": the events :text-editing), the input
@@ -883,7 +899,7 @@ the kinds of SDL's events are told apart."
        (let* ((sym (cffi:mem-ref event :uint32 28))
               (mod (cffi:mem-ref event :uint16 32))
               (name (sdl-key-name sym)))
-         (when (and name (or (not (ctrl-only-key-p name)) (logtest mod #x00C0))
+         (when (and (key-event-p name mod)
                     ;; (Alt held: once)
                     (not (and (eq name :alt) (plusp (cffi:mem-ref event :uint8 37)))))
            (dispatch-window window (list :key name (logtest mod #x00C0) (logtest mod #x0300)
