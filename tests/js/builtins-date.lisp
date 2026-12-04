@@ -4,7 +4,7 @@
 ;;;; Time") unless a test binds *DEFAULT-TIME-ZONE-OFFSET*.
 
 (defpackage :clairn-tests/js/builtins-date
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn-tests/js/builtins-json #:def-jdi-test)
   (:import-from :clairn-tests/js/engine #:*test-realm*)
   (:import-from :clairn-tests/js/unicode #:js)

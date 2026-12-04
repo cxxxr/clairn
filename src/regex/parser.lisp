@@ -16,7 +16,7 @@
 ;;;; the sets are closed under that instead).
 
 (defpackage :clairn/regex/parser
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/regex/unicode
                 #:canonicalize #:cset-close-case #:cset-complement #:cset-difference #:cset-fold
                 #:cset-intersection #:cset-normalize #:cset-single #:cset-union #:fold-fixed-cset

@@ -21,8 +21,8 @@
 ;;;; The clock is *CURRENT-TIME-FUNCTION* (tests bind it).
 
 (defpackage :clairn/js/builtins-date
-  (:use :cl :clairn.util)
-  (:import-from :clairn.platform)
+  (:use :cl :clairn/util)
+  (:import-from :clairn/platform)
   (:import-from :clairn/js/float #:+nan+ #:finite-p)
   (:import-from :clairn/js/types #:*realm* #:*symbol-to-primitive* #:+attr-configurable+
                 #:+no-slots+ #:code #:date-time #:intrinsic #:js-date-p #:js-object-p #:js-string-p
@@ -57,7 +57,7 @@ from the offset (\"Japan Standard Time\" for 540).")
 
 (defun default-current-time-ms ()
   "Milliseconds since 1970-01-01T00:00Z, from the clock of the platform."
-  (let ((ms (clairn.platform:current-time-ms)))
+  (let ((ms (clairn/platform:current-time-ms)))
     (if (> ms 946684800000)
         ms                              ; the platform counts from the epoch
         ;; a clock that counts from some other moment: anchor it once

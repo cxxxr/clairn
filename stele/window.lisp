@@ -33,7 +33,7 @@
                 #:backend-interface #:backend-os-window
                 #:backend-closed #:backend-owner #:backend-platform-window
                 #:install-window-commands #:application-id)
-  (:import-from :clairn.browser
+  (:import-from :clairn/browser
                 #:make-browser #:browser-show-document #:browser-set-app-sheets
                 #:browser-page-event #:browser-settle #:browser-draw #:browser-resize
                 #:make-blank-document)
@@ -55,7 +55,7 @@
     (with-open-file (in path :element-type '(unsigned-byte 8))
       (let ((octets (make-array (file-length in) :element-type '(unsigned-byte 8))))
         (read-sequence octets in)
-        (clairn.encoding:decode-utf8 octets)))))
+        (clairn/encoding:decode-utf8 octets)))))
 
 (defparameter *ui-css* (file-text "stele" "stele/ui/ui.css")
   "The look of the panes of Stele's framework (stele/ui/ui.css).")
@@ -101,7 +101,7 @@ html.ui-menu-popup .ui-native-menu { border-radius: 0; box-shadow: none; max-wid
 (defstruct frame
   event            ; the event that made it, as a list
   (app 0d0)        ; ms in the listeners of the application and UI:FLUSH
-  (stages '())     ; plist: the time of each stage of clairn.stages (ms)
+  (stages '())     ; plist: the time of each stage of clairn/stages (ms)
   (total 0d0))     ; ms from the event to the frame drawn
 
 (defun stage-ms (frame stage)
@@ -127,7 +127,7 @@ html.ui-menu-popup .ui-native-menu { border-radius: 0; box-shadow: none; max-wid
   (backend-browser (application-backend application)))
 
 (defun application-sheets (application)
-  (clairn.browser:browser-app-sheets (application-browser application)))
+  (clairn/browser:browser-app-sheets (application-browser application)))
 
 (defun set-application-sheets (application sheets)
   "Use the style sheets SHEETS (CSS texts or sheets) after ui.css: the
@@ -159,27 +159,27 @@ program that are open (UI:DISPLAY :WINDOW :SYSTEM), oldest first."
 (defun resource-directory ()
   "The directory of the program's resources, a string ending in /, or NIL
 when there is none."
-  (let ((given (clairn.platform:getenv "STELE_RESOURCES")))
+  (let ((given (clairn/platform:getenv "STELE_RESOURCES")))
     (if (and given (plusp (length given)))
-        (if (clairn.util:string-suffix-p "/" given) given (clairn.util:concat given "/"))
-        (let* ((file (clairn.platform:program-file))
+        (if (clairn/util:string-suffix-p "/" given) given (clairn/util:concat given "/"))
+        (let* ((file (clairn/platform:program-file))
                (slash (and file (position #\/ file :from-end t)))
                (bin (and slash (position #\/ file :end slash :from-end t)))
-               (directory (and bin (clairn.util:concat (subseq file 0 bin) "/share/"
+               (directory (and bin (clairn/util:concat (subseq file 0 bin) "/share/"
                                                         (subseq file (1+ slash)) "/"))))
-          (and directory (clairn.platform:file-exists-p directory) directory)))))
+          (and directory (clairn/platform:file-exists-p directory) directory)))))
 
 (defun resource-file (name)
   "The path of the resource NAME (\"images/logo.png\") of the program, or
 NIL when the program has no resource directory."
   (let ((directory (resource-directory)))
-    (and directory (clairn.util:concat directory name))))
+    (and directory (clairn/util:concat directory name))))
 
 (defun default-url ()
   "The URL of the application's page: its resource directory, else about:blank."
   (let ((directory (resource-directory)))
     (if (and directory (plusp (length directory)) (char= (char directory 0) #\/))
-        (clairn.util:concat "file://" directory)
+        (clairn/util:concat "file://" directory)
         "about:blank")))
 
 (defun make-application (&key (width 1024) (height 768) (sheets '()) (url (default-url))
@@ -193,18 +193,18 @@ window of its program (it has the main window's style sheets then)."
                                  :partial-redraw t))
          (backend (make-instance 'clairn-backend :browser browser :primary primary))
          (document (make-blank-document :url url))
-         (app (clairn.dom:make-element document "div")))
-    (clairn.dom:set-attribute app "id" "app")
-    (clairn.dom:append-child (clairn.dom:document-body document) app)
+         (app (clairn/dom:make-element document "div")))
+    (clairn/dom:set-attribute app "id" "app")
+    (clairn/dom:append-child (clairn/dom:document-body document) app)
     (browser-show-document browser document
                            :url url
                            :app-sheets (if primary
-                                           (clairn.browser:browser-app-sheets
+                                           (clairn/browser:browser-app-sheets
                                             (backend-browser primary))
                                            (list* *ui-css* *base-css* *menu-css* sheets)))
     (setf (backend-owner backend)
           (%make-application :backend backend
-                             :log (and (null primary) (clairn.platform:getenv "CLAIRN_FRAME_LOG"))))))
+                             :log (and (null primary) (clairn/platform:getenv "CLAIRN_FRAME_LOG"))))))
 
 (defmacro with-application ((application) &body body)
   "Evaluate BODY with UI:*BACKEND* the backend of APPLICATION."
@@ -230,7 +230,7 @@ pages of the other windows is drawn in their next frames."
     (unless (eq other backend)
       (let ((window (backend-platform-window other)))
         (when window
-          (clairn.platform:post-window-event window '(:refresh)))))))
+          (clairn/platform:post-window-event window '(:refresh)))))))
 
 (defun note-frame (application frame)
   (push frame (application-frames application))
@@ -250,8 +250,8 @@ pages of the other windows is drawn in their next frames."
   (let ((log (application-log application)))
     (when log
       (handler-case
-          (clairn.platform:write-file-octets
-           log (clairn.encoding:encode-utf8
+          (clairn/platform:write-file-octets
+           log (clairn/encoding:encode-utf8
                 (format nil "~{~A~%~}" (reverse (application-log-lines application)))))
         (error (e) (format *error-output* "~&; cannot write ~A: ~A~%" log e))))))
 
@@ -261,14 +261,14 @@ pages of the other windows is drawn in their next frames."
 (defun poll-while (function &optional (interval 16))
   "Call FUNCTION before frames, every INTERVAL ms at least, and ask the
 window for frames (ticks) while it returns true: for the result of work in
-the background (clairn.platform:run-in-background), which FUNCTION takes
+the background (clairn/platform:run-in-background), which FUNCTION takes
 into the state of the interface when it is done (and then returns NIL)."
   (push (list function interval 0) *pollers*)
-  (clairn.platform:schedule-tick interval))
+  (clairn/platform:schedule-tick interval))
 
 (defun run-pollers ()
   (when *pollers*
-    (let ((now (clairn.platform:current-time-ms)))
+    (let ((now (clairn/platform:current-time-ms)))
       (setf *pollers*
             (remove-if-not (lambda (poller)
                              (destructuring-bind (function interval last) poller
@@ -277,7 +277,7 @@ into the state of the interface when it is done (and then returns NIL)."
                                           (funcall function)))))
                            *pollers*)))
     (when *pollers*
-      (clairn.platform:schedule-tick (reduce #'min (mapcar #'second *pollers*))))))
+      (clairn/platform:schedule-tick (reduce #'min (mapcar #'second *pollers*))))))
 
 (defvar *event-filter* nil
   "NIL, or a function of an APPLICATION and an event of its window that
@@ -288,13 +288,13 @@ returns true when it took the event, before the page: the menus (menus.lisp).")
 name ctrl alt shift), (:text string), (:resize w h), (:tick)...) as one
 frame, drawn on CANVAS if given.  Two values: true when the page changed,
 and the FRAME."
-  (let ((start (clairn.stages:now-ms))
+  (let ((start (clairn/stages:now-ms))
         (browser (application-browser application))
         (app 0d0))
-    (clairn.stages:reset-stage-times)
+    (clairn/stages:reset-stage-times)
     (let ((changed
             (with-application (application)
-              (let ((app-start (clairn.stages:now-ms))
+              (let ((app-start (clairn/stages:now-ms))
                     (result (case (first event)
                               ;; (what the menus take: the page does not get it)
                               ((:key :key-up :text :mouse-down :mouse-up :mouse-move :wheel
@@ -314,10 +314,10 @@ and the FRAME."
                               (t (browser-page-event browser event)))))
                 (prog1 (let ((flushed (application-flush application)))
                          (or flushed result))
-                  (setf app (- (clairn.stages:now-ms) app-start)))))))
+                  (setf app (- (clairn/stages:now-ms) app-start)))))))
       (when (and changed canvas)
         (application-draw application canvas))
-      (let* ((stages (clairn.stages:stage-times))
+      (let* ((stages (clairn/stages:stage-times))
              (frame (make-frame :event event
                                 :stages stages
                                 :app (max 0d0 (- app (getf stages :style 0d0)
@@ -325,7 +325,7 @@ and the FRAME."
                                                  (getf stages :paint 0d0)
                                                  (getf stages :images 0d0)
                                                  (getf stages :css 0d0)))
-                                :total (- (clairn.stages:now-ms) start))))
+                                :total (- (clairn/stages:now-ms) start))))
         (when (or changed (not (member (first event) '(:tick :mouse-move))))
           (note-frame application frame))
         (values changed frame)))))
@@ -347,7 +347,7 @@ and the FRAME."
     (setf (backend-interface window-backend) interface)
     ;; a window of the platform when one runs (else only the page, until
     ;; the main window opens: OPEN-PLATFORM-WINDOWS)
-    (when (clairn.platform:window-open-p)
+    (when (clairn/platform:window-open-p)
       (unless (open-platform-window application :x x :y y)
         ;; (a platform without other windows: a window in the page)
         (return-from stele/ui:display-system-window nil)))
@@ -360,11 +360,11 @@ and the FRAME."
 program, at its size.  The window, or NIL."
   (let* ((backend (application-backend application))
          (browser (application-browser application))
-         (window (clairn.platform:open-window
+         (window (clairn/platform:open-window
                   (window-handler application)
                   :title (or (stele/ui:pane-title (backend-interface backend)) "")
-                  :width (clairn.browser:browser-width browser)
-                  :height (clairn.browser:browser-height browser)
+                  :width (clairn/browser:browser-width browser)
+                  :height (clairn/browser:browser-height browser)
                   :x x :y y :confirm-close t)))
     (setf (backend-os-window backend) window)))
 
@@ -378,10 +378,10 @@ showed before (as it was loaded) get their windows of the platform."
 (defun fit-browser (application canvas)
   "Lay the page of APPLICATION out at the size of CANVAS."
   (let ((browser (application-browser application)))
-    (unless (and (= (clairn.browser:browser-width browser) (clairn.platform:canvas-width canvas))
-                 (= (clairn.browser:browser-height browser) (clairn.platform:canvas-height canvas)))
-      (browser-resize browser (clairn.platform:canvas-width canvas)
-                      (clairn.platform:canvas-height canvas)))))
+    (unless (and (= (clairn/browser:browser-width browser) (clairn/platform:canvas-width canvas))
+                 (= (clairn/browser:browser-height browser) (clairn/platform:canvas-height canvas)))
+      (browser-resize browser (clairn/platform:canvas-width canvas)
+                      (clairn/platform:canvas-height canvas)))))
 
 (defun window-handler (application)
   "The handler of the window of the system of APPLICATION, which shows an
@@ -407,10 +407,10 @@ the interface's confirm function and closes it)."
                     t)))
                (t (application-event application event canvas)))))
       (let ((new-title (backend-take-title backend)))
-        (when new-title (clairn.platform:set-window-title new-title)))
+        (when new-title (clairn/platform:set-window-title new-title)))
       (cond ((backend-ended backend)
              ;; (the application ended in this window: the main one closes)
-             (clairn.platform:close-window (clairn.platform:main-window))
+             (clairn/platform:close-window (clairn/platform:main-window))
              nil)
             ((backend-closed backend) :quit)
             (t (and changed t))))))
@@ -436,9 +436,9 @@ closed.  The APPLICATION."
          (class-set nil))
     ;; the class of the window: the program's name for the desktop (not
     ;; "sbcl"), which its .desktop file names (StartupWMClass)
-    (clairn.platform:set-application-metadata :id (application-id)
+    (clairn/platform:set-application-metadata :id (application-id)
                                               :name (and (plusp (length title)) title))
-    (clairn.platform:run-window
+    (clairn/platform:run-window
      (lambda (event canvas)
        (cond
          ((eq (first event) :init)
@@ -451,11 +451,11 @@ closed.  The APPLICATION."
           (application-flush application)
           (application-draw application canvas)
           (let ((new-title (backend-take-title (application-backend application))))
-            (clairn.platform:set-window-title (or new-title title)))
+            (clairn/platform:set-window-title (or new-title title)))
           (apply-window-options (application-backend application))
           (open-platform-windows application)
           ;; (the ticks of what polls: asked before the window was open)
-          (when *pollers* (clairn.platform:schedule-tick 16))
+          (when *pollers* (clairn/platform:schedule-tick 16))
           (if (backend-ended (application-backend application)) :quit t))
          ((eq (first event) :quit) :quit)
          (t
@@ -463,7 +463,7 @@ closed.  The APPLICATION."
           ;; the executable when it shows the window: once it is shown)
           (unless class-set
             (setf class-set t)
-            (clairn.platform:set-window-class (application-id)))
+            (clairn/platform:set-window-class (application-id)))
           (let ((changed (if (eq (first event) :close-requested)
                              ;; the close button of the window: the application
                              ;; may ask first (UI:INTERFACE-CONFIRM-DESTROY-FUNCTION...)
@@ -474,7 +474,7 @@ closed.  The APPLICATION."
                                  t))
                              (application-event application event canvas))))
             (let ((new-title (backend-take-title (application-backend application))))
-              (when new-title (clairn.platform:set-window-title new-title)))
+              (when new-title (clairn/platform:set-window-title new-title)))
             (if (backend-ended (application-backend application))
                 :quit
                 (and changed t))))))
@@ -514,7 +514,7 @@ another, stele/dev:run).  The application."
   (with-open-file (in path :element-type '(unsigned-byte 8))
     (let ((octets (make-array (file-length in) :element-type '(unsigned-byte 8))))
       (read-sequence octets in)
-      (clairn.encoding:decode-utf8 octets))))
+      (clairn/encoding:decode-utf8 octets))))
 
 ;;; The user's style sheets: STELE_CSS names CSS files (separated by
 ;;; colons), read when the program starts, after its own sheets (they
@@ -531,7 +531,7 @@ same way): the application's own while it is developed (bin/stele run).")
   (append *watched-css-files* (env-css-paths)))
 
 (defun env-css-paths ()
-  (let ((value (clairn.platform:getenv "STELE_CSS")) (paths '()) (start 0))
+  (let ((value (clairn/platform:getenv "STELE_CSS")) (paths '()) (start 0))
     (when (and value (plusp (length value)))
       (loop for end = (or (position #\: value :start start) (length value))
             do (when (> end start) (push (subseq value start end) paths))
@@ -603,14 +603,14 @@ page, which scripts/compare-rects.py compares with Chrome's (scripts/ui-compare)
     (browser-resize browser width height)
     (application-flush application)
     (let ((index 0))
-      (clairn.dom:do-descendants (node (clairn.browser:browser-document browser))
-        (when (clairn.dom:element-p node)
-          (multiple-value-bind (x y w h) (clairn.layout:element-rect node)
+      (clairn/dom:do-descendants (node (clairn/browser:browser-document browser))
+        (when (clairn/dom:element-p node)
+          (multiple-value-bind (x y w h) (clairn/layout:element-rect node)
             (format t "{\"i\":~D,\"d\":~D,\"el\":~A,\"x\":~A,\"y\":~A,\"w\":~A,\"h\":~A}~%"
                     index
-                    (loop for p = (clairn.dom:node-parent node) then (clairn.dom:node-parent p)
-                          while p count (clairn.dom:element-p p))
-                    (clairn.json:json-string (clairn/main::element-label node))
+                    (loop for p = (clairn/dom:node-parent node) then (clairn/dom:node-parent p)
+                          while p count (clairn/dom:element-p p))
+                    (clairn/json:json-string (clairn/main::element-label node))
                     (clairn/main::round-2 x) (clairn/main::round-2 y)
                     (clairn/main::round-2 w) (clairn/main::round-2 h)))
           (incf index))))

@@ -7,7 +7,7 @@
 ;;;; from the buffer at every access.  Elements are little-endian.
 
 (defpackage :clairn/js/builtins-typedarray
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/encoding #:get-encoding #:make-stream-decoder #:stream-decode
                 #:stream-decoder-reset)
   (:import-from :clairn/js/float #:+-infinity+ #:+infinity+ #:+nan+ #:double-bits
@@ -1772,7 +1772,7 @@ which more bytes could complete."
     0))
 
 (defun text-decoder-decode-other (state bytes stream)
-  "Decode BYTES with the decoder of clairn.encoding that STATE has."
+  "Decode BYTES with the decoder of clairn/encoding that STATE has."
   (multiple-value-bind (string errors)
       (stream-decode (tds-decoder state) bytes :stream stream)
     (when (and errors (tds-fatal state))

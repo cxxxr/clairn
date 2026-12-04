@@ -5,7 +5,7 @@
 ;;;; like, called from the mutation hook in node.lisp).
 
 (defpackage :clairn/script/range
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*window* #:host #:host-caret-position #:host-element-rect
                 #:host-element-rects #:host-flush-layout #:host-text-rects #:live-ranges #:wdata
                 #:window #:window-data #:window-document #:window-focus)
@@ -148,7 +148,7 @@
 
 (defun clone-with-data (node data)
   (let ((clone (dom-clone node nil)))
-    (setf (clairn.dom::character-data-data clone) data)
+    (setf (clairn/dom::character-data-data clone) data)
     clone))
 
 (defun contained-p (node sn so en eo)
@@ -908,13 +908,13 @@ click selects).  Not a word: the one character there."
 
 (defun shown-element-p (element)
   (let ((style (element-style element)))
-    (and style (not (eq (svref style clairn.css:+display+) :none))
+    (and style (not (eq (svref style clairn/css:+display+) :none))
          (not (member (element-local-name element)
                       '("script" "style" "noscript" "template" "head")
                       :test #'string=)))))
 
 (defun caret-block-p (element)
-  (not (member (svref (element-style element) clairn.css:+display+) *inline-displays*)))
+  (not (member (svref (element-style element) clairn/css:+display+) *inline-displays*)))
 
 (defun text-visible-span (text)
   "The part of the data of TEXT that is shown (white space at its ends
@@ -922,8 +922,8 @@ collapses away): start and end in characters, or NIL when nothing is."
   (let* ((parent (node-parent text))
          (style (and (element-p parent) (element-style parent)))
          (data (text-data text)))
-    (when (and style (eq (svref style clairn.css:+visibility+) :visible))
-      (if (member (svref style clairn.css:+white-space+) '(:pre :pre-wrap :pre-line :break-spaces))
+    (when (and style (eq (svref style clairn/css:+visibility+) :visible))
+      (if (member (svref style clairn/css:+white-space+) '(:pre :pre-wrap :pre-line :break-spaces))
           (and (plusp (length data)) (values 0 (length data)))
           (let ((start (position-if-not #'ascii-whitespace-p data)))
             (and start
@@ -971,7 +971,7 @@ display: none."
         while n
         do (when (element-p n)
              (let ((style (computed-style-vector n)))
-               (when (or (null style) (eq (svref style clairn.css:+display+) :none))
+               (when (or (null style) (eq (svref style clairn/css:+display+) :none))
                  (return nil))))
         finally (return t)))
 
@@ -1026,7 +1026,7 @@ terminating punctuation, or at its last character that is not white space)."
            (let ((block (loop for e = (if (element-p sn) sn (node-parent sn)) then (node-parent e)
                               while (element-p e)
                               do (let ((style (computed-style-vector e)))
-                                   (when (and style (not (member (svref style clairn.css:+display+)
+                                   (when (and style (not (member (svref style clairn/css:+display+)
                                                                  *inline-displays*)))
                                      (return e))))))
              (range-select-contents r (or block (node-root sn)))))
@@ -1384,11 +1384,11 @@ element."
              (let ((style (element-style element)))
                (or (null style)
                    (string= (element-local-name element) "br")
-                   (not (member (svref style clairn.css:+display+)
+                   (not (member (svref style clairn/css:+display+)
                                 '(:inline :contents :ruby :ruby-text))))))
            (hidden-p (element)
              (let ((style (element-style element)))
-               (or (null style) (eq (svref style clairn.css:+display+) :none)
+               (or (null style) (eq (svref style clairn/css:+display+) :none)
                    (member (element-local-name element)
                            '("script" "style" "noscript" "template" "head")
                            :test #'string=))))
@@ -1438,7 +1438,7 @@ element."
 
 (defun inline-display-p (element)
   (let ((style (element-style element)))
-    (and style (member (svref style clairn.css:+display+)
+    (and style (member (svref style clairn/css:+display+)
                        '(:inline :contents :ruby :ruby-text)))))
 
 (defun content-after-p (node offset &optional in-block)
@@ -1455,14 +1455,14 @@ end of its block)."
                   (node-root node))))
     (labels ((shown-p (element)
                (let ((style (element-style element)))
-                 (and style (not (eq (svref style clairn.css:+display+) :none))
+                 (and style (not (eq (svref style clairn/css:+display+) :none))
                       (not (member (element-local-name element)
                                    '("script" "style" "noscript" "template" "head")
                                    :test #'string=)))))
              (text-from-p (text start)
                (let ((parent (node-parent text)))
                  (and (element-p parent) (shown-p parent)
-                      (eq (svref (element-style parent) clairn.css:+visibility+) :visible)
+                      (eq (svref (element-style parent) clairn/css:+visibility+) :visible)
                       (find-if-not #'ascii-whitespace-p (text-data text) :start start)))))
       (let ((n (cond ((text-p node)
                       (when (text-from-p node (min (units-offset-chars node offset)
@@ -1482,7 +1482,7 @@ end of its block)."
                         (setf n (next-skipping-children n root)))
                        ((and in-block (element-p n)
                              (or (string= (element-local-name n) "br")
-                                 (not (member (svref (element-style n) clairn.css:+display+)
+                                 (not (member (svref (element-style n) clairn/css:+display+)
                                               '(:inline :inline-block :inline-flex :inline-grid
                                                 :inline-table :contents :ruby :ruby-text)))))
                         (return nil))

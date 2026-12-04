@@ -13,7 +13,7 @@
 ;;;; keywords are EQ to the global strings of *LX-WORDS*.
 
 (defpackage :clairn/js/lexer
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/unicode-id #:id-continue-code-p #:id-start-code-p
                 #:js-line-terminator-code-p #:js-whitespace-code-p)
   (:export #:*js-s-anonymous* #:*js-s-arguments* #:*js-s-async* #:*js-s-constructor*

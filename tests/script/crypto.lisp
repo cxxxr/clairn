@@ -2,7 +2,7 @@
 ;;;; the errors (as Chrome gives them).
 
 (defpackage :clairn-tests/script/crypto
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/script/support #:js #:js-all #:make-test-window))
 
 (in-package :clairn-tests/script/crypto)

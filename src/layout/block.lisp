@@ -1,7 +1,7 @@
 ;;;; Block layout: widths, heights, margins, floats, block formatting.
 
 (defpackage :clairn/layout/block
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/layout/box #:*box-styles-generation* #:*intrinsic-depth* #:*viewport-height*
                 #:*viewport-left* #:*viewport-width* #:box #:box-absolute-position #:box-baseline
                 #:box-border-bottom #:box-border-left #:box-border-right #:box-border-top
@@ -48,13 +48,13 @@
                 #:+text-indent+ #:+top+ #:+transform+ #:+transform-origin+ #:+translate+ #:+width+
                 #:+writing-mode+ #:animated-pseudo-elements #:paint-only-change-p #:pending
                 #:pseudo-style #:resolve-lp #:transformed-style-p)
-  (:import-from :clairn.dom #:connected-p #:document-mode #:document-p #:element-box
+  (:import-from :clairn/dom #:connected-p #:document-mode #:document-p #:element-box
                 #:element-local-name #:element-namespace #:element-p #:element-style
                 #:get-attribute #:name-member #:node-document #:node-first-child
                 #:node-next-sibling #:node-parent #:node-plist #:text-content #:text-data #:text-p
                 #:top-layer)
-  (:import-from :clairn.platform)
-  (:import-from :clairn.stages)
+  (:import-from :clairn/platform)
+  (:import-from :clairn/stages)
   (:export #:*inline-templates* #:*last-template* #:*layout-flex-box* #:*layout-grid-box*
            #:*layout-inline-content* #:*layout-item* #:*layout-nested-horizontal*
            #:*layout-table-box* #:*layout-vertical-block* #:*layout-vertical-independent*
@@ -104,7 +104,7 @@
   (pct-padding nil)          ; percentages of the containing block's width
   (pct-height nil))          ; percentages of the containing block's height
 
-(defvar *verify-inline-templates* (and (clairn.platform:getenv "CLAIRN_VERIFY_INLINE") t)
+(defvar *verify-inline-templates* (and (clairn/platform:getenv "CLAIRN_VERIFY_INLINE") t)
   "When true, each line made from a template is checked against the full
 layout of the inline content (which is then kept): a difference signals
 an error.  (CLAIRN_VERIFY_INLINE in the environment.)")
@@ -653,7 +653,7 @@ below the legend; the border is drawn through its middle, around it)."
            (content-height
              (let ((*quirky-html-content-height*
                      (and *quirks* (element-p (box-node box))
-                          (clairn.dom:document-p (clairn.dom:node-parent (box-node box)))
+                          (clairn/dom:document-p (clairn/dom:node-parent (box-node box)))
                           (or height (and (null ratio-height) (quirky-fill-height box))))))
                (layout-block-contents box content-width
                                       (let ((h (or height ratio-height)))
@@ -688,14 +688,14 @@ auto) that the fills-the-viewport quirks give; 0 when they do not apply."
   (let ((element (box-node box)))
     (if (and *quirks* (element-p element) (eq (box-kind box) :block)
              (eq (sref (box-style box) +float+) :none))
-        (let ((parent (clairn.dom:node-parent element))
+        (let ((parent (clairn/dom:node-parent element))
               (margins (+ (box-margin-top box) (box-margin-bottom box))))
-          (cond ((clairn.dom:document-p parent)
+          (cond ((clairn/dom:document-p parent)
                  (max 0d0 (- *viewport-height* margins (vertical-edges box))))
                 ((and *quirky-html-content-height*
                       (html-element-named element "body")
                       (element-p parent)
-                      (clairn.dom:document-p (clairn.dom:node-parent parent)))
+                      (clairn/dom:document-p (clairn/dom:node-parent parent)))
                  (max 0d0 (- *quirky-html-content-height* margins (vertical-edges box))))
                 (t 0d0)))
         0d0)))
@@ -860,8 +860,8 @@ LAST-TEMPLATE: *LAST-TEMPLATE* after its layout."
   (let ((node (box-node box)))
     (and last-template (eq (car last-template) box)
          (eq (box-kind box) :block) (null (box-pseudo box))
-         (element-p node) (eq (clairn.dom:element-namespace node) :html)
-         (not (clairn.dom:name-member (element-local-name node) *unrepeated-names*))
+         (element-p node) (eq (clairn/dom:element-namespace node) :html)
+         (not (clairn/dom:name-member (element-local-name node) *unrepeated-names*))
          (null (getf (box-plist box) :float-shift))
          (null (getf (box-plist box) :top-layer))
          (not (establishes-bfc-p box))
@@ -882,7 +882,7 @@ CB-HEIGHT: as for LAYOUT-BLOCK (to verify the copy)."
                     (eq (box-kind box) :block) (null (box-pseudo box))
                     (element-p node)
                     (eq (element-local-name node) (element-local-name (box-node prev)))
-                    (eq (clairn.dom:element-namespace node) :html)
+                    (eq (clairn/dom:element-namespace node) :html)
                     (null (getf (box-plist box) :top-layer))
                     (plain-text-box box fctx)))
          (prev-text (and text (first (box-children prev)))))
@@ -1060,20 +1060,20 @@ its height."
       (let* ((style (box-style marker))
              (font (style-font style))
              (text (box-text marker))
-             (width (clairn.platform:text-width font text))
+             (width (clairn/platform:text-width font text))
              (first-line (first-line-of box))
              (baseline (if first-line
                            (car first-line)
-                           (+ (box-content-y box) (clairn.platform:font-ascent font)))))
+                           (+ (box-content-y box) (clairn/platform:font-ascent font)))))
         (setf (box-font marker) font
               (box-width marker) width
-              (box-height marker) (+ (clairn.platform:font-ascent font)
-                                     (clairn.platform:font-descent font))
+              (box-height marker) (+ (clairn/platform:font-ascent font)
+                                     (clairn/platform:font-descent font))
               (box-x marker) (if (eq (sref (box-style box) +direction+) :rtl)
                                  (+ (box-content-x box) (box-content-width box))
                                  (- (box-content-x box) width))
-              (box-y marker) (- baseline (clairn.platform:font-ascent font))
-              (box-baseline marker) (clairn.platform:font-ascent font))))))
+              (box-y marker) (- baseline (clairn/platform:font-ascent font))
+              (box-baseline marker) (clairn/platform:font-ascent font))))))
 
 (defun first-line-of (box)
   "The first line box inside BOX: (baseline-y . line) in BOX's
@@ -1301,7 +1301,7 @@ transform is applied when they are painted (BOX-PAINT-TRANSFORM)."
 (defun restyle-boxes (viewport engine styles pseudo-elements)
   "Give the boxes of VIEWPORT (laid out) the new styles of their elements
 without laying them out again, when only what painting does changed (see
-clairn.css:paint-only-change-p): the opacity, the transform.  STYLES: an
+clairn/css:paint-only-change-p): the opacity, the transform.  STYLES: an
 EQ hash table element -> (old . new); PSEUDO-ELEMENTS: one element -> T of
 the elements whose pseudo-elements (::before, ::after, ::marker) are
 animated, whose styles are computed again.  The boxes that share the old
@@ -1524,7 +1524,7 @@ value is the changes of their states."
          (*list-ordinals* (make-hash-table :test 'eq))
          (*floats-placed* nil)
          (*inline-templates* (make-hash-table :test 'eq))
-         (*quirks* (eq (clairn.dom:document-mode document) :quirks))
+         (*quirks* (eq (clairn/dom:document-mode document) :quirks))
          (*focused-field* nil)
          (viewport (build-box-tree document))
          (root (first (box-children viewport))))
@@ -1577,10 +1577,10 @@ value is the changes of their states."
   "The text field FIELD (a box, laid out) has the focus: scroll its text to its caret."
   (let* ((element (box-node field))
          (value (or (if (html-element-named element "textarea")
-                        (script-control-value element (clairn.dom:text-content element))
+                        (script-control-value element (clairn/dom:text-content element))
                         (control-value-string element))
                     ""))
-         (plist (clairn.dom:node-plist element))
+         (plist (clairn/dom:node-plist element))
          (end (getf plist :selection-end))
          (index (if (and (integerp end) (<= 0 end (length value))) end (length value))))
     (cond ((not (html-element-named element "textarea"))
@@ -1588,7 +1588,7 @@ value is the changes of their states."
           ;; a textarea scrolls when its caret moved (the user may
           ;; scroll it away from the caret)
           ((getf plist :reveal-caret)
-           (remf (clairn.dom:node-plist element) :reveal-caret)
+           (remf (clairn/dom:node-plist element) :reveal-caret)
            (scroll-text-area field value index)))))
 
 ;;; ---- laying out only the parts that changed (docs/gui-engine.md, stage 2)
@@ -1664,7 +1664,7 @@ margins and baseline)."
 (defun relayout-part-of (node)
   "The box of the smallest block around NODE that can be laid out again
 alone, or NIL."
-  (do ((n (if (element-p node) node (clairn.dom:node-parent node)) (clairn.dom:node-parent n)))
+  (do ((n (if (element-p node) node (clairn/dom:node-parent node)) (clairn/dom:node-parent n)))
       ((not (element-p n)) nil)
     (let ((box (element-box n)))
       (when (and box (relayout-candidate-p box))
@@ -1985,7 +1985,7 @@ box (laid out), remove those of the others, and return true.  Else NIL
       (return-from positioned-children-change nil))
     (let ((gone '()) (came '()) (kids '()))
       ;; (its text children may have changed too: not told here)
-      (do ((child (clairn.dom:node-first-child element) (clairn.dom:node-next-sibling child)))
+      (do ((child (clairn/dom:node-first-child element) (clairn/dom:node-next-sibling child)))
           ((null child))
         (cond ((element-p child)
                (let ((style (element-style child)))
@@ -1998,8 +1998,8 @@ box (laid out), remove those of the others, and return true.  Else NIL
                           (return-from positioned-children-change nil))
                         (push child came))
                        (t (push child kids)))))
-              ((and (clairn.dom:text-p child)
-                    (find-if-not #'ascii-whitespace-p (clairn.dom:text-data child)))
+              ((and (clairn/dom:text-p child)
+                    (find-if-not #'ascii-whitespace-p (clairn/dom:text-data child)))
                (return-from positioned-children-change nil))))
       (setf kids (nreverse kids))
       ;; the boxes of the elements that went are positioned ones; the others
@@ -2009,7 +2009,7 @@ box (laid out), remove those of the others, and return true.  Else NIL
           (let ((node (box-node b)))
             (cond ((or (null node) (box-pseudo b) (eq node element)
                        (member (box-kind b) '(:text :br :marker))))
-                  ((not (eq (clairn.dom:node-parent node) element))
+                  ((not (eq (clairn/dom:node-parent node) element))
                    (unless (and (box-style b)
                                 (member (sref (box-style b) +position+) '(:absolute :fixed)))
                      (return-from positioned-children-change nil))
@@ -2032,7 +2032,7 @@ box (laid out), remove those of the others, and return true.  Else NIL
               (return-from positioned-children-change nil))
             (setf (box-parent new) box)
             ;; (in the order of the document, before what comes after it)
-            (let ((next (do ((n (clairn.dom:node-next-sibling child) (clairn.dom:node-next-sibling n)))
+            (let ((next (do ((n (clairn/dom:node-next-sibling child) (clairn/dom:node-next-sibling n)))
                             ((null n) nil)
                           (when (and (element-p n) (element-box n)
                                      (eq (box-parent (element-box n)) box))
@@ -2064,7 +2064,7 @@ box (laid out), remove those of the others, and return true.  Else NIL
 have no box) or gone (boxes of ELEMENT's are of elements that are no
 longer its children), and no other child did."
   (let ((some nil))
-    (do ((child (clairn.dom:node-first-child element) (clairn.dom:node-next-sibling child)))
+    (do ((child (clairn/dom:node-first-child element) (clairn/dom:node-next-sibling child)))
         ((null child))
       (when (and (element-p child) (null (element-box child)))
         (let ((style (element-style child)))
@@ -2075,7 +2075,7 @@ longer its children), and no other child did."
     (dolist (b (box-children (element-box element)) some)
       (let ((node (box-node b)))
         (when (and (element-p node) (null (box-pseudo b)) (not (eq node element))
-                   (not (eq (clairn.dom:node-parent node) element)))
+                   (not (eq (clairn/dom:node-parent node) element)))
           (unless (and (box-style b)
                        (member (sref (box-style b) +position+) '(:absolute :fixed)))
             (return nil))
@@ -2084,9 +2084,9 @@ longer its children), and no other child did."
 (defun inside-new-positioned-p (node elements)
   "True when NODE is in an absolutely positioned child of one of ELEMENTS
 that has no box yet (it is laid out when it is added)."
-  (do ((n node (clairn.dom:node-parent n)))
+  (do ((n node (clairn/dom:node-parent n)))
       ((not (element-p n)) nil)
-    (let ((parent (clairn.dom:node-parent n)))
+    (let ((parent (clairn/dom:node-parent n)))
       (when (and (member parent elements) (null (element-box n)))
         (return t)))))
 
@@ -2324,7 +2324,7 @@ laid out again (LAYOUT-DOCUMENT)."
     (let ((root (first (box-children viewport))))
       (unless (and root (element-p (box-node root))
                    (equal (getf (box-plist viewport) :top-layer-elements)
-                          (clairn.dom:top-layer (clairn.dom:node-document (box-node root)))))
+                          (clairn/dom:top-layer (clairn/dom:node-document (box-node root)))))
         (return-from relayout-parts (give-up-parts :top-layer))))
     (let ((parts '()) (changed-children '())
           ;; (tables of the parts and of CHANGED-CHILDREN: many nodes may
@@ -2343,7 +2343,7 @@ laid out again (LAYOUT-DOCUMENT)."
           (setf (gethash node changed-table) t)))
       (dolist (node nodes)
         (unless (or (gethash node changed-table)
-                    (not (clairn.dom:connected-p node))
+                    (not (clairn/dom:connected-p node))
                     (and changed-children (inside-new-positioned-p node changed-children)))
           (let ((part (relayout-part-of node)))
             (unless part (return-from relayout-parts (give-up-parts :no-part node)))
@@ -2365,15 +2365,15 @@ laid out again (LAYOUT-DOCUMENT)."
             (loop (when (laid-out-with-part-p part done-nodes)
                     ;; (a part around it was laid out, for another part)
                     (return))
-                  (let ((start (and *trace-partial-layout* (clairn.stages:now-ms)))
+                  (let ((start (and *trace-partial-layout* (clairn/stages:now-ms)))
                         (done (relayout-part part)))
                     (when *trace-partial-layout*
                       (format *error-output* "~&; partial layout of ~A~@[ class=~A~]: ~(~A~) in ~D ms~%"
                               (box-node part)
                               (and (element-p (box-node part))
-                                   (clairn.dom:get-attribute (box-node part) "class"))
+                                   (clairn/dom:get-attribute (box-node part) "class"))
                               (if (eq done :outer) :outer (and done t))
-                              (round (- (clairn.stages:now-ms) start))))
+                              (round (- (clairn/stages:now-ms) start))))
                     (cond ((eq done :outer)
                            ;; (the part around it, if any)
                            (setf part (and (box-parent part)
@@ -2481,7 +2481,7 @@ counts its lines; else NIL."
              (node (box-node text)))
         (and (eq (box-kind text) :text) (null (box-pseudo text))
              node (text-p node)
-             (plain-text-p (clairn.dom:text-data node))
+             (plain-text-p (clairn/dom:text-data node))
              text)))))
 
 (defun plain-text-width (font string)
@@ -2500,14 +2500,14 @@ counts its lines; else NIL."
 
 (defun compute-plain-text-width (font string)
   (let ((n (length string))
-        (space (+ (clairn.platform:font-space-width font) 0d0 0d0))
+        (space (+ (clairn/platform:font-space-width font) 0d0 0d0))
         (width nil)
         (start 0))
     (declare (fixnum n start))
     (flet ((add (w) (setf width (if width (+ width w) w))))
       (loop for i fixnum from 0 to n
             do (when (or (= i n) (char= (char string i) #\Space))
-                 (add (+ (clairn.platform:text-width font string start i) 0d0 0d0 0d0))
+                 (add (+ (clairn/platform:text-width font string start i) 0d0 0d0 0d0))
                  (when (< i n) (add space))
                  (setf start (1+ i)))))
     width))
@@ -2516,7 +2516,7 @@ counts its lines; else NIL."
   "Lay out the plain text of TEXT, the only child of BOX, as the line of
 the template TT: the height of the content, or NIL when it does not fit."
   (let* ((font (tt-font tt))
-         (data (clairn.dom:text-data (box-node text)))
+         (data (clairn/dom:text-data (box-node text)))
          (string (if (typep data '(simple-array character (*)))
                      (copy-seq data)
                      (let ((s (make-string (length data)))) (replace s data))))

@@ -1,7 +1,7 @@
 ;;;; Tests of the JavaScript lexer and parser.
 
 (defpackage :clairn-tests/js/parser
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn/js #:property)
   (:import-from :clairn/js/ast)
   (:import-from :clairn/js/lexer)

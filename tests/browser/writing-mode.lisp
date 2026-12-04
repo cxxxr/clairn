@@ -3,7 +3,7 @@
 ;;;; of the host canvas.
 
 (defpackage :clairn-tests/browser/writing-mode
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/browser/window #:browser-js #:open-test-browser))
 
 (in-package :clairn-tests/browser/writing-mode)

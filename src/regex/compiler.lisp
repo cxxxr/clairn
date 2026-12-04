@@ -10,7 +10,7 @@
 ;;;; the Lisp stack.
 
 (defpackage :clairn/regex/compiler
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/regex/unicode
                 #:cset-intersection #:cset-normalize #:cset-single #:cset-union #:syntax-error)
   (:import-from :clairn/regex/parser

@@ -2,7 +2,7 @@
 ;;;; scripts/check-readable.py.
 
 (defpackage :clairn/check
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/main #:define-command #:load-page*)
   (:import-from :clairn/browser)
   (:import-from :clairn/dom)
@@ -14,13 +14,13 @@
 text X Y W H VISIBLE% string | image X Y W H | link X Y W H href | page W H |
 clamped string (text cut off by -webkit-line-clamp)"
   (let ((page (load-page* url :width (parse-integer width) :height (parse-integer height))))
-    (clairn.browser:load-images page)
-    (let ((viewport (clairn.browser:layout-page page))
-          (items (clairn.browser:paint-page page))
+    (clairn/browser:load-images page)
+    (let ((viewport (clairn/browser:layout-page page))
+          (items (clairn/browser:paint-page page))
           (clips '()))
       (format t "page ~D ~D~%"
-              (round (clairn.layout:box-scroll-width viewport))
-              (round (clairn.layout:box-scroll-height viewport)))
+              (round (clairn/layout:box-scroll-width viewport))
+              (round (clairn/layout:box-scroll-height viewport)))
       (flet ((visible-rect (x y w h)
                ;; the part of the rectangle inside every clip, or NIL
                (let ((x0 x) (y0 y) (x1 (+ x w)) (y1 (+ y h)))
@@ -58,16 +58,16 @@ clamped string (text cut off by -webkit-line-clamp)"
                               (round (svref item 1)) (round (svref item 2))
                               (round (svref item 3)) (round (svref item 4))))))))
       ;; text that -webkit-line-clamp leaves out (it is in Chrome's innerText)
-      (clairn.layout:do-boxes (box viewport)
-        (let ((text (getf (clairn.layout:box-plist box) :clamped-text)))
+      (clairn/layout:do-boxes (box viewport)
+        (let ((text (getf (clairn/layout:box-plist box) :clamped-text)))
           (when text
             (format t "clamped ~A~%" (substitute #\Space #\Newline text)))))
-      (clairn.dom:do-descendants (node (clairn.browser:page-document page))
-        (when (and (clairn.dom:element-p node)
-                   (string= (clairn.dom:element-local-name node) "a")
-                   (clairn.dom:get-attribute node "href")
-                   (clairn.dom:element-box node))
-          (multiple-value-bind (x y w h) (clairn.layout:element-rect node)
+      (clairn/dom:do-descendants (node (clairn/browser:page-document page))
+        (when (and (clairn/dom:element-p node)
+                   (string= (clairn/dom:element-local-name node) "a")
+                   (clairn/dom:get-attribute node "href")
+                   (clairn/dom:element-box node))
+          (multiple-value-bind (x y w h) (clairn/layout:element-rect node)
             (when (and (plusp w) (plusp h))
               (format t "link ~D ~D ~D ~D ~A~%" (round x) (round y) (round w) (round h)
-                      (clairn.dom:get-attribute node "href")))))))))
+                      (clairn/dom:get-attribute node "href")))))))))

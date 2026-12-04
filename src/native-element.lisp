@@ -25,11 +25,10 @@
 ;;;; it makes the boxes around the element forget the items they kept.
 
 (defpackage :clairn/native-element
-  (:nicknames :clairn.native-element)
-  (:use :cl :clairn.util)
-  (:import-from :clairn.dom #:node-plist #:node-document #:element-p)
-  (:import-from :clairn.css #:make-color #:color-p)
-  (:import-from :clairn.platform)
+  (:use :cl :clairn/util)
+  (:import-from :clairn/dom #:node-plist #:node-document #:element-p)
+  (:import-from :clairn/css #:make-color #:color-p)
+  (:import-from :clairn/platform)
   (:import-from :clairn/layout/box #:style-font)
   (:export #:attach-native-element #:detach-native-element #:native-object #:native-element-p
            #:native-invalidate #:native-size-changed
@@ -160,7 +159,7 @@ coordinates of the content box, into the picture being painted."
   item)
 
 (defun native-color (color)
-  "COLOR as the items have it: a color of clairn.css, or a list (r g b [a])
+  "COLOR as the items have it: a color of clairn/css, or a list (r g b [a])
 of 0-255 and an alpha from 0 to 1."
   (if (color-p color)
       color
@@ -190,28 +189,28 @@ of 0-255 and an alpha from 0 to 1."
   "The font of the platform for FAMILIES, as a computed font-family is (a
 list of names, and keywords for the generic families: (\"Noto Sans\"
 :monospace)), at SIZE px."
-  (clairn.platform:open-font families (as-px size) weight italic))
+  (clairn/platform:open-font families (as-px size) weight italic))
 
 (defun native-element-font (element)
   "The font that the computed style of ELEMENT gives (to draw its text in
 NATIVE-PAINT with what CSS says: font-family, font-size ...), or NIL when
 it has no style."
-  (let ((style (clairn.dom:element-style element)))
+  (let ((style (clairn/dom:element-style element)))
     (and style (style-font style))))
 
 (defun native-text (x baseline string font color &key (start 0) (end (length string)))
   "The characters of STRING from START below END, drawn with FONT and COLOR
 from X, on the line BASELINE.  The width they take (px)."
-  (let ((ascent (clairn.platform:font-ascent font))
-         (descent (clairn.platform:font-descent font))
-         (width (clairn.platform:text-width font string start end))
+  (let ((ascent (clairn/platform:font-ascent font))
+         (descent (clairn/platform:font-descent font))
+         (width (clairn/platform:text-width font string start end))
          (baseline (as-px baseline)))
     (native-item (vector :text (as-px x) (- baseline ascent) width (+ ascent descent)
                          string start end font (native-color color) baseline))
     width))
 
 (defun native-image (x y w h image)
-  "IMAGE (of clairn.platform) drawn in the rectangle X Y W H."
+  "IMAGE (of clairn/platform) drawn in the rectangle X Y W H."
   (native-item (vector :image (as-px x) (as-px y) (as-px w) (as-px h) image)))
 
 (defun native-clip (x y w h)
@@ -221,7 +220,7 @@ from X, on the line BASELINE.  The width they take (px)."
 (defun native-unclip ()
   (native-item (vector :unclip)))
 
-;;; ---- painting (called by clairn.paint)
+;;; ---- painting (called by clairn/paint)
 
 (defun native-element-items (element width height)
   "The items of the picture of the native ELEMENT for a content box of

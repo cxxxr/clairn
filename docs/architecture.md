@@ -8,19 +8,19 @@ Clairn は「ブラウザのコアエンジン」と「アプリケーション�
 
 | | ディレクトリ | システム | パッケージ |
 |---|---|---|---|
-| コア | `src/`(今のまま) | `clairn`(と部品の `clairn/core`、`clairn/html` など) | `clairn.browser`、`clairn/encoding` など(`docs/packages.md`) |
+| コア | `src/`(今のまま) | `clairn`(と部品の `clairn/core`、`clairn/html` など) | `clairn/browser`、`clairn/encoding` など(`docs/packages.md`) |
 | アプリ | `app/`(最上位) | `clairn/app` | `clairn-app/<ファイル>`(`app/tabs.lisp` は `clairn-app/tabs`) |
-| コアのテスト | `tests/`(`tests/app/` を除く) | `clairn/tests` ほか | `clairn.test` |
+| コアのテスト | `tests/`(`tests/app/` を除く) | `clairn/tests` ほか | `clairn/test` |
 | アプリのテスト | `tests/app/` | `clairn/app-tests` | |
 
 - **コアのディレクトリ(`src/`、`tests/` のコアの部分)からアプリを一切参照しない。** アプリのパッケージ(`clairn-app/`)の名前、
   `app/` のパス、アプリのシステムの名前をコアのファイルに書かない。依存は「アプリ → コア」の一方向だけ。
-- コアの部品の名前(`clairn.browser`、`src/browser/` など)は変えない。ほかの担当が部品を移している(`docs/packages.md`)ので、
+- コアの部品の名前(`clairn/browser`、`src/browser/` など)は変えない。ほかの担当が部品を移している(`docs/packages.md`)ので、
   ぶつかりを小さくする。`src/browser/` は「1 つの閲覧の文脈」を受け持つコアの部品として残る。
 - `app/` は `src/` の package-inferred-system(`clairn`、`:pathname "src/"`)の外にあるので、`clairn.asd` の
   `clairn/app` に `:components` で並べる(`:pathname "app/"`)。パッケージの名前は `docs/packages.md` と同じ考えで
   パスから付け、`app/` を根に `clairn-app/` を頭に付ける(`src/` の推論の名前 `clairn/...` とぶつからない)。
-  1 つのファイルが 1 つのパッケージ、`:use` は `:cl` と `:clairn.util` だけ。
+  1 つのファイルが 1 つのパッケージ、`:use` は `:cl` と `:clairn/util` だけ。
 - 実行ファイル(`clairn:main`)はアプリまで含めて作る。`scripts/clairn-sbcl`、`scripts/clysm-build`、`scripts/native-build` は
   `clairn/app` を読む。
 
@@ -72,7 +72,7 @@ URL の欄の入力(`url-text`、`url-focus`)、ステータスの表示、ブ�
 F5)、修飾キーや中ボタンのクリックをどう開くか(`link-click-fn`)、ダウンロードの保存先(`app/downloads.lisp`:
 `$CLAIRN_DOWNLOADS`、`~/Downloads`)と一覧、プロファイルの場所と保存する時(`app/profile.lisp`。下)、
 サイトごとの倍率の保存(`*host-zooms*`)、ウィンドウのイベントループ
-(`run-browser`: `clairn.platform:run-window` にイベントを渡し、ツールバーとページを描く)、`open` コマンドの台本の実行
+(`run-browser`: `clairn/platform:run-window` にイベントを渡し、ツールバーとページを描く)、`open` コマンドの台本の実行
 (`run-browser-script`。タブの操作 `print-tabs`、`switch-tab` を含む)。
 
 アプリはイベントを受け、ツールバーの領域(`y < view-top`)のものとショートカットを自分で処理し、残りを表示中のタブの
@@ -80,7 +80,7 @@ F5)、修飾キーや中ボタンのクリックをどう開くか(`link-click-f
 
 ### プロファイル
 
-cookie と localStorage の保存の仕組みはコアの `clairn.net`(`src/net/profile.lisp`)にある。部品ごとに記録のファイルを持ち
+cookie と localStorage の保存の仕組みはコアの `clairn/net`(`src/net/profile.lisp`)にある。部品ごとに記録のファイルを持ち
 (`register-profile-part`、`read-records`、`write-records`)、`save-profile` が変わった部品を `*profile-directory*` に書く。
 コアは環境変数を読まず、`*profile-directory*` の既定は NIL(保存しない)。
 
@@ -150,7 +150,7 @@ cookie と localStorage の保存の仕組みはコアの `clairn.net`(`src/net/
     `other-buttons-and-modifier-keys` のうち Ctrl のクリックで辿らないことの確かめは `tests/app/window.lisp` へ移した。
   - `zoom-key-p` は `ctrl-only-key-p` にした(Ctrl と一緒のときだけキーとして渡す、文字を打つキー)。プラットフォームのキーの
     変換としてコアに残し、倍率への割り当てはアプリの `zoom-key-command` だけが持つ。
-  - `tab-run-loop` を `context-run-loop` に、`clairn.script` の `open-in-new-tab` と `:user-new-tab` を
+  - `tab-run-loop` を `context-run-loop` に、`clairn/script` の `open-in-new-tab` と `:user-new-tab` を
     `open-in-new-context` と `:user-new-context` にし、コアのコメントの「tab」を閲覧の文脈の言葉に直した
     (残る `tab` は Tab キーと `tabindex` のもの)。
 

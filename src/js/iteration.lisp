@@ -1,7 +1,7 @@
 ;;;; The iteration protocol, used by the compiler and the built-ins.
 
 (defpackage :clairn/js/iteration
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/types #:%make-object #:*depth* #:*exception* #:*realm*
                 #:*symbol-async-iterator* #:*symbol-iterator* #:+attr-default+ #:arguments-env
                 #:arguments-map #:intrinsic #:js-arguments-p #:js-array-length #:js-array-p

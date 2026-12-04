@@ -1,7 +1,7 @@
-;;;; The interface of clairn.regex, and subjects too long for a stack.
+;;;; The interface of clairn/regex, and subjects too long for a stack.
 
 (defpackage :clairn-tests/regex/regex
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn-tests/regex/cases #:match #:utf16)
   (:import-from :clairn/regex #:*backtrack-limit* #:compile-regex #:regex
                              #:regex-backtrack-limit-exceeded #:regex-error-message #:regex-flag-p

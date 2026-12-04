@@ -8,8 +8,7 @@
 ;;;; window RUN-UNTIL-IDLE drives the loop.
 
 (defpackage :clairn/loop
-  (:nicknames :clairn.loop)
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/platform)
   (:export #:event-loop #:make-event-loop #:*loop* #:set-timer #:clear-timer
            #:start-async #:post-task #:run-ready #:run-until-idle #:run-for #:loop-busy-p
@@ -41,7 +40,7 @@ loop runs (RUN-READY) runs their tasks and timers too, and waits for them.")
 
 (defun add-background-loop (loop)
   (pushnew loop *background-loops*)
-  (clairn.platform:schedule-tick 0))
+  (clairn/platform:schedule-tick 0))
 
 (defun remove-background-loop (loop)
   (setf *background-loops* (remove loop *background-loops*)))
@@ -52,7 +51,7 @@ loop runs (RUN-READY) runs their tasks and timers too, and waits for them.")
       *background-loops*
       (cons loop *background-loops*)))
 
-(defun now () (clairn.platform:current-time-ms))
+(defun now () (clairn/platform:current-time-ms))
 
 (defun set-timer (loop function delay-ms &optional interval weak)
   "Call FUNCTION in DELAY-MS; with INTERVAL (ms), again every INTERVAL.
@@ -62,7 +61,7 @@ WEAK: RUN-UNTIL-IDLE does not wait for it.  Returns the timer's id."
     (incf (event-loop-next-id loop))
     (setf (event-loop-timers loop)
           (merge 'list (event-loop-timers loop) (list timer) #'< :key #'timer-due))
-    (clairn.platform:schedule-tick (max 0 delay-ms))
+    (clairn/platform:schedule-tick (max 0 delay-ms))
     id))
 
 (defun clear-timer (loop id)
@@ -73,14 +72,14 @@ WEAK: RUN-UNTIL-IDLE does not wait for it.  Returns the timer's id."
 (defun post-task (loop function)
   "Run FUNCTION at the next turn of the loop."
   (setf (event-loop-tasks loop) (append (event-loop-tasks loop) (list function)))
-  (clairn.platform:schedule-tick 0)
+  (clairn/platform:schedule-tick 0)
   nil)
 
 (defun start-async (loop function callback)
   "Call FUNCTION away from the main flow (it may use the network, not the
 page); then CALLBACK is called with its values in the main flow."
   (incf (event-loop-in-flight loop))
-  (clairn.platform:run-async
+  (clairn/platform:run-async
    function
    (lambda (&rest values)
      ;; (posted: RUN-READY of whatever loop is current calls this)
@@ -133,13 +132,13 @@ page); then CALLBACK is called with its values in the main flow."
 timers (of LOOP and of the background loops), for at most about
 BUDGET-MS.  True when anything ran."
   (let ((ran nil) (start (now)))
-    (dolist (function (clairn.platform:take-posted))
+    (dolist (function (clairn/platform:take-posted))
       (setf ran t)
       (funcall function))
     (dolist (l (loops-with loop))
       (when (run-loop-work l start budget-ms) (setf ran t)))
     (let ((delay (next-delay loop)))
-      (when delay (clairn.platform:schedule-tick delay)))
+      (when delay (clairn/platform:schedule-tick delay)))
     ran))
 
 (defun next-delay-1 (loop strong)
@@ -183,9 +182,9 @@ repeating ones, after that time), and weak ones, do not keep it running."
              (waiting (plusp (in-flight loop))))
         (when (>= elapsed max-ms) (return))
         (cond ((and delay (<= (+ elapsed delay) ignore-timers-after))
-               (clairn.platform:wait-for-posted (min delay (- max-ms elapsed))))
+               (clairn/platform:wait-for-posted (min delay (- max-ms elapsed))))
               (waiting
-               (clairn.platform:wait-for-posted (min 50 (- max-ms elapsed))))
+               (clairn/platform:wait-for-posted (min 50 (- max-ms elapsed))))
               (t (return)))))
     loop))
 
@@ -202,7 +201,7 @@ due before its end and no asynchronous work is in flight."
             (waiting (plusp (in-flight loop))))
         (cond ((<= left 0) (return))
               ((and delay (<= delay left))
-               (clairn.platform:wait-for-posted (min delay left)))
-              (waiting (clairn.platform:wait-for-posted (min 50 left)))
+               (clairn/platform:wait-for-posted (min delay left)))
+              (waiting (clairn/platform:wait-for-posted (min 50 left)))
               (t (return)))))
     loop))

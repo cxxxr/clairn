@@ -2,7 +2,6 @@
 ;;;; The entry of src/media/, which re-exports the names the other parts use.
 
 (defpackage :clairn/media
-  (:nicknames :clairn.media)
   (:use)
   (:import-from :clairn/media/container
                 #:media #:media-p #:media-duration #:media-width #:media-height

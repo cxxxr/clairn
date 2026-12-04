@@ -1,7 +1,7 @@
 ;;;; The SBCL host: BSD sockets, OpenSSL (cl+ssl).
 
 (defpackage :clairn/platform/sbcl
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/platform/common #:*posted* #:*wake-window* #:background-result
                                         #:collect-garbage-when-idle #:command-line-arguments
                                         #:current-time-ms #:ensure-directory #:exchange #:exit
@@ -180,9 +180,9 @@ it (* ? [ are characters of the name, not wildcards)."
 
 ;;; The clock of the stages: the CPU time of the thread (GET-INTERNAL-REAL-TIME
 ;;; of SBCL is coarse; and the time that passes depends on what else the
-;;; machine runs).  The other threads (CLAIRN.STAGES:WITHOUT-STAGES) are not
+;;; machine runs).  The other threads (CLAIRN/STAGES:WITHOUT-STAGES) are not
 ;;; counted.
-(setf clairn.stages:*clock*
+(setf clairn/stages:*clock*
       (lambda ()
         (multiple-value-bind (seconds nanoseconds)
             ;; (SBCL on macOS has no constant for it: CLOCK_THREAD_CPUTIME_ID
@@ -233,7 +233,7 @@ when its function signalled an error."
   "Call FUNCTION on each element of LIST, several at a time (they wait for
 the network); the results in order.  An error in a call gives NIL."
   ;; (the time goes to fetching: see WITH-STAGE)
-  (clairn.stages:with-stage (:fetch)
+  (clairn/stages:with-stage (:fetch)
     (pmap-1 function list limit)))
 
 (defun pmap-1 (function list limit)
@@ -250,7 +250,7 @@ the network); the results in order.  An error in a call gives NIL."
                      collect (sb-thread:make-thread
                               (lambda ()
                                 (progv (mapcar #'car bindings) (mapcar #'cdr bindings)
-                                  (clairn.stages:without-stages
+                                  (clairn/stages:without-stages
                                    (loop
                                      (let ((i (sb-thread:with-mutex (lock)
                                                 (prog1 next (incf next)))))
@@ -292,7 +292,7 @@ the network); the results in order.  An error in a call gives NIL."
 
 (defun wait-for-posted (timeout-ms)
   "Wait until something is posted, at most TIMEOUT-MS."
-  (clairn.stages:with-stage (:idle)
+  (clairn/stages:with-stage (:idle)
     (wait-for-posted-1 timeout-ms)))
 
 (defun wait-for-posted-1 (timeout-ms)
@@ -310,7 +310,7 @@ thread with its values (with NIL when it signalled an error)."
     (sb-thread:make-thread
      (lambda ()
        (progv (mapcar #'car bindings) (mapcar #'cdr bindings)
-         (let ((values (multiple-value-list (handler-case (clairn.stages:without-stages
+         (let ((values (multiple-value-list (handler-case (clairn/stages:without-stages
                                                               (funcall function))
                                                              (error (c) (values nil c))))))
            (post (lambda () (apply callback values))))))

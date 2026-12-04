@@ -3,13 +3,11 @@
 ;;;; Each host has its own files (sbcl.lisp and the files of SBCL and the
 ;;;; native build, or clysm.lisp and clysm-canvas.lisp for the JavaScript
 ;;;; host), which define the functions that common.lisp names; the rest of
-;;;; Clairn calls only these, through this package.  The nameless
-;;;; :import-from below have ASDF load the files of the host: package-inferred
-;;;; systems read them with the features of the Lisp that builds.  The
-;;;; nickname clairn.platform is the name the callers have used.
+;;;; Clairn calls only these, through this package.  The nameless :import-from
+;;;; below have ASDF load the files of the host: package-inferred systems read
+;;;; them with the features of the Lisp that builds.
 
 (defpackage :clairn/platform
-  (:nicknames :clairn.platform)
   (:use)
   (:import-from :clairn/platform/common #:exchange #:run-main #:exit #:getenv
                                         #:command-line-arguments #:program-file #:read-file-octets

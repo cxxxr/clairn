@@ -4,7 +4,7 @@
 
 ; mallet:suppress unused-imported-symbols -- os-window-p: the predicate of (defstruct os-window)
 (defpackage :clairn/platform/clysm-canvas
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/platform/common #:*wake-window* #:canvas #:canvas-clear #:canvas-coverage
                                         #:canvas-draw-image #:canvas-draw-text
                                         #:canvas-draw-transformed #:canvas-fill-gradient
@@ -1234,7 +1234,7 @@ them."
   (declare (ignore canvas))
   nil)
 
-;;; ---- pixels for the 2D context of <canvas> (clairn.canvas)
+;;; ---- pixels for the 2D context of <canvas> (clairn/canvas)
 
 (defun canvas-coverage (canvas)
   "How dark each pixel of CANVAS is (255 - blue): what was drawn in black

@@ -1,10 +1,10 @@
-;;;; Tests of content-visibility: auto (CLAIRN.LAYOUT's content-visibility.lisp):
+;;;; Tests of content-visibility: auto (CLAIRN/LAYOUT's content-visibility.lisp):
 ;;;; which elements are relevant to the user, after a scroll and a focus,
 ;;;; and contain-intrinsic-size: auto.  Laying out needs fonts: SBCL and
 ;;;; the native program only.
 
 (defpackage :clairn-tests/browser/content-visibility
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn/browser)
   (:import-from :clairn/dom)
   (:import-from :clairn/script))
@@ -13,21 +13,21 @@
 
 (defun cv-browser (html)
   "A browser of 1280x720 showing HTML (no \"#\" in it), its scripts run."
-  (let ((browser (clairn.browser:make-browser :width 1280 :height 720 :scripting t))
-        (clairn.script:*console-to-stderr* nil))
-    (clairn.browser:browser-navigate browser (concatenate 'string "data:text/html," html))
-    (clairn.browser::browser-run-loop browser)
+  (let ((browser (clairn/browser:make-browser :width 1280 :height 720 :scripting t))
+        (clairn/script:*console-to-stderr* nil))
+    (clairn/browser:browser-navigate browser (concatenate 'string "data:text/html," html))
+    (clairn/browser::browser-run-loop browser)
     browser))
 
 (defun cv-js (browser source)
-  (prog1 (clairn.browser:page-eval (clairn.browser:browser-page browser) source)
-    (clairn.browser::browser-run-loop browser)))
+  (prog1 (clairn/browser:page-eval (clairn/browser:browser-page browser) source)
+    (clairn/browser::browser-run-loop browser)))
 
 (defun cv-laid-out-p (browser id)
   "True when the element of id ID has a box (its contents were not skipped)."
-  (let ((element (clairn.dom:get-element-by-id
-                  (clairn.browser:page-document (clairn.browser:browser-page browser)) id)))
-    (and element (clairn.dom:element-box element) t)))
+  (let ((element (clairn/dom:get-element-by-id
+                  (clairn/browser:page-document (clairn/browser:browser-page browser)) id)))
+    (and element (clairn/dom:element-box element) t)))
 
 (defparameter *cv-items*
   ;; 200 items of 30px (10px while skipped) in a scroller of 200px, each

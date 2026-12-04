@@ -32,7 +32,7 @@
 ;;;; %WASM-COMPILE-ERROR with a message string; WASM-COMPILE catches it.
 
 (defpackage :clairn/js/wasm-module
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:float32-bits-to-double #:make-double-from-bits)
   (:import-from :clairn/js/unicode #:utf8-decode-to-utf16)
   (:import-from :clairn/js/types #:code #:key)

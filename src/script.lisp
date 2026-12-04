@@ -6,7 +6,6 @@
 ;;;; the rest of Clairn uses.
 
 (defpackage :clairn/script
-  (:nicknames :clairn.script)
   (:use)
   (:import-from :clairn/script/host #:*console-to-stderr* #:*window* #:host #:host-alert
                 #:host-animation-frame #:host-confirm #:host-device-pixel-ratio

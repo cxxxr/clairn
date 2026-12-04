@@ -5,7 +5,7 @@
 ;;;; clairn/stele-tests).
 
 (defpackage :clairn-tests/stele/backend
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :stele/backend #:backend-document)
   (:import-from :stele/window #:application-backend #:application-browser #:application-event
                              #:application-flush #:frame-total #:make-application
@@ -22,13 +22,13 @@
   (backend-document (application-backend application)))
 
 (defun select-1 (application selector)
-  (first (clairn.css:query-selector-all (app-document application) selector)))
+  (first (clairn/css:query-selector-all (app-document application) selector)))
 
 (defun element-text (element)
   (with-output-to-string (out)
-    (clairn.dom:do-descendants (node element)
-      (when (clairn.dom:text-p node)
-        (write-string (clairn.dom:text-data node) out)))))
+    (clairn/dom:do-descendants (node element)
+      (when (clairn/dom:text-p node)
+        (write-string (clairn/dom:text-data node) out)))))
 
 (defun center-of (application element)
   (clairn/browser/window::element-center (application-browser application) element))
@@ -59,12 +59,12 @@
     (let ((box (select-1 application "#box"))
           (input (select-1 application "#box input")))
       (is box)
-      (is-equal "a b" (clairn.dom:get-attribute box "class"))
-      (is-equal "width: 50px" (clairn.dom:get-attribute box "style"))
-      (is-equal "1" (clairn.dom:get-attribute box "data-x"))
+      (is-equal "a b" (clairn/dom:get-attribute box "class"))
+      (is-equal "width: 50px" (clairn/dom:get-attribute box "style"))
+      (is-equal "1" (clairn/dom:get-attribute box "data-x"))
       (is-equal "hello" (element-text (select-1 application "#box p")))
-      (is-equal "v" (clairn.script:control-value input))
-      (is (clairn.dom:get-attribute input "disabled")))))
+      (is-equal "v" (clairn/script:control-value input))
+      (is (clairn/dom:get-attribute input "disabled")))))
 
 #+clysm-native
 (deftest ui-listeners-change-the-display
@@ -103,5 +103,5 @@
       (is input)
       (click application input)
       (application-event application '(:text "Lisp"))
-      (is-equal "Lisp" (clairn.script:control-value input))
-      (is (search "Hello, Lisp" (element-text (clairn.dom:document-body (app-document application))))))))
+      (is-equal "Lisp" (clairn/script:control-value input))
+      (is (search "Hello, Lisp" (element-text (clairn/dom:document-body (app-document application))))))))

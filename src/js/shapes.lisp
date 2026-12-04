@@ -11,7 +11,7 @@
 ;;;; This file is the raw storage: no accessors are called, no checks made.
 
 (defpackage :clairn/js/shapes
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/types #:%make-array #:%make-object #:%make-shape #:*realm* #:*vm*
                 #:+attr-accessor+ #:+attr-configurable+ #:+attr-default+ #:+attr-hidden+
                 #:+no-slots+ #:copy-shape #:intern-key #:js-array-length #:js-object-p #:key

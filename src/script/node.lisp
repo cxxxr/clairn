@@ -2,7 +2,7 @@
 ;;;; DOMImplementation; what happens when the tree changes.
 
 (defpackage :clairn/script/node
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*dom-version* #:*window* #:host #:host-flush-layout
                 #:host-frame-removed #:host-get-cookies #:host-hit-test #:host-invalidate
                 #:host-set-cookie #:host-title-changed #:host-viewport-size #:live-ranges #:wdata
@@ -87,15 +87,15 @@
 ;;; ---- URLs of the document
 
 (defun document-base (document)
-  "The URL (clairn.url) that relative URLs of DOCUMENT are resolved against."
+  "The URL (clairn/url) that relative URLs of DOCUMENT are resolved against."
   (let ((base (find-element document
                             (lambda (e) (and (string= (element-local-name e) "base")
                                              (get-attribute e "href"))))))
     (or (and base
-             (clairn.url:parse-url (strip-ascii-whitespace (get-attribute base "href"))
+             (clairn/url:parse-url (strip-ascii-whitespace (get-attribute base "href"))
                                    (document-url document)))
         (let ((url (document-url document)))
-          (cond ((not (and url (not (stringp url)) (string= (clairn.url:url-scheme url) "about")))
+          (cond ((not (and url (not (stringp url)) (string= (clairn/url:url-scheme url) "about")))
                  url)
                 ;; the document of an iframe from srcdoc or about:blank: that of its parent
                 ((getf (node-plist document) :fallback-base))
@@ -108,15 +108,15 @@
 (defun resolve-url (string &optional (document (window-document *window*)))
   "STRING resolved against the base URL of DOCUMENT: a URL string, or NIL."
   (let ((url (handler-case
-              (clairn.url:parse-url (strip-ascii-whitespace string)
+              (clairn/url:parse-url (strip-ascii-whitespace string)
                                     (and document (document-base document))) (error () nil))))
-    (and url (clairn.url:url-string url))))
+    (and url (clairn/url:url-string url))))
 
 (defun document-url-string (document)
   (let ((url (document-url document)))
     (cond ((null url) "about:blank")
           ((stringp url) url)
-          (t (clairn.url:url-string url)))))
+          (t (clairn/url:url-string url)))))
 
 ;;; ---- names
 
@@ -794,8 +794,8 @@ like) stands for."
                        (attrs-equal-p a b)))
          (processing-instruction
           (and (string= (processing-instruction-target a) (processing-instruction-target b))
-               (string= (clairn.dom::character-data-data a) (clairn.dom::character-data-data b))))
-         (character-data (string= (clairn.dom::character-data-data a) (clairn.dom::character-data-data b)))
+               (string= (clairn/dom::character-data-data a) (clairn/dom::character-data-data b))))
+         (character-data (string= (clairn/dom::character-data-data a) (clairn/dom::character-data-data b)))
          (doctype (and (string= (doctype-name a) (doctype-name b))
                        (string= (doctype-public-id a) (doctype-public-id b))
                        (string= (doctype-system-id a) (doctype-system-id b))))
@@ -877,7 +877,7 @@ like) stands for."
     (let ((base (document-base (node-owner n))))
       (cond ((null base) "about:blank")
             ((stringp base) base)
-            (t (clairn.url:url-string base)))))
+            (t (clairn/url:url-string base)))))
   (:get "isConnected" :bool (n) (shadow-connected-p n))
   (:get "ownerDocument" :node (n) (node-document n))
   (:get "parentNode" :node (n) (node-parent n))
@@ -887,7 +887,7 @@ like) stands for."
   (:get "lastChild" :node (n) (node-last-child n))
   (:get "previousSibling" :node (n) (node-previous-sibling n))
   (:get "nextSibling" :node (n) (node-next-sibling n))
-  (:get "nodeValue" :str (n) (and (character-data-p n) (clairn.dom::character-data-data n)))
+  (:get "nodeValue" :str (n) (and (character-data-p n) (clairn/dom::character-data-data n)))
   (:set "nodeValue" (n (v :lstr))
     (when (character-data-p n) (set-text-content n v)))
   (:get "textContent" :str (n)
@@ -982,7 +982,7 @@ like) stands for."
     (static-node-list (dom-query n selector t))))
 
 (defun parse-selector (selector)
-  (let ((list (handler-case (clairn.css:selector-list-from-string selector)
+  (let ((list (handler-case (clairn/css:selector-list-from-string selector)
                 (error () :invalid))))
     (when (or (eq list :invalid) (null list))
       (dom-throw "SyntaxError" "'~A' is not a valid selector" selector))
@@ -990,10 +990,10 @@ like) stands for."
 
 (defun dom-query (root selector all)
   (let ((list (parse-selector selector))
-        (clairn.css:*quirks-mode* (eq (document-mode (node-owner root)) :quirks)))
+        (clairn/css:*quirks-mode* (eq (document-mode (node-owner root)) :quirks)))
     (if all
-        (clairn.css:query-selector-all root list)
-        (clairn.css:query-selector root list))))
+        (clairn/css:query-selector-all root list)
+        (clairn/css:query-selector root list))))
 
 (defun viable-sibling (node nodes direction)
   "The first sibling of NODE in DIRECTION that is not among the values NODES."
@@ -1051,7 +1051,7 @@ like) stands for."
 
 ;;; ---- CharacterData, Text, Comment
 
-(defun cd-units (node) (js-string (clairn.dom::character-data-data node)))
+(defun cd-units (node) (js-string (clairn/dom::character-data-data node)))
 
 (defun u32 (value)
   "VALUE converted as WebIDL unsigned long does."
@@ -1079,7 +1079,7 @@ for the live ranges (range.lisp).")
                                                   (subseq data end)))))))
 
 (definterface "CharacterData" (:parent "Node" :type character-data)
-  (:get "data" :str (n) (clairn.dom::character-data-data n))
+  (:get "data" :str (n) (clairn/dom::character-data-data n))
   (:set "data" (n (v :lstr)) (set-text-content n v))
   (:get "length" :num (n) (length (cd-units n)))
   (:method "substringData" :any (n offset count)
@@ -1158,7 +1158,7 @@ for the live ranges (range.lisp).")
       (dom-throw "NamespaceError" "~S is not a valid qualified name" qname))
     (values prefix local)))
 
-(defun new-document (&key (url (clairn.url:parse-url "about:blank")) xml
+(defun new-document (&key (url (clairn/url:parse-url "about:blank")) xml
                        (content-type "text/html") window)
   (let ((d (make-document :url url :content-type content-type))
         ;; (the realm of the method that made it, or WINDOW: a frame's
@@ -1230,7 +1230,7 @@ for the live ranges (range.lisp).")
   (:method "createTextNode" :node (d (data :str)) (make-text d data))
   (:method "createCDATASection" :node (d (data :str))
     (let ((n (make-text d data)))
-      (setf (clairn.dom::text-cdata n) t)
+      (setf (clairn/dom::text-cdata n) t)
       n))
   (:method "createComment" :node (d (data :str)) (make-comment d data))
   (:method "createProcessingInstruction" :node (d (target :str) (data :str))
@@ -1267,7 +1267,7 @@ for the live ranges (range.lisp).")
     (let ((window (document-window d))
           (url (document-url d)))
       (cond ((and window (eq (window-document window) d)) (or (effective-domain window) ""))
-            ((and url (not (stringp url))) (or (clairn.url:url-host url) ""))
+            ((and url (not (stringp url))) (or (clairn/url:url-host url) ""))
             (t ""))))
   (:set "domain" (d (v :str))
     (let ((window (document-window d)))

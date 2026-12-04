@@ -1,7 +1,7 @@
 ;;;; Tests of the built-ins: String.  (The expected values agree with Node.js.)
 
 (defpackage :clairn-tests/js/builtins-string
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn-tests/js/unicode #:js))
 
 (in-package :clairn-tests/js/builtins-string)

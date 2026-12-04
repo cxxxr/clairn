@@ -3,7 +3,7 @@
 ;;;; of the window (getSelection()); the positions are DOM boundary points.
 
 (defpackage :clairn/script/editing
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*window* #:host #:host-editable-row-edge
                 #:host-editable-vertical-caret #:host-flush-layout #:wdata #:window #:window-data
                 #:window-focus #:window-host)

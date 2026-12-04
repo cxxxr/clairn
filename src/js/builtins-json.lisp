@@ -16,7 +16,7 @@
 ;;;; prototype epoch) and for Arrays with a dense elements vector.
 
 (defpackage :clairn/js/builtins-json
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:f64* #:finite-p)
   (:import-from :clairn/js/numconv #:number-to-js-string #:scan-js-decimal)
   (:import-from :clairn/js/types #:%make-object #:*realm* #:*symbol-to-string-tag* #:*vm*

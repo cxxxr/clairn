@@ -1,5 +1,5 @@
 (defpackage :clairn-tests/css/syntax
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn/css #:*media-height* #:*media-width* #:+rotate+ #:+scale+ #:+state-focus+
                            #:+state-focus-visible+ #:+state-hover+ #:at-rule-name #:at-rule-prelude
                            #:at-rule-rules #:color #:component-values-from-string
@@ -62,10 +62,10 @@
     (is-equal 1 (length (style-rule-declarations r)))
     (is-equal 3 (length (style-rule-children r)))))
 
-(defun doc (html) (clairn.html:parse-html html))
+(defun doc (html) (clairn/html:parse-html html))
 
 (defun ids (elements)
-  (mapcar (lambda (e) (or (clairn.dom:element-id e) (clairn.dom:element-local-name e)))
+  (mapcar (lambda (e) (or (clairn/dom:element-id e) (clairn/dom:element-local-name e)))
           elements))
 
 (deftest selector-matching
@@ -127,8 +127,8 @@
   ;; ::-ms-x are invalid)
   (flet ((valid (s) (not (eq (selector-list-from-string s) :invalid)))
          (supports (s)
-           (clairn.css:supports-condition-p
-            (clairn.css:component-values-from-string (concatenate (quote string) "selector(" s ")")))))
+           (clairn/css:supports-condition-p
+            (clairn/css:component-values-from-string (concatenate (quote string) "selector(" s ")")))))
     (dolist (s '("::-webkit-x" "p::-webkit-search-cancel-button" "::-webkit-x:hover"))
       (is-equal (list s t) (list s (valid s))))
     (dolist (s '("::-moz-x" "a, b::-moz-selection" "::-ms-clear" "::-webkit-x(a)"
@@ -183,7 +183,7 @@
 
 (defun cv (document id property)
   (property-value-string
-   (clairn.dom:element-style (clairn.dom:get-element-by-id document id))
+   (clairn/dom:element-style (clairn/dom:get-element-by-id document id))
    property))
 
 (deftest cascade-index-keys
@@ -401,11 +401,11 @@
     (is-equal "rgb(0, 0, 0)" (cv d "b" "color"))
     (is-equal "auto" (cv d "c" "width"))
     (flet ((size-of (element)
-             (cond ((eq element (clairn.dom:get-element-by-id d "a")) (cons 600d0 300d0))
-                   ((eq element (clairn.dom:get-element-by-id d "b")) (cons 200d0 40d0))
+             (cond ((eq element (clairn/dom:get-element-by-id d "a")) (cons 600d0 300d0))
+                   ((eq element (clairn/dom:get-element-by-id d "b")) (cons 200d0 40d0))
                    (t nil))))
       (let ((changed (update-container-sizes engine #'size-of)))
-        (is (member (clairn.dom:get-element-by-id d "a") changed))
+        (is (member (clairn/dom:get-element-by-id d "a") changed))
         (is (restyle-containers engine changed)))
       (is-equal "rgb(255, 0, 0)" (cv d "b" "color"))
       ;; #c: the unnamed query finds #b (200px), the named one #a
@@ -511,13 +511,13 @@
     (is-equal "rgb(255, 0, 0)" (cv d "f" "color"))
     (is-equal "rgb(255, 0, 0)" (cv d "h" "color"))
     (flet ((state-of (element)
-             (cond ((eq element (clairn.dom:get-element-by-id d "s"))
+             (cond ((eq element (clairn/dom:get-element-by-id d "s"))
                     (list :scrollable '(:top :right) :stuck '(:top)))
-                   ((eq element (clairn.dom:get-element-by-id d "z"))
+                   ((eq element (clairn/dom:get-element-by-id d "z"))
                     (list :scrollable '(:bottom)))
                    (t nil))))
       (let ((changed (update-container-scroll-states engine #'state-of)))
-        (is (member (clairn.dom:get-element-by-id d "s") changed))
+        (is (member (clairn/dom:get-element-by-id d "s") changed))
         (is (restyle-containers engine changed)))
       (dolist (case '(("a" t) ("b" t) ("c" nil) ("e" t) ("f" t) ("g" t) ("h" nil) ("y" t)))
         (is-equal (list (first case) (if (second case) "rgb(255, 0, 0)" "rgb(0, 0, 0)"))
@@ -627,9 +627,9 @@
 
 (deftest gradient-hints-and-color-spaces
   (flet ((text (css)
-           (let ((g (clairn.css:parse-image
+           (let ((g (clairn/css:parse-image
                      (first (clairn/css/syntax::parse-component-values (clairn/css/syntax::tokenize css))))))
-             (and (clairn.css:gradient-p g) (clairn/css/values::gradient-string g)))))
+             (and (clairn/css:gradient-p g) (clairn/css/values::gradient-string g)))))
     (is-equal "linear-gradient(to right in oklch, rgb(255, 0, 0), rgb(0, 0, 255))"
               (text "linear-gradient(to right in oklch, red, blue)"))
     (is-equal "linear-gradient(in hsl longer hue, rgb(255, 0, 0), 30%, rgb(0, 0, 255))"
@@ -651,9 +651,9 @@
   ;; -webkit-linear-gradient() takes a color space (which is not printed),
   ;; a -webkit-radial-gradient() does not
   (flet ((text (css)
-           (let ((g (clairn.css:parse-image
+           (let ((g (clairn/css:parse-image
                      (first (clairn/css/syntax::parse-component-values (clairn/css/syntax::tokenize css))))))
-             (and (clairn.css:gradient-p g) (clairn/css/values::gradient-string g)))))
+             (and (clairn/css:gradient-p g) (clairn/css/values::gradient-string g)))))
     (is-equal "conic-gradient(rgb(255, 0, 0) 10deg, rgb(0, 0, 255) 180deg)"
               (text "conic-gradient(red 10deg, blue 0.5turn)"))
     (is-equal "conic-gradient(from 360deg, rgb(255, 0, 0) 0deg, 25%, rgb(0, 0, 255) 1.8deg)"
@@ -664,7 +664,7 @@
               (text "-webkit-linear-gradient(in oklch, red, blue)"))
     (is-equal '(:oklch . :shorter)
               (clairn/css/values::gradient-interpolation
-               (clairn.css:parse-image
+               (clairn/css:parse-image
                 (first (clairn/css/syntax::parse-component-values
                         (clairn/css/syntax::tokenize "-webkit-linear-gradient(left in oklch, red, blue)"))))))
     (is-equal "-webkit-linear-gradient(left, rgb(255, 0, 0), rgb(0, 0, 255))"
@@ -683,14 +683,14 @@
   ;; counterclockwise from the right; -webkit-radial-gradient() takes a
   ;; position and a shape and size separated by commas
   (flet ((gradient (css)
-           (clairn.css:parse-image
+           (clairn/css:parse-image
             (first (clairn/css/syntax::parse-component-values (clairn/css/syntax::tokenize css))))))
     (flet ((text (css)
              (let ((g (gradient css)))
-               (and (clairn.css:gradient-p g) (clairn/css/values::gradient-string g)))))
-      (is-equal 90d0 (clairn.css:gradient-args (gradient "-webkit-linear-gradient(0deg, red, blue)")))
-      (is-equal 45d0 (clairn.css:gradient-args (gradient "-webkit-linear-gradient(45deg, red, blue)")))
-      (is-equal 180d0 (clairn.css:gradient-args (gradient "-webkit-linear-gradient(-90deg, red, blue)")))
+               (and (clairn/css:gradient-p g) (clairn/css/values::gradient-string g)))))
+      (is-equal 90d0 (clairn/css:gradient-args (gradient "-webkit-linear-gradient(0deg, red, blue)")))
+      (is-equal 45d0 (clairn/css:gradient-args (gradient "-webkit-linear-gradient(45deg, red, blue)")))
+      (is-equal 180d0 (clairn/css:gradient-args (gradient "-webkit-linear-gradient(-90deg, red, blue)")))
       (is-equal "-webkit-radial-gradient(50% 50%, circle cover, rgb(255, 0, 0), rgb(0, 0, 255))"
                 (text "-webkit-radial-gradient(center, circle cover, red, blue)"))
       (is-equal "-webkit-radial-gradient(center, circle cover, rgb(255, 0, 0), rgb(0, 0, 255))"
@@ -701,13 +701,13 @@
                 (text "-webkit-radial-gradient(left, 20px 30px, red, blue)"))
       (is-equal "-webkit-radial-gradient(10px 50%, ellipse contain, rgb(255, 0, 0), rgb(0, 0, 255))"
                 (text "-webkit-radial-gradient(10px, contain, red, blue)"))
-      (let ((args (clairn.css:gradient-args
+      (let ((args (clairn/css:gradient-args
                    (gradient "-webkit-radial-gradient(10px 20px, circle contain, red, blue)"))))
         (is-equal '(:circle :closest-side) (subseq args 0 2))
         (is-equal 10d0 (car (third args)))
         (is-equal 20d0 (cdr (third args))))
       (is-equal '(:ellipse :farthest-corner)
-                (subseq (clairn.css:gradient-args
+                (subseq (clairn/css:gradient-args
                          (gradient "-webkit-radial-gradient(10px 20px, red, blue)"))
                         0 2))
       (is (null (text "-webkit-radial-gradient(circle at 10px 10px, red, blue)")))
@@ -784,7 +784,7 @@
   ;; rotation first; translate takes a z
   (let ((d (styled "<!doctype html><div id=a style='rotate:30deg;scale:50% 2'></div><div id=b style='rotate:y 0.25turn'></div><div id=c style='rotate:1 1 0 45deg;scale:2 1 3;translate:1px 2px 3px'></div><div id=d style='rotate:bogus 1deg'></div>")))
     (flet ((fns (id)
-             (let ((style (clairn.dom:element-style (clairn.dom:get-element-by-id d id))))
+             (let ((style (clairn/dom:element-style (clairn/dom:get-element-by-id d id))))
                (individual-transform-functions (clairn/css/properties::style-ref style +rotate+)
                                                (clairn/css/properties::style-ref style +scale+)))))
       (is-equal '((:rotate3d 0 0 1 (:deg . 30d0)) (:scale3d 0.5d0 2d0 1d0)) (fns "a"))
@@ -795,10 +795,10 @@
 
 (deftest format-px-six-significant-digits
   ;; as Chrome writes the computed values: 6 significant digits
-  (is-equal "0.123457" (clairn.css:format-px 0.123456789d0))
-  (is-equal "1234.57" (clairn.css:format-px 1234.5678d0))
-  (is-equal "10" (clairn.css:format-px 10.0000001d0))
-  (is-equal "-2.5" (clairn.css:format-px -2.5d0)))
+  (is-equal "0.123457" (clairn/css:format-px 0.123456789d0))
+  (is-equal "1234.57" (clairn/css:format-px 1234.5678d0))
+  (is-equal "10" (clairn/css:format-px 10.0000001d0))
+  (is-equal "-2.5" (clairn/css:format-px -2.5d0)))
 
 ;;; SAME-STYLE-P answers as EQUALP, with the custom properties made again
 ;;; for each style (cascade.lisp).
@@ -830,7 +830,7 @@
 ;;; ---- namespaces and XML documents (#272)
 
 (defun styled-xml (xml &key (css ""))
-  (let* ((d (clairn.html:parse-xml xml))
+  (let* ((d (clairn/html:parse-xml xml))
          (engine (make-style-engine d :author-sheets (list (parse-stylesheet css)))))
     (style-document engine)
     d))
@@ -902,7 +902,7 @@
 
 (defun cvs (document property)
   "The values of PROPERTY of the elements .c of DOCUMENT, in order."
-  (mapcar (lambda (e) (property-value-string (clairn.dom:element-style e) property))
+  (mapcar (lambda (e) (property-value-string (clairn/dom:element-style e) property))
           (clairn/css/selector::query-selector-all document ".c")))
 
 (deftest cascade-sibling-sharing-structure
@@ -939,10 +939,10 @@
              .c:hover { margin-top: 4px } :focus-visible { margin-right: 5px }
              .c:popover-open { margin-bottom: 6px } #g { padding-left: 7px }"
             (lambda (cs)
-              (setf (clairn.dom:element-state (nth 3 cs)) +state-hover+)
-              (setf (clairn.dom:element-state (nth 4 cs))
+              (setf (clairn/dom:element-state (nth 3 cs)) +state-hover+)
+              (setf (clairn/dom:element-state (nth 4 cs))
                     (logior +state-focus+ +state-focus-visible+))
-              (setf (getf (clairn.dom:node-plist (nth 5 cs)) :popover-open) t)))))
+              (setf (getf (clairn/dom:node-plist (nth 5 cs)) :popover-open) t)))))
     (is-equal '("1px" "2px" "1px" "1px" "1px" "1px" "1px" "1px") (cvs d "margin-left"))
     (is-equal '("0px" "0px" "3px" "0px" "0px" "0px" "0px" "0px") (cvs d "padding-top"))
     (is-equal '("0px" "0px" "0px" "4px" "0px" "0px" "0px" "0px") (cvs d "margin-top"))

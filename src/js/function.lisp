@@ -16,7 +16,7 @@
 ;;;;     (lambda (fn new-target argc a0 a1 a2 a3 rest) ...) -> object
 
 (defpackage :clairn/js/function
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/types #:%make-object #:*budget* #:*call-stack* #:*depth*
                 #:*interrupt-hook* #:*max-depth* #:*new-target* #:*positions* #:*realm*
                 #:*receivers* #:*symbol-species* #:*symbol-to-string-tag* #:*vm*

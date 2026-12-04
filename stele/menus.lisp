@@ -271,12 +271,12 @@ the character after &, else (FIRST-LETTER) the first letter, else NIL."
 ;;; ---- places: px of a window
 
 (defun owner-zoom (level)
-  (clairn.browser:browser-zoom (application-browser (level-owner level))))
+  (clairn/browser:browser-zoom (application-browser (level-owner level))))
 
 (defun element-box (application element)
   "The border box of ELEMENT of the page of APPLICATION, px of its window:
 left, top, right, bottom."
-  (let ((zoom (clairn.browser:browser-zoom (application-browser application))))
+  (let ((zoom (clairn/browser:browser-zoom (application-browser application))))
     (multiple-value-bind (x y width height) (element-rect (application-backend application) element)
       (values (* x zoom) (* y zoom) (* (+ x width) zoom) (* (+ y height) zoom)))))
 
@@ -286,7 +286,7 @@ left, top, right, bottom."
 (defun menu-element (level)
   "The element of the menu LEVEL shows (in its popup's page or its owner's)."
   (let ((application (or (level-popup level) (level-owner level))))
-    (first (clairn.css:query-selector-all
+    (first (clairn/css:query-selector-all
             (backend-document (application-backend application))
             (format nil ".ui-native-menu[data-level=\"~D\"]" (level-id level))))))
 
@@ -296,18 +296,18 @@ in: its popup's, else its owner's), or NIL."
   (let ((application (or (level-popup level) (level-owner level)))
         (menu (menu-element level)))
     (when menu
-      (dolist (element (clairn.css:query-selector-all menu "li[data-index]"))
+      (dolist (element (clairn/css:query-selector-all menu "li[data-index]"))
         (multiple-value-bind (left top right bottom) (element-box application element)
           (when (inside-p x y left top right bottom)
-            (return (parse-integer (clairn.dom:get-attribute element "data-index")))))))))
+            (return (parse-integer (clairn/dom:get-attribute element "data-index")))))))))
 
 (defun item-box (level index)
   "The box of the item INDEX of LEVEL, px of the owner's window."
   (let* ((application (or (level-popup level) (level-owner level)))
          (menu (menu-element level))
          (element (and menu (find (princ-to-string index)
-                                  (clairn.css:query-selector-all menu "li[data-index]")
-                                  :key (lambda (e) (clairn.dom:get-attribute e "data-index"))
+                                  (clairn/css:query-selector-all menu "li[data-index]")
+                                  :key (lambda (e) (clairn/dom:get-attribute e "data-index"))
                                   :test #'equal))))
     (if element
         (multiple-value-bind (left top right bottom) (element-box application element)
@@ -323,21 +323,21 @@ in: its popup's, else its owner's), or NIL."
   (when (and (state-installed state) (backend-primary-p (application-backend application)))
     (let ((bar (state-bar-element state)))
       (when bar
-        (dolist (element (clairn.css:query-selector-all bar "[data-index]"))
+        (dolist (element (clairn/css:query-selector-all bar "[data-index]"))
           (multiple-value-bind (left top right bottom) (element-box application element)
             (when (inside-p x y left top right bottom)
-              (return (parse-integer (clairn.dom:get-attribute element "data-index"))))))))))
+              (return (parse-integer (clairn/dom:get-attribute element "data-index"))))))))))
 
 (defun state-bar-element (state)
-  (first (clairn.css:query-selector-all (backend-document (state-primary state))
+  (first (clairn/css:query-selector-all (backend-document (state-primary state))
                                         ".ui-native-menu-bar")))
 
 (defun title-box (state index)
   (let* ((application (backend-owner (state-primary state)))
          (bar (state-bar-element state))
          (element (and bar (find (princ-to-string index)
-                                 (clairn.css:query-selector-all bar "[data-index]")
-                                 :key (lambda (e) (clairn.dom:get-attribute e "data-index"))
+                                 (clairn/css:query-selector-all bar "[data-index]")
+                                 :key (lambda (e) (clairn/dom:get-attribute e "data-index"))
                                  :test #'equal))))
     (if element
         (element-box application element)
@@ -357,13 +357,13 @@ that an application sets (on :root, or on the element of its interface).")
   (let* ((backend (application-backend application))
          (window (stele/backend:backend-window backend))
          (document (backend-document backend))
-         (element (or (first (clairn.css:query-selector-all document ".ui-interface"))
-                      (clairn.dom:document-body document))))
+         (element (or (first (clairn/css:query-selector-all document ".ui-interface"))
+                      (clairn/dom:document-body document))))
     (handler-case
-        (let ((style (clairn.script:dom-call window window "getComputedStyle" element)))
+        (let ((style (clairn/script:dom-call window window "getComputedStyle" element)))
           (with-output-to-string (out)
             (dolist (name *theme-properties*)
-              (let ((value (clairn.script:dom-call window style "getPropertyValue" name)))
+              (let ((value (clairn/script:dom-call window style "getPropertyValue" name)))
                 (when (and (stringp value) (plusp (length (string-trim " " value))))
                   (format out "~A:~A;" name (string-trim " " value)))))))
       (error () nil))))
@@ -372,7 +372,7 @@ that an application sets (on :root, or on the element of its interface).")
 
 (defun popups-possible-p (state owner)
   (and (not (state-no-popups state))
-       (not (equal (clairn.platform:getenv "STELE_MENUS") "page"))
+       (not (equal (clairn/platform:getenv "STELE_MENUS") "page"))
        (backend-platform-window (application-backend owner))
        t))
 
@@ -405,11 +405,11 @@ window, else in the page of its owner's window."
          (popup (make-application :width 1200 :height 1600 :primary primary))
          (backend (application-backend popup))
          (document (backend-document backend))
-         (root (clairn.dom:document-element document)))
-    (clairn.dom:set-attribute root "class" "ui-menu-popup")
+         (root (clairn/dom:document-element document)))
+    (clairn/dom:set-attribute root "class" "ui-menu-popup")
     (let ((theme (theme-style owner)))
-      (when theme (clairn.dom:set-attribute root "style" theme)))
-    (clairn.browser:browser-set-zoom (application-browser popup) zoom)
+      (when theme (clairn/dom:set-attribute root "style" theme)))
+    (clairn/browser:browser-set-zoom (application-browser popup) zoom)
     (setf (level-popup level) popup
           (level-node level) (stele/ui:mount (menu-level-view level) nil :backend backend))
     (push backend (backend-popups primary))
@@ -422,13 +422,13 @@ window, else in the page of its owner's window."
            (height (if menu (multiple-value-bind (l to r b) (element-box popup menu)
                               (declare (ignore l r)) (ceiling (- b to)))
                        100)))
-      (clairn.browser:browser-resize (application-browser popup) width height)
+      (clairn/browser:browser-resize (application-browser popup) width height)
       (setf (level-width level) width (level-height level) height
             (level-x level) (round (car (level-asked level)))
             (level-y level) (round (cdr (level-asked level))))
       (multiple-value-bind (parent px py) (parent-window level)
         (let ((window (and parent
-                           (clairn.platform:open-window (popup-handler state level popup)
+                           (clairn/platform:open-window (popup-handler state level popup)
                                                         :popup :menu :parent parent
                                                         :x (- (level-x level) px)
                                                         :y (- (level-y level) py)
@@ -451,7 +451,7 @@ window, else in the page of its owner's window."
         (setf (backend-popups (state-primary state))
               (remove backend (backend-popups (state-primary state))))
         (when (stele/backend:backend-os-window backend)
-          (clairn.platform:close-window (stele/backend:backend-os-window backend))))
+          (clairn/platform:close-window (stele/backend:backend-os-window backend))))
       (setf (level-popup level) nil (level-node level) nil))))
 
 (defun show-in-page (state level)
@@ -467,8 +467,8 @@ turned over at the edges of the window."
       (when menu
         (multiple-value-bind (left top right bottom) (element-box owner menu)
           (let ((width (- right left)) (height (- bottom top))
-                (window-width (clairn.browser:browser-width browser))
-                (window-height (clairn.browser:browser-height browser)))
+                (window-width (clairn/browser:browser-width browser))
+                (window-height (clairn/browser:browser-height browser)))
             (setf (level-width level) (ceiling width) (level-height level) (ceiling height))
             (multiple-value-bind (x y) (placed level width height window-width window-height)
               (setf (level-x level) x (level-y level) y))))))))
@@ -519,7 +519,7 @@ slid the popup over what it opens from, turn it over."
                 moved t)))
       (setf (level-x level) (round x) (level-y level) (round y))
       (when moved
-        (clairn.platform:set-window-position
+        (clairn/platform:set-window-position
          (- (level-x level) px) (- (level-y level) py)
          (stele/backend:backend-os-window (application-backend (level-popup level))))))))
 
@@ -611,7 +611,7 @@ call its function."
             ;; (the owner's window draws what changed)
             (let ((window (backend-platform-window (application-backend owner))))
               (when window
-                (clairn.platform:post-window-event window '(:refresh)))))))))
+                (clairn/platform:post-window-event window '(:refresh)))))))))
 
 ;;; ---- the events
 
@@ -638,14 +638,14 @@ call its function."
        (when (state-levels state)
          ;; (to another of the program's windows, or away: seen after the
          ;; focus has gone where it goes)
-         (setf (state-focus-check state) (+ (clairn.platform:current-time-ms) 80))
-         (clairn.platform:schedule-tick 100))
+         (setf (state-focus-check state) (+ (clairn/platform:current-time-ms) 80))
+         (clairn/platform:schedule-tick 100))
        t)
       (:tick
        (let ((at (state-focus-check state)))
-         (when (and at (>= (clairn.platform:current-time-ms) at))
+         (when (and at (>= (clairn/platform:current-time-ms) at))
            (setf (state-focus-check state) nil)
-           (unless (clairn.platform:focused-os-window)
+           (unless (clairn/platform:focused-os-window)
              (close-menus state))))
        nil)
       (:resize
@@ -871,13 +871,13 @@ events are frames, and the menus take its input."
        (application-flush popup)
        (application-draw popup canvas)
        ;; (once it is shown: where it is)
-       (clairn.platform:post-window-event (clairn.platform:current-window) '(:placed))
+       (clairn/platform:post-window-event (clairn/platform:current-window) '(:placed))
        t)
       ;; where the system put it: on X11, SDL when it showed it; on Wayland
       ;; the compositor, later (:MOVED)
       (:placed
        (when (eq (level-popup level) popup)
-         (multiple-value-bind (x y) (clairn.platform:window-position)
+         (multiple-value-bind (x y) (clairn/platform:window-position)
            (when x (level-moved state level x y))))
        nil)
       ;; (the system closed it: Wayland's popup_done)
@@ -903,7 +903,7 @@ are used in place of these.")
 
 (defun send-key (application name &key ctrl shift)
   "The key NAME pressed in the page of APPLICATION's window (as the user would)."
-  (clairn.browser:browser-page-event (application-browser application)
+  (clairn/browser:browser-page-event (application-browser application)
                                      (list :key name ctrl nil shift)))
 
 (defparameter *zoom-levels* '(0.5d0 0.67d0 0.75d0 0.8d0 0.9d0 1d0 1.1d0 1.25d0 1.5d0 1.75d0 2d0 2.5d0 3d0))
@@ -911,21 +911,21 @@ are used in place of these.")
 (defun zoom-application (state how)
   "Zoom the pages of the windows of the application: :IN, :OUT or :RESET."
   (let* ((primary (state-primary state))
-         (zoom (clairn.browser:browser-zoom (backend-browser primary)))
+         (zoom (clairn/browser:browser-zoom (backend-browser primary)))
          (new (ecase how
                 (:reset 1d0)
                 (:in (or (find-if (lambda (z) (> z (+ zoom 1d-3))) *zoom-levels*) zoom))
                 (:out (or (find-if (lambda (z) (< z (- zoom 1d-3))) (reverse *zoom-levels*)) zoom)))))
     (close-menus state)
     (dolist (backend (stele/backend:backend-all-windows primary))
-      (clairn.browser:browser-set-zoom (backend-browser backend) new)
+      (clairn/browser:browser-set-zoom (backend-browser backend) new)
       (let ((window (backend-platform-window backend)))
-        (when window (clairn.platform:post-window-event window '(:refresh)))))))
+        (when window (clairn/platform:post-window-event window '(:refresh)))))))
 
 (defun toggle-full-screen (state)
   (let ((window (backend-platform-window (state-primary state))))
     (when window
-      (clairn.platform:set-window-fullscreen (not (clairn.platform:window-fullscreen-p window))
+      (clairn/platform:set-window-fullscreen (not (clairn/platform:window-fullscreen-p window))
                                              window))))
 
 (defun quit-item (state)
@@ -995,12 +995,12 @@ one was used."
       (setf (state-installed state) t)
       (let ((stele/ui:*backend* primary))
         (setf (state-bar-node state) (stele/ui:mount (menu-bar-view state) "body" :backend primary))
-        (clairn.dom:set-attribute (clairn.dom:document-body (backend-document primary))
+        (clairn/dom:set-attribute (clairn/dom:document-body (backend-document primary))
                                   "class" "ui-has-menu-bar")
         (setf (state-reaction state)
               (stele/ui:autorun (lambda () (setf (state-menus state) (bar-menus state))))))
-      (setf (clairn.browser:browser-embedder (backend-browser primary))
-            (clairn.browser:make-embedder
+      (setf (clairn/browser:browser-embedder (backend-browser primary))
+            (clairn/browser:make-embedder
              :key-fn (lambda (browser name ctrl alt shift)
                        (declare (ignore browser))
                        (standard-key state name ctrl alt shift)))))
@@ -1025,7 +1025,7 @@ one was used."
 (defmethod stele/ui:display-popup-menu ((backend clairn-backend) items x y)
   (let* ((state (ensure-menu-state backend))
          (owner (backend-owner backend))
-         (zoom (clairn.browser:browser-zoom (backend-browser backend)))
+         (zoom (clairn/browser:browser-zoom (backend-browser backend)))
          (x (* x zoom))
          (y (* y zoom)))
     (close-menus state)

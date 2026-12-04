@@ -3,7 +3,7 @@
 ;;;; given size, with a cache so that nested containers stay cheap.
 
 (defpackage :clairn/layout/flex
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/layout/box #:box #:box-baseline #:box-children #:box-content-width
                 #:box-content-x #:box-content-y #:box-height #:box-kind #:box-lines
                 #:box-margin-bottom #:box-margin-left #:box-margin-right #:box-margin-top

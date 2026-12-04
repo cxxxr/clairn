@@ -1,7 +1,7 @@
 ;;;; The tokenizer against html5lib-tests/tokenizer/*.test.
 
 (defpackage :clairn-tests/html/tokenizer
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn/dom #:attr-name #:attr-value #:text)
   (:import-from :clairn/html #:lookup-entity #:make-tokenizer #:parser #:run-tokenizer
                             #:token-attributes #:token-data #:token-force-quirks #:token-name
@@ -17,8 +17,8 @@
 (defparameter *html5lib* "third_party/html5lib-tests/")
 
 (defun read-test-file (path)
-  (clairn.encoding:decode-utf8
-   (clairn.platform:read-file-octets (concat *html5lib* path))))
+  (clairn/encoding:decode-utf8
+   (clairn/platform:read-file-octets (concat *html5lib* path))))
 
 (defparameter *tokenizer-test-files*
   '("contentModelFlags" "domjs" "entities" "escapeFlag" "namedEntities" "numericEntities"
@@ -119,18 +119,18 @@ tokens joined."
 
 (defun run-tokenizer-test-file (name)
   "Run the tests of one file; returns the numbers of runs and failures."
-  (let ((json (clairn.json:parse-json (read-test-file (concat "tokenizer/" name ".test"))))
+  (let ((json (clairn/json:parse-json (read-test-file (concat "tokenizer/" name ".test"))))
         (runs 0) (failures 0))
-    (dolist (test (clairn.json:json-get json "tests"))
-      (let ((double (eq (clairn.json:json-get test "doubleEscaped") t))
-            (input (clairn.json:json-get test "input"))
-            (output (clairn.json:json-get test "output"))
-            (last-start-tag (clairn.json:json-get test "lastStartTag")))
+    (dolist (test (clairn/json:json-get json "tests"))
+      (let ((double (eq (clairn/json:json-get test "doubleEscaped") t))
+            (input (clairn/json:json-get test "input"))
+            (output (clairn/json:json-get test "output"))
+            (last-start-tag (clairn/json:json-get test "lastStartTag")))
         (when double
           (setf input (unescape-double input)
                 output (unescape-tree output)))
         (let ((expected (normalize-expected output)))
-          (dolist (state (or (clairn.json:json-get test "initialStates") '("Data state")))
+          (dolist (state (or (clairn/json:json-get test "initialStates") '("Data state")))
             (incf runs)
             (let ((actual (handler-case
                               (tokenize-for-test input (initial-state-keyword state)
@@ -140,7 +140,7 @@ tokens joined."
                 (incf failures)
                 (when (<= failures 3)
                   (format t "~&  ~A: ~A (~A)~%    input    ~S~%    expected ~S~%    got      ~S~%"
-                          name (clairn.json:json-get test "description") state
+                          name (clairn/json:json-get test "description") state
                           input expected actual))))))))
     (format t "~&  tokenizer/~A: ~D/~D~%" name (- runs failures) runs)
     (values runs failures)))

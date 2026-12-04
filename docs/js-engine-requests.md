@@ -7,14 +7,14 @@
 ## 1. (解決済み 6190a33)`:global-missing` フックの「ない」の印が文書と違う
 
 `api.lisp` の説明では、フックは値か `:ABSENT` を返す。実装(`compile-core.lisp` の
-`global-missing` と `global-get-slow`)は `clairn.js::%absent` と比べるので、`:ABSENT` を返すと
+`global-missing` と `global-get-slow`)は `clairn/js::%absent` と比べるので、`:ABSENT` を返すと
 `typeof 未定義の名前` が `"object"` になる(キーワード `:absent` が値として扱われる)。
 
 ```lisp
-(let ((r (clairn.js:make-realm)))
-  (setf (clairn.js:realm-hook r :global-missing) (lambda (name) (declare (ignore name)) :absent))
-  (clairn.js:with-realm (r)
-    (clairn.js:lisp-string (clairn.js:evaluate "typeof __nothing__"))))
+(let ((r (clairn/js:make-realm)))
+  (setf (clairn/js:realm-hook r :global-missing) (lambda (name) (declare (ignore name)) :absent))
+  (clairn/js:with-realm (r)
+    (clairn/js:lisp-string (clairn/js:evaluate "typeof __nothing__"))))
 ;; => "object"   期待: "undefined"
 ```
 
@@ -24,8 +24,8 @@
 
 内部のシンボルを `::` で使っている。API として export してほしい。
 
-- `clairn.js::make-uint8-array`(オクテットのベクタから Uint8Array を作る。fetch / XHR の応答本体)
-- `clairn.js::buffer-source-bytes`(ArrayBuffer やビューからオクテットを取り出す。リクエスト本体、TextDecoder 相当)
+- `clairn/js::make-uint8-array`(オクテットのベクタから Uint8Array を作る。fetch / XHR の応答本体)
+- `clairn/js::buffer-source-bytes`(ArrayBuffer やビューからオクテットを取り出す。リクエスト本体、TextDecoder 相当)
 
 ## 3. 既定のロケールを埋め込み側から決めたい
 
@@ -34,7 +34,7 @@
 React のハイドレーションが失敗していた: `new Date(...).toLocaleDateString()` が
 `2027/1/3` でなく `1/3/2027` になる)。
 
-今は内部の変数 `clairn.js::*intl-default-locale*` を `src/script/binding.lisp` の
+今は内部の変数 `clairn/js::*intl-default-locale*` を `src/script/binding.lisp` の
 `call-with-window` で `"ja-JP"` に束縛している。API として export してほしい
 (レルムごとの設定でもよい)。
 
@@ -66,15 +66,15 @@ new Promise(function loop(r) { Promise.resolve().then(function () { loop(r) }) }
 ```
 
 ```lisp
-(clairn.js:with-realm (realm)
-  (setf (clairn.js:step-budget) 1000
-        (clairn.js:interrupt-hook) (lambda () (clairn.js:throw-js-error :error "stop")))
-  (clairn.js:evaluate "new Promise(function loop(r) { Promise.resolve().then(function () { loop(r) }) });")
-  (clairn.js:run-jobs))      ; 戻らない
+(clairn/js:with-realm (realm)
+  (setf (clairn/js:step-budget) 1000
+        (clairn/js:interrupt-hook) (lambda () (clairn/js:throw-js-error :error "stop")))
+  (clairn/js:evaluate "new Promise(function loop(r) { Promise.resolve().then(function () { loop(r) }) });")
+  (clairn/js:run-jobs))      ; 戻らない
 ```
 
 回避: `src/script/binding.lisp` の `run-jobs-bounded` が、レルムのマイクロタスクのキュー
-(`clairn.js::realm-microtasks-head` / `-tail`)を自分で回し、期限を過ぎたらキューを捨てている。
+(`clairn/js::realm-microtasks-head` / `-tail`)を自分で回し、期限を過ぎたらキューを捨てている。
 ほしいもの: 関数呼び出しでもステップを数える、または `(run-jobs realm :max-jobs n)` や
 期限つきの `run-jobs`。
 
@@ -104,7 +104,7 @@ SET / DELETE フックが「失敗」(strict なら TypeError)を返す方法。
 `shapes.lisp` の `shape-transition` は、遷移が 512 を超えた形では NIL を返す(辞書モードへ
 移る合図)が、`arguments-object-shape` はそれを扱わないので、`arguments` を最初に使う前に
 空のオブジェクトへ別々の名前を 512 個以上足したページでは、`arguments` を使う関数が
-`Internal error: The value NIL is not of type CLAIRN.JS::SHAPE` で失敗する。
+`Internal error: The value NIL is not of type CLAIRN/JS::SHAPE` で失敗する。
 最初の `arguments` の前に限られるので、読み込みの早い段階で多くのキーを作るページで起きる。
 
 ```js
@@ -112,7 +112,7 @@ SET / DELETE フックが「失敗」(strict なら TypeError)を返す方法。
 const keep = [];
 for (let i = 0; i < 600; i++) { const o = {}; o["k" + i] = 1; keep.push(o); }
 function g() { return arguments.length; }
-g(1, 2);   // => Internal error: The value NIL is not of type CLAIRN.JS::SHAPE   期待: 2
+g(1, 2);   // => Internal error: The value NIL is not of type CLAIRN/JS::SHAPE   期待: 2
 ```
 
 ページでの影響: https://www.nhk.jp/g/kids/ のアプリ(`DviYOLih.js` の `genericComponent`)が
@@ -144,14 +144,14 @@ try { eval("\n\n  foo.bar()") } catch (e) { e.stack }
 
 ## 10. (解決済み)`TextDecoder` が UTF-8 以外の符号化を知らない
 
-`clairn.encoding` に `make-stream-decoder` と `stream-decode`(途中のバイトと ISO-2022-JP の状態を
+`clairn/encoding` に `make-stream-decoder` と `stream-decode`(途中のバイトと ISO-2022-JP の状態を
 持ち越す)を足し、`TextDecoder` は UTF-8 以外をこれで復号する。
 
 `new TextDecoder("utf-16le")`、`"shift_jis"`、`"iso-8859-2"` などが RangeError になる。
 `TextDecoderStream` はこの `TextDecoder` を使うので、WPT の `encoding/streams/` で
-UTF-16 と Shift_JIS などの 28 件が落ちる。`clairn.encoding` は WHATWG Encoding の
+UTF-16 と Shift_JIS などの 28 件が落ちる。`clairn/encoding` は WHATWG Encoding の
 符号化を持っているので、ストリーム(`{stream: true}` で途中のバイトを持ち越す)の
-デコードを `clairn.encoding` に足して使えるとよい。
+デコードを `clairn/encoding` に足して使えるとよい。
 
 ```js
 new TextDecoder("utf-16le").decode(new Uint8Array([0x41, 0]))   // RangeError; 期待 "A"

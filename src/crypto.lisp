@@ -3,10 +3,9 @@
 ;;;; and the DER of keys.  Only ANSI Common Lisp: the big numbers are
 ;;;; integers (bignums on both hosts).  Nothing here tries to resist timing
 ;;;; attacks.  The entry of src/crypto/, which re-exports the names the other
-;;;; parts use.  The nickname clairn.crypto is the name the callers have used.
+;;;; parts use.
 
 (defpackage :clairn/crypto
-  (:nicknames :clairn.crypto)
   (:use)
   (:import-from :clairn/crypto/hash
                 #:random-octets #:octets-integer #:integer-octets

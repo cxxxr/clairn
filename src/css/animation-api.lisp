@@ -3,8 +3,8 @@
 ;;;; frames (UPDATE-ANIMATIONS).
 
 (defpackage :clairn/css/animation-api
-  (:use :cl :clairn.util)
-  (:import-from :clairn.dom)
+  (:use :cl :clairn/util)
+  (:import-from :clairn/dom)
   (:import-from :clairn/css/properties #:prop #:prop-name #:prop-index #:pending #:easing-string
                 #:+display+ #:*props*)
   (:import-from :clairn/css/cascade #:engine-document #:engine-animations #:engine-animations-live
@@ -78,9 +78,9 @@ NOTE-LOGICAL-PAIRS makes it.  TIMING: the keys :delay :end-delay
   (let ((target (anim-target a)))
     (and target
          (or (and (anim-pseudo a)
-                  (clairn.dom:element-style target)
+                  (clairn/dom:element-style target)
                   (pseudo-style (anim-engine a) target (anim-pseudo a)))
-             (clairn.dom:element-style target)))))
+             (clairn/dom:element-style target)))))
 
 (defun animation-keyframes-for-script (a)
   "The keyframes of A for getKeyframes(): a list of (offset easing composite
@@ -199,8 +199,8 @@ the keyframe at that offset, or in one added (composite replace)."
     (if subtree
         (progn
           (dolist (a (all-element-anims element)) (push a result))
-          (clairn.dom:do-descendants (d element)
-            (when (clairn.dom:element-p d)
+          (clairn/dom:do-descendants (d element)
+            (when (clairn/dom:element-p d)
               (dolist (a (all-element-anims d)) (push a result)))))
         (setf result (copy-list (element-anims element))))
     (sort-animations (remove-if-not (lambda (a)
@@ -213,7 +213,7 @@ the keyframe at that offset, or in one added (composite replace)."
 (defun pseudo-element-present-p (a)
   "True when the pseudo-element that A animates is there."
   (let* ((target (anim-target a))
-         (style (and target (clairn.dom:element-style target)
+         (style (and target (clairn/dom:element-style target)
                      (member (anim-pseudo a) '(:before :after :marker))
                      (pseudo-style (anim-engine a) target (anim-pseudo a)))))
     (and style (not (pseudo-element-absent-p target (anim-pseudo a) style)))))
@@ -224,7 +224,7 @@ their targets under ROOT)."
   (let ((order (make-hash-table :test 'eq)) (n 0))
     (when (some (lambda (a) (eq (anim-class a) :css-animation)) anims)
       (setf (gethash root order) 0)
-      (clairn.dom:do-descendants (d root)
+      (clairn/dom:do-descendants (d root)
         (setf (gethash d order) (incf n))))
     (flet ((key (a)
              ;; (an element, then its ::marker, ::before and ::after)
@@ -245,7 +245,7 @@ their targets under ROOT)."
                                       (and (animation-relevant-p a)
                                            (let ((target (anim-target a)))
                                              (or (null target)
-                                                 (eq (clairn.dom:node-root target) document)))))
+                                                 (eq (clairn/dom:node-root target) document)))))
                                     (engine-animations engine))
                      document)))
 
@@ -363,12 +363,12 @@ now (after a layout, or a scroll)."
   "True when ELEMENT is in DOCUMENT (through the hosts of shadow trees) and has a style."
   (let ((node element))
     (loop
-      (let ((root (clairn.dom:node-root node)))
+      (let ((root (clairn/dom:node-root node)))
         (cond ((eq root document) (return))
-              ((and (clairn.dom:document-fragment-p root) (clairn.dom:document-fragment-host root))
-               (setf node (clairn.dom:document-fragment-host root)))
+              ((and (clairn/dom:document-fragment-p root) (clairn/dom:document-fragment-host root))
+               (setf node (clairn/dom:document-fragment-host root)))
               (t (return-from element-shown-p nil)))))
-    (let ((style (clairn.dom:element-style element)))
+    (let ((style (clairn/dom:element-style element)))
       (and style (not (eq (svref style +display+) :none))))))
 
 (defun update-animations (engine)
@@ -409,8 +409,8 @@ is to wait for that: ANIM-NEXT-DELAY)."
                   ;; to none does, ends)
                   (not (and target (not (eq (anim-last-phase a) :after))
                             (eq (anim-timing a (animation-current-time a now)) :after)
-                            (eq (clairn.dom:node-root target) document))))
-             (cancel-anim a :events (and target (eq (clairn.dom:node-root target) document)))
+                            (eq (clairn/dom:node-root target) document))))
+             (cancel-anim a :events (and target (eq (clairn/dom:node-root target) document)))
              (when target (push target changed)))
             (t
              (multiple-value-bind (phase active-time iteration)

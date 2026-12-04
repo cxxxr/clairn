@@ -3,7 +3,7 @@
 ;;;; (raw, zlib or gzip) or as Brotli meta-blocks.
 
 (defpackage :clairn/compress/deflate
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/compress/common
                 #:decompress-error #:crc32-update #:crc32-value #:adler32-update
                 #:%make-decoder #:decoder-done-p #:decoder-step #:decoder-phase #:decoder-brotli

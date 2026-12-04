@@ -2,7 +2,7 @@
 ;;;; program it runs.
 
 (defpackage :clairn/regex/matcher
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/regex/unicode
                 #:canonicalize #:regex-backtrack-limit-exceeded)
   (:import-from :clairn/regex/compiler

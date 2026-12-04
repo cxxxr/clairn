@@ -2,7 +2,7 @@
 ;;;; The expected values are those of Node.js (V8).
 
 (defpackage :clairn-tests/js/builtins-number
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn-tests/js/unicode #:js))
 
 (in-package :clairn-tests/js/builtins-number)

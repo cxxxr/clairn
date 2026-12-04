@@ -28,7 +28,7 @@ case "$1" in
   :components ((:file "js-smoke")))
 ASD
     "$CLYSM" build --asd "$root/build/js-smoke.asd" --asd "$root/clairn.asd" --system js-smoke \
-      --eval '(clairn.platform:run-main (function clairn.js.smoke:main))' \
+      --eval '(clairn/platform:run-main (function clairn.js.smoke:main))' \
       -o build/js-smoke.wasm 2>&1 | grep -v '^;' | head -20
     exec "$CLYSM" exec build/js-smoke.wasm "$modules";;
   *) sed -n '2,7p' "$0"; exit 2;;

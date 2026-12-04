@@ -2,7 +2,7 @@
 ;;;; (which the prelude writes in JavaScript), and text decoding.
 
 (defpackage :clairn/script/net
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*window* #:default-fetch #:default-load-image #:host-fetch
                 #:host-get-cookies #:window #:window-closed #:window-document #:window-host
                 #:window-loop)
@@ -25,37 +25,37 @@
 (defun default-fetch (url &key (method "GET") headers body cache referrer (destination :empty)
                              mode (credentials :same-origin) (redirect :follow) origin
                              force-preflight)
-  "Fetch with clairn.net.  Six values: status, reason, headers (alist),
+  "Fetch with clairn/net.  Six values: status, reason, headers (alist),
 body (octets), final URL string and the type of the response; NIL when the
-request fails.  The others are as for clairn.net:fetch."
+request fails.  The others are as for clairn/net:fetch."
   (declare (ignore cache))
   (let ((response (handler-case
-                      (clairn.net:fetch url :method method :headers headers :body body
+                      (clairn/net:fetch url :method method :headers headers :body body
                                             :referrer referrer :destination destination
                                             :mode mode :credentials credentials
                                             :redirect redirect :origin origin
                                             :force-preflight force-preflight)
                     (error () nil))))
     (and response
-         (values (clairn.net:response-status response)
-                 (clairn.net:response-reason response)
-                 (clairn.net:response-headers response)
-                 (clairn.net:response-body response)
-                 (let ((final (clairn.net:response-url response)))
+         (values (clairn/net:response-status response)
+                 (clairn/net:response-reason response)
+                 (clairn/net:response-headers response)
+                 (clairn/net:response-body response)
+                 (let ((final (clairn/net:response-url response)))
                    (cond ((null final) url)
                          ((stringp final) final)
-                         (t (clairn.url:url-string final))))
-                 (clairn.net:response-type response)))))
+                         (t (clairn/url:url-string final))))
+                 (clairn/net:response-type response)))))
 
 (defun value-octets (value)
   "The octets of a request body: a string (as UTF-8), a BufferSource, or NIL."
   (cond ((nullish value) nil)
         ((stringp value) (string-to-utf8 (lisp-string value)))
-        ((clairn.js:buffer-source-bytes value))
+        ((clairn/js:buffer-source-bytes value))
         (t (string-to-utf8 (str value)))))
 
 (defun octets-object (octets)
-  (clairn.js:make-uint8-array
+  (clairn/js:make-uint8-array
    (if (typep octets '(simple-array (unsigned-byte 8) (*)))
        octets
        (coerce octets '(simple-array (unsigned-byte 8) (*))))))
@@ -90,7 +90,7 @@ Request: \"no-cors\" ...), else DEFAULT."
   ;; redirect ...) that its fetch event sees, and forcePreflight
   ;; (XMLHttpRequest with upload listeners).  The mode, credentials and
   ;; redirect of a request of a document with a URL make it a CORS request
-  ;; (clairn.net:fetch).  TYPE: that of the response ("basic", "cors",
+  ;; (clairn/net:fetch).  TYPE: that of the response ("basic", "cors",
   ;; "opaque", "opaqueredirect"; that of the response of the service worker).
   (let* ((window *window*)
          (resolved (or (resolve-url url) url))
@@ -150,29 +150,29 @@ Request: \"no-cors\" ...), else DEFAULT."
          :undefined)))))
 
 (defnative "decodeText" (bytes (label :str))
-  (let* ((octets (or (clairn.js:buffer-source-bytes bytes) (make-octets 0)))
-         (encoding (or (clairn.encoding:get-encoding label) "UTF-8"))
+  (let* ((octets (or (clairn/js:buffer-source-bytes bytes) (make-octets 0)))
+         (encoding (or (clairn/encoding:get-encoding label) "UTF-8"))
          (start (if (and (string= encoding "UTF-8") (>= (length octets) 3)
                          (= (aref octets 0) #xEF) (= (aref octets 1) #xBB)
                          (= (aref octets 2) #xBF))
                     3 0)))
-    (js-string (clairn.encoding:decode octets encoding :start start))))
+    (js-string (clairn/encoding:decode octets encoding :start start))))
 
 ;;; blob: URLs: URL.createObjectURL puts the Blob in the store of the browser
-;;; (clairn.net), where a navigation and the other windows find it
+;;; (clairn/net), where a navigation and the other windows find it
 
 (defnative "registerBlobURL" ((url :str) (type :str) bytes)
-  (clairn.net:register-blob-url
-   url type (or (clairn.js:buffer-source-bytes bytes) (make-octets 0)))
+  (clairn/net:register-blob-url
+   url type (or (clairn/js:buffer-source-bytes bytes) (make-octets 0)))
   :undefined)
 
 (defnative "revokeBlobURL" ((url :str))
-  (clairn.net:revoke-blob-url url)
+  (clairn/net:revoke-blob-url url)
   :undefined)
 
 (defnative "blobURLEntry" ((url :str))
   ;; -> [type, bytes] or null
-  (multiple-value-bind (type bytes) (clairn.net:blob-url-entry url)
+  (multiple-value-bind (type bytes) (clairn/net:blob-url-entry url)
     (if bytes
         (js-list (list (js-string type) (octets-object (copy-seq bytes))))
         :null)))
@@ -186,7 +186,7 @@ Request: \"no-cors\" ...), else DEFAULT."
         (t :deflate)))
 
 (defun chunk-argument (args)
-  (or (and (> (length args) 0) (clairn.js:buffer-source-bytes (svref args 0)))
+  (or (and (> (length args) 0) (clairn/js:buffer-source-bytes (svref args 0)))
       (make-octets 0)))
 
 (defnative "inflater" ((format :str))
@@ -194,12 +194,12 @@ Request: \"no-cors\" ...), else DEFAULT."
   ;; data, compressed in FORMAT ("gzip", "deflate", "deflate-raw" or
   ;; "brotli"), stands for, true when the data are not valid].  END: the data
   ;; end with BYTES.
-  (let ((d (clairn.compress:make-decompressor (compression-format format))))
+  (let ((d (clairn/compress:make-decompressor (compression-format format))))
     (make-function "inflate" 2
                    (lambda (this args)
                      (declare (ignore this))
                      (multiple-value-bind (out failed)
-                         (clairn.compress:decompressor-feed
+                         (clairn/compress:decompressor-feed
                           d (chunk-argument args)
                           :last (and (> (length args) 1) (value-to-boolean (svref args 1))))
                        (js-list (list (octets-object out) (and failed t))))))))
@@ -207,12 +207,12 @@ Request: \"no-cors\" ...), else DEFAULT."
 (defnative "deflater" ((format :str))
   ;; -> a function (bytes, end) that gives the bytes that the next chunk of
   ;; data compresses to in FORMAT.  END: the data end with BYTES.
-  (let ((c (clairn.compress:make-compressor (compression-format format))))
+  (let ((c (clairn/compress:make-compressor (compression-format format))))
     (make-function "deflate" 2
                    (lambda (this args)
                      (declare (ignore this))
                      (octets-object
-                      (clairn.compress:compressor-feed
+                      (clairn/compress:compressor-feed
                        c (chunk-argument args)
                        :last (and (> (length args) 1) (value-to-boolean (svref args 1)))))))))
 
@@ -230,7 +230,7 @@ decoded (its natural size is 0 x 0)."
          (url (resolve-url src (node-owner element))))
     (if (null url)
         (funcall callback src nil nil)
-        (clairn.loop:start-async
+        (clairn/loop:start-async
          (window-loop window)
          (lambda () (default-fetch url))
          (lambda (&optional status &rest rest)

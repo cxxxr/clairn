@@ -5,7 +5,7 @@
 ;;;; are in builtins-regexp.lisp.
 
 (defpackage :clairn/js/builtins-string
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:+nan+ #:finite-p #:nan-p)
   (:import-from :clairn/js/unicode #:code-point-at #:high-surrogate-code-p #:js-string-downcase
                 #:js-string-locale-downcase #:js-string-locale-upcase #:js-string-normalize

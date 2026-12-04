@@ -6,7 +6,7 @@
 ;;;; root; the fill is a color or a gradient.
 
 (defpackage :clairn/browser/svg-text
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/browser/loader #:*svg-css-engine* #:add-svg-file-text
                 #:draw-svg-text-placement #:svg-multiply)
   (:import-from :clairn/browser/media #:+svg-hidden-elements+ #:+svg-identity+
@@ -164,12 +164,12 @@ NIL when VIEW-BOX is missing or invalid."
   "The matrix from the user space of the root ELEMENT to its picture of
 WIDTH x HEIGHT px (viewBox and preserveAspectRatio, or the width and
 height attributes)."
-  (or (svg-viewport-matrix (or (clairn.dom:get-attribute element "viewBox")
+  (or (svg-viewport-matrix (or (clairn/dom:get-attribute element "viewBox")
                                (svg-symbol-view-box element))
-                           (clairn.dom:get-attribute element "preserveAspectRatio")
+                           (clairn/dom:get-attribute element "preserveAspectRatio")
                            width height)
-      (let ((w (svg-length (clairn.dom:get-attribute element "width") 16d0))
-            (h (svg-length (clairn.dom:get-attribute element "height") 16d0)))
+      (let ((w (svg-length (clairn/dom:get-attribute element "width") 16d0))
+            (h (svg-length (clairn/dom:get-attribute element "height") 16d0)))
         (list (if (and w (plusp w)) (/ width w) 1d0) 0d0 0d0
               (if (and h (plusp h)) (/ height h) 1d0) 0d0 0d0))))
 
@@ -180,7 +180,7 @@ height attributes)."
   (size 16d0)
   (weight 400)
   (italic nil)
-  (fill clairn.css:+black+)        ; a COLOR, or NIL (none; the fallback of a paint server)
+  (fill clairn/css:+black+)        ; a COLOR, or NIL (none; the fallback of a paint server)
   (fill-server nil)                ; the url(...) of a paint server, or NIL
   (fill-opacity 1d0)
   (stroke nil)                     ; as FILL
@@ -189,7 +189,7 @@ height attributes)."
   (stroke-width 1d0)               ; in user units
   (stroke-first nil)               ; paint-order: the stroke under the fill
   (opacity 1d0)                    ; the product of the ancestors' opacity
-  (color clairn.css:+black+)
+  (color clairn/css:+black+)
   (anchor :start)
   (visible t)
   (matrix +svg-identity+)
@@ -213,14 +213,14 @@ attribute), or NIL."
 (defun svg-declared-property (element name)
   "The value of the property NAME that the style attribute of ELEMENT or
 the style sheets (*SVG-CSS-ENGINE*) give it, or NIL."
-  (or (svg-style-declaration (clairn.dom:get-attribute element "style") name)
+  (or (svg-style-declaration (clairn/dom:get-attribute element "style") name)
       (svg-css-value element name)))
 
 (defun svg-property (element name)
   "The value of the property NAME of ELEMENT: from its style attribute,
 the style sheets (*SVG-CSS-ENGINE*), or its presentation attribute."
   (or (svg-declared-property element name)
-      (let ((attribute (clairn.dom:find-attr element name)))
+      (let ((attribute (clairn/dom:find-attr element name)))
         (and attribute
              ;; (var() in it: the computed value, svg-paint.lisp)
              (strip-ascii-whitespace (svg-attribute-value element attribute))))))
@@ -231,9 +231,9 @@ the style sheets (*SVG-CSS-ENGINE*), or its presentation attribute."
   "The length VALUE of a parsed CSS value in px (a percentage of
 REFERENCE), or NIL."
   (cond ((realp value) (coerce value 'double-float))
-        ((clairn.css:pct-p value) (* (clairn.css:pct-value value) reference 1/100))
-        ((and (clairn.css:dim-p value) (eq (clairn.css:dim-unit value) :em))
-         (* 16d0 (clairn.css:dim-value value)))
+        ((clairn/css:pct-p value) (* (clairn/css:pct-value value) reference 1/100))
+        ((and (clairn/css:dim-p value) (eq (clairn/css:dim-unit value) :em))
+         (* 16d0 (clairn/css:dim-value value)))
         (t nil)))
 
 (defun svg-reference-box (element viewport)
@@ -253,8 +253,8 @@ REFERENCE), or NIL."
 (defun svg-css-transform-matrix (value box)
   "The matrix of the CSS transform VALUE (a string) in the reference BOX
 (x y w h); NIL when it is not valid or not known."
-  (let ((parsed (cdar (clairn.css:parse-property-value
-                       "transform" (clairn.css:component-values-from-string value)))))
+  (let ((parsed (cdar (clairn/css:parse-property-value
+                       "transform" (clairn/css:component-values-from-string value)))))
     (cond ((eq parsed :none) +svg-identity+)
           ((consp parsed)
            ;; the lengths of translations in px (percentages of the box)
@@ -286,17 +286,17 @@ viewport it is in, for percentages."
          (matrix (or (and css
                           (svg-css-transform-matrix
                            css (setf box (svg-reference-box element viewport))))
-                     (let ((v (clairn.dom:get-attribute element "transform")))
+                     (let ((v (clairn/dom:get-attribute element "transform")))
                        (and v (svg-transform v)))))
          (origin (and matrix (svg-property element "transform-origin"))))
     (if (and origin matrix)
-        (let ((position (cdar (clairn.css:parse-property-value
+        (let ((position (cdar (clairn/css:parse-property-value
                                "transform-origin"
-                               (clairn.css:component-values-from-string origin)))))
+                               (clairn/css:component-values-from-string origin)))))
           (if (consp position)
               (let* ((box (or box (svg-reference-box element viewport)))
-                     (ox (+ (first box) (or (svg-css-length (clairn.css:origin-x position) (third box)) 0d0)))
-                     (oy (+ (second box) (or (svg-css-length (clairn.css:origin-y position) (fourth box)) 0d0))))
+                     (ox (+ (first box) (or (svg-css-length (clairn/css:origin-x position) (third box)) 0d0)))
+                     (oy (+ (second box) (or (svg-css-length (clairn/css:origin-y position) (fourth box)) 0d0))))
                 (svg-multiply (list 1d0 0d0 0d0 1d0 ox oy)
                               (svg-multiply matrix (list 1d0 0d0 0d0 1d0 (- ox) (- oy)))))
               matrix))
@@ -305,11 +305,11 @@ viewport it is in, for percentages."
 (defun svg-paint (value current)
   "The color of the paint VALUE (CURRENT for currentColor); NIL for none
 and paint servers."
-  (let ((values (clairn.css:strip-ws (clairn.css:component-values-from-string value))))
+  (let ((values (clairn/css:strip-ws (clairn/css:component-values-from-string value))))
     (when values
-      (let ((color (clairn.css:light-color (clairn.css:parse-color (first values)))))
+      (let ((color (clairn/css:light-color (clairn/css:parse-color (first values)))))
         (cond ((eq color :currentcolor) current)
-              ((clairn.css:color-p color) color)
+              ((clairn/css:color-p color) color)
               (t nil))))))
 
 (defun svg-opacity (value)
@@ -325,8 +325,8 @@ and paint servers."
     (flet ((property (name) (svg-property element name)))
       (let ((v (property "font-family")))
         (when v
-          (let ((parsed (clairn.css:parse-property-value
-                         "font-family" (clairn.css:component-values-from-string v))))
+          (let ((parsed (clairn/css:parse-property-value
+                         "font-family" (clairn/css:component-values-from-string v))))
             (when (and parsed (consp (cdr (first parsed))))
               (setf (svg-ts-families style) (cdr (first parsed)))))))
       (let ((v (property "font-size")))
@@ -430,8 +430,8 @@ an alpha 0..1) over pixel INDEX of DATA with COVERAGE (0..1)."
   (multiple-value-bind (r g b a)
       (if (functionp paint)
           (funcall paint x y)
-          (values (clairn.css:color-r paint) (clairn.css:color-g paint)
-                  (clairn.css:color-b paint) (clairn.css:color-a paint)))
+          (values (clairn/css:color-r paint) (clairn/css:color-g paint)
+                  (clairn/css:color-b paint) (clairn/css:color-a paint)))
     (let ((alpha (round (* 255 (max 0 (min 1 (* a coverage)))))))
       (when (plusp alpha)
         (svg-blend data index alpha r g b)))))
@@ -440,10 +440,10 @@ an alpha 0..1) over pixel INDEX of DATA with COVERAGE (0..1)."
   "Paint PAINT (as for SVG-PAINT-PIXEL) with ALPHA (0 to 1) over IMAGE
 (#xAARRGGBB pixels, not premultiplied) through the coverage of MASK (white
 drawn on black) put at OX,OY."
-  (let ((data (clairn.platform:image-data image))
-        (iw (clairn.platform:image-width image)) (ih (clairn.platform:image-height image))
-        (mw (clairn.platform:canvas-width mask)) (mh (clairn.platform:canvas-height mask))
-        (pixels (clairn.platform:canvas-pixels mask)))
+  (let ((data (clairn/platform:image-data image))
+        (iw (clairn/platform:image-width image)) (ih (clairn/platform:image-height image))
+        (mw (clairn/platform:canvas-width mask)) (mh (clairn/platform:canvas-height mask))
+        (pixels (clairn/platform:canvas-pixels mask)))
     (when (plusp alpha)
       (loop for my from (max 0 (- oy)) below (min mh (- ih oy))
             do (loop for mx from (max 0 (- ox)) below (min mw (- iw ox))
@@ -458,10 +458,10 @@ drawn on black) put at OX,OY."
   "As SVG-COMPOSITE-MASK, with MASK put where MATRIX maps it (from its
 pixels to those of IMAGE), sampled bilinearly."
   (let* ((inverse (svg-invert matrix))
-         (data (clairn.platform:image-data image))
-         (iw (clairn.platform:image-width image)) (ih (clairn.platform:image-height image))
-         (mw (clairn.platform:canvas-width mask)) (mh (clairn.platform:canvas-height mask))
-         (pixels (clairn.platform:canvas-pixels mask))
+         (data (clairn/platform:image-data image))
+         (iw (clairn/platform:image-width image)) (ih (clairn/platform:image-height image))
+         (mw (clairn/platform:canvas-width mask)) (mh (clairn/platform:canvas-height mask))
+         (pixels (clairn/platform:canvas-pixels mask))
          (box (svg-transformed-rect matrix 0 0 mw mh)))
     (when (and inverse (plusp alpha))
       (destructuring-bind (a b c d e f) inverse
@@ -486,7 +486,7 @@ pixels to those of IMAGE), sampled bilinearly."
     image))
 
 (defun svg-text-font (style scale)
-  (clairn.platform:open-font (svg-ts-families style) (* scale (svg-ts-size style))
+  (clairn/platform:open-font (svg-ts-families style) (* scale (svg-ts-size style))
                              (svg-ts-weight style) (svg-ts-italic style)))
 
 (defun svg-stroke-mask (mask radius)
@@ -495,15 +495,15 @@ px wide on each side of the outline of the coverage MASK.  The distance
 of a pixel to the outline is estimated from the pixels the outline
 crosses: a partly covered pixel is |coverage - 1/2| from it, a covered
 pixel beside an uncovered one 1/2."
-  (let* ((w (clairn.platform:canvas-width mask)) (h (clairn.platform:canvas-height mask))
-         (from (clairn.platform:canvas-pixels mask))
-         (stroke (clairn.platform:make-canvas w h))
-         (to (clairn.platform:canvas-pixels stroke))
+  (let* ((w (clairn/platform:canvas-width mask)) (h (clairn/platform:canvas-height mask))
+         (from (clairn/platform:canvas-pixels mask))
+         (stroke (clairn/platform:make-canvas w h))
+         (to (clairn/platform:canvas-pixels stroke))
          (reach (ceiling (+ radius 1)))
          (edge (make-array (* w h) :initial-element nil))
          (edges '())
          (offsets '()))
-    (clairn.platform:canvas-clear stroke 0 0 0)
+    (clairn/platform:canvas-clear stroke 0 0 0)
     (flet ((inside (x y)
              (and (< -1 x w) (< -1 y h)
                   (>= (logand (aref from (+ (* y w) x)) 255) 128))))
@@ -557,10 +557,10 @@ STROKE-PAINT are a COLOR, a function as for SVG-PAINT-PIXEL, or NIL."
                (plusp (length string)))
       (let* ((font (svg-text-font style scale))
              (device-spacing (* spacing scale))
-             (advance (+ (clairn.platform:text-width font string)
+             (advance (+ (clairn/platform:text-width font string)
                          (* device-spacing (length string))))
-             (ascent (clairn.platform:font-ascent font))
-             (descent (clairn.platform:font-descent font))
+             (ascent (clairn/platform:font-ascent font))
+             (descent (clairn/platform:font-descent font))
              (pad (+ 2 (ceiling size 2) (ceiling radius)))
              (opacity (svg-ts-opacity style))
              ;; from the run's own space (device-sized units, origin at the
@@ -584,17 +584,17 @@ STROKE-PAINT are a COLOR, a function as for SVG-PAINT-PIXEL, or NIL."
              ;; the pen in the mask
              (pen-x (if upright (- dx ox) pad))
              (baseline (if upright (- dy oy) (+ pad (round ascent))))
-             (mask (clairn.platform:make-canvas (+ (ceiling (max 0 advance)) (* 2 pad) 1)
+             (mask (clairn/platform:make-canvas (+ (ceiling (max 0 advance)) (* 2 pad) 1)
                                                 (+ (ceiling (+ ascent descent)) (* 2 pad)))))
-        (clairn.platform:canvas-clear mask 0 0 0)
+        (clairn/platform:canvas-clear mask 0 0 0)
         (if (zerop device-spacing)
-            (clairn.platform:canvas-draw-text mask font string 0 (length string)
+            (clairn/platform:canvas-draw-text mask font string 0 (length string)
                                               pen-x baseline 255 255 255)
             (let ((pen pen-x))
               (dotimes (i (length string))
-                (clairn.platform:canvas-draw-text mask font string i (1+ i)
+                (clairn/platform:canvas-draw-text mask font string i (1+ i)
                                                   pen baseline 255 255 255)
-                (incf pen (+ (clairn.platform:char-width font (char string i))
+                (incf pen (+ (clairn/platform:char-width font (char string i))
                              device-spacing)))))
         (flet ((put (mask paint alpha)
                  (if upright
@@ -617,7 +617,7 @@ STROKE-PAINT are a COLOR, a function as for SVG-PAINT-PIXEL, or NIL."
          (size (* scale (svg-ts-size style))))
     (if (or (<= scale 0) (<= size 0) (zerop (length string)))
         0d0
-        (/ (clairn.platform:text-width (svg-text-font style scale) string) scale))))
+        (/ (clairn/platform:text-width (svg-text-font style scale) string) scale))))
 
 ;;; ---- the characters of a <text> and their positions
 
@@ -665,10 +665,10 @@ are collapsed as by white-space: normal."
                                 (funcall setter v glyph)))))))
              (visit (element style depth)
                (let ((start (fill-pointer glyphs)))
-                 (clairn.dom:do-children (child element)
+                 (clairn/dom:do-children (child element)
                    (cond
-                     ((clairn.dom:text-p child)
-                      (loop for ch across (clairn.dom:text-data child)
+                     ((clairn/dom:text-p child)
+                      (loop for ch across (clairn/dom:text-data child)
                             do (if (find ch '(#\Space #\Tab #\Newline #\Return))
                                    (unless space-before
                                      (vector-push-extend
@@ -680,8 +680,8 @@ are collapsed as by white-space: normal."
                                       (make-svg-glyph :char ch :style style :owner element)
                                       glyphs)
                                      (setf space-before nil)))))
-                     ((and (clairn.dom:element-p child) (< depth 16)
-                           (member (clairn.dom:element-local-name child) '("tspan" "a" "textPath")
+                     ((and (clairn/dom:element-p child) (< depth 16)
+                           (member (clairn/dom:element-local-name child) '("tspan" "a" "textPath")
                                    :test #'string=)
                            (not (equal (svg-property child "display") "none")))
                       (visit child (svg-child-style child style) (1+ depth)))))
@@ -691,7 +691,7 @@ are collapsed as by white-space: normal."
                    (flet ((lengths (name)
                             ;; (x and dx: percentages of the width; y and dy:
                             ;; of the height)
-                            (svg-length-list (clairn.dom:get-attribute element name) size
+                            (svg-length-list (clairn/dom:get-attribute element name) size
                                              (if (find #\x name)
                                                  (first viewport)
                                                  (second viewport)))))
@@ -703,7 +703,7 @@ are collapsed as by white-space: normal."
                               (lambda (v g) (setf (svg-glyph-dx g) v)))
                      (fill-in start end (lengths "dy") #'svg-glyph-dy
                               (lambda (v g) (setf (svg-glyph-dy g) v)))
-                     (fill-in start end (svg-numbers (or (clairn.dom:get-attribute element "rotate")
+                     (fill-in start end (svg-numbers (or (clairn/dom:get-attribute element "rotate")
                                                          ""))
                               #'svg-glyph-rotate (lambda (v g) (setf (svg-glyph-rotate g) v))
                               t))))))
@@ -750,18 +750,18 @@ is as long as textLength; with \"spacingAndGlyphs\", the characters drawn
 wider or narrower (SVG 2, \"resolve text length\")."
   (let ((owners (remove-duplicates (cons text (map 'list #'svg-glyph-owner glyphs)))))
     (dolist (owner owners)
-      (let ((length (svg-length (clairn.dom:get-attribute owner "textLength") 16d0)))
+      (let ((length (svg-length (clairn/dom:get-attribute owner "textLength") 16d0)))
         (when (and length (>= length 0))
           (let* ((mine (remove-if-not
                         (lambda (g)
-                          (loop for node = (svg-glyph-owner g) then (clairn.dom:node-parent node)
+                          (loop for node = (svg-glyph-owner g) then (clairn/dom:node-parent node)
                                 while node
                                 thereis (eq node owner)
                                 until (eq node text)))
                         glyphs))
                  (natural (reduce #'+ (map 'list #'svg-glyph-advance mine)))
                  (count (length mine)))
-            (if (equal (clairn.dom:get-attribute owner "lengthAdjust") "spacingAndGlyphs")
+            (if (equal (clairn/dom:get-attribute owner "lengthAdjust") "spacingAndGlyphs")
                 (when (and (plusp count) (plusp natural))
                   (loop for g across mine
                         do (setf (svg-glyph-stretch g) (/ length natural))))
@@ -808,8 +808,8 @@ the ascent and descent of their fonts)."
                     (scale (svg-matrix-scale (svg-ts-matrix style))))
                (when (and (plusp scale) (plusp (svg-ts-size style)))
                  (let* ((font (svg-text-font style scale))
-                        (ascent (/ (clairn.platform:font-ascent font) scale))
-                        (descent (/ (clairn.platform:font-descent font) scale))
+                        (ascent (/ (clairn/platform:font-ascent font) scale))
+                        (descent (/ (clairn/platform:font-descent font) scale))
                         (left (svg-glyph-px g))
                         (right (+ left (* (svg-glyph-advance g) (svg-glyph-stretch g))))
                         (top (- (svg-glyph-py g) ascent))
@@ -884,36 +884,36 @@ size (w h) of the viewport in user units (for percentages of gradients)."
                                                   :paint (paint style)
                                                   :stroke-paint (paint style t))))))))))))
 
-(defun draw-svg-text (image svg &key (fill clairn.css:+black+) (color clairn.css:+black+)
+(defun draw-svg-text (image svg &key (fill clairn/css:+black+) (color clairn/css:+black+)
                                      select)
   "Draw the <text> elements of the <svg> element SVG over IMAGE, its
 picture (only those for which the function SELECT is true, when given).
 FILL and COLOR are the root's inherited fill and color.  The
 text of an element with a filter is drawn on a layer that is filtered
 (svg-filter.lisp) when the platform does not apply filters."
-  (let* ((view-box (svg-numbers (or (clairn.dom:get-attribute svg "viewBox") "")))
+  (let* ((view-box (svg-numbers (or (clairn/dom:get-attribute svg "viewBox") "")))
          (viewport (if (= (length view-box) 4)
                        (list (third view-box) (fourth view-box))
-                       (list (coerce (clairn.platform:image-width image) 'double-float)
-                             (coerce (clairn.platform:image-height image) 'double-float))))
+                       (list (coerce (clairn/platform:image-width image) 'double-float)
+                             (coerce (clairn/platform:image-height image) 'double-float))))
          (root (make-svg-text-style
                 :fill fill :color color :viewport viewport
-                :matrix (svg-view-box-matrix svg (clairn.platform:image-width image)
-                                             (clairn.platform:image-height image)))))
+                :matrix (svg-view-box-matrix svg (clairn/platform:image-width image)
+                                             (clairn/platform:image-height image)))))
     (progn
     (labels ((walk (image element style depth &optional filtered)
-               (let ((name (clairn.dom:element-local-name element))
+               (let ((name (clairn/dom:element-local-name element))
                      (filter (and (not filtered)
-                                  (not (clairn.platform:svg-filter-supported-p))
+                                  (not (clairn/platform:svg-filter-supported-p))
                                   (svg-filter-target element))))
                  (unless (or (member name +svg-hidden-elements+ :test #'string=)
                              (> depth 64)
                              (equal (svg-property element "display") "none"))
                    (if filter
                        ;; its text on a layer of its own, filtered
-                       (let* ((w (clairn.platform:image-width image))
-                              (h (clairn.platform:image-height image))
-                              (layer (clairn.platform:make-image
+                       (let* ((w (clairn/platform:image-width image))
+                              (h (clairn/platform:image-height image))
+                              (layer (clairn/platform:make-image
                                       :width w :height h
                                       :data (make-array (* w h) :element-type '(unsigned-byte 32)
                                                                 :initial-element 0))))
@@ -932,11 +932,11 @@ text of an element with a filter is drawn on a layer that is filtered
                            (setf (svg-ts-matrix style)
                                  (svg-multiply (svg-ts-matrix style)
                                                (list 1d0 0d0 0d0 1d0
-                                                     (or (svg-length (clairn.dom:get-attribute
+                                                     (or (svg-length (clairn/dom:get-attribute
                                                                       element "x")
                                                                      (svg-ts-size style))
                                                          0d0)
-                                                     (or (svg-length (clairn.dom:get-attribute
+                                                     (or (svg-length (clairn/dom:get-attribute
                                                                       element "y")
                                                                      (svg-ts-size style))
                                                          0d0)))))
@@ -944,14 +944,14 @@ text of an element with a filter is drawn on a layer that is filtered
                              (when (or (null select) (funcall select element))
                                (svg-draw-text-element image element style viewport))
                              (when (member name '("svg" "g" "a" "switch") :test #'string=)
-                               (clairn.dom:do-children (child element)
-                                 (when (clairn.dom:element-p child)
+                               (clairn/dom:do-children (child element)
+                                 (when (clairn/dom:element-p child)
                                    (walk image child style (1+ depth))))))))))))
       (walk image svg root 0)))
     image))
 
 (defun draw-svg-text-placement (image text matrix opacity path viewport
-                                &key (fill clairn.css:+black+) (color clairn.css:+black+)
+                                &key (fill clairn/css:+black+) (color clairn/css:+black+)
                                      (families '(:standard)) (size 16d0))
   "Draw the <text> element TEXT over IMAGE where SVG-MARKUP placed it:
 MATRIX maps the user space of its parent to IMAGE's pixels, OPACITY is
@@ -961,8 +961,8 @@ given, as are the FAMILIES and the SIZE of its font, through a <use>
 or a marker), and VIEWPORT is the size (w h) of its viewport."
   (unless (some (lambda (e) (equal (svg-property e "display") "none")) (cons text path))
     (let* ((view-box (let ((svg (find "svg" (reverse path)
-                                      :key #'clairn.dom:element-local-name :test #'string=)))
-                       (and svg (svg-numbers (or (clairn.dom:get-attribute svg "viewBox") "")))))
+                                      :key #'clairn/dom:element-local-name :test #'string=)))
+                       (and svg (svg-numbers (or (clairn/dom:get-attribute svg "viewBox") "")))))
            (viewport (if (= (length view-box) 4)
                          (list (third view-box) (fourth view-box))
                          (mapcar (lambda (v) (coerce v 'double-float)) viewport)))
@@ -977,15 +977,15 @@ or a marker), and VIEWPORT is the size (w h) of its viewport."
         (svg-draw-text-element image text style viewport)))))
 
 (defun svg-has-text-p (element)
-  (and (clairn.dom:find-element
-        element (lambda (e) (string= (clairn.dom:element-local-name e) "text")))
+  (and (clairn/dom:find-element
+        element (lambda (e) (string= (clairn/dom:element-local-name e) "text")))
        t))
 
 (defun add-svg-file-text (image octets)
   "IMAGE, decoded from the file OCTETS: when that is an SVG file with
 <text> and the platform's rasterizer does not draw text, with its text
 drawn over it."
-  (when (and image (not (clairn.platform:svg-text-supported-p))
+  (when (and image (not (clairn/platform:svg-text-supported-p))
              (svg-octets-with-text-p octets))
     (let ((svg (svg-file-element octets)))
       (when svg

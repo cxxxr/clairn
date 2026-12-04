@@ -1,7 +1,7 @@
 ;;;; Built-ins: Error and its subclasses.
 
 (defpackage :clairn/js/builtins-error
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/types #:+attr-hidden+ #:intrinsic #:js-error-p #:js-object-p #:key
                 #:realm #:realm-aggregate-error-prototype #:realm-error-prototype
                 #:realm-eval-error-prototype #:realm-function-prototype

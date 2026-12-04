@@ -16,7 +16,7 @@ scripts/bench-pages --impl sbcl cl-net   # 処理系とページを絞る
 - 1 ページを 1 プロセス(`clairn bench URL --runs N 操作...`)で N 回開く。毎回、新しいブラウザを作り、
   リソースと画像のキャッシュを空にする。ここで「開く」とは、スクリプトが落ち着くまで動かし(タイマーは 8 秒まで)、
   ウィンドウと同じ大きさ(1280x800)に描くことを指す。
-- 段階ごとの時間は `src/stages.lisp`(`clairn.stages:with-stage`)が数える。段階は排他的で、内側の段階が
+- 段階ごとの時間は `src/stages.lisp`(`clairn/stages:with-stage`)が数える。段階は排他的で、内側の段階が
   動いている間は外側の段階の時計を止める(スクリプトが頼んだレイアウトは layout に数え、script には数えない)。
   - fetch: バイト列を受け取って展開するまで。並列に取るので、その中で動いた段階もすべて fetch に数える
   - decode: 文字コードの変換。parse: HTML の解析。css: スタイルシートの解析。style: カスケード。
@@ -65,7 +65,7 @@ CLAIRN_BENCH_REPEAT=10 CLAIRN_BENCH_FRAMES=1 [CLAIRN_NATIVE_BODY=1] build/editor
   大きさを決める段は、その段が変えないトラックにしかかからない項目の寄与を聞かない。SBCL で 1 回 1.7 ms
 - パレットのスクロール(10 ms)など: フレームの中で clysm の小さな GC(1.4〜8 ms。うち 2.6 ms は 15 万の
   大域変数を根として見る固定費)が走っていた。イベントを待つ前に、前の GC から 16 MB 以上確保していれば
-  そこで集める(`clairn.platform:collect-garbage-when-idle`。ネイティブ版は clysm の `rt_gc_idle`、
+  そこで集める(`clairn/platform:collect-garbage-when-idle`。ネイティブ版は clysm の `rt_gc_idle`、
   cxxxr/clysm#171。SBCL は `bytes-consed-between-gcs` の 4 分の 1)。ベンチも各フレームの後に呼ぶ
 
 最初のフレーム(要素の木で 545 ms)はフレームの予算の外に置いている(1 万行の文書を作ってレイアウトする)。
@@ -186,7 +186,7 @@ gpu は記録から頂点を作って GPU に送るまで(`gpu-submit-offscreen`
 直したこと:
 
 - render: 前のフレームの絵を残すキャンバス(`make-browser :partial-redraw t`。題材のウィンドウとベンチ)では、
-  表示リストの描く項目を、描く位置、クリップ、覆う矩形とともに並べ(`clairn.paint:display-list-extents`)、前のフレームと
+  表示リストの描く項目を、描く位置、クリップ、覆う矩形とともに並べ(`clairn/paint:display-list-extents`)、前のフレームと
   比べる。先頭と末尾の同じ項目を除いた残りと、ページの上に描くもの(選択、キャレット)の変わった矩形を囲む 1 つの矩形だけを
   白で塗り、そこにクリップして描き直す(`render-items` の BOUNDS で外の項目を飛ばす)。スクロール、倍率、大きさ、
   ページが変わったとき、変換や画像があるとき、ページの面積の 6 割を超えるときは全体を描く。
@@ -330,7 +330,7 @@ total は gpu を含む。中央値、ms。
 | ツリーのフォルダを開く・閉じる | 18 | 1 | 0 | 1 | 1 | 1 | 249 |
 
 - レイアウト: 変わったノードを含むいちばん近いブロック、または flex と grid の項目だけを作り直す
-  (`clairn.layout:relayout-parts`)。高さだけが変わったら後ろの箱を動かし、項目の内在幅が変わったら
+  (`clairn/layout:relayout-parts`)。高さだけが変わったら後ろの箱を動かし、項目の内在幅が変わったら
   そのコンテナだけをその場でレイアウトし直す(ほかの項目は使い回す)。絶対配置の箱も部分だけ。
   `CLAIRN_VERIFY_PARTIAL` で毎回全体のレイアウトと比べ、`CLAIRN_TRACE_PARTIAL` であきらめた理由を出す。
 - 描画: スクロールする箱の中身をスクロール層として描き、スクロールは描くときにずらすだけにした。

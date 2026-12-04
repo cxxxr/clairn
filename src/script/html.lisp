@@ -2,7 +2,7 @@
 ;;;; attributes, and the state of form controls that scripts see.
 
 (defpackage :clairn/script/html
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*window* #:host #:host-element-metric #:host-element-rect
                 #:host-flush-layout #:host-scroll-position #:host-svg-bbox #:window #:window-closed
                 #:window-document #:window-focus #:window-js)
@@ -61,25 +61,25 @@
 ;;; ---- URL components (hyperlinks, location, URL)
 
 (defun url-component (url part)
-  "The component PART of URL (a clairn.url:url or NIL) as the URL API gives it."
+  "The component PART of URL (a clairn/url:url or NIL) as the URL API gives it."
   (if (null url)
       ""
       (ecase part
-        (:href (clairn.url:url-string url))
-        (:protocol (concat (clairn.url:url-scheme url) ":"))
-        (:username (clairn.url:url-username url))
-        (:password (clairn.url:url-password url))
-        (:hostname (or (clairn.url:url-host url) ""))
-        (:port (if (clairn.url:url-port url) (format nil "~D" (clairn.url:url-port url)) ""))
-        (:host (if (clairn.url:url-host url)
-                   (format nil "~A~@[:~D~]" (clairn.url:url-host url) (clairn.url:url-port url))
+        (:href (clairn/url:url-string url))
+        (:protocol (concat (clairn/url:url-scheme url) ":"))
+        (:username (clairn/url:url-username url))
+        (:password (clairn/url:url-password url))
+        (:hostname (or (clairn/url:url-host url) ""))
+        (:port (if (clairn/url:url-port url) (format nil "~D" (clairn/url:url-port url)) ""))
+        (:host (if (clairn/url:url-host url)
+                   (format nil "~A~@[:~D~]" (clairn/url:url-host url) (clairn/url:url-port url))
                    ""))
-        (:pathname (clairn.url:url-path-string url))
-        (:search (let ((q (clairn.url:url-query url)))
+        (:pathname (clairn/url:url-path-string url))
+        (:search (let ((q (clairn/url:url-query url)))
                    (if (and q (plusp (length q))) (concat "?" q) "")))
-        (:hash (let ((f (clairn.url:url-fragment url)))
+        (:hash (let ((f (clairn/url:url-fragment url)))
                  (if (and f (plusp (length f))) (concat "#" f) "")))
-        (:origin (clairn.url:url-origin url)))))
+        (:origin (clairn/url:url-origin url)))))
 
 (defun protocol-setter-scheme (url value)
   "The scheme that the protocol setter makes of VALUE for URL (the URL
@@ -96,53 +96,53 @@ NIL when the scheme of URL does not change, else the new scheme (lower case)."
            :failure)
           (t
            (let ((scheme (ascii-downcase (subseq value 0 end)))
-                 (old (clairn.url:url-scheme url)))
-             (cond ((not (eq (clairn.url::special-scheme-p scheme)
-                             (clairn.url::special-scheme-p old)))
+                 (old (clairn/url:url-scheme url)))
+             (cond ((not (eq (clairn/url::special-scheme-p scheme)
+                             (clairn/url::special-scheme-p old)))
                     nil)
                    ((and (string= scheme "file")
-                         (or (plusp (length (clairn.url:url-username url)))
-                             (plusp (length (clairn.url:url-password url)))
-                             (clairn.url:url-port url)))
+                         (or (plusp (length (clairn/url:url-username url)))
+                             (plusp (length (clairn/url:url-password url)))
+                             (clairn/url:url-port url)))
                     nil)
-                   ((and (string= old "file") (equal (clairn.url:url-host url) ""))
+                   ((and (string= old "file") (equal (clairn/url:url-host url) ""))
                     nil)
                    (t scheme)))))))
 
 (defun url-with-component (url part value)
   "The URL string of URL with its component PART replaced by VALUE; NIL when invalid."
-  (let ((copy (clairn.url:copy-url url)))
+  (let ((copy (clairn/url:copy-url url)))
     (flet ((strip (prefix s)
              (if (and (plusp (length s)) (char= (char s 0) prefix)) (subseq s 1) s)))
       (ecase part
-        (:hash (setf (clairn.url:url-fragment copy)
+        (:hash (setf (clairn/url:url-fragment copy)
                      (let ((v (strip #\# value)))
                        ;; an empty fragment stays a fragment ("#"), as location.hash = "" wants
-                       (clairn.url:percent-encode v :fragment))))
-        (:search (setf (clairn.url:url-query copy)
+                       (clairn/url:percent-encode v :fragment))))
+        (:search (setf (clairn/url:url-query copy)
                        (let ((v (strip #\? value)))
-                         (if (zerop (length v)) nil (clairn.url:percent-encode v :query)))))
+                         (if (zerop (length v)) nil (clairn/url:percent-encode v :query)))))
         (:pathname
-         (let ((new (clairn.url:parse-url
-                     (concat (clairn.url:url-scheme url) "://x"
+         (let ((new (clairn/url:parse-url
+                     (concat (clairn/url:url-scheme url) "://x"
                              (if (and (plusp (length value)) (char= (char value 0) #\/)) "" "/")
                              value))))
-           (when new (setf (clairn.url:url-path copy) (clairn.url:url-path new)))))
+           (when new (setf (clairn/url:url-path copy) (clairn/url:url-path new)))))
         (:protocol
          (let ((scheme (protocol-setter-scheme url value)))
            (if (eq scheme :failure)
                (return-from url-with-component nil)
                (when scheme
-                 (setf (clairn.url:url-scheme copy) scheme)
-                 (when (eql (clairn.url:url-port copy) (clairn.url:default-port scheme))
-                   (setf (clairn.url:url-port copy) nil))))))
+                 (setf (clairn/url:url-scheme copy) scheme)
+                 (when (eql (clairn/url:url-port copy) (clairn/url:default-port scheme))
+                   (setf (clairn/url:url-port copy) nil))))))
         (:hostname
-         (let ((new (clairn.url:parse-url (concat (clairn.url:url-scheme url) "://" value "/"))))
-           (when new (setf (clairn.url:url-host copy) (clairn.url:url-host new)))))
+         (let ((new (clairn/url:parse-url (concat (clairn/url:url-scheme url) "://" value "/"))))
+           (when new (setf (clairn/url:url-host copy) (clairn/url:url-host new)))))
         (:host
-         (let ((new (clairn.url:parse-url (concat (clairn.url:url-scheme url) "://" value "/"))))
+         (let ((new (clairn/url:parse-url (concat (clairn/url:url-scheme url) "://" value "/"))))
            (when new
-             (setf (clairn.url:url-host copy) (clairn.url:url-host new))
+             (setf (clairn/url:url-host copy) (clairn/url:url-host new))
              ;; (URL) without a port in VALUE ("a.test", "a.test:"), the
              ;; port stays as it was
              (let* ((end (or (position-if (lambda (c) (find c "/?#\\")) value)
@@ -150,16 +150,16 @@ NIL when the scheme of URL does not change, else the new scheme (lower case)."
                     (colon (position #\: value :start (or (position #\] value :end end) 0)
                                                :end end)))
                (when (and colon (< (1+ colon) end))
-                 (setf (clairn.url:url-port copy) (clairn.url:url-port new)))))))
+                 (setf (clairn/url:url-port copy) (clairn/url:url-port new)))))))
         (:port
          (let ((n (parse-integer value :junk-allowed t)))
-           (setf (clairn.url:url-port copy)
-                 (if (or (null n) (eql n (clairn.url:default-port (clairn.url:url-scheme url))))
+           (setf (clairn/url:url-port copy)
+                 (if (or (null n) (eql n (clairn/url:default-port (clairn/url:url-scheme url))))
                      nil
                      n))))
-        (:username (setf (clairn.url:url-username copy) (clairn.url:percent-encode value :userinfo)))
-        (:password (setf (clairn.url:url-password copy) (clairn.url:percent-encode value :userinfo)))))
-    (clairn.url:url-string copy)))
+        (:username (setf (clairn/url:url-username copy) (clairn/url:percent-encode value :userinfo)))
+        (:password (setf (clairn/url:url-password copy) (clairn/url:percent-encode value :userinfo)))))
+    (clairn/url:url-string copy)))
 
 (defparameter *url-parts*
   '(("protocol" . :protocol) ("username" . :username) ("password" . :password)
@@ -448,8 +448,8 @@ without any, the first option."
     (setf (getf (node-plist element) :checked) (if checked :yes :no))
     (setf (element-state element)
           (if checked
-              (logior (element-state element) clairn.css:+state-checked+)
-              (logandc2 (element-state element) clairn.css:+state-checked+)))
+              (logior (element-state element) clairn/css:+state-checked+)
+              (logandc2 (element-state element) clairn/css:+state-checked+)))
     (when (in-main-document-p element) (invalidate :state element)))
   (when (and checked (string= (input-type element) "radio"))
     (dolist (other (radio-group element))
@@ -459,12 +459,12 @@ without any, the first option."
   "Make the :checked state of the input ELEMENT (what selectors see) follow
 its checkedness."
   (let ((checked (control-checked-p element))
-        (bit (logtest (element-state element) clairn.css:+state-checked+)))
+        (bit (logtest (element-state element) clairn/css:+state-checked+)))
     (unless (eq (and checked t) bit)
       (setf (element-state element)
             (if checked
-                (logior (element-state element) clairn.css:+state-checked+)
-                (logandc2 (element-state element) clairn.css:+state-checked+))))))
+                (logior (element-state element) clairn/css:+state-checked+)
+                (logandc2 (element-state element) clairn/css:+state-checked+))))))
 
 (defun control-form (element)
   "The form owner of ELEMENT."
@@ -511,7 +511,7 @@ its checkedness."
                             (unless (eq v :none) (setf (getf (node-plist to) key) v))))
                  (when (eq (getf plist :checked) :yes)
                    (setf (element-state to)
-                         (logior (element-state to) clairn.css:+state-checked+)))))
+                         (logior (element-state to) clairn/css:+state-checked+)))))
              (element-created to))))
     (copy-one node copy)
     (when (and deep (node-first-child node))
@@ -605,9 +605,9 @@ the selection in its line (a collapsible space at the start is kept)."
                      (cond
                        ((text-p child)
                         (let* ((style (and (element-p node) (element-style node)))
-                               (ws (if style (svref style clairn.css:+white-space+) :normal)))
+                               (ws (if style (svref style clairn/css:+white-space+) :normal)))
                           (unless (and style
-                                       (not (eq (svref style clairn.css:+visibility+) :visible)))
+                                       (not (eq (svref style clairn/css:+visibility+) :visible)))
                             (multiple-value-bind (start end)
                                 (if span (funcall span child) (values 0 (length (text-data child))))
                               (when start
@@ -626,7 +626,7 @@ the selection in its line (a collapsible space at the start is kept)."
                                   (emit (subseq data start end) collapse)))))))
                        ((element-p child)
                         (let* ((style (element-style child))
-                               (display (and style (svref style clairn.css:+display+)))
+                               (display (and style (svref style clairn/css:+display+)))
                                (name (element-local-name child)))
                           (cond
                             ((or (null style) (eq display :none)))
@@ -696,20 +696,20 @@ the selection in its line (a collapsible space at the start is kept)."
   (let ((table (do ((p (node-parent row) (node-parent p)))
                    ((not (element-p p)) nil)
                  (let ((style (element-style p)))
-                   (when (and style (member (svref style clairn.css:+display+)
+                   (when (and style (member (svref style clairn/css:+display+)
                                             '(:table :inline-table)))
                      (return p))))))
     (when table
       (do ((n (next-skipping-children row table) (next-skipping-children n table)))
           ((null n) nil)
         (when (and (element-p n) (element-style n))
-          (case (svref (element-style n) clairn.css:+display+)
+          (case (svref (element-style n) clairn/css:+display+)
             (:table-row (return t))
             ((:table-row-group :table-header-group :table-footer-group)
              (let ((c (node-first-child n)))
                (loop while c
                      do (when (and (element-p c) (element-style c)
-                                   (eq (svref (element-style c) clairn.css:+display+)
+                                   (eq (svref (element-style c) clairn/css:+display+)
                                        :table-row))
                           (return-from later-table-row-p t))
                         (setf c (node-next-sibling c)))))))))))
@@ -763,7 +763,7 @@ the selection in its line (a collapsible space at the start is kept)."
               ;; scrolled; those inside the parent do not move an absolute
               ;; or fixed element, whose containing block the parent is)
               (let* ((style (element-style element))
-                     (escapes (and style (member (svref style clairn.css:+position+)
+                     (escapes (and style (member (svref style clairn/css:+position+)
                                                  '(:absolute :fixed)))))
                 (do ((p (node-parent element) (node-parent p)))
                     ((not (element-p p)))
@@ -820,13 +820,13 @@ the selection in its line (a collapsible space at the start is kept)."
   (:get "hidden" :any (e)
     (let ((v (get-attribute e "hidden")))
       (cond ((null v) nil)
-            ((ascii-equal v "until-found") (clairn.js:js-string "until-found"))
+            ((ascii-equal v "until-found") (clairn/js:js-string "until-found"))
             (t t))))
   (:set "hidden" (e (v :any))
-    (cond ((and (eq (clairn.js:type-of-value v) :string)
-                (ascii-equal (clairn.js:lisp-string v) "until-found"))
+    (cond ((and (eq (clairn/js:type-of-value v) :string)
+                (ascii-equal (clairn/js:lisp-string v) "until-found"))
            (set-attribute e "hidden" "until-found"))
-          ((clairn.js:value-to-boolean v) (set-attribute e "hidden" ""))
+          ((clairn/js:value-to-boolean v) (set-attribute e "hidden" ""))
           (t (remove-attribute e "hidden"))))
   (:method "click" :void (e) (unless (control-disabled-p e) (synthetic-click e)))
   (:method "focus" :void (e &optional options)
@@ -961,7 +961,7 @@ the selection in its line (a collapsible space at the start is kept)."
   (let ((href (get-attribute element "href")))
     (and href
          (handler-case
-          (clairn.url:parse-url (strip-ascii-whitespace href)
+          (clairn/url:parse-url (strip-ascii-whitespace href)
                                 (document-base (node-owner element))) (error () nil)))))
 
 (defun define-hyperlink-members (iface)

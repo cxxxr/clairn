@@ -1,7 +1,7 @@
 ;;;; The compiler, part 3: destructuring patterns.
 
 (defpackage :clairn/js/compile-pattern
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/types #:%make-object #:*depth* #:*exception* #:*vm* #:+no-slots+
                 #:js-array-length #:js-array-p #:key #:realm #:realm-object-shape #:vm)
   (:import-from :clairn/js/shapes #:make-array-from-vector #:make-array-object)

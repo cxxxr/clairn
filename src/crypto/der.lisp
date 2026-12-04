@@ -7,7 +7,7 @@
 ;;;; :d SEED :x PUBLIC), where D X Y are integers and SEED PUBLIC octets.
 
 (defpackage :clairn/crypto/der
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/crypto/hash #:octets-integer #:integer-octets #:concat-octets)
   (:import-from :clairn/crypto/pk
                 #:+curves+ #:curve-name #:curve-p #:curve-oid #:curve-size #:curve-n #:curve-by-name

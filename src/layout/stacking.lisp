@@ -11,7 +11,7 @@
 ;;;; layers inside it belong to the enclosing stacking context.
 
 (defpackage :clairn/layout/stacking
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/layout/box #:*box-styles-generation* #:*layer-piece* #:box
                 #:box-border-bottom #:box-border-left #:box-border-right #:box-border-top
                 #:box-children #:box-container #:box-height #:box-kind #:box-lines #:box-node

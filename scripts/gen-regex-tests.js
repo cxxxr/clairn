@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Generate tests/data/regex-cases.json: what V8 answers for a corpus of
-// regular expressions.  tests/regex/cases.lisp compares clairn.regex with it.
+// regular expressions.  tests/regex/cases.lisp compares clairn/regex with it.
 //
 //     node scripts/gen-regex-tests.js [--test262 DIR] [--fuzz N] [--seed S] [--out FILE]
 //

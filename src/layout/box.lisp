@@ -10,15 +10,15 @@
 ;;;; Lengths are double-floats in CSS px.
 
 (defpackage :clairn/layout/box
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/css #:+contain+ #:+content-visibility+ #:+filter+ #:+font-family+
                 #:+font-feature-settings+ #:+font-optical-sizing+ #:+font-size+
                 #:+font-size-adjust+ #:+font-stretch+ #:+font-style+ #:+font-variation-settings+
                 #:+font-weight+ #:+line-height+ #:+perspective+ #:+position+ #:+transform-style+
                 #:+will-change+ #:font-stretch-percent #:ident-is #:ident-name #:ident-p
                 #:split-on-comma #:strip-ws #:token-number-p #:transformed-style-p)
-  (:import-from :clairn.dom #:element-local-name #:element-p #:node-plist #:text-p)
-  (:import-from :clairn.platform)
+  (:import-from :clairn/dom #:element-local-name #:element-p #:node-plist #:text-p)
+  (:import-from :clairn/platform)
   (:export #:%make-box #:*box-styles-generation* #:*intrinsic-depth* #:*layer-piece*
            #:*minimum-font-size* #:*viewport-height* #:*viewport-left* #:*viewport-width* #:box
            #:box-absolute-position #:box-absolute-rect #:box-baseline #:box-border-bottom
@@ -170,8 +170,8 @@ gutter that scrollbar-gutter: stable both-edges keeps on the left.")
   "How far the content of the scroll container BOX is scrolled: x and y
 in px (kept on its element, so that it survives a new layout)."
   (let* ((node (box-node box))
-         (scroll (and node (null (box-pseudo box)) (clairn.dom:element-p node)
-                      (getf (clairn.dom:node-plist node) :scroll))))
+         (scroll (and node (null (box-pseudo box)) (clairn/dom:element-p node)
+                      (getf (clairn/dom:node-plist node) :scroll))))
     (if scroll
         (values (car scroll) (cdr scroll))
         (values 0d0 0d0))))
@@ -283,7 +283,7 @@ inline box: the bounding box of its fragments."
 (defvar *minimum-font-size* 0d0
   "Text is not drawn smaller than this many px (Chrome's minimum font size
 setting, 0 by default).  The minimum for sizes that are not absolute is
-applied by the style system: clairn.css:*minimum-logical-font-size*.")
+applied by the style system: clairn/css:*minimum-logical-font-size*.")
 
 (defun font-feature-list (value)
   "The OpenType features of the computed font-feature-settings VALUE: a
@@ -346,21 +346,21 @@ lowercase letters of synthesized small capitals)."
          (adjust (sref style +font-size-adjust+)))
     (when (and (realp adjust) (plusp adjust) (plusp size))
       ;; font-size-adjust: scale so that the x-height is ADJUST times the size
-      (let* ((font (clairn.platform:open-font families size weight italic))
-             (aspect (/ (clairn.platform:font-x-height font) size)))
+      (let* ((font (clairn/platform:open-font families size weight italic))
+             (aspect (/ (clairn/platform:font-x-height font) size)))
         (when (plusp aspect)
           (setf size (* size (/ adjust aspect))))))
-    (clairn.platform:open-font families size weight italic
+    (clairn/platform:open-font families size weight italic
                                (font-feature-list (sref style +font-feature-settings+))
                                (font-variation-list style)
-                               (clairn.css:font-stretch-percent (sref style +font-stretch+)))))
+                               (clairn/css:font-stretch-percent (sref style +font-stretch+)))))
 
 (defun font-line-height (style font)
   "The used line-height in px for STYLE with FONT."
   (let ((lh (sref style +line-height+)))
     (cond ((eq lh :normal)
-           (+ (clairn.platform:font-ascent font) (clairn.platform:font-descent font)
-              (clairn.platform:font-line-gap font)))
+           (+ (clairn/platform:font-ascent font) (clairn/platform:font-descent font)
+              (clairn/platform:font-line-gap font)))
           ((consp lh) (* (cdr lh) (sref style +font-size+)))
           ((realp lh) (coerce lh 'double-float))
           (t (* 1.2d0 (sref style +font-size+))))))

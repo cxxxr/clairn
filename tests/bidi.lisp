@@ -2,7 +2,7 @@
 ;;;; BidiCharacterTest.txt passes too; these are a few cases of each part.
 
 (defpackage :clairn-tests/bidi
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn/bidi #:+bc-al+ #:+bc-an+ #:+bc-en+ #:+bc-l+ #:+bc-nsm+ #:+bc-r+
                             #:bidi-class #:bidi-levels #:bidi-mirror #:bidi-visual-order
                             #:strong-direction))

@@ -3,7 +3,7 @@
 ;;;; keyboard events (src/platform/clysm-canvas.lisp) have the same names.
 
 (defpackage :clairn-tests/platform-keys
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn/platform))
 
 (in-package :clairn-tests/platform-keys)

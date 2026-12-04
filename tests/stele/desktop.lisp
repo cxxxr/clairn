@@ -5,7 +5,7 @@
 ;;;; out (scripts/ui-sbcl --main, as lifecycle.lisp).
 
 (defpackage :clairn-tests/stele/desktop
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :stele/backend #:*application-id* #:*data-directory* #:*message-box-function*
                               #:application-id)
   (:import-from :stele/recent #:file-uri #:mime-type #:update-recent-text)
@@ -18,11 +18,11 @@
 (in-package :clairn-tests/stele/desktop)
 
 (defun temporary-directory ()
-  (format nil "/var/tmp/stele-test-~D-~D/" (clairn.platform:current-time-ms) (random 1000000)))
+  (format nil "/var/tmp/stele-test-~D-~D/" (clairn/platform:current-time-ms) (random 1000000)))
 
 (defun remove-files (directory names)
   (dolist (name names)
-    (handler-case (delete-file (clairn.util:concat directory name))
+    (handler-case (delete-file (clairn/util:concat directory name))
       (file-error () nil))))
 
 ;;; ---- message boxes
@@ -71,12 +71,12 @@
     (with-application (application)
       (unwind-protect
            (let ((path (stele/ui:user-data-file "settings.json")))
-             (is-equal (clairn.util:concat directory "settings.json") path)
+             (is-equal (clairn/util:concat directory "settings.json") path)
              ;; the directory is made: the file can be written
              (stele/ui:write-file path "{\"file\":\"ノート.txt\"}")
              (is-equal "{\"file\":\"ノート.txt\"}" (stele/ui:read-file path))
              (let ((nested (stele/ui:user-data-file "cache/list.json")))
-               (is-equal (clairn.util:concat directory "cache/list.json") nested)
+               (is-equal (clairn/util:concat directory "cache/list.json") nested)
                (stele/ui:write-file nested "[]")
                (is-equal "[]" (stele/ui:read-file nested))))
         (remove-files directory '("settings.json" "cache/list.json"))))))
@@ -110,7 +110,7 @@
     (is (search "<bookmark href=\"file:///home/a/my%20notes.txt\" added=\"2026-12-03T10:00:00.000000Z\"" text))
     (is (search "<mime:mime-type type=\"text/plain\"/>" text))
     (is (search "<bookmark:application name=\"notes\" exec=\"&apos;notes %u&apos;\" modified=\"2026-12-03T10:00:00.000000Z\" count=\"1\"/>" text))
-    (is (clairn.util:string-suffix-p (format nil "</xbel>~%") text))))
+    (is (clairn/util:string-suffix-p (format nil "</xbel>~%") text))))
 
 (defparameter *gtk-file*
   "<?xml version=\"1.0\" encoding=\"UTF-8\"?>
@@ -183,7 +183,7 @@
 
 (deftest ui-recent-documents-are-written-to-the-file
   (let* ((directory (temporary-directory))
-         (file (clairn.util:concat directory "share/recently-used.xbel"))
+         (file (clairn/util:concat directory "share/recently-used.xbel"))
          (application (make-application :width 300 :height 200))
          (stele/recent:*recent-file* file)
          (*application-id* "notes"))
@@ -192,16 +192,16 @@
            (is (stele/ui:add-recent-document "/home/a/one.txt"))
            (is (stele/ui:add-recent-document "/home/a/two.txt"))
            (is (stele/ui:add-recent-document "/home/a/one.txt"))
-           (let ((text (clairn.encoding:decode-utf8 (clairn.platform:read-file-octets file))))
+           (let ((text (clairn/encoding:decode-utf8 (clairn/platform:read-file-octets file))))
              (is-equal 2 (count-of text "<bookmark href="))
              (is (search "count=\"2\"" text))
              (is (search "name=\"notes\"" text)))
            ;; a relative path is not a document
            (is (null (stele/ui:add-recent-document "one.txt")))
            ;; a file that is not XBEL is not touched
-           (clairn.platform:write-file-octets file (clairn.encoding:encode-utf8 "junk"))
+           (clairn/platform:write-file-octets file (clairn/encoding:encode-utf8 "junk"))
            (is (null (stele/ui:add-recent-document "/home/a/three.txt")))
-           (is-equal "junk" (clairn.encoding:decode-utf8 (clairn.platform:read-file-octets file))))
+           (is-equal "junk" (clairn/encoding:decode-utf8 (clairn/platform:read-file-octets file))))
       (remove-files directory '("share/recently-used.xbel")))))
 
 ;;; ---- the name of the program

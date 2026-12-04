@@ -11,7 +11,7 @@
 ;;;; its input changes.
 
 (defpackage :clairn/script/opaque-range
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:host #:host-control-text-rects #:host-flush-layout #:wdata)
   (:import-from :clairn/script/binding #:definterface #:dom-throw #:jbool #:js-list #:unwrap
                 #:unwrap-node #:wclass)

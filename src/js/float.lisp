@@ -43,7 +43,7 @@
 ;;;; SBCL with the traps masked).
 
 (defpackage :clairn/js/float
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:export #:+-infinity+ #:+infinity+ #:+nan+ #:double-bits #:double-to-float32-bits #:f64* #:f64+
            #:f64- #:f64/ #:finite-p #:float32-bits-to-double #:infinite-p #:js-fround
            #:make-double-from-bits #:minus-zero-p #:nan-p #:with-float-traps-masked-portably))
@@ -70,11 +70,11 @@
   ;; of the implementation does not trap.
   (defvar +infinity+
     (or (handler-case (* most-positive-double-float 2d0) (error () nil))
-        (error "clairn.js: no way to make an infinity on this implementation")))
+        (error "clairn/js: no way to make an infinity on this implementation")))
   (defvar +-infinity+ (- +infinity+))
   (defvar +nan+
     (or (handler-case (- +infinity+ +infinity+) (error () nil))
-        (error "clairn.js: no way to make NaN on this implementation"))))
+        (error "clairn/js: no way to make NaN on this implementation"))))
 
 ;;; ---- predicates (any JavaScript number: an integer or a double)
 

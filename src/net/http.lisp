@@ -1,13 +1,13 @@
 ;;;; HTTP/1.1 (RFC 9112): requests are serialized and responses parsed here.
-;;;; The connection itself (TCP, TLS) is CLAIRN.PLATFORM:EXCHANGE.
+;;;; The connection itself (TCP, TLS) is CLAIRN/PLATFORM:EXCHANGE.
 
 (defpackage :clairn/net/http
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/url
                 #:url #:url-string #:url-scheme #:url-host #:url-port #:url-effective-port
                 #:url-request-target)
   (:import-from :clairn/compress)
-  (:import-from :clairn.platform)
+  (:import-from :clairn/platform)
   (:export #:response #:make-response #:response-status #:response-reason #:response-headers
            #:response-body #:response-url #:response-type #:response-header
            #:response-headers-all #:http-error #:serialize-request #:parse-response #:http-request
@@ -126,16 +126,16 @@
   (handler-case
       (cond ((zerop (length octets)) octets)
             ((or (string= encoding "gzip") (string= encoding "x-gzip"))
-             (clairn.compress:decompress-octets octets :gzip :lenient t))
+             (clairn/compress:decompress-octets octets :gzip :lenient t))
             ((string= encoding "br")
-             (clairn.compress:decompress-octets octets :brotli :lenient t))
+             (clairn/compress:decompress-octets octets :brotli :lenient t))
             ((string= encoding "deflate")
              ;; zlib-wrapped by the specification, raw deflate from some servers
              (if (and (>= (length octets) 2)
                       (= (logand (aref octets 0) #x0F) 8)
                       (zerop (mod (+ (* 256 (aref octets 0)) (aref octets 1)) 31)))
-                 (clairn.compress:decompress-octets octets :zlib :lenient t)
-                 (clairn.compress:decompress-octets octets :deflate :lenient t)))
+                 (clairn/compress:decompress-octets octets :zlib :lenient t)
+                 (clairn/compress:decompress-octets octets :deflate :lenient t)))
             (t octets))
     (error (e) (http-error "cannot decode Content-Encoding ~A: ~A" encoding e))))
 
@@ -190,13 +190,13 @@
 
 (defun cache-offline-p ()
   (when (eq *cache-offline* :unknown)
-    (setf *cache-offline* (and (clairn.platform:getenv "CLAIRN_CACHE_OFFLINE") t)))
+    (setf *cache-offline* (and (clairn/platform:getenv "CLAIRN_CACHE_OFFLINE") t)))
   *cache-offline*)
 
 (defun cache-directory ()
   (when (eq *cache-directory* :unknown)
     (setf *cache-directory*
-          (let ((dir (clairn.platform:getenv "CLAIRN_CACHE")))
+          (let ((dir (clairn/platform:getenv "CLAIRN_CACHE")))
             (and dir (plusp (length dir))
                  (if (char= (char dir (1- (length dir))) #\/) dir (concat dir "/"))))))
   *cache-directory*)
@@ -241,7 +241,7 @@
   "The host to connect to for a URL whose host is HOST."
   (when (eq *host-resolver-rules* :unknown)
     (setf *host-resolver-rules*
-          (parse-host-resolver-rules (or (clairn.platform:getenv "CLAIRN_HOST_RESOLVER_RULES") ""))))
+          (parse-host-resolver-rules (or (clairn/platform:getenv "CLAIRN_HOST_RESOLVER_RULES") ""))))
   (let ((rule (find-if (lambda (rule) (host-pattern-match-p (car rule) (ascii-downcase host)))
                        *host-resolver-rules*)))
     (if rule (cdr rule) host)))
@@ -264,28 +264,28 @@
                                          (cache-file-name (url-string url :fragment nil))))
                              (cached (and cache (probe-file cache)
                                           (handler-case
-                                              (clairn.platform:read-file-octets cache)
+                                              (clairn/platform:read-file-octets cache)
                                             (error () nil))))
                              (octets (or cached
                                          (and (cache-directory) (cache-offline-p)
                                               (http-error "not in the cache: ~A"
                                                           (url-string url)))
-                                         (clairn.platform:exchange
+                                         (clairn/platform:exchange
                                           (map-host host) (url-effective-port url)
                                           (string= scheme "https") request)))
                              (response (parse-response octets
                                                        :head-only (string= method "HEAD"))))
                         (when (and cache (null cached)
                                    (member (response-status response) '(200 301 302 303 307 308)))
-                          (handler-case (clairn.platform:write-file-octets cache octets) (error () nil)))
+                          (handler-case (clairn/platform:write-file-octets cache octets) (error () nil)))
                         response)))
                ;; a connection that fails at once or is cut short is tried once
                ;; more (not one that timed out)
                (if (string= method "GET")
-                   (let ((start (clairn.platform:current-time-ms)))
+                   (let ((start (clairn/platform:current-time-ms)))
                      (handler-case (attempt)
                        (error (e)
-                         (if (< (- (clairn.platform:current-time-ms) start) 3000)
+                         (if (< (- (clairn/platform:current-time-ms) start) 3000)
                              (attempt)
                              (error e)))))
                    (attempt)))))

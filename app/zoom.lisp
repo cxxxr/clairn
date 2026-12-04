@@ -5,9 +5,9 @@
 ;;;; them between runs.
 
 (defpackage :clairn-app/zoom
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/net) (:import-from :clairn/url)
-  (:import-from :clairn.browser
+  (:import-from :clairn/browser
                 #:browser-page #:browser-zoom #:browser-set-zoom #:page-url)
   (:export #:*zoom-levels* #:*host-zooms* #:url-zoom #:set-site-zoom #:zoom-step
            #:zoom-key-command))
@@ -34,10 +34,10 @@ it is loaded from the profile.")
 (defun host-zooms ()
   (or *host-zooms*
       (let ((table (make-hash-table :test 'equal))
-            (dir (clairn.net:profile-directory)))
+            (dir (clairn/net:profile-directory)))
         (when dir
           ;; records: host, zoom in thousandths
-          (dolist (record (clairn.net:read-records (concat dir "zoom") *zoom-header*))
+          (dolist (record (clairn/net:read-records (concat dir "zoom") *zoom-header*))
             (let ((n (and (second record) (parse-integer (second record) :junk-allowed t))))
               (when (and n (plusp n))
                 (setf (gethash (first record) table) (nearest-zoom-level (/ n 1000d0)))))))
@@ -48,14 +48,14 @@ it is loaded from the profile.")
     (maphash (lambda (host zoom)
                (push (list host (princ-to-string (round (* zoom 1000)))) records))
              (host-zooms))
-    (clairn.net:write-records (concat dir "zoom") *zoom-header*
+    (clairn/net:write-records (concat dir "zoom") *zoom-header*
                               (sort records #'string< :key #'first))))
 
-(clairn.net:register-profile-part "zoom" 'save-zooms)
+(clairn/net:register-profile-part "zoom" 'save-zooms)
 
 (defun zoom-key (url)
   "What the zoom of the page at URL is kept under: its host (\"\" for none)."
-  (or (and url (clairn.url:url-host url)) ""))
+  (or (and url (clairn/url:url-host url)) ""))
 
 (defun url-zoom (url)
   "The zoom of the pages at URL (EMBEDDER-ZOOM-FN)."
@@ -71,7 +71,7 @@ it is loaded from the profile.")
           (if (= zoom 1)
               (remhash key (host-zooms))
               (setf (gethash key (host-zooms)) zoom))
-          (clairn.net:profile-changed "zoom"))))
+          (clairn/net:profile-changed "zoom"))))
     (browser-set-zoom browser zoom)))
 
 (defun zoom-step (browser direction)

@@ -30,7 +30,7 @@ with open(out, 'w') as f:
     f.write(';;;; The shaders of the GPU drawing (gpu.lisp), compiled from gpu/quad.vert\n')
     f.write(';;;; and gpu/quad.frag by scripts/gen-gpu-shaders: do not edit.\n\n')
     f.write('''(defpackage :clairn/platform/gpu-shaders
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:export #:*fragment-msl* #:*fragment-spirv* #:*vertex-msl* #:*vertex-spirv*))
 
 (in-package :clairn/platform/gpu-shaders)

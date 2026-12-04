@@ -1,7 +1,7 @@
 ;;;; Built-ins: the iterator prototypes, array iterators, generator objects.
 
 (defpackage :clairn/js/builtins-iterator
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/types #:*realm* #:*symbol-async-iterator* #:*symbol-iterator*
                 #:*symbol-to-string-tag* #:+attr-configurable+ #:+no-slots+
                 #:generator-continuation #:intrinsic #:iterobj-data #:iterobj-index #:iterobj-kind

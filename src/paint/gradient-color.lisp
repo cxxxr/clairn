@@ -6,7 +6,7 @@
 ;;;; cut into short ones (EXPAND-GRADIENT-STOPS).
 
 (defpackage :clairn/paint/gradient-color
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:export #:expand-gradient-stops))
 (in-package :clairn/paint/gradient-color)
 

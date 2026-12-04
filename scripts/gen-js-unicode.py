@@ -299,7 +299,7 @@ print(""";;;; Unicode %s data for the JavaScript engine: case conversion and
 ;;;; as ] to |.  Line breaks mean nothing.
 
 (defpackage :clairn/js/unicode-data
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:export #:*unicode-canonical-data* #:*unicode-compat-data* #:*unicode-composition-data*
            #:*unicode-info-data* #:*unicode-lower-data* #:*unicode-upper-data*
            #:*unicode-upper-special-data*))

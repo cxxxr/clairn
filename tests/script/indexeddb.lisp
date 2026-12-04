@@ -3,7 +3,7 @@
 ;;;; (as Chrome gives them).
 
 (defpackage :clairn-tests/script/indexeddb
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/script/support #:js #:make-test-window))
 
 (in-package :clairn-tests/script/indexeddb)

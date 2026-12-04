@@ -17,22 +17,20 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
   ほかのディレクトリも同じで、主システムごとに `.asd` がある: `app/` は `clairn-app`(`clairn-app.asd`、`clairn-app/tabs`)、
   `stele/` は `stele`(`stele.asd`、`stele/backend`)、`tests/` は `clairn-tests`(`clairn-tests.asd`、`clairn-tests/js/api`)。
 - **ファイルの先頭で `defpackage` し、すぐ `in-package` する。** ほかのファイルで `in-package` しない。
-- **`:use` は `:cl` と `:clairn.util` だけ。** ほかのパッケージの名前は `:import-from` で一つずつ書く。
+- **`:use` は `:cl` と `:clairn/util` だけ。** ほかのパッケージの名前は `:import-from` で一つずつ書く。
   ほかのファイルが使う名前は `:export` する。ASDF は `:use` と `:import-from` から依存を読み取るので、
   `:serial t` や `:depends-on` は書かない(パッケージの接頭辞 `pkg:name` だけで参照すると依存が読まれない)。
 - **部品の入口は `src/<部品>.lisp`(パッケージ `clairn/<部品>`)。** 部品の外が使う名前を中のファイルから
-  `:import-from` して `:export` し直すだけで、コードは書かない。今までの名前(`clairn.encoding` など)は
-  入口の `:nicknames` に残すので、呼ぶ側はそのまま動く。呼ぶ側を新しい名前に直し終えたら nickname を消してよい。
+  `:import-from` して `:export` し直すだけで、コードは書かない。nickname は付けない(移行のときの
+  `clairn.encoding` などの古い名前は、呼ぶ側を直して消した)。
 - **主システム `clairn` は `:components` を持たない。** `:depends-on` に入口の名前(`"clairn/browser"`、
-  `"clairn/main"` など)を書くだけ。今までの名前のパッケージ(nickname)は `register-system-packages` で
-  システムの名前を教える(例: `clairn.util` は `"clairn/util"`)。
+  `"clairn/main"` など)を書くだけ。
   名前を `:import-from` できないとき(同じ名前をそのファイルでも定義するなど)は、接頭辞 `pkg:name` のまま参照し、
-  依存だけを名前のない `(:import-from :pkg)` で書く(例: `src/crypto/hash.lisp` の `clairn.platform`)。
+  依存だけを名前のない `(:import-from :pkg)` で書く(例: `src/crypto/hash.lisp` の `clairn/platform`)。
 - **部品の中の名前を外から `::` で使っていたら**(テストなど)、入口ではなく、定義しているファイルのパッケージで書く
   (`clairn/crypto/aes::aes-expand-key`)。入口は外に見せる名前だけを持つ。
 - **生成するファイル**(`tables.lisp` など)は、生成するスクリプトが `defpackage` も出す。
-- `scripts/lint` の「`clairn.util` の名前を定義しない」の検査はそのまま使う(各ファイルのパッケージも
-  `clairn.util` を `:use` するので、意味は変わらない)。
+- `scripts/lint` が「`clairn/util` の名前を定義しない」を検査する(各ファイルのパッケージが `clairn/util` を `:use` するため)。
 
 ## ファイルや部品を足すとき
 
@@ -62,7 +60,7 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
 - **アプリと Stele のテストも同じシステムに置く**(`clairn-tests/app/window`、`clairn-tests/stele/backend`)。
   依存の向きはファイルの `defpackage` が決めるので、コアのテストがアプリや Stele を読むことはない。
   `scripts/lint` の検査(`tests/app/` と `tests/stele/` のほかに `clairn-app/`、`stele/` を書かない)もそのまま効く。
-- **`:use` は `:cl` と `:clairn.test`(`deftest`、`is`、`is-equal`)、もとから使っていたファイルは `:clairn.util`。**
+- **`:use` は `:cl` と `:clairn/test`(`deftest`、`is`、`is-equal`)、もとから使っていたファイルは `:clairn/util`。**
   テストする部品の名前は `:import-from` で一つずつ書く(前は `:use :clairn.js` などだった)。
   接頭辞(`clairn/js/realm::make-realm` など)だけで使うパッケージは、名前のない `(:import-from ...)` で依存を書く。
   ホストごとのファイル(`clairn/platform/sbcl-font::` など)を接頭辞で使うときは、依存は `:clairn/platform` にする
@@ -106,6 +104,7 @@ clysm は同梱の ASDF(本物)でシステムを読むので、ASDF の `packag
 | app、stele | `clairn/app`、`clairn/stele`(従来の名前のまま。中身は各ファイルのシステムへの依存だけ) | ファイルは前から 1 ファイル 1 パッケージ(`clairn-app/<ファイル>`、`stele/<ファイル>`)。ASDF は `clairn-app/tabs` を主システム `clairn-app` の `.asd` から探すので、新しい `clairn-app.asd`(package-inferred、`:pathname "app/"`)を置いた(`clairn.asd` の中に置くと、`clairn.asd` を先に読んでいないときに見つからない。clysm の `--asd` は同じディレクトリの `.asd` をすべて読む)。`stele.asd` の `stele` を package-inferred にし、`:pathname` を `stele/` に、フレームワーク(`stele/ui/`)は自分の `:components` の `(:module "ui")` にした(`stele/sexp`、`stele/editor` などの明示のシステムはそのまま先に見つかる。パッケージ `stele/ui` はこれまでどおり `stele` に登録)。`stele/dev` の明示のシステムは消して推論に任せた(`stele/menus` を前は `clairn/stele` 経由で読んでいたので、`dev.lisp` が名前のない import で読む)。2 つの `.asd` は Clairn のパッケージの登録のために `(find-system "clairn" nil)` で `clairn.asd` を読ませる。接頭辞だけで使う移した部品は新しい名前(`clairn/platform`、`clairn/script`、`clairn/browser` など)の名前のない `(:import-from ...)` で書く。`scripts/lint` の「コアがアプリと Stele に依存しない」の検査は `clairn-app/...` と `stele/backend` なども見る |
 | browser | `clairn/browser`(nickname `clairn.browser`) | `src/browser/` の 14 のファイルをそれぞれ `clairn/browser/<ファイル>` にした。入口 `src/browser.lisp` が全ファイルを読む順に `:import-from` し、従来の export をそのまま出し直す。コードは動かさず、循環は前方宣言で切った(下の「browser の循環の切り方」)。`document`、`embedder`、`fonts`、`native`、`window` の `(export ...)` は消して `defpackage` の `:export` に移した。`loader.lisp` の `clairn.net::as-url` は `clairn/net/fetch::as-url` に直し、net の入口の import から消した。部品の外(テスト、`stele/`、`scripts/*.lisp`)の `clairn.browser::` は、入口が export しない名前だけ定義しているファイルのパッケージ(`clairn/browser/window::` など)で書いた |
 | main、check | `clairn/main`(nickname `clairn`)、`clairn/check` | `src/main.lisp` と `src/check.lisp`。主システム `clairn` は `:components` をなくし、`clairn/core`、`clairn/browser`、`clairn/main`、`clairn/check` に依存するだけにした。パッケージ `clairn` は `"clairn/main"` に登録しない: `(:import-from :clairn)`(`app/commands.lisp`、`app/profile.lisp`、`stele/window.lisp`)は今までどおりシステム `clairn` 全体を読む(`check.lisp` のコマンドも含む)。`stele/window.lisp` の `clairn::element-label` などは `clairn/main::` で書いた |
+| 古い名前の nickname | (消した) | 入口に残していた `clairn.util`、`clairn.css` などの nickname 24 個を消し、`src/`、`app/`、`stele/`、`tests/`、`scripts/`、文書の参照を `clairn/util` などに直した。`clairn.asd` の古い名前の `register-system-packages` も消した。パッケージ `clairn`(`clairn/main` の nickname)は主システムの名前なので残す。この表の行は移したときの記録なので古い名前のまま |
 | テスト | `clairn/*-tests`(従来の名前のまま。中身はファイルのシステムへの依存) | 上の「テスト」。`clairn-tests.asd`(package-inferred、`:pathname "tests/"`)を置いた |
 
 ## js の循環の切り方

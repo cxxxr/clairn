@@ -11,7 +11,7 @@
 ;;;; height).
 
 (defpackage :clairn/browser/svg-filter
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/browser/loader #:draw-svg-image-element #:svg-image-url #:svg-multiply)
   (:import-from :clairn/browser/media #:+svg-identity+ #:svg-apply-filter #:svg-blank-image
                 #:svg-bounding-fraction #:svg-file-element #:svg-filter-target #:svg-length
@@ -31,8 +31,8 @@
 NIL."
   (let* ((value (svg-property element "filter"))
          (target (and value (search "url(" value)
-                      (svg-url-target (clairn.dom:node-document element) value))))
-    (and target (string= (clairn.dom:element-local-name target) "filter") target)))
+                      (svg-url-target (clairn/dom:node-document element) value))))
+    (and target (string= (clairn/dom:element-local-name target) "filter") target)))
 
 ;;; ---- buffers: 4 floats a pixel (r g b a, premultiplied)
 
@@ -72,9 +72,9 @@ NIL."
 X0,Y0 of WIDTH x HEIGHT, as a buffer (in linearRGB when LINEAR)."
   (let* ((buf (svg-new-fbuf width height))
          (out (svg-fbuf-data buf))
-         (data (clairn.platform:image-data image))
-         (iw (clairn.platform:image-width image))
-         (ih (clairn.platform:image-height image))
+         (data (clairn/platform:image-data image))
+         (iw (clairn/platform:image-width image))
+         (ih (clairn/platform:image-height image))
          (table (svg-srgb-table)))
     (loop for y from (max 0 (- y0)) below (min height (- ih y0))
           do (loop for x from (max 0 (- x0)) below (min width (- iw x0))
@@ -94,9 +94,9 @@ X0,Y0 of WIDTH x HEIGHT, as a buffer (in linearRGB when LINEAR)."
 (defun svg-fbuf-to-image (buf image x0 y0 linear)
   "Put the pixels of BUF in the box at X0,Y0 of IMAGE (the rest of IMAGE
 transparent)."
-  (let ((data (clairn.platform:image-data image))
-         (iw (clairn.platform:image-width image))
-         (ih (clairn.platform:image-height image))
+  (let ((data (clairn/platform:image-data image))
+         (iw (clairn/platform:image-width image))
+         (ih (clairn/platform:image-height image))
          (width (svg-fbuf-width buf)) (height (svg-fbuf-height buf))
          (in (svg-fbuf-data buf)))
     (fill data 0)
@@ -117,8 +117,8 @@ transparent)."
 (defun svg-alpha-box (image)
   "The box (x0 y0 x1 y1) of the pixels of IMAGE that are not transparent,
 or NIL."
-  (let ((data (clairn.platform:image-data image))
-        (w (clairn.platform:image-width image)) (h (clairn.platform:image-height image))
+  (let ((data (clairn/platform:image-data image))
+        (w (clairn/platform:image-width image)) (h (clairn/platform:image-height image))
         (x0 nil) (y0 nil) (x1 0) (y1 0))
     (dotimes (y h)
       (dotimes (x w)
@@ -174,11 +174,11 @@ blurs on each axis, as the filter spec suggests."
 
 (defun svg-flood-fbuf (w h color opacity linear)
   (let* ((result (svg-new-fbuf w h)) (out (svg-fbuf-data result))
-         (a (* opacity (clairn.css:color-a color))))
+         (a (* opacity (clairn/css:color-a color))))
     (flet ((channel (v)
              (let ((v (/ v 255f0))) (float (* a (if linear (svg-srgb-to-linear v) v)) 1f0))))
-      (let ((r (channel (clairn.css:color-r color))) (g (channel (clairn.css:color-g color)))
-            (b (channel (clairn.css:color-b color))))
+      (let ((r (channel (clairn/css:color-r color))) (g (channel (clairn/css:color-g color)))
+            (b (channel (clairn/css:color-b color))))
         (dotimes (i (* w h) result)
           (let ((o (* 4 i)))
             (setf (aref out o) r (aref out (+ o 1)) g (aref out (+ o 2)) b
@@ -210,8 +210,8 @@ applied to each pixel."
 
 (defun svg-color-matrix (element)
   "The 20 values of the feColorMatrix ELEMENT, or NIL for the identity."
-  (let ((type (or (clairn.dom:get-attribute element "type") "matrix"))
-        (values (svg-numbers (or (clairn.dom:get-attribute element "values") ""))))
+  (let ((type (or (clairn/dom:get-attribute element "type") "matrix"))
+        (values (svg-numbers (or (clairn/dom:get-attribute element "values") ""))))
     (cond
       ((string= type "saturate")
        (let ((s (if values (first values) 1d0)))
@@ -238,17 +238,17 @@ applied to each pixel."
   "The function (of a value 0..1) of the feFuncR, G, B or A (CHANNEL) in
 the feComponentTransfer ELEMENT; NIL for the identity."
   (let ((func nil))
-    (clairn.dom:do-children (child element)
-      (when (and (clairn.dom:element-p child)
-                 (string= (clairn.dom:element-local-name child) (concat "feFunc" channel)))
+    (clairn/dom:do-children (child element)
+      (when (and (clairn/dom:element-p child)
+                 (string= (clairn/dom:element-local-name child) (concat "feFunc" channel)))
         (setf func child)))
     (when func
-      (let* ((type (or (clairn.dom:get-attribute func "type") "identity"))
-             (table (coerce (svg-numbers (or (clairn.dom:get-attribute func "tableValues") ""))
+      (let* ((type (or (clairn/dom:get-attribute func "type") "identity"))
+             (table (coerce (svg-numbers (or (clairn/dom:get-attribute func "tableValues") ""))
                             'vector))
              (n (length table)))
         (flet ((number (name default)
-                 (let ((v (clairn.dom:get-attribute func name)))
+                 (let ((v (clairn/dom:get-attribute func name)))
                    (or (and v (svg-scan-number v 0)) default))))
           (cond
             ((and (string= type "table") (plusp n))
@@ -638,7 +638,7 @@ BOXES (x0 y0 x1 y1 in px).  IMAGE is changed."
     (unless box
       (return-from svg-apply-filter image))
     (let* ((region (svg-filter-region filter matrix box))
-           (iw (clairn.platform:image-width image)) (ih (clairn.platform:image-height image))
+           (iw (clairn/platform:image-width image)) (ih (clairn/platform:image-height image))
            (x0 (max 0 (floor (first region)))) (y0 (max 0 (floor (second region))))
            (x1 (min iw (ceiling (third region)))) (y1 (min ih (ceiling (fourth region))))
            (w (- x1 x0)) (h (- y1 y0))
@@ -658,7 +658,7 @@ BOXES (x0 y0 x1 y1 in px).  IMAGE is changed."
            (full (list 0 0 w h)))
       (when (or (<= w 0) (<= h 0) (> (* w h) 4000000))
         (return-from svg-apply-filter
-          (if (or (<= w 0) (<= h 0)) (progn (fill (clairn.platform:image-data image) 0) image)
+          (if (or (<= w 0) (<= h 0)) (progn (fill (clairn/platform:image-data image) 0) image)
               image)))
       (let ((sources (make-hash-table :test 'eq)))
         (labels ((source (linear)
@@ -692,20 +692,20 @@ BOXES (x0 y0 x1 y1 in px).  IMAGE is changed."
                    ;; the subregion of the primitive ELEMENT: its x, y,
                    ;; width and height, by default the union of those of
                    ;; its inputs (or the filter region)
-                   (let* ((name (clairn.dom:element-local-name element))
+                   (let* ((name (clairn/dom:element-local-name element))
                           (default
                             (if (member name '("feFlood" "feImage" "feTurbulence" "feTile")
                                         :test #'string=)
                                 full
                                 (let ((names (if (string= name "feMerge")
                                                  (let ((ins '()))
-                                                   (clairn.dom:do-children (node element)
-                                                     (when (clairn.dom:element-p node)
-                                                       (push (clairn.dom:get-attribute node "in")
+                                                   (clairn/dom:do-children (node element)
+                                                     (when (clairn/dom:element-p node)
+                                                       (push (clairn/dom:get-attribute node "in")
                                                              ins)))
                                                    ins)
-                                                 (list* (clairn.dom:get-attribute element "in")
-                                                        (let ((in2 (clairn.dom:get-attribute
+                                                 (list* (clairn/dom:get-attribute element "in")
+                                                        (let ((in2 (clairn/dom:get-attribute
                                                                     element "in2")))
                                                           (and in2 (list in2)))))))
                                   (reduce (lambda (a b)
@@ -714,7 +714,7 @@ BOXES (x0 y0 x1 y1 in px).  IMAGE is changed."
                                                   (max (third a) (third b))
                                                   (max (fourth a) (fourth b))))
                                           (mapcar #'input-rect (or names (list nil))))))))
-                     (if (notany (lambda (a) (clairn.dom:get-attribute element a))
+                     (if (notany (lambda (a) (clairn/dom:get-attribute element a))
                                  '("x" "y" "width" "height"))
                          default
                          ;; in user units, then back to pixels
@@ -724,7 +724,7 @@ BOXES (x0 y0 x1 y1 in px).  IMAGE is changed."
                                                    (- (third default) (first default))
                                                    (- (fourth default) (second default)))
                            (flet ((value (attribute default origin reference)
-                                    (let ((v (clairn.dom:get-attribute element attribute)))
+                                    (let ((v (clairn/dom:get-attribute element attribute)))
                                       (or (and v
                                                (if bounding
                                                    (let ((n (svg-bounding-fraction v reference)))
@@ -759,18 +759,18 @@ BOXES (x0 y0 x1 y1 in px).  IMAGE is changed."
                    (let ((c (or (svg-paint (or (svg-property element "lighting-color") "white")
                                            (or (svg-paint (or (svg-property element "color")
                                                               "black")
-                                                          clairn.css:+black+)
-                                               clairn.css:+black+))
-                                clairn.css:+white+)))
+                                                          clairn/css:+black+)
+                                               clairn/css:+black+))
+                                clairn/css:+white+)))
                      (mapcar (lambda (v)
                                (let ((v (/ v 255d0))) (if linear (svg-srgb-to-linear v) v)))
-                             (list (clairn.css:color-r c) (clairn.css:color-g c)
-                                   (clairn.css:color-b c)))))
+                             (list (clairn/css:color-r c) (clairn/css:color-g c)
+                                   (clairn/css:color-b c)))))
                  (light (element)
                    ;; the light source of a lighting primitive, in pixels
-                   (let ((source (clairn.dom:find-element
+                   (let ((source (clairn/dom:find-element
                                   element (lambda (e)
-                                            (member (clairn.dom:element-local-name e)
+                                            (member (clairn/dom:element-local-name e)
                                                     '("feDistantLight" "fePointLight"
                                                       "feSpotLight")
                                                     :test #'string=))))
@@ -786,7 +786,7 @@ BOXES (x0 y0 x1 y1 in px).  IMAGE is changed."
                                        y0))))
                        (cond
                          ((null source) (list :distant 0d0 0d0 1d0))
-                         ((string= (clairn.dom:element-local-name source) "feDistantLight")
+                         ((string= (clairn/dom:element-local-name source) "feDistantLight")
                           (let ((azimuth (* (n "azimuth" 0) (/ pi 180)))
                                 (elevation (* (n "elevation" 0) (/ pi 180))))
                             (list :distant (* (cos azimuth) (cos elevation))
@@ -794,7 +794,7 @@ BOXES (x0 y0 x1 y1 in px).  IMAGE is changed."
                          (t
                           (destructuring-bind (lx ly) (point (n "x" 0) (n "y" 0))
                             (let ((lz (* scale (n "z" 0))))
-                              (if (string= (clairn.dom:element-local-name source) "fePointLight")
+                              (if (string= (clairn/dom:element-local-name source) "fePointLight")
                                   (list :point lx ly lz)
                                   (destructuring-bind (px py)
                                       (point (n "pointsAtX" 0) (n "pointsAtY" 0))
@@ -815,26 +815,26 @@ BOXES (x0 y0 x1 y1 in px).  IMAGE is changed."
                           (href (and href (strip-ascii-whitespace href)))
                           (to-buffer (svg-multiply (list 1 0 0 1 (- x0) (- y0)) matrix))
                           (image (svg-blank-image w h))
-                          (document (clairn.dom:node-document element)))
+                          (document (clairn/dom:node-document element)))
                      (cond
                        ((or (null href) (zerop (length href))))
                        ((char= (char href 0) #\#)
                         ;; (moved to the corner of the subregion, as Chrome)
-                        (let ((target (clairn.dom:get-element-by-id document (subseq href 1)))
+                        (let ((target (clairn/dom:get-element-by-id document (subseq href 1)))
                               (corner (svg-transformed-rect
                                        inverse (+ x0 (first rect)) (+ y0 (second rect)) 0 0)))
                           (setf to-buffer (svg-multiply to-buffer
                                                         (list 1 0 0 1 (first corner)
                                                               (second corner))))
-                          (when (and target (eq (clairn.dom:element-namespace target) :svg))
+                          (when (and target (eq (clairn/dom:element-namespace target) :svg))
                             (let ((picture
-                                    (clairn.platform:decode-svg
+                                    (clairn/platform:decode-svg
                                      (string-to-utf8
                                       (format nil "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" width=\"~D\" height=\"~D\"><defs>~A</defs><g transform=\"matrix(~{~,6F~^ ~})\">~A</g></svg>"
                                               w h (svg-resource-markup target)
                                               (mapcar (lambda (v) (coerce v 'double-float))
                                                       to-buffer)
-                                              (clairn.dom:outer-html target)))
+                                              (clairn/dom:outer-html target)))
                                      w h)))
                               (when picture (setf image picture))))))
                        (t
@@ -851,19 +851,19 @@ BOXES (x0 y0 x1 y1 in px).  IMAGE is changed."
                                                    (coerce uy0 'double-float)
                                                    (coerce (- ux1 ux0) 'double-float)
                                                    (coerce (- uy1 uy0) 'double-float))
-                                           (clairn.dom:escape-html-text
-                                            (or (clairn.dom:get-attribute element
+                                           (clairn/dom:escape-html-text
+                                            (or (clairn/dom:get-attribute element
                                                                           "preserveAspectRatio")
                                                 "xMidYMid meet")
                                             out t)
                                            (write-string "\" href=\"" out)
-                                           (clairn.dom:escape-html-text
+                                           (clairn/dom:escape-html-text
                                             (or (svg-image-url element document) "") out t)
                                            (write-string "\"/></svg>" out))))))
-                            (let ((proxy-image (and proxy (clairn.dom:find-element
+                            (let ((proxy-image (and proxy (clairn/dom:find-element
                                                            proxy
                                                            (lambda (e)
-                                                             (string= (clairn.dom:element-local-name e)
+                                                             (string= (clairn/dom:element-local-name e)
                                                                       "image"))))))
                               (when proxy-image
                                 (draw-svg-image-element image proxy-image to-buffer 1d0
@@ -880,7 +880,7 @@ BOXES (x0 y0 x1 y1 in px).  IMAGE is changed."
                                   (values (svg-linear-to-srgb r) (svg-linear-to-srgb g)
                                           (svg-linear-to-srgb b) a))))))
                  (number-list (element name default)
-                   (let ((v (svg-numbers (or (clairn.dom:get-attribute element name) ""))))
+                   (let ((v (svg-numbers (or (clairn/dom:get-attribute element name) ""))))
                      (if v v default)))
                  (lengths (element name default)
                    ;; the pair of lengths NAME in px (x, y)
@@ -900,14 +900,14 @@ BOXES (x0 y0 x1 y1 in px).  IMAGE is changed."
                                    (or (svg-paint (or (svg-property element "flood-color") "black")
                                                   (or (svg-paint (or (svg-property element "color")
                                                                      "black")
-                                                                 clairn.css:+black+)
-                                                      clairn.css:+black+))
-                                       clairn.css:+black+)
+                                                                 clairn/css:+black+)
+                                                      clairn/css:+black+))
+                                       clairn/css:+black+)
                                    (svg-opacity (svg-property element "flood-opacity"))
                                    linear))
                  (primitive (element linear rect)
-                   (let ((name (clairn.dom:element-local-name element))
-                         (in (clairn.dom:get-attribute element "in")))
+                   (let ((name (clairn/dom:element-local-name element))
+                         (in (clairn/dom:get-attribute element "in")))
                      (cond
                        ((string= name "feGaussianBlur")
                         (destructuring-bind (bx by) (lengths element "stdDeviation" 0d0)
@@ -921,9 +921,9 @@ BOXES (x0 y0 x1 y1 in px).  IMAGE is changed."
                           (destructuring-bind (bx by) (lengths element "stdDeviation" 2d0)
                             (destructuring-bind (dx dy)
                                 (let ((o (offset element "dx" "dy")))
-                                  (list (if (clairn.dom:get-attribute element "dx")
+                                  (list (if (clairn/dom:get-attribute element "dx")
                                             (first o) (* 2 (first matrix)))
-                                        (if (clairn.dom:get-attribute element "dy")
+                                        (if (clairn/dom:get-attribute element "dy")
                                             (second o) (* 2 (fourth matrix)))))
                               (let ((shadow (svg-offset-fbuf
                                              (svg-gaussian-blur (svg-alpha-fbuf source) bx by)
@@ -960,34 +960,34 @@ BOXES (x0 y0 x1 y1 in px).  IMAGE is changed."
                                    (float (or (first (number-list element name nil)) 0) 1f0))))
                           (svg-composite-fbufs
                            (input in linear)
-                           (input (clairn.dom:get-attribute element "in2") linear)
-                           (or (clairn.dom:get-attribute element "operator") "over")
+                           (input (clairn/dom:get-attribute element "in2") linear)
+                           (or (clairn/dom:get-attribute element "operator") "over")
                            (funcall k "k1") (funcall k "k2") (funcall k "k3") (funcall k "k4"))))
                        ((string= name "feBlend")
                         (svg-blend-fbufs (input in linear)
-                                         (input (clairn.dom:get-attribute element "in2") linear)
-                                         (or (clairn.dom:get-attribute element "mode") "normal")))
+                                         (input (clairn/dom:get-attribute element "in2") linear)
+                                         (or (clairn/dom:get-attribute element "mode") "normal")))
                        ((string= name "feMerge")
                         (let ((result (svg-new-fbuf w h)))
-                          (clairn.dom:do-children (node element)
-                            (when (and (clairn.dom:element-p node)
-                                       (string= (clairn.dom:element-local-name node)
+                          (clairn/dom:do-children (node element)
+                            (when (and (clairn/dom:element-p node)
+                                       (string= (clairn/dom:element-local-name node)
                                                 "feMergeNode"))
                               (setf result (svg-composite-fbufs
-                                            (input (clairn.dom:get-attribute node "in") linear)
+                                            (input (clairn/dom:get-attribute node "in") linear)
                                             result "over"))))
                           result))
                        ((string= name "feMorphology")
                         (destructuring-bind (rx ry) (lengths element "radius" 0d0)
                           (svg-morphology-fbuf
                            (input in linear) rx ry
-                           (equal (clairn.dom:get-attribute element "operator") "dilate"))))
+                           (equal (clairn/dom:get-attribute element "operator") "dilate"))))
                        ((string= name "feTurbulence")
                         (let* ((frequency (number-list element "baseFrequency" '(0)))
                                (fx (float (max 0 (first frequency)) 1d0))
                                (fy (float (max 0 (or (second frequency) (first frequency))) 1d0))
                                (to-user (svg-multiply inverse (list 1 0 0 1 x0 y0)))
-                               (tile (and (equal (clairn.dom:get-attribute element "stitchTiles")
+                               (tile (and (equal (clairn/dom:get-attribute element "stitchTiles")
                                                  "stitch")
                                           (destructuring-bind (ux0 uy0 ux1 uy1)
                                               (svg-transformed-rect
@@ -999,17 +999,17 @@ BOXES (x0 y0 x1 y1 in px).  IMAGE is changed."
                            w h (mapcar (lambda (v) (coerce v 'double-float)) to-user) fx fy
                            (round (first (number-list element "numOctaves" '(1))))
                            (round (first (number-list element "seed" '(0))))
-                           (equal (clairn.dom:get-attribute element "type") "fractalNoise")
+                           (equal (clairn/dom:get-attribute element "type") "fractalNoise")
                            tile)))
                        ((string= name "feDisplacementMap")
                         (let ((scale (float (first (number-list element "scale" '(0))) 1d0))
                               (channel (lambda (attribute)
-                                         (let ((v (clairn.dom:get-attribute element attribute)))
+                                         (let ((v (clairn/dom:get-attribute element attribute)))
                                            (or (position v '("R" "G" "B" "A") :test #'equal) 3)))))
                           (when bounding (setf scale (* scale (/ (+ bw bh) 2))))
                           (svg-displacement-fbuf
                            (input in linear)
-                           (input (clairn.dom:get-attribute element "in2") linear)
+                           (input (clairn/dom:get-attribute element "in2") linear)
                            (* scale sx) (* scale sy)
                            (funcall channel "xChannelSelector")
                            (funcall channel "yChannelSelector"))))
@@ -1033,8 +1033,8 @@ BOXES (x0 y0 x1 y1 in px).  IMAGE is changed."
                                  (if (zerop d) 1d0 (float d 1d0)))
                                (float (first (number-list element "bias" '(0))) 1d0)
                                (if tx (round tx) (floor ox 2)) (if ty (round ty) (floor oy 2))
-                               (or (clairn.dom:get-attribute element "edgeMode") "duplicate")
-                               (equal (clairn.dom:get-attribute element "preserveAlpha")
+                               (or (clairn/dom:get-attribute element "edgeMode") "duplicate")
+                               (equal (clairn/dom:get-attribute element "preserveAlpha")
                                       "true")))))
                        ((member name '("feDiffuseLighting" "feSpecularLighting")
                                 :test #'string=)
@@ -1056,16 +1056,16 @@ BOXES (x0 y0 x1 y1 in px).  IMAGE is changed."
                        ((string= name "feImage") (fe-image element rect linear))
                        ;; not supported: the input as it is
                        (t (input in linear))))))
-          (clairn.dom:do-children (element filter)
-            (when (and (clairn.dom:element-p element)
-                       (string-prefix-p "fe" (clairn.dom:element-local-name element)))
+          (clairn/dom:do-children (element filter)
+            (when (and (clairn/dom:element-p element)
+                       (string-prefix-p "fe" (clairn/dom:element-local-name element)))
               (let* ((linear (svg-filter-linear-p element filter))
                      (rect (subregion element))
                      (result (clip-to (primitive element linear rect) rect))
-                     (name (clairn.dom:get-attribute element "result")))
+                     (name (clairn/dom:get-attribute element "result")))
                 (setf last result last-linear linear last-rect rect)
                 (when name (setf (gethash name results) (list result linear rect))))))
           (if last
               (svg-fbuf-to-image last image x0 y0 last-linear)
               ;; a filter without primitives: nothing is drawn
-              (progn (fill (clairn.platform:image-data image) 0) image)))))))
+              (progn (fill (clairn/platform:image-data image) 0) image)))))))

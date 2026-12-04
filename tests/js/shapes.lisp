@@ -3,7 +3,7 @@
 ;;;; how many transitions the program gave the shared root shapes.
 
 (defpackage :clairn-tests/js/shapes
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn-tests/js/engine #:*test-realm*)
   (:import-from :clairn-tests/js/unicode #:js))
 

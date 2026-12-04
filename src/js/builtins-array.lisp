@@ -20,7 +20,7 @@
 ;;;; ARRAY-JOIN, STABLE-SORT-VECTOR, ARRAY-SORT-COMPARE-FUNCTION.
 
 (defpackage :clairn/js/builtins-array
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:nan-p)
   (:import-from :clairn/js/types #:%make-array #:*realm* #:*symbol-async-iterator*
                 #:*symbol-is-concat-spreadable* #:*symbol-iterator* #:*symbol-species*

@@ -18,7 +18,7 @@
 ;;;; Chrome keeps its layout.
 
 (defpackage :clairn/layout/content-visibility
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/layout/box #:box #:box-border-bottom #:box-border-left #:box-border-right
                 #:box-border-top #:box-children #:box-container #:box-content-height
                 #:box-content-width #:box-height #:box-node #:box-parent #:box-plist
@@ -34,7 +34,7 @@
   (:import-from :clairn/layout/flex #:layout-item)
   (:import-from :clairn/css #:+contain-intrinsic-height+ #:+contain-intrinsic-width+
                 #:+content-visibility+ #:+state-focus+ #:+state-focus-within+)
-  (:import-from :clairn.dom #:connected-p #:element-box #:element-p #:element-state #:element-style
+  (:import-from :clairn/dom #:connected-p #:element-box #:element-p #:element-state #:element-style
                 #:node-document #:node-parent #:node-plist #:shadow-root-host #:top-layer)
   (:export #:*cv-selection-test* #:call-with-cv-forced-layout #:judge-content-visibility
            #:settle-content-visibility #:skipped-cv-ancestors #:take-cv-events))
@@ -86,8 +86,8 @@ viewport scrolled by SCROLL-X, SCROLL-Y (overlapping, not touching)."
 (defun cv-relevant-p (element box top-layer selected view)
   "True when ELEMENT (with content-visibility: auto, its box BOX) is
 relevant to the user.  VIEW: (width height scroll-x scroll-y)."
-  (or (logtest (clairn.dom:element-state element) +state-focus-within+)
-      (logtest (clairn.dom:element-state element) +state-focus+)
+  (or (logtest (clairn/dom:element-state element) +state-focus-within+)
+      (logtest (clairn/dom:element-state element) +state-focus+)
       (some (lambda (e) (cv-inclusive-ancestor-p element e)) top-layer)
       (and selected (funcall selected element))
       (destructuring-bind (width height sx sy) view
@@ -95,7 +95,7 @@ relevant to the user.  VIEW: (width height scroll-x scroll-y)."
 
 (defun cv-inclusive-ancestor-p (ancestor node)
   "True when ANCESTOR is NODE or one of its ancestors in the flat tree."
-  (do ((n node (or (clairn.dom:shadow-root-host n) (node-parent n))))
+  (do ((n node (or (clairn/dom:shadow-root-host n) (node-parent n))))
       ((null n) nil)
     (when (eq n ancestor) (return t))))
 
@@ -108,9 +108,9 @@ remembered for contain-intrinsic-size: auto.  True when that is auto."
       (unless (getf (box-plist box) :cv-skipped)
         (let ((size (cons (max 0d0 (box-content-width box))
                           (max 0d0 (box-content-height box))))
-              (plist (clairn.dom:node-plist element)))
+              (plist (clairn/dom:node-plist element)))
           (unless (equal size (getf plist :cv-remembered))
-            (setf (getf (clairn.dom:node-plist element) :cv-remembered) size))))
+            (setf (getf (clairn/dom:node-plist element) :cv-remembered) size))))
       t)))
 
 (defun judge-content-visibility (viewport scroll-x scroll-y)
@@ -121,14 +121,14 @@ contents now shown or skipped), and the changes of state, each (element
 . skipped), for contentvisibilityautostatechange (also kept on the
 document: TAKE-CV-EVENTS)."
   (let* ((root (first (box-children viewport)))
-         (document (and root (box-node root) (clairn.dom:node-document (box-node root))))
+         (document (and root (box-node root) (clairn/dom:node-document (box-node root))))
          (table (and document (cv-auto-elements document))))
     (when (or (null table) (zerop (hash-table-count table)))
       (return-from judge-content-visibility (values '() '())))
     (let* ((size (or (getf (box-plist viewport) :layout-size)
                      (cons (box-width viewport) (box-height viewport))))
            (view (list (car size) (cdr size) scroll-x scroll-y))
-           (top-layer (clairn.dom:top-layer document))
+           (top-layer (clairn/dom:top-layer document))
            (selected (and *cv-selection-test* (funcall *cv-selection-test* document)))
            (rebuild '()) (events '()) (shown '()) (gone '()))
       (maphash
@@ -136,10 +136,10 @@ document: TAKE-CV-EVENTS)."
          (declare (ignore v))
          (let ((box (element-box element)))
            (cond
-             ((not (clairn.dom:connected-p element))
+             ((not (clairn/dom:connected-p element))
               (push element gone)
-              (remf (clairn.dom:node-plist element) :cv-state)
-              (remf (clairn.dom:node-plist element) :cv-kept))
+              (remf (clairn/dom:node-plist element) :cv-state)
+              (remf (clairn/dom:node-plist element) :cv-kept))
              ;; (inside an element whose contents are skipped, or not
              ;; rendered: judged when it is laid out)
              ((null box))
@@ -147,18 +147,18 @@ document: TAKE-CV-EVENTS)."
               (if (remember-cv-size element box)
                   ;; (contain-intrinsic-size: auto without
                   ;; content-visibility: auto: only its size remembered)
-                  (remf (clairn.dom:node-plist element) :cv-state)
+                  (remf (clairn/dom:node-plist element) :cv-state)
                   (push element gone))
-              (remf (clairn.dom:node-plist element) :cv-state)
-              (remf (clairn.dom:node-plist element) :cv-kept))
+              (remf (clairn/dom:node-plist element) :cv-state)
+              (remf (clairn/dom:node-plist element) :cv-kept))
              (t
               (let* ((skipped (getf (box-plist box) :cv-skipped))
                      (relevant (cv-relevant-p element box top-layer selected view))
-                     (old (getf (clairn.dom:node-plist element) :cv-state))
+                     (old (getf (clairn/dom:node-plist element) :cv-state))
                      (new (if relevant :relevant :skipped)))
                 (unless skipped (remember-cv-size element box))
                 (unless (eq old new)
-                  (setf (getf (clairn.dom:node-plist element) :cv-state) new)
+                  (setf (getf (clairn/dom:node-plist element) :cv-state) new)
                   ;; (as Chrome: skipped first, when it is seen; all those
                   ;; that became skipped before those that became relevant)
                   (when (or (null old) (eq new :skipped))
@@ -170,9 +170,9 @@ document: TAKE-CV-EVENTS)."
                 ;; layout, even when its contents change, until it is
                 ;; relevant again.  Here it is laid out with its contents)
                 (if relevant
-                    (remf (clairn.dom:node-plist element) :cv-kept)
+                    (remf (clairn/dom:node-plist element) :cv-kept)
                     (unless skipped
-                      (setf (getf (clairn.dom:node-plist element) :cv-kept) t)))
+                      (setf (getf (clairn/dom:node-plist element) :cv-kept) t)))
                 (when (and relevant skipped)
                   (push element rebuild)))))))
        table)
@@ -180,8 +180,8 @@ document: TAKE-CV-EVENTS)."
       (setf events (nconc (nreverse events) (nreverse shown)))
       ;; (kept on the document until the browser fires them: TAKE-CV-EVENTS)
       (when events
-        (setf (getf (clairn.dom:node-plist document) :cv-events)
-              (append (getf (clairn.dom:node-plist document) :cv-events) events)))
+        (setf (getf (clairn/dom:node-plist document) :cv-events)
+              (append (getf (clairn/dom:node-plist document) :cv-events) events)))
       (values rebuild events))))
 
 (defun settle-content-visibility (viewport engine &key (scroll-x 0d0) (scroll-y 0d0)
@@ -201,7 +201,7 @@ state (JUDGE-CONTENT-VISIBILITY)."
                  (let ((root (first (box-children viewport)))
                        (size (getf (box-plist viewport) :layout-size)))
                    (setf viewport
-                         (layout-document-whole (clairn.dom:node-document (box-node root))
+                         (layout-document-whole (clairn/dom:node-document (box-node root))
                                                 engine :width (car size)
                                                        :height (cdr size)))))))
     (values viewport events)))
@@ -210,8 +210,8 @@ state (JUDGE-CONTENT-VISIBILITY)."
 (defun take-cv-events (document)
   "The changes of state of the elements with content-visibility: auto of
 DOCUMENT since the last call, each (element . skipped), in order."
-  (let ((events (getf (clairn.dom:node-plist document) :cv-events)))
-    (when events (remf (clairn.dom:node-plist document) :cv-events))
+  (let ((events (getf (clairn/dom:node-plist document) :cv-events)))
+    (when events (remf (clairn/dom:node-plist document) :cv-events))
     events))
 
 ;;; ---- the layout of skipped contents, for a script that asks for it
@@ -286,7 +286,7 @@ the contents of the elements of CHAIN."
     (unwind-protect
          (progn
            (let ((*cv-forced* chain))
-             (setf new (layout-document-whole (clairn.dom:node-document (box-node root)) engine
+             (setf new (layout-document-whole (clairn/dom:node-document (box-node root)) engine
                                               :width (car size) :height (cdr size))))
            (funcall function))
       (when new (forget-box-elements new))

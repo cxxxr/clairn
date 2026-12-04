@@ -1,5 +1,5 @@
 (defpackage :clairn-tests/encoding
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn/encoding #:decode #:decode-utf8-strict #:get-encoding #:invalid-utf8
                                 #:make-stream-decoder #:sniff-bom #:stream-decode))
 

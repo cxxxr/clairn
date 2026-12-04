@@ -1,7 +1,7 @@
 ;;;; The compiler, part 5: classes.
 
 (defpackage :clairn/js/compile-class
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/types #:%make-code #:%make-object #:*new-target* #:+attr-accessor+
                 #:+attr-hidden+ #:+attr-none+ #:+attr-writable+ #:+no-slots+ #:accessor
                 #:accessor-getter #:accessor-setter #:clo-code #:clo-fields #:code #:code-data

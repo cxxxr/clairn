@@ -15,7 +15,7 @@
 ;;;; may come back here: that is a new WASM-RUN.
 
 (defpackage :clairn/js/wasm-exec
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:+nan+ #:double-bits #:double-to-float32-bits #:f64* #:f64+
                 #:f64- #:f64/ #:finite-p #:float32-bits-to-double #:infinite-p #:js-fround
                 #:make-double-from-bits #:nan-p)

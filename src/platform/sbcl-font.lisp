@@ -2,7 +2,7 @@
 ;;;; FreeType measures and rasterizes the glyphs.
 
 (defpackage :clairn/platform/sbcl-font
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/platform/common #:char-width #:default-font-family #:file-exists-p #:font
                                         #:font-ascent #:font-cap-height #:font-data #:font-descent
                                         #:font-families #:font-line-gap #:font-size

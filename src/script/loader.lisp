@@ -3,7 +3,7 @@
 ;;;; insert; and the life cycle of the document (DOMContentLoaded, load).
 
 (defpackage :clairn/script/loader
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*window* #:host-fetch #:host-load-style-sheets #:wdata
                 #:window #:window-closed #:window-current-script #:window-data #:window-document
                 #:window-helpers #:window-host #:window-js #:window-loop #:window-parser
@@ -83,15 +83,15 @@
 
 (defun decode-script (octets headers element)
   "The text of a fetched script."
-  (multiple-value-bind (bom length) (clairn.encoding:sniff-bom octets)
+  (multiple-value-bind (bom length) (clairn/encoding:sniff-bom octets)
     (let ((encoding (or bom
-                        (clairn.encoding:get-encoding
-                         (clairn.net:content-type-charset
+                        (clairn/encoding:get-encoding
+                         (clairn/net:content-type-charset
                           (cdr (assoc "content-type" headers :test #'string=))))
                         (and element
-                             (clairn.encoding:get-encoding (get-attribute element "charset")))
+                             (clairn/encoding:get-encoding (get-attribute element "charset")))
                         "UTF-8")))
-      (clairn.encoding:decode octets encoding :start (if bom length 0)))))
+      (clairn/encoding:decode octets encoding :start (if bom length 0)))))
 
 (defun fetch-script (url &optional element module)
   "The text of the script at URL (a string), or NIL.  Blocks.  ELEMENT: the
@@ -190,7 +190,7 @@ the import map (HTML: resolve a module integrity metadata)."
               (format nil "~A#inline-module-~D"
                       (if (or (null url) (stringp url))
                           (or url "about:blank")
-                          (clairn.url:url-string url :fragment nil))
+                          (clairn/url:url-string url :fragment nil))
                       (incf (gethash :inline-modules (window-data *window*) 0)))))
         position)))))
 
@@ -246,10 +246,10 @@ the import map (HTML: resolve a module integrity metadata)."
           ((or (string-prefix-p "./" specifier) (string-prefix-p "../" specifier)
                (string-prefix-p "/" specifier) (search "://" specifier)
                (string-prefix-p "data:" specifier) (string-prefix-p "blob:" specifier))
-           (let ((base (or (handler-case (clairn.url:parse-url referrer) (error () nil))
+           (let ((base (or (handler-case (clairn/url:parse-url referrer) (error () nil))
                            (document-base (window-document *window*)))))
-             (let ((url (handler-case (clairn.url:parse-url specifier base) (error () nil))))
-               (and url (clairn.url:url-string url)))))
+             (let ((url (handler-case (clairn/url:parse-url specifier base) (error () nil))))
+               (and url (clairn/url:url-string url)))))
           (t nil))))
 
 (defun preload-module (link)
@@ -324,7 +324,7 @@ with its integrity) and keep it for the imports.  True when it was fetched."
             ;; when the one that wrote it ends (RUN-BLOCKING-SCRIPTS)
             (setf (wdata :blocking-scripts)
                   (append (wdata :blocking-scripts) (list element))
-                  (clairn.html:parser-pause (window-parser *window*)) t))
+                  (clairn/html:parser-pause (window-parser *window*)) t))
            (t (await-script-blocking-sheets)
               (run-external-script element))))))
     (run-blocking-scripts)))
@@ -338,7 +338,7 @@ them: the parser goes on after each."
           while element
           do (let ((parser (window-parser *window*)))
                ;; (its writes go where the parser is)
-               (when parser (setf (clairn.html:parser-write-mark parser) nil))
+               (when parser (setf (clairn/html:parser-write-mark parser) nil))
                (await-script-blocking-sheets)
                (run-external-script element)))))
 
@@ -386,16 +386,16 @@ it; the report of its first error goes in the document)."
         (let ((urls (scan-script-urls html document)))
           (when urls (funcall prefetch urls))))
       (if xml
-          (let ((errors (nth-value 1 (clairn.html:parse-xml html :document document
+          (let ((errors (nth-value 1 (clairn/html:parse-xml html :document document
                                                                  :content-type xml
                                                                  :script-hook (script-hook window)))))
-            (when errors (clairn.html:insert-xml-error-report document errors)))
-          (let ((parser (clairn.html:make-parser html :document document :scripting (not (wdata :scripts-off window))
+            (when errors (clairn/html:insert-xml-error-report document errors)))
+          (let ((parser (clairn/html:make-parser html :document document :scripting (not (wdata :scripts-off window))
                                                       :encoding encoding
                                                       :script-hook (script-hook window))))
             (setf (window-parser window) parser)
             (incf-wdata :parser-running)
-            (unwind-protect (clairn.html:run-parser parser)
+            (unwind-protect (clairn/html:run-parser parser)
               (decf-wdata :parser-running)
               (setf (window-parser window) nil))
             (run-blocking-scripts)))
@@ -458,12 +458,12 @@ it; the report of its first error goes in the document)."
                                end)))
                    (raw (subseq html from to))
                    (url (handler-case
-                            (clairn.url:parse-url
+                            (clairn/url:parse-url
                              (strip-ascii-whitespace
                               (if (find #\& raw) (replace-amp raw) raw))
                              base)
                           (error () nil))))
-              (when url (pushnew (clairn.url:url-string url) urls :test #'string=))))
+              (when url (pushnew (clairn/url:url-string url) urls :test #'string=))))
           (setf start end))))
     (nreverse urls)))
 
@@ -577,7 +577,7 @@ deferred scripts are dropped)."
       (document-open (window-document window))
       (setf parser (window-parser window))
       (unless parser (return-from write-to-window nil)))
-    (clairn.html:insert-input parser text)
+    (clairn/html:insert-input parser text)
     (cond
       ;; (the parser waits for a script that was written: what is written
       ;; now waits in the input, HTML)
@@ -586,7 +586,7 @@ deferred scripts are dropped)."
        ;; (a script that the parser runs wrote: what it wrote is parsed now,
        ;; up to the insertion point)
        (incf-wdata :written-depth)
-       (unwind-protect (clairn.html:parse-written-input parser)
+       (unwind-protect (clairn/html:parse-written-input parser)
          (decf-wdata :written-depth)))
       (t (run-script-created-parser window parser)))))
 
@@ -594,7 +594,7 @@ deferred scripts are dropped)."
   "Parse what was written to the parser that document.open made, as far as
 it goes; after document.close, to its end (FINISH-SCRIPT-CREATED-PARSER)."
   (incf-wdata :parser-running)
-  (unwind-protect (clairn.html:run-parser-partly parser 0)
+  (unwind-protect (clairn/html:run-parser-partly parser 0)
     (decf-wdata :parser-running))
   (run-blocking-scripts)
   (when (and (wdata :close-requested)
@@ -608,7 +608,7 @@ input; then, as at the end of the parsing of a document, the document is
 interactive, DOMContentLoaded, and complete."
   (setf (wdata :close-requested) nil)
   (incf-wdata :parser-running)
-  (unwind-protect (clairn.html:run-parser parser)
+  (unwind-protect (clairn/html:run-parser parser)
     (decf-wdata :parser-running)
     (when (eq parser (window-parser window))
       (setf (window-parser window) nil
@@ -627,7 +627,7 @@ parent navigated away)."
        (loop for w = window then (wdata :parent-window w)
              while w
              always (not (or (window-closed w)
-                             (clairn.loop:event-loop-frozen (window-loop w)))))))
+                             (clairn/loop:event-loop-frozen (window-loop w)))))))
 
 (defun document-open (document)
   "document.open() (HTML: the document open steps): the document loses its
@@ -662,9 +662,9 @@ Returns DOCUMENT."
                    (document-fully-active-p window document))
           (let ((url (document-url entry)))
             (when (and url (not (stringp url)))
-              (let ((copy (clairn.url:parse-url (clairn.url:url-string url))))
+              (let ((copy (clairn/url:parse-url (clairn/url:url-string url))))
                 (when copy
-                  (setf (clairn.url:url-fragment copy) nil
+                  (setf (clairn/url:url-fragment copy) nil
                         (window-url window) copy
                         (document-url document) copy)))))))
       (setf (document-mode document) :no-quirks
@@ -672,7 +672,7 @@ Returns DOCUMENT."
             (wdata :close-requested) nil
             (wdata :blocking-scripts) nil
             (window-parser window)
-            (clairn.html:make-parser "" :document document :scripting (not (wdata :scripts-off window))
+            (clairn/html:make-parser "" :document document :scripting (not (wdata :scripts-off window))
                                         :script-hook (script-hook window)))
       (set-ready-state window "loading"))
     document))
@@ -694,7 +694,7 @@ of its input (when its parser runs, once it stops)."
 (not when its scripts do not run)."
   (when (wdata :scripts-off) (return-from run-javascript-url :undefined))
   (let* ((colon (position #\: url))
-         (source (clairn.url:percent-decode-to-string (subseq url (1+ colon)))))
+         (source (clairn/url:percent-decode-to-string (subseq url (1+ colon)))))
     (js-entry (evaluate source :name "javascript:"))))
 
 (defun execute-script-text (window source &key (name "script"))

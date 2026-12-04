@@ -13,7 +13,7 @@
 ;;;; mode of the subtree.)
 
 (defpackage :clairn/layout/vertical
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/layout/box #:*viewport-height* #:*viewport-width* #:box #:box-baseline
                 #:box-border-bottom #:box-border-left #:box-border-right #:box-border-top
                 #:box-children #:box-container #:box-fragments #:box-height #:box-kind #:box-lines

@@ -3,7 +3,7 @@
 ;;;; SBCL only (layout needs fonts; the pixels come from the SBCL canvas).
 
 (defpackage :clairn-tests/browser/stacking
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/browser/window #:+view-top+ #:browser-js #:open-test-browser
                                             #:page-pixel)
   (:import-from :clairn/browser)
@@ -18,13 +18,13 @@
 #-(and clysm (not clysm-native))
 (defun page-pixel (browser x y)
   "The color #xRRGGBB that the window shows at X, Y of the page's viewport."
-  (let ((canvas (clairn.platform:make-canvas (clairn.browser:browser-width browser)
-                                             (clairn.browser:browser-height browser))))
-    (clairn.browser::browser-draw browser canvas)
+  (let ((canvas (clairn/platform:make-canvas (clairn/browser:browser-width browser)
+                                             (clairn/browser:browser-height browser))))
+    (clairn/browser::browser-draw browser canvas)
     (logand #xFFFFFF
-            (aref (clairn.platform:canvas-pixels canvas)
+            (aref (clairn/platform:canvas-pixels canvas)
                   (+ (* (+ y +view-top+)
-                        (clairn.platform:canvas-width canvas))
+                        (clairn/platform:canvas-width canvas))
                      x)))))
 
 #-(and clysm (not clysm-native))
@@ -404,11 +404,11 @@
                    "<body style='margin:0;font:16px sans-serif'>
 <div style='position:absolute;left:20px;top:20px;width:360px'>The quick brown fox jumps over the lazy dog</div>
 <div style='position:absolute;left:20px;top:100px;width:360px;transform:rotate(8deg)'>The quick brown fox jumps over the lazy dog</div>"))
-         (canvas (clairn.platform:make-canvas (clairn.browser:browser-width browser)
-                                              (clairn.browser:browser-height browser)))
-         (pixels (progn (clairn.browser::browser-draw browser canvas)
-                        (clairn.platform:canvas-pixels canvas)))
-         (width (clairn.platform:canvas-width canvas)))
+         (canvas (clairn/platform:make-canvas (clairn/browser:browser-width browser)
+                                              (clairn/browser:browser-height browser)))
+         (pixels (progn (clairn/browser::browser-draw browser canvas)
+                        (clairn/platform:canvas-pixels canvas)))
+         (width (clairn/platform:canvas-width canvas)))
     (flet ((dark (y0 y1)
              ;; pixels with a green below 64 in the rows Y0..Y1 of the page
              (let ((n 0))
@@ -574,8 +574,8 @@ mask: url(\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='10
 
 (deftest radial-gradient-shape-and-geometry
   (flet ((args (text)
-           (clairn.css:gradient-args
-            (clairn.css:parse-image
+           (clairn/css:gradient-args
+            (clairn/css:parse-image
              (first (clairn/css/syntax::parse-component-values
                      (clairn/css/syntax::tokenize
                       (concatenate 'string "radial-gradient(" text ", red, blue)"))))))))
@@ -731,8 +731,8 @@ div { width: 100px; height: 100px }
 
 (deftest conic-gradient-arguments
   (flet ((args (text)
-           (clairn.css:gradient-args
-            (clairn.css:parse-image
+           (clairn/css:gradient-args
+            (clairn/css:parse-image
              (first (clairn/css/syntax::parse-component-values
                      (clairn/css/syntax::tokenize
                       (concatenate 'string "conic-gradient(" text "red, blue)"))))))))
@@ -793,7 +793,7 @@ div { width: 100px; height: 100px }
                   "<style>#h::part(b):hover { color: rgb(0, 128, 0) }</style>
 <body style='margin:0'><div id=h></div>
 <script>h.attachShadow({mode: 'open'}).innerHTML = '<div part=b style=\"height:50px\">b</div><div part=b style=\"height:50px\">c</div>';</script>")))
-    (clairn.browser:browser-event browser (list :mouse-move 10 (+ 20 +view-top+)))
+    (clairn/browser:browser-event browser (list :mouse-move 10 (+ 20 +view-top+)))
     (clairn/browser/window::apply-pending-hover browser)
     (is-equal "rgb(0, 128, 0) rgb(0, 0, 0)"
               (browser-js browser "[...h.shadowRoot.children].map(e => getComputedStyle(e).color).join(' ')"))))
@@ -806,11 +806,11 @@ div { width: 100px; height: 100px }
                   "<style>#h:hover { color: rgb(0, 128, 0) } #h::part(a):hover::after { content: 'H' }</style>
 <body style='margin:0'><div id=h><span slot=s>light</span></div>
 <script>h.attachShadow({mode: 'open'}).innerHTML = '<div id=a part=a style=\"height:50px\">b</div><div id=b><slot name=s></slot></div>';</script>")))
-    (clairn.browser:browser-event browser (list :mouse-move 10 (+ 20 +view-top+)))
+    (clairn/browser:browser-event browser (list :mouse-move 10 (+ 20 +view-top+)))
     (clairn/browser/window::apply-pending-hover browser)
     (is-equal "true,true,false,rgb(0, 128, 0),\"H\""
               (browser-js browser "var r = h.shadowRoot; [h.matches(':hover'), r.getElementById('a').matches(':hover'), r.getElementById('b').matches(':hover'), getComputedStyle(h).color, getComputedStyle(r.getElementById('a'), '::after').content].join()"))
-    (clairn.browser:browser-event browser (list :mouse-move 10 (+ 60 +view-top+)))
+    (clairn/browser:browser-event browser (list :mouse-move 10 (+ 60 +view-top+)))
     (clairn/browser/window::apply-pending-hover browser)
     (is-equal "true,false,true,true"
               (browser-js browser "var r = h.shadowRoot; [h.matches(':hover'), r.getElementById('a').matches(':hover'), r.getElementById('b').matches(':hover'), h.firstChild.matches(':hover')].join()"))))

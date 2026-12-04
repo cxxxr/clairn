@@ -1,7 +1,7 @@
 ;;;; Tests of the engine as a whole: scripts and their results.
 
 (defpackage :clairn-tests/js/engine
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn-tests/js/unicode #:js)
   (:import-from :clairn/js/builtins-global)
   (:import-from :clairn/js/eval)

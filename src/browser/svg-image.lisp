@@ -8,7 +8,7 @@
 ;;;; back with shapes over it).
 
 (defpackage :clairn/browser/svg-image
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/browser/loader #:add-svg-file-images #:document-site-for-cookies
                 #:draw-svg-image-element #:draw-svg-images #:fetch-image #:fetch-image-resource
                 #:resolve-url #:svg-has-image-p #:svg-image-at-scale #:svg-image-url #:svg-multiply
@@ -110,17 +110,17 @@ a polyline, or of a polygon when CLOSED."
 
 (defun svg-shape-vertices (element)
   "The vertices of the shape ELEMENT that markers are put on, or NIL."
-  (let ((name (clairn.dom:element-local-name element)))
+  (let ((name (clairn/dom:element-local-name element)))
     (flet ((n (attribute)
-             (or (svg-length (clairn.dom:get-attribute element attribute) 16d0) 0d0)))
+             (or (svg-length (clairn/dom:get-attribute element attribute) 16d0) 0d0)))
       (cond ((string= name "path")
-             (svg-path-vertices (or (clairn.dom:get-attribute element "d") "")))
+             (svg-path-vertices (or (clairn/dom:get-attribute element "d") "")))
             ((string= name "line")
              (svg-path-vertices (format nil "M~F ~F L~F ~F" (n "x1") (n "y1") (n "x2") (n "y2"))))
             ((string= name "polyline")
-             (svg-points-vertices (clairn.dom:get-attribute element "points") nil))
+             (svg-points-vertices (clairn/dom:get-attribute element "points") nil))
             ((string= name "polygon")
-             (svg-points-vertices (clairn.dom:get-attribute element "points") t))))))
+             (svg-points-vertices (clairn/dom:get-attribute element "points") t))))))
 
 (defun svg-bisect (in out)
   "The angle halfway between the directions IN and OUT (degrees)."
@@ -135,12 +135,12 @@ a polyline, or of a polygon when CLOSED."
   "The value of the inherited property NAME of ELEMENT (from it or its
 ancestors in the SVG tree), or NIL."
   (let ((node element))
-    (loop while (and node (clairn.dom:element-p node)
-                     (eq (clairn.dom:element-namespace node) :svg))
+    (loop while (and node (clairn/dom:element-p node)
+                     (eq (clairn/dom:element-namespace node) :svg))
           do (let ((v (svg-property node name)))
                (when (and v (not (string= (ascii-downcase v) "inherit")))
                  (return-from svg-inherited-property v)))
-             (setf node (clairn.dom:node-parent node)))
+             (setf node (clairn/dom:node-parent node)))
     nil))
 
 (defun svg-url-target (document value)
@@ -150,17 +150,17 @@ ancestors in the SVG tree), or NIL."
            (hash (and start (position #\# value :start start)))
            (end (and hash (position-if (lambda (c) (find c ")\"' ")) value :start hash))))
       (and hash end (> end (1+ hash))
-           (clairn.dom:get-element-by-id document (subseq value (1+ hash) end))))))
+           (clairn/dom:get-element-by-id document (subseq value (1+ hash) end))))))
 
 (defun svg-shape-markers (element)
   "The markers of the shape ELEMENT: (start mid end), each a <marker>
 element or NIL."
-  (let ((document (clairn.dom:node-document element))
+  (let ((document (clairn/dom:node-document element))
         (all (svg-inherited-property element "marker")))
     (mapcar (lambda (name)
               (let ((target (svg-url-target document (or (svg-inherited-property element name)
                                                          all))))
-                (and target (string= (clairn.dom:element-local-name target) "marker")
+                (and target (string= (clairn/dom:element-local-name target) "marker")
                      target)))
             '("marker-start" "marker-mid" "marker-end"))))
 
@@ -170,15 +170,15 @@ turned by ANGLE (degrees), for a stroke STROKE-WIDTH wide.  The second
 value is the marker's viewport (x y w h) in the user space of its
 content (it clips the content), or NIL."
   (flet ((attribute (name default)
-           (let ((v (svg-length (clairn.dom:get-attribute marker name) 16d0)))
+           (let ((v (svg-length (clairn/dom:get-attribute marker name) 16d0)))
              (if v (coerce v 'double-float) default))))
     (let* ((width (attribute "markerWidth" 3d0))
            (height (attribute "markerHeight" 3d0))
-           (scale (if (equal (clairn.dom:get-attribute marker "markerUnits") "userSpaceOnUse")
+           (scale (if (equal (clairn/dom:get-attribute marker "markerUnits") "userSpaceOnUse")
                       1d0
                       stroke-width))
-           (view (or (svg-viewport-matrix (clairn.dom:get-attribute marker "viewBox")
-                                          (clairn.dom:get-attribute marker "preserveAspectRatio")
+           (view (or (svg-viewport-matrix (clairn/dom:get-attribute marker "viewBox")
+                                          (clairn/dom:get-attribute marker "preserveAspectRatio")
                                           width height)
                      +svg-identity+))
            (ref-x (attribute "refX" 0d0)) (ref-y (attribute "refY" 0d0))
@@ -203,7 +203,7 @@ content (it clips the content), or NIL."
 (defun svg-marker-angle (marker vertex role)
   "The angle (degrees) of MARKER at VERTEX (x y in out), the ROLE (:start,
 :mid or :end) vertex of its shape."
-  (let ((orient (strip-ascii-whitespace (or (clairn.dom:get-attribute marker "orient") ""))))
+  (let ((orient (strip-ascii-whitespace (or (clairn/dom:get-attribute marker "orient") ""))))
     (cond ((or (string= orient "auto") (string= orient "auto-start-reverse"))
            (destructuring-bind (in out) (cddr vertex)
              (let ((angle (or (svg-bisect in out) 0d0)))
@@ -221,7 +221,7 @@ content (it clips the content), or NIL."
   "The markers to draw for the shape ELEMENT: a list of (marker matrix
 viewport), the matrices in the user space of ELEMENT's parent, each
 VIEWPORT (x y w h) in the user space of the marker's content, or NIL."
-  (when (member (clairn.dom:element-local-name element) '("path" "line" "polyline" "polygon")
+  (when (member (clairn/dom:element-local-name element) '("path" "line" "polyline" "polygon")
                 :test #'string=)
     (destructuring-bind (start mid end) (svg-shape-markers element)
       (when (or start mid end)
@@ -267,15 +267,15 @@ with a default are always written, the others when set."
                                 ("paint-order" "normal") ("font-family" nil) ("font-size" nil)
                                 ("font-weight" nil) ("font-style" nil) ("text-anchor" nil))
         do (let ((value (or (svg-inherited-property marker name) default)))
-             (when (and value (not (clairn.dom:get-attribute marker name)))
+             (when (and value (not (clairn/dom:get-attribute marker name)))
                (format out " ~A=\"" name)
-               (clairn.dom:escape-html-text value out t)
+               (clairn/dom:escape-html-text value out t)
                (write-char #\" out))))
-  (dolist (a (clairn.dom:element-attributes marker))
-    (unless (member (clairn.dom:attr-name a) +svg-marker-geometry-attributes+
+  (dolist (a (clairn/dom:element-attributes marker))
+    (unless (member (clairn/dom:attr-name a) +svg-marker-geometry-attributes+
                     :test #'string=)
-      (format out " ~A=\"" (clairn.dom:attr-name a))
-      (clairn.dom:escape-html-text (clairn.dom:attr-value a) out t)
+      (format out " ~A=\"" (clairn/dom:attr-name a))
+      (clairn/dom:escape-html-text (clairn/dom:attr-value a) out t)
       (write-char #\" out)))
   (write-char #\> out))
 
@@ -288,11 +288,11 @@ context-stroke in its markers."
 ;;; ---- images
 
 (defun svg-image-href (element)
-  (or (clairn.dom:get-attribute element "href")
-      (clairn.dom:get-attribute element "xlink:href")
-      (let ((a (find "href" (clairn.dom:element-attributes element)
-                     :key #'clairn.dom:attr-local-name :test #'equal)))
-        (and a (clairn.dom:attr-value a)))))
+  (or (clairn/dom:get-attribute element "href")
+      (clairn/dom:get-attribute element "xlink:href")
+      (let ((a (find "href" (clairn/dom:element-attributes element)
+                     :key #'clairn/dom:attr-local-name :test #'equal)))
+        (and a (clairn/dom:attr-value a)))))
 
 (defun svg-image-url (element document)
   "The URL string of the picture of the SVG <image> ELEMENT: any URL
@@ -305,7 +305,7 @@ image, which loads nothing) only a data: URL."
               ((and (>= (length href) 5) (string= (ascii-downcase (subseq href 0 5)) "data:"))
                href)
               (document (let ((url (resolve-url document href)))
-                          (and url (clairn.url:url-string url)))))))))
+                          (and url (clairn/url:url-string url)))))))))
 
 (defvar *svg-image-data-urls* (make-hash-table :test 'equal)
   "URL string -> the data: URL of the picture there (NIL: not loaded).")
@@ -323,16 +323,16 @@ it cannot be loaded."
              (if found
                  cached
                  (let* ((response (fetch-image-resource
-                                   url (clairn.dom:document-url document)
+                                   url (clairn/dom:document-url document)
                                    (document-site-for-cookies document)))
                         (body (and response
-                                   (< (clairn.net:response-status response) 400)
-                                   (clairn.net:response-body response)))
+                                   (< (clairn/net:response-status response) 400)
+                                   (clairn/net:response-body response)))
                         (data (and body (plusp (length body))
                                    (concat (if (svg-octets-search "<svg" body)
                                                "data:image/svg+xml;base64,"
                                                "data:image/png;base64,")
-                                           (clairn.canvas:base64-encode body)))))
+                                           (clairn/canvas:base64-encode body)))))
                    (when (> (hash-table-count *svg-image-data-urls*) 200)
                      (clrhash *svg-image-data-urls*))
                    (setf (gethash url *svg-image-data-urls*) data))))))))
@@ -340,9 +340,9 @@ it cannot be loaded."
 (defun svg-image-urls (svg document)
   "The URL strings of the <image> elements in the inline <svg> SVG."
   (let ((urls '()))
-    (clairn.dom:do-descendants (node svg)
-      (when (and (clairn.dom:element-p node)
-                 (string= (clairn.dom:element-local-name node) "image"))
+    (clairn/dom:do-descendants (node svg)
+      (when (and (clairn/dom:element-p node)
+                 (string= (clairn/dom:element-local-name node) "image"))
         (let ((url (svg-image-url node document)))
           (when url (pushnew url urls :test #'string=)))))
     urls))
@@ -357,22 +357,22 @@ clip), MATRIX now mapping the image's pixels, CLIP (u0 v0 u1 v1) the part
 of the image shown; NIL when nothing is drawn."
   (let* ((url (svg-image-url element document))
          (picture (and url (fetch-image
-                            url :referrer (and document (clairn.dom:document-url document))
+                            url :referrer (and document (clairn/dom:document-url document))
                                 :site-for-cookies (and document
                                                        (document-site-for-cookies document))))))
-    (when (and picture (vectorp (clairn.platform:image-data picture)))
-      (let* ((iw (clairn.platform:image-width picture))
-             (ih (clairn.platform:image-height picture))
-             (x (or (svg-length (clairn.dom:get-attribute element "x") 16d0) 0d0))
-             (y (or (svg-length (clairn.dom:get-attribute element "y") 16d0) 0d0))
-             (w (svg-length (clairn.dom:get-attribute element "width") 16d0))
-             (h (svg-length (clairn.dom:get-attribute element "height") 16d0))
+    (when (and picture (vectorp (clairn/platform:image-data picture)))
+      (let* ((iw (clairn/platform:image-width picture))
+             (ih (clairn/platform:image-height picture))
+             (x (or (svg-length (clairn/dom:get-attribute element "x") 16d0) 0d0))
+             (y (or (svg-length (clairn/dom:get-attribute element "y") 16d0) 0d0))
+             (w (svg-length (clairn/dom:get-attribute element "width") 16d0))
+             (h (svg-length (clairn/dom:get-attribute element "height") 16d0))
              (w (cond (w) (h (if (plusp ih) (/ (* h iw) ih) 0)) (t iw)))
              (h (cond (h) ((plusp iw) (/ (* w ih) iw)) (t ih))))
         (when (and (plusp iw) (plusp ih) (plusp w) (plusp h))
           (let* ((view (svg-viewport-matrix
                         (format nil "0 0 ~D ~D" iw ih)
-                        (clairn.dom:get-attribute element "preserveAspectRatio")
+                        (clairn/dom:get-attribute element "preserveAspectRatio")
                         w h))
                  ;; the box in the image's pixels (slice crops it)
                  (u0 (/ (- (fifth view)) (first view)))
@@ -390,14 +390,14 @@ of the image shown; NIL when nothing is drawn."
 a PICTURE of an SVG file rasterized again at the size it is drawn at (as
 Chrome; scaled, it would be blurred), MATRIX and CLIP then of its pixels."
   (destructuring-bind (a b c d e f) matrix
-    (let* ((iw (clairn.platform:image-width picture))
-           (ih (clairn.platform:image-height picture))
+    (let* ((iw (clairn/platform:image-width picture))
+           (ih (clairn/platform:image-height picture))
            (sharp (svg-image-at-scale picture        ; (loader.lisp)
                                       (* iw (sqrt (+ (* a a) (* b b))))
                                       (* ih (sqrt (+ (* c c) (* d d)))))))
-      (if (and sharp (vectorp (clairn.platform:image-data sharp)))
-          (let ((kx (/ iw (clairn.platform:image-width sharp)))
-                (ky (/ ih (clairn.platform:image-height sharp))))
+      (if (and sharp (vectorp (clairn/platform:image-data sharp)))
+          (let ((kx (/ iw (clairn/platform:image-width sharp)))
+                (ky (/ ih (clairn/platform:image-height sharp))))
             (destructuring-bind (u0 v0 u1 v1) clip
               (list sharp
                     (list (* a kx) (* b kx) (* c ky) (* d ky) e f)
@@ -445,7 +445,7 @@ before it."
                  (when placement
                    (push (append placement (list (not painted) element)) placements))))
              (walk (element style depth)
-               (let ((name (clairn.dom:element-local-name element)))
+               (let ((name (clairn/dom:element-local-name element)))
                  (unless (or (member name +svg-hidden-elements+ :test #'string=)
                              (> depth 64)
                              (equal (svg-property element "display") "none"))
@@ -455,11 +455,11 @@ before it."
                        (setf (svg-ts-matrix style)
                              (svg-multiply (svg-ts-matrix style)
                                            (list 1d0 0d0 0d0 1d0
-                                                 (or (svg-length (clairn.dom:get-attribute
+                                                 (or (svg-length (clairn/dom:get-attribute
                                                                   element "x")
                                                                  16d0)
                                                      0d0)
-                                                 (or (svg-length (clairn.dom:get-attribute
+                                                 (or (svg-length (clairn/dom:get-attribute
                                                                   element "y")
                                                                  16d0)
                                                      0d0)))))
@@ -467,8 +467,8 @@ before it."
                            ((member name +svg-painted-elements+ :test #'string=)
                             (setf painted t))
                            ((member name '("svg" "g" "a" "switch") :test #'string=)
-                            (clairn.dom:do-children (child element)
-                              (when (clairn.dom:element-p child)
+                            (clairn/dom:do-children (child element)
+                              (when (clairn/dom:element-p child)
                                 (walk child style (1+ depth)))))))))))
       (walk svg root 0))
     (nreverse placements)))
@@ -502,10 +502,10 @@ inside the box BOUNDS (x0 y0 x1 y1) of TARGET when given.
 Both hold #xAARRGGBB pixels (not premultiplied); PICTURE is sampled
 bilinearly (and several times per pixel when it is made smaller)."
   (let ((inverse (svg-invert matrix))
-        (data (clairn.platform:image-data target))
-        (tw (clairn.platform:image-width target)) (th (clairn.platform:image-height target))
-        (source (clairn.platform:image-data picture))
-        (iw (clairn.platform:image-width picture)) (ih (clairn.platform:image-height picture))
+        (data (clairn/platform:image-data target))
+        (tw (clairn/platform:image-width target)) (th (clairn/platform:image-height target))
+        (source (clairn/platform:image-data picture))
+        (iw (clairn/platform:image-width picture)) (ih (clairn/platform:image-height picture))
         (alpha (max 0d0 (min 1d0 opacity))))
     (destructuring-bind (u0 v0 u1 v1) clip
       (when (and inverse (plusp alpha) (< u0 u1) (< v0 v1))
@@ -571,22 +571,22 @@ bilinearly (and several times per pixel when it is made smaller)."
 picture: under the picture those that come before every shape, over it
 the others.  DOCUMENT resolves their URLs (NIL: only data: URLs).  The
 elements in the list SKIP are left out (they are drawn already)."
-  (when (and image (vectorp (clairn.platform:image-data image)))
+  (when (and image (vectorp (clairn/platform:image-data image)))
     (let ((placements (remove-if (lambda (p) (member (sixth p) skip))
-                                 (svg-image-placements svg (clairn.platform:image-width image)
-                                                       (clairn.platform:image-height image)
+                                 (svg-image-placements svg (clairn/platform:image-width image)
+                                                       (clairn/platform:image-height image)
                                                        document))))
       (when (some #'fifth placements)
         ;; the picture goes over the images below it
-        (let* ((data (clairn.platform:image-data image))
-               (under (clairn.platform:make-image
-                       :width (clairn.platform:image-width image)
-                       :height (clairn.platform:image-height image)
+        (let* ((data (clairn/platform:image-data image))
+               (under (clairn/platform:make-image
+                       :width (clairn/platform:image-width image)
+                       :height (clairn/platform:image-height image)
                        :data (make-array (length data) :element-type '(unsigned-byte 32)
                                                        :initial-element 0))))
           (dolist (p placements)
             (when (fifth p) (svg-draw-image under (first p) (second p) (third p) (fourth p))))
-          (let ((below (clairn.platform:image-data under)))
+          (let ((below (clairn/platform:image-data under)))
             (dotimes (i (length data))
               (let ((p (aref data i)))
                 (svg-blend below i (ldb (byte 8 24) p) (ldb (byte 8 16) p) (ldb (byte 8 8) p)
@@ -597,15 +597,15 @@ elements in the list SKIP are left out (they are drawn already)."
   image)
 
 (defun svg-has-image-p (element)
-  (and (clairn.dom:find-element
-        element (lambda (e) (string= (clairn.dom:element-local-name e) "image")))
+  (and (clairn/dom:find-element
+        element (lambda (e) (string= (clairn/dom:element-local-name e) "image")))
        t))
 
 (defun add-svg-file-images (image octets)
   "IMAGE, decoded from the file OCTETS: when that is an SVG file with
 <image> elements and the platform's rasterizer does not draw them, with
 them drawn (only data: URLs: an SVG shown as an image loads nothing)."
-  (when (and image (not (clairn.platform:svg-image-supported-p))
+  (when (and image (not (clairn/platform:svg-image-supported-p))
              (svg-file-with-p octets "<image"))
     (let ((svg (svg-file-element octets)))
       (when svg

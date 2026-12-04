@@ -5,7 +5,6 @@
 ;;;; them again; the embedding API is documented in src/js/api.lisp.
 
 (defpackage :clairn/js
-  (:nicknames :clairn.js)
   (:use)
   (:import-from :clairn/js/float)
   (:import-from :clairn/js/unicode-data)

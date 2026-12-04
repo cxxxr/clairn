@@ -2,7 +2,7 @@
 ;;;; element needs of them: the codec and the duration.
 
 (defpackage :clairn/media/audio
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/media/container #:make-media #:read-be #:media-error)
   (:export #:ogg-p #:parse-ogg #:mp3-p #:parse-mp3 #:wav-p #:parse-wav))
 (in-package :clairn/media/audio)

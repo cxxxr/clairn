@@ -1,7 +1,7 @@
 ;;;; Tests of the embedding API and of modules.
 
 (defpackage :clairn-tests/js/api
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn/js #:call-function #:catching-js-exceptions #:construct #:define-accessor
                           #:define-host-class #:define-method #:delete-property #:evaluate
                           #:evaluate-module #:exception-location #:global-object #:has-property-p

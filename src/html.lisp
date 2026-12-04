@@ -1,10 +1,8 @@
 ;;;; The HTML parser: tokenizer and tree construction (WHATWG HTML Standard),
 ;;;; and the XML parser.  The entry of src/html/, which re-exports the names
-;;;; the other parts use.  The nickname clairn.html is the name the callers
-;;;; have used.
+;;;; the other parts use.
 
 (defpackage :clairn/html
-  (:nicknames :clairn.html)
   (:use)
   (:import-from :clairn/html/parser
                 #:parser #:insert-input #:parser-pause #:parser-write-mark #:parser-document #:parser-scripting #:parser-script-hook

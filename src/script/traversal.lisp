@@ -3,7 +3,7 @@
 ;;;; AbortSignal), and DOMParser / XMLSerializer.
 
 (defpackage :clairn/script/traversal
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*window* #:wdata #:window #:window-document #:window-js)
   (:import-from :clairn/script/binding #:%this #:call-helper #:definterface #:dom-throw
                 #:illegal-invocation #:instance-for #:js-list #:js-type-error #:nan-p #:nullish
@@ -354,11 +354,11 @@
   (let* ((window *window*)
          (url (document-url (window-document window)))
          (document (if (string= type "text/html")
-                       (clairn.html:parse-html markup :url url :shadow-roots nil)
+                       (clairn/html:parse-html markup :url url :shadow-roots nil)
                        ;; an XML document: the report of its error in it (Chrome)
                        (multiple-value-bind (document errors)
-                           (clairn.html:parse-xml markup :url url :content-type type)
-                         (when errors (clairn.html:insert-xml-error-report document errors))
+                           (clairn/html:parse-xml markup :url url :content-type type)
+                         (when errors (clairn/html:insert-xml-error-report document errors))
                          document))))
     (setf (document-content-type document) type)
     (watch-document window document)

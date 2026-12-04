@@ -8,7 +8,7 @@
 ;;;; bit reader and the output, which are put back) only after its last read.
 
 (defpackage :clairn/compress/common
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:export #:decompress-error #:corrupt
            #:crc32 #:crc32-update #:crc32-value #:adler32 #:adler32-update
            #:%make-decoder #:decoder-done-p #:decoder-step #:decoder-format #:decoder-phase

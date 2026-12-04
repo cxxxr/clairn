@@ -19,7 +19,7 @@
 ;;;; the driver (CO-RUN) gives them the exceptions of the resumed code.
 
 (defpackage :clairn/js/compile-resumable
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/types #:*vm* #:+no-slots+ #:clo-env #:code #:code-async #:code-generator
                 #:generator-continuation #:js-generator-p #:js-object-p #:key #:make-js-generator
                 #:obj-shape #:realm #:realm-async-generator-prototype #:realm-generator-prototype

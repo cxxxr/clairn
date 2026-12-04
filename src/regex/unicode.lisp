@@ -4,7 +4,7 @@
 ;;;; increasing order, that neither overlap nor touch.
 
 (defpackage :clairn/regex/unicode
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/regex/unicode-data
                 #:*unicode-sets* #:*unicode-properties* #:*unicode-string-properties*
                 #:*case-upper-data* #:*case-fold-data*)

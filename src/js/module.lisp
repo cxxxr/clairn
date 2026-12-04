@@ -13,7 +13,7 @@
 ;;;; bindings are live.
 
 (defpackage :clairn/js/module
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/unicode #:lisp-string-to-utf16 #:utf16-to-lisp-string)
   (:import-from :clairn/js/lexer #:js-syntax-error)
   (:import-from :clairn/js/parser #:*ps-offsets*)

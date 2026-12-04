@@ -1,7 +1,7 @@
 ;;;; Nodes, elements, collections, attributes, styles.
 
 (defpackage :clairn-tests/script/dom
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/script/support #:js-all)
   (:import-from :clairn/platform)
   (:export #:fonts-available-p))
@@ -148,7 +148,7 @@
 
 (defun fonts-available-p ()
   "False where text cannot be measured (clysm on Node.js, without a canvas)."
-  (handler-case (clairn.platform:open-font '(:sans-serif) 16 400 nil) (error () nil)))
+  (handler-case (clairn/platform:open-font '(:sans-serif) 16 400 nil) (error () nil)))
 
 (deftest computed-styles
   (when (fonts-available-p)

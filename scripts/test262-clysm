@@ -32,7 +32,7 @@ if [ $build = 1 ]; then
   :components ((:file "test262")))
 ASD
   "$CLYSM" build --asd "$root/build/test262-clysm.asd" --asd "$root/clairn.asd" --system test262-clysm \
-    --eval '(clairn.platform:run-main (function clairn.js.test262::main-from-list-file))' \
+    --eval '(clairn/platform:run-main (function clairn.js.test262::main-from-list-file))' \
     -o build/test262.wasm 2>&1 | grep -v '^;' | head -20
 fi
 list=$root/build/test262-clysm-list.txt

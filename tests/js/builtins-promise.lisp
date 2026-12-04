@@ -5,7 +5,7 @@
 ;;;; one test share the global object, and the microtasks run after each.
 
 (defpackage :clairn-tests/js/builtins-promise
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn-tests/js/unicode #:js)
   (:import-from :clairn/js/eval)
   (:import-from :clairn/js/promise)

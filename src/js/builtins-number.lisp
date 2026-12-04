@@ -2,7 +2,7 @@
 ;;;; parseFloat, isNaN, isFinite) and on URIs (encodeURI..., escape, unescape).
 
 (defpackage :clairn/js/builtins-number
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:+-infinity+ #:+infinity+ #:+nan+ #:finite-p #:infinite-p
                 #:make-double-from-bits #:minus-zero-p #:nan-p)
   (:import-from :clairn/js/numconv #:%integer-to-decimal-string #:%shortest-digits

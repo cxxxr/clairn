@@ -1,4 +1,4 @@
-;;;; The XML parser: XML 1.0 with Namespaces, into a CLAIRN.DOM document.
+;;;; The XML parser: XML 1.0 with Namespaces, into a CLAIRN/DOM document.
 ;;;;
 ;;;; For XHTML, SVG and other XML documents, and DOMParser.  It is not
 ;;;; validating: of the DTD only the internal subset's general entities are
@@ -11,8 +11,8 @@
 ;;;; elements (no recursion).
 
 (defpackage :clairn/html/xml
-  (:use :cl :clairn.util)
-  (:import-from :clairn.dom #:node #:node-first-child #:node-last-child #:node-plist #:document
+  (:use :cl :clairn/util)
+  (:import-from :clairn/dom #:node #:node-first-child #:node-last-child #:node-plist #:document
                 #:make-document #:document-content-type #:document-element #:make-doctype
                 #:element #:make-element #:element-local-name #:element-namespace #:element-prefix
                 #:element-template-content #:text #:text-p #:make-text #:text-data
@@ -28,7 +28,7 @@
     ("http://www.w3.org/1999/xlink" . :xlink)
     ("http://www.w3.org/XML/1998/namespace" . :xml)
     ("http://www.w3.org/2000/xmlns/" . :xmlns))
-  "The namespaces that CLAIRN.DOM names by a keyword.")
+  "The namespaces that CLAIRN/DOM names by a keyword.")
 
 (defun xml-namespace-from-uri (uri)
   "The DOM namespace of URI: a keyword, the string itself, or NIL for none."
@@ -464,7 +464,7 @@ not, for an empty-element tag)."
               (incf (xp-pos p) 9)
               (let ((node (make-text (xp-document p)
                                      (xp-skip-past p "]]>" "CData section not finished"))))
-                (setf (clairn.dom::text-cdata node) t)
+                (setf (clairn/dom::text-cdata node) t)
                 (append-child (xp-parent p) node)))
              ((xp-looking-at p "<!DOCTYPE")
               (when (or (xp-open p) (document-element (xp-document p)))

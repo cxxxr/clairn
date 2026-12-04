@@ -3,8 +3,8 @@
 ;;;; system of the package clairn-app/tabs is app/tabs.lisp.  The system
 ;;;; clairn/app (clairn.asd) depends on them; load that one.
 
-;;; clairn.asd names the systems of the packages of the core (clairn.util,
-;;; clairn.browser...) that the files use.
+;;; clairn.asd names the systems of the packages of the core (clairn/util,
+;;; clairn/browser...) that the files use.
 (find-system "clairn" nil)
 
 (defsystem "clairn-app"

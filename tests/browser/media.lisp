@@ -3,7 +3,7 @@
 ;;;; stacking.lisp).
 
 (defpackage :clairn-tests/browser/media
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/browser/window #:browser-js #:open-test-browser #:page-pixel)
   (:import-from :clairn/browser)
   (:import-from :clairn/canvas)
@@ -60,8 +60,8 @@
 (defun media-data-url (name type)
   "tests/data/media/NAME as a data: URL."
   (format nil "data:~A;base64,~A" type
-          (clairn.canvas:base64-encode
-           (clairn.platform:read-file-octets (concatenate 'string "tests/data/media/" name)))))
+          (clairn/canvas:base64-encode
+           (clairn/platform:read-file-octets (concatenate 'string "tests/data/media/" name)))))
 
 (deftest video-takes-the-size-of-its-video
   ;; before the metadata: 300x150 without a ratio; then the video's size
@@ -102,10 +102,10 @@
     ;; the codec name of white.webm is padded with a zero octet
     (browser-js browser (format nil "b.insertAdjacentHTML('afterend', \"<video src='~A'></video>\"); 'x'"
                                 (media-data-url "white.webm" "video/webm")))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is (pixel-near-p (page-pixel browser 150 300) 255 255 255))
     (browser-js browser "b.currentTime = 0.1; 'x'")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is (pixel-near-p (page-pixel browser 50 150) 255 0 0))))
 
 (deftest video-follows-a-change-of-its-size
@@ -117,15 +117,15 @@
                    (format nil "<style>body { margin: 0 } video { display: block }</style>
 <video id=v src='~A'></video>
 <script>var resizes = 0; v.addEventListener('resize', () => resizes++);</script>" webm))))
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "400x300 400x300 1"
               (browser-js browser "var r = v.getBoundingClientRect(); [v.videoWidth + 'x' + v.videoHeight, r.width + 'x' + r.height, resizes].join(' ')"))
     (browser-js browser "v.currentTime = 3; 'x'")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "200x150 200x150 2"
               (browser-js browser "var r = v.getBoundingClientRect(); [v.videoWidth + 'x' + v.videoHeight, r.width + 'x' + r.height, resizes].join(' ')"))
     ;; and back at the start
     (browser-js browser "v.currentTime = 0; 'x'")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "400x300 400x300 3"
               (browser-js browser "var r = v.getBoundingClientRect(); [v.videoWidth + 'x' + v.videoHeight, r.width + 'x' + r.height, resizes].join(' ')"))))

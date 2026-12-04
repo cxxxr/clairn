@@ -3,7 +3,7 @@
 ;;;; which needs the fonts of the host canvas.
 
 (defpackage :clairn-tests/browser/small-caps
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/browser/cjk-spacing #:span-box)
   (:import-from :clairn-tests/browser/window #:open-test-browser))
 

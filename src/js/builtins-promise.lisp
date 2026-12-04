@@ -9,7 +9,7 @@
 ;;;; function object at all.
 
 (defpackage :clairn/js/builtins-promise
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/types #:*realm* #:*symbol-species* #:*symbol-to-string-tag*
                 #:+attr-configurable+ #:+attr-hidden+ #:intrinsic #:js-object-p #:js-promise-p
                 #:key #:realm #:realm-aggregate-error-prototype #:realm-promise-constructor

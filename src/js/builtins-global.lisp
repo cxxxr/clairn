@@ -1,7 +1,7 @@
 ;;;; Built-ins: the global object's own functions and the default console.
 
 (defpackage :clairn/js/builtins-global
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:+infinity+ #:+nan+)
   (:import-from :clairn/js/unicode #:utf16-to-lisp-string)
   (:import-from :clairn/js/types #:*realm* #:+attr-accessor+ #:+attr-enumerable+ #:+attr-hidden+

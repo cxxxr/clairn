@@ -14,7 +14,7 @@ run() {
     --eval '(setf sb-impl::*default-external-format* :utf-8)' \
     --load "$here/sbcl-load.lisp" \
     --eval "(let ((*standard-output* (make-broadcast-stream))) (ql:quickload \"$system\" :silent t))" \
-    --eval "(clairn.test:run-tests-and-exit $1)"
+    --eval "(clairn/test:run-tests-and-exit $1)"
 }
 if [ "$jobs" -le 1 ]; then
   run "" ; exit $?

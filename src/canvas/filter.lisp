@@ -4,10 +4,10 @@
 ;;;; the clip).  The color filters work in sRGB, as Chrome's do.
 
 (defpackage :clairn/canvas/filter
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/canvas/raster #:div255 #:color-paint #:mask #:make-mask #:mask-x #:mask-y
                 #:mask-width #:mask-height #:mask-data #:blur-mask)
-  (:import-from :clairn.css)
+  (:import-from :clairn/css)
   (:export #:parse-canvas-filter #:filtered-mask))
 (in-package :clairn/canvas/filter)
 
@@ -18,7 +18,7 @@
   (let ((length (handler-case (clairn/css/values::parse-length value allow-negative) (error () nil))))
     (and length
          (let ((px (let ((clairn/css/values::*em* em) (clairn/css/values::*rem* 16d0))
-                     (handler-case (clairn.css:compute-length length) (error () nil)))))
+                     (handler-case (clairn/css:compute-length length) (error () nil)))))
            (and (realp px) (or allow-negative (>= px 0)) (coerce px 'double-float))))))
 
 (defun filter-amount (value)
@@ -117,7 +117,7 @@ matrix of the color, (:linear slope intercept) of the color channels,
                           (when (and color (eq color :after)) (setf ok nil))
                           (push length lengths))
                          ((and (null color) (not (eq color :after)))
-                          (let ((c (handler-case (clairn.css:parse-color a) (error () nil))))
+                          (let ((c (handler-case (clairn/css:parse-color a) (error () nil))))
                             (cond ((eq c :currentcolor) (setf c (clairn/css/values::make-color 0 0 0 1)))
                                   ((not (clairn/css/values::color-p c)) (setf ok nil c nil)))
                             ;; a color after the lengths ends them
@@ -136,7 +136,7 @@ matrix of the color, (:linear slope intercept) of the color channels,
 (defun parse-canvas-filter (string em)
   "The filter STRING as a list of steps (NIL for none), and true when it
 is one (else the filter does not change)."
-  (let ((values (remove :ws (handler-case (clairn.css:component-values-from-string string)
+  (let ((values (remove :ws (handler-case (clairn/css:component-values-from-string string)
                               (error () nil)))))
     (cond ((null values) (values nil nil))
           ((and (null (cdr values)) (clairn/css/syntax::ident-is (first values) "none"))

@@ -2,7 +2,7 @@
 ;;;; implicit grid, placement, the track sizing algorithm, alignment.
 
 (defpackage :clairn/layout/grid
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/layout/box #:box #:box-baseline #:box-border-bottom #:box-border-left
                 #:box-border-right #:box-border-top #:box-children #:box-content-x #:box-content-y
                 #:box-height #:box-kind #:box-lines #:box-margin-bottom #:box-margin-left

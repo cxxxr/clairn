@@ -2,7 +2,7 @@
 ;;;; platform): faces with a unicode-range.
 
 (defpackage :clairn-tests/browser/fonts
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/browser/window)
   (:import-from :clairn/browser/fonts)
   (:import-from :clairn/platform)
@@ -52,7 +52,7 @@
   ;; shaped by the color emoji font into one glyph, as wide as one emoji,
   ;; and a line does not break inside them; U+2764 without VS16 is text
   (when (clairn/platform/sbcl-font::emoji-char
-         (clairn.platform::open-font '("sans-serif") 16d0 400 nil) #x1F600)
+         (clairn/platform::open-font '("sans-serif") 16d0 400 nil) #x1F600)
     (let ((browser (clairn-tests/browser/window::open-test-browser
                     (concatenate
                      'string
@@ -74,9 +74,9 @@
                     browser "Math.round(narrow.getBoundingClientRect().height / document.querySelector('span').getBoundingClientRect().height)"))
             (heart (clairn-tests/browser/window::browser-js
                     browser "heart.getBoundingClientRect().width < document.querySelector('span').getBoundingClientRect().width")))
-        (is (= 1 (length (remove-duplicates (clairn.util:split-string widths #\Space)
+        (is (= 1 (length (remove-duplicates (clairn/util:split-string widths #\Space)
                                             :test #'string=))))
-        (is-equal 8 (length (clairn.util:split-string widths #\Space)))
+        (is-equal 8 (length (clairn/util:split-string widths #\Space)))
         (is-equal "3" lines)
         (is-equal "true" heart)))))
 

@@ -4,7 +4,7 @@
 ;;;; program only.
 
 (defpackage :clairn-tests/browser/native-element
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn/browser #:browser-document #:browser-draw #:browser-event #:browser-page
                                #:browser-settle #:browser-show-document #:browser-window-of-page
                                #:make-blank-document #:make-browser #:native-element-font
@@ -50,24 +50,24 @@
   (let ((browser (make-browser :width 400 :height 300))
         (document (make-blank-document)))
     (browser-show-document browser document :app-sheets (list sheet))
-    (clairn.script:with-window ((browser-window-of-page browser))
-      (clairn/script/element::set-inner-html (clairn.dom:document-body document) html))
+    (clairn/script:with-window ((browser-window-of-page browser))
+      (clairn/script/element::set-inner-html (clairn/dom:document-body document) html))
     (browser-settle browser)
     browser))
 
 (defun by-id (browser id)
-  (clairn.dom:get-element-by-id (browser-document browser) id))
+  (clairn/dom:get-element-by-id (browser-document browser) id))
 
 (defun draw (browser)
-  (let ((canvas (clairn.platform:make-canvas 400 300)))
+  (let ((canvas (clairn/platform:make-canvas 400 300)))
     (browser-draw browser canvas)
     canvas))
 
 (defun rgb-at (canvas x y)
-  (logand (aref (clairn.platform:canvas-pixels canvas) (+ (* y 400) x)) #xffffff))
+  (logand (aref (clairn/platform:canvas-pixels canvas) (+ (* y 400) x)) #xffffff))
 
 (defun rect-of (element)
-  (mapcar #'round (multiple-value-list (clairn.layout:element-rect element))))
+  (mapcar #'round (multiple-value-list (clairn/layout:element-rect element))))
 
 (defun timing-count (browser name)
   (car (getf (clairn/browser/scripting::page-timings (browser-page browser)) name '(0))))
@@ -88,12 +88,12 @@
     (is-equal '(10 10 132 92) (rect-of element))
     (is-equal '(120d0 80d0) (first (swatch-sizes swatch)))
     ;; its children have no boxes
-    (is (null (clairn.dom:element-box (clairn.dom:first-element-child element))))
+    (is (null (clairn/dom:element-box (clairn/dom:first-element-child element))))
     (is-equal 112 (second (rect-of (by-id browser "after"))))
     ;; an ordinary element again
     (detach-native-element element)
     (browser-settle browser)
-    (is (clairn.dom:element-box (clairn.dom:first-element-child element)))))
+    (is (clairn/dom:element-box (clairn/dom:first-element-child element)))))
 
 #-(and clysm (not clysm-native))
 (deftest native-element-has-the-size-its-object-says
@@ -190,9 +190,9 @@
     (is-equal '(:blur) (first (swatch-events swatch)))
     ;; the keys are then the page's: they reach the input
     (browser-event browser (list :text "z"))
-    (is-equal "z" (clairn.script:control-value (by-id browser "field")))))
+    (is-equal "z" (clairn/script:control-value (by-id browser "field")))))
 
-(defmethod clairn.native-element:native-caret-rect ((swatch swatch))
+(defmethod clairn/native-element:native-caret-rect ((swatch swatch))
   (and (swatch-take swatch) (list 7 3 1 12)))
 
 (deftest native-element-gets-the-text-composed
@@ -211,7 +211,7 @@
     (browser-event browser (list :text "か"))
     (is-equal '((:text-editing "か" 1 0) (:text-editing "" 0 0) (:text "か"))
               (reverse (swatch-events swatch)))
-    (multiple-value-bind (x y) (clairn.layout:element-rect element)
+    (multiple-value-bind (x y) (clairn/layout:element-rect element)
       ;; (the content box: inside a border of 2px and a padding of 4px)
       (is-equal (list (round (+ x 6 7)) (round (+ y 6 3)) 1 12)
                 (clairn/browser/window::text-input-caret browser)))))
@@ -227,11 +227,11 @@
     (browser-event browser (list :mouse-down 30 40 1))
     (browser-event browser (list :mouse-up 30 40 1))
     (is (eq element (native-focused-element browser)))
-    (let ((clairn.script:*window* (browser-window-of-page browser)))
+    (let ((clairn/script:*window* (browser-window-of-page browser)))
       (clairn/script/interaction::focus-element-1 (by-id browser "field")))
     (is (null (native-focused-element browser)))
     (browser-event browser (list :text "z"))
-    (is-equal "z" (clairn.script:control-value (by-id browser "field")))))
+    (is-equal "z" (clairn/script:control-value (by-id browser "field")))))
 
 (deftest native-element-focused-by-the-program
   ;; ((setf native-focused-element): as a press, without one; the field
@@ -246,16 +246,16 @@
     (attach-native-element element swatch)
     (attach-native-element other swatch-2)
     (browser-settle browser)
-    (clairn.script:focus-element window (by-id browser "field"))
-    (clairn.script:add-lisp-listener window (by-id browser "field") "blur"
+    (clairn/script:focus-element window (by-id browser "field"))
+    (clairn/script:add-lisp-listener window (by-id browser "field") "blur"
                                      (lambda (event) (declare (ignore event)) (incf blurs)))
     (is (eq element (setf (native-focused-element browser) element)))
     (is (eq element (native-focused-element browser)))
-    (is (null (clairn.script:focused-element window)))
+    (is (null (clairn/script:focused-element window)))
     (is-equal 1 blurs)
     (browser-event browser (list :text "a"))
     (is-equal '((:text "a") (:focus)) (swatch-events swatch))
-    (is-equal "" (clairn.script:control-value (by-id browser "field")))
+    (is-equal "" (clairn/script:control-value (by-id browser "field")))
     ;; (again: nothing happens)
     (setf (native-focused-element browser) element)
     (is-equal '((:text "a") (:focus)) (swatch-events swatch))
@@ -282,7 +282,7 @@
          (clicks 0))
     (attach-native-element element swatch)
     (browser-settle browser)
-    (clairn.script:add-lisp-listener (browser-window-of-page browser) element "click"
+    (clairn/script:add-lisp-listener (browser-window-of-page browser) element "click"
                                      (lambda (event) (declare (ignore event)) (incf clicks)))
     (browser-event browser (list :mouse-down 30 40 1))
     (browser-event browser (list :mouse-up 30 40 1))
@@ -309,7 +309,7 @@
     (browser-settle browser)
     ;; (the line at y 240: the rectangle at 5, 245)
     (is-equal #xff0000 (rgb-at (draw browser) 10 246))
-    (let ((items (clairn.browser:page-display-list (browser-page browser)))
+    (let ((items (clairn/browser:page-display-list (browser-page browser)))
           (layouts (timing-count browser :layout))
           (paints (timing-count browser :paint))
           (painted (swatch-paints swatch)))
@@ -326,17 +326,17 @@
       (is-equal (+ paints 2) (timing-count browser :paint))
       (is-equal #x0000ff (rgb-at (draw browser) 10 246))
       ;; the other lines painted what they had painted: the same items
-      (let ((new (clairn.browser:page-display-list (browser-page browser)))
+      (let ((new (clairn/browser:page-display-list (browser-page browser)))
             (texts (remove-if-not (lambda (item) (eq (svref item 0) :text)) items)))
         (is (= 39 (length texts)))
         (is (every (lambda (item) (find item new :test #'eq)) texts))))))
 
-;;; native-element-font is clairn.native-element's (a program that depends on
-;;; clairn/native-element only uses it), with its old name in clairn.browser.
+;;; native-element-font is clairn/native-element's (a program that depends on
+;;; clairn/native-element only uses it), with its old name in clairn/browser.
 (deftest native-element-font-is-in-native-element
   (is (eq 'native-element-font
-          (find-symbol "NATIVE-ELEMENT-FONT" "CLAIRN.NATIVE-ELEMENT")))
-  (is (eq :external (nth-value 1 (find-symbol "NATIVE-ELEMENT-FONT" "CLAIRN.NATIVE-ELEMENT")))))
+          (find-symbol "NATIVE-ELEMENT-FONT" "CLAIRN/NATIVE-ELEMENT")))
+  (is (eq :external (nth-value 1 (find-symbol "NATIVE-ELEMENT-FONT" "CLAIRN/NATIVE-ELEMENT")))))
 
 ;;; An object that writes "MMMM" with a font, and keeps its width.
 (defstruct label font width)
@@ -357,7 +357,7 @@
     (browser-settle browser)
     (let ((width (label-width object)))
       (is (< 30 width 70))
-      (is-equal 20d0 (clairn.platform:font-size font))
+      (is-equal 20d0 (clairn/platform:font-size font))
       ;; (some ink of the glyphs within their run)
       (let ((canvas (draw browser)))
         (is (loop for x from 0 below (ceiling width)

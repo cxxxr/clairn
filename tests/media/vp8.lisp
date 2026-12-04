@@ -4,7 +4,7 @@
 ;;;; made of it, so the decoder has to match libvpx to the bit.
 
 (defpackage :clairn-tests/media/vp8
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn-tests/media/demux #:media-file)
   (:import-from :clairn/media #:media-frames)
   (:import-from :clairn/platform #:read-file-octets)
@@ -24,11 +24,11 @@
   "The decoded frames of a WebM file, as lists (rgba width height)."
   (let* ((m (media-file name))
          (data (clairn/media/container::media-data m))
-         (decoder (clairn.media:make-vp8-decoder)))
+         (decoder (clairn/media:make-vp8-decoder)))
     (map 'list (lambda (frame)
                  (let ((start (clairn/media/container::frame-offset frame)))
                    (multiple-value-list
-                    (clairn.media:vp8-decode-frame
+                    (clairn/media:vp8-decode-frame
                      decoder data :start start
                                   :end (+ start (clairn/media/container::frame-size frame))))))
          (media-frames m))))
@@ -103,10 +103,10 @@
 
 (deftest vp8-matches-libvpx
   (let* ((octets (read-file-octets "tests/data/media/vp8-170x126.ivf"))
-         (decoder (clairn.media:make-vp8-decoder))
+         (decoder (clairn/media:make-vp8-decoder))
          (sums (loop for (start . end) in (ivf-frames octets)
                      collect (multiple-value-bind (rgba w h)
-                                 (clairn.media:vp8-decode-frame decoder octets :start start :end end)
+                                 (clairn/media:vp8-decode-frame decoder octets :start start :end end)
                                (is-equal (list (* 170 126 4) 170 126) (list (length rgba) w h))
                                (vp8-planes-sum decoder)))))
     (is-equal 30 (length sums))
@@ -118,9 +118,9 @@
          (frames (ivf-frames octets)))
     (is-equal '(170 126)
               (multiple-value-list
-               (clairn.media:vp8-key-frame-size octets :start (car (first frames))
+               (clairn/media:vp8-key-frame-size octets :start (car (first frames))
                                                        :end (cdr (first frames)))))
-    (is (null (clairn.media:vp8-key-frame-size octets :start (car (second frames))
+    (is (null (clairn/media:vp8-key-frame-size octets :start (car (second frames))
                                                       :end (cdr (second frames)))))))
 
 (deftest vp8-frame-size-limit
@@ -130,13 +130,13 @@
          (frame (first (ivf-frames octets)))
          (data (subseq octets (car frame) (cdr frame))))
     (setf (aref data 6) #xFF (aref data 7) #x3F (aref data 8) #xFF (aref data 9) #x3F)
-    (is (> (* 16383 16383) clairn.media:+vp8-max-pixels+))
-    (is (handler-case (progn (clairn.media:vp8-decode-frame (clairn.media:make-vp8-decoder) data) nil)
+    (is (> (* 16383 16383) clairn/media:+vp8-max-pixels+))
+    (is (handler-case (progn (clairn/media:vp8-decode-frame (clairn/media:make-vp8-decoder) data) nil)
           (clairn/media/vp8:vp8-error (e) (search "too large" (princ-to-string e)))))))
 
 (deftest vp8-bad-data
   (flet ((fails-p (octets)
-           (handler-case (progn (clairn.media:vp8-decode-frame (clairn.media:make-vp8-decoder) octets)
+           (handler-case (progn (clairn/media:vp8-decode-frame (clairn/media:make-vp8-decoder) octets)
                                 nil)
              (error () t))))
     (is (fails-p (make-array 2 :element-type '(unsigned-byte 8) :initial-element 0)))

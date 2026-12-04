@@ -3,7 +3,7 @@
 ;;;; picture; on clysm the host draws it (and the tests have no canvas).
 
 (defpackage :clairn-tests/browser/svg-text
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/browser/window)
   (:import-from :clairn/browser/media)
   (:import-from :clairn/browser/svg-filter)
@@ -26,16 +26,16 @@
 </g></svg>")
 
 (defun badge-image ()
-  (let ((octets (clairn.util:string-to-utf8 +badge+)))
-    (clairn/browser/svg-text::add-svg-file-text (clairn.platform:decode-image octets) octets)))
+  (let ((octets (clairn/util:string-to-utf8 +badge+)))
+    (clairn/browser/svg-text::add-svg-file-text (clairn/platform:decode-image octets) octets)))
 
 (defun dark-columns (image)
   "The columns of IMAGE (#xAARRGGBB) with a dark pixel, and the rows."
   (let ((columns '()) (rows '())
-        (w (clairn.platform:image-width image)))
-    (dotimes (y (clairn.platform:image-height image))
+        (w (clairn/platform:image-width image)))
+    (dotimes (y (clairn/platform:image-height image))
       (dotimes (x w)
-        (when (< (ldb (byte 8 8) (aref (clairn.platform:image-data image) (+ (* y w) x))) 128)
+        (when (< (ldb (byte 8 8) (aref (clairn/platform:image-data image) (+ (* y w) x))) 128)
           (pushnew x columns)
           (pushnew y rows))))
     (values columns rows)))
@@ -44,8 +44,8 @@
 (deftest svg-text-in-a-scaled-group
   (let ((image (badge-image)))
     (is image)
-    (is-equal '(100 20) (list (clairn.platform:image-width image)
-                              (clairn.platform:image-height image)))
+    (is-equal '(100 20) (list (clairn/platform:image-width image)
+                              (clairn/platform:image-height image)))
     (multiple-value-bind (columns rows) (dark-columns image)
       ;; "Hi" is drawn 20 px long (textLength), centered on x = 50, on the
       ;; baseline y = 14 at 11 px
@@ -62,12 +62,12 @@
   ;; without SDL3_image an image is not decoded (NIL, a broken image); the
   ;; call failed with the error of the foreign library, and the later
   ;; images failed without telling why
-  (let ((octets (clairn.util:string-to-utf8 +badge+)))
-    (is (clairn.platform:image-decoder-available-p))
+  (let ((octets (clairn/util:string-to-utf8 +badge+)))
+    (is (clairn/platform:image-decoder-available-p))
     (let ((clairn/platform/sbcl-canvas::*sdl-image-loaded* :no))
-      (is (not (clairn.platform:image-decoder-available-p)))
-      (is (null (clairn.platform:decode-image octets)))
-      (is (null (clairn.platform:decode-svg octets 100 20))))))
+      (is (not (clairn/platform:image-decoder-available-p)))
+      (is (null (clairn/platform:decode-image octets)))
+      (is (null (clairn/platform:decode-svg octets 100 20))))))
 
 #-(and clysm (not clysm-native))
 (deftest svg-text-attributes
@@ -161,14 +161,14 @@
 (deftest nested-svg-viewports-in-svg-files
   ;; an SVG file with a nested <svg>: the rasterizer read the nested
   ;; viewBox as the root's and drew nothing after it
-  (let* ((octets (clairn.util:string-to-utf8
+  (let* ((octets (clairn/util:string-to-utf8
                   "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"><svg x=\"25\" y=\"25\" width=\"50\" height=\"50\" viewBox=\"0 0 10 10\"><rect x=\"-5\" y=\"-5\" width=\"20\" height=\"20\" fill=\"blue\"/></svg><rect x=\"40\" y=\"40\" width=\"20\" height=\"20\" fill=\"red\"/></svg>"))
          (image (clairn/browser/media::svg-file-viewports-image octets)))
     (is image)
     (when image
-      (flet ((pixel (x y) (logand (aref (clairn.platform:image-data image) (+ (* y 100) x))
+      (flet ((pixel (x y) (logand (aref (clairn/platform:image-data image) (+ (* y 100) x))
                                   #xffffffff)))
-        (is-equal 100 (clairn.platform:image-width image))
+        (is-equal 100 (clairn/platform:image-width image))
         (is-equal 0 (ldb (byte 8 24) (pixel 10 10)))
         (is-equal #xff0000ff (pixel 30 30))
         (is-equal #xff0000ff (pixel 70 70))
@@ -189,26 +189,26 @@
 
 (defun svg-file-image (markup)
   "The picture of the SVG file MARKUP, as the loader makes it."
-  (let ((octets (clairn.util:string-to-utf8
-                 (clairn.util:concat "<svg xmlns=\"http://www.w3.org/2000/svg\" " markup))))
+  (let ((octets (clairn/util:string-to-utf8
+                 (clairn/util:concat "<svg xmlns=\"http://www.w3.org/2000/svg\" " markup))))
     (clairn/browser/svg-text::add-svg-file-text
      (clairn/browser/svg-image::add-svg-file-images
       (or (clairn/browser/media::svg-file-viewports-image octets)
-          (clairn.platform:decode-image (clairn/browser/media::expand-svg-file octets)))
+          (clairn/platform:decode-image (clairn/browser/media::expand-svg-file octets)))
       octets)
      octets)))
 
 (defun image-pixel (image x y)
-  (logand (aref (clairn.platform:image-data image)
-                (+ (* y (clairn.platform:image-width image)) x))
+  (logand (aref (clairn/platform:image-data image)
+                (+ (* y (clairn/platform:image-width image)) x))
           #xffffffff))
 
 (defun inked-box (image &optional (test (lambda (p) (< (ldb (byte 8 8) p) 128))))
   "The box (x0 y0 x1 y1) of the opaque pixels of IMAGE that pass TEST (dark
 ones), with how many there are; NIL when there are none."
   (let ((x0 nil) (y0 nil) (x1 0) (y1 0) (count 0)
-        (w (clairn.platform:image-width image)))
-    (dotimes (y (clairn.platform:image-height image))
+        (w (clairn/platform:image-width image)))
+    (dotimes (y (clairn/platform:image-height image))
       (dotimes (x w)
         (let ((p (image-pixel image x y)))
           (when (and (> (ldb (byte 8 24) p) 128) (funcall test p))
@@ -226,10 +226,10 @@ ones), with how many there are; NIL when there are none."
 (deftest svg-text-position-lists
   ;; x="10 40 70" places each character (the text was not drawn: the list
   ;; was not a length); rotate's last value is for the rest
-  (let* ((doc (clairn.html:parse-html
+  (let* ((doc (clairn/html:parse-html
                "<!DOCTYPE html><svg><text x='10 40 70' y='20 30' dy='0 0 5' rotate='0 90'>ABCD</text></svg>"))
-         (text (clairn.dom:find-element
-                doc (lambda (e) (string= (clairn.dom:element-local-name e) "text"))))
+         (text (clairn/dom:find-element
+                doc (lambda (e) (string= (clairn/dom:element-local-name e) "text"))))
          (glyphs (clairn/browser/svg-text::svg-text-glyphs text (clairn/browser/svg-text::make-svg-text-style))))
     (clairn/browser/svg-text::svg-measure-glyphs glyphs)
     (clairn/browser/svg-text::svg-layout-glyphs glyphs)

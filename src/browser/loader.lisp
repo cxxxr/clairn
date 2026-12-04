@@ -2,7 +2,7 @@
 ;;;; and compute styles.
 
 (defpackage :clairn/browser/loader
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/css)
   (:import-from :clairn/dom)
   (:import-from :clairn/encoding)
@@ -48,7 +48,7 @@
 (defstruct page
   url                        ; the URL of the document (after redirects)
   document
-  engine                     ; the clairn.css style engine
+  engine                     ; the clairn/css style engine
   response
   encoding
   (width 1280)
@@ -56,7 +56,7 @@
   (scripting nil)
   (data nil)                 ; a plist for other modules
   ;; -- scripting
-  (window nil)               ; the clairn.script window, when scripts run
+  (window nil)               ; the clairn/script window, when scripts run
   (loop nil)                 ; its event loop
   (sheets-dirty nil)         ; the set of style sheets changed
   (style-dirty nil)          ; styles must be computed again
@@ -71,10 +71,10 @@
 
 (defvar *log-fetches* nil "When true, each fetched URL is written to *error-output*.")
 
-(defvar *plain-user-agent* clairn.net:*user-agent*
+(defvar *plain-user-agent* clairn/net:*user-agent*
   "The User-Agent header for pages whose scripts do not run.")
 
-(defvar *script-user-agent* (clairn.script:host-user-agent (clairn.script:make-host))
+(defvar *script-user-agent* (clairn/script:host-user-agent (clairn/script:make-host))
   "The User-Agent header for pages whose scripts run: what navigator.userAgent says.")
 
 ;;; ---- resources
@@ -87,55 +87,55 @@
 (defun fetch-resource (url &key referrer headers site-for-cookies (destination :document))
   "The response for URL (a string or URL), from the cache when there.
 NIL when the request fails.  HEADERS (an alist) are sent and are part of the key.
-REFERRER and DESTINATION are as for clairn.net:fetch.  SITE-FOR-COOKIES is as
-for clairn.net:fetch (part of the key when of another site)."
-  (let* ((url (if (stringp url) (clairn.url:parse-url url) url))
-         (key (and url (clairn.url:url-string url :fragment nil))))
+REFERRER and DESTINATION are as for clairn/net:fetch.  SITE-FOR-COOKIES is as
+for clairn/net:fetch (part of the key when of another site)."
+  (let* ((url (if (stringp url) (clairn/url:parse-url url) url))
+         (key (and url (clairn/url:url-string url :fragment nil))))
     (when (and key headers)
       (dolist (header headers)
         (setf key (concat key " " (car header) ":" (cdr header)))))
-    (when (and key (clairn.net:cross-site-p url site-for-cookies))
+    (when (and key (clairn/net:cross-site-p url site-for-cookies))
       (setf key (concat key " cross-site:" (if (eq site-for-cookies :opaque)
                                                "opaque"
-                                               (clairn.url:url-origin
+                                               (clairn/url:url-origin
                                                 (clairn/net/fetch::as-url site-for-cookies))))))
     (and url
-         (or (clairn.platform:with-global-lock (gethash key *resource-cache*))
+         (or (clairn/platform:with-global-lock (gethash key *resource-cache*))
              (let ((response
                      (handler-case
                          (progn
                            (when *log-fetches*
                              (format *error-output* "~&; fetch ~A~%" key))
-                           (clairn.net:fetch url :referrer referrer :headers headers
+                           (clairn/net:fetch url :referrer referrer :headers headers
                                                     :site-for-cookies site-for-cookies
                                                     :destination destination))
                        (error (e)
                          (when *log-fetches*
                            (format *error-output* "~&; fetch failed ~A: ~A~%" key e))
                          nil))))
-               (when (and response (< (clairn.net:response-status response) 400)
+               (when (and response (< (clairn/net:response-status response) 400)
                           ;; (a blob: URL can be revoked)
-                          (string/= (clairn.url:url-scheme url) "blob"))
-                 (clairn.platform:with-global-lock
+                          (string/= (clairn/url:url-scheme url) "blob"))
+                 (clairn/platform:with-global-lock
                    (setf (gethash key *resource-cache*) response)))
                response)))))
 
 ;;; The subresources of a document that a service worker controls (its
 ;;; style sheets, images and fonts) go to the fetch event of the worker
-;;; first (clairn.script:service-worker-subresource-response), in the main
+;;; first (clairn/script:service-worker-subresource-response), in the main
 ;;; flow; the response that the worker gives is the document's own (not
 ;;; in *RESOURCE-CACHE*), each URL asked once.  The document knows the
 ;;; window it is shown in from :CLIENT-WINDOW of its plist.
 
 (defun note-client-window (document window)
   "DOCUMENT is shown in the script WINDOW (whose controller its subresources go to)."
-  (setf (getf (clairn.dom:node-plist document) :client-window) window))
+  (setf (getf (clairn/dom:node-plist document) :client-window) window))
 
 (defun cors-request-mode (element)
   "The mode and credentials mode of the request of ELEMENT's resource (an
 img, a link): by its crossorigin attribute, as HTML's CORS settings."
-  (let ((value (and element (clairn.dom:element-p element)
-                    (clairn.dom:get-attribute element "crossorigin"))))
+  (let ((value (and element (clairn/dom:element-p element)
+                    (clairn/dom:get-attribute element "crossorigin"))))
     (cond ((null value) (values "no-cors" "include"))
           ((string= (ascii-downcase value) "use-credentials") (values "cors" "include"))
           (t (values "cors" "same-origin")))))
@@ -147,13 +147,13 @@ img, a link): by its crossorigin attribute, as HTML's CORS settings."
 response (NIL for a network error) and T; else NIL and NIL (the request
 goes to the network).  The mode is that of ELEMENT's crossorigin, or MODE
 and CREDENTIALS.  In the main flow only."
-  (let* ((window (and document (getf (clairn.dom:node-plist document) :client-window)))
-         (url (if (stringp url) (clairn.url:parse-url url) url))
-         (key (and window url (clairn.url:url-string url :fragment nil))))
-    (unless (and key (member (clairn.url:url-scheme url) '("http" "https") :test #'string=))
+  (let* ((window (and document (getf (clairn/dom:node-plist document) :client-window)))
+         (url (if (stringp url) (clairn/url:parse-url url) url))
+         (key (and window url (clairn/url:url-string url :fragment nil))))
+    (unless (and key (member (clairn/url:url-scheme url) '("http" "https") :test #'string=))
       (return-from controlled-response (values nil nil)))
-    (let* ((table (or (getf (clairn.dom:node-plist document) :controlled-responses)
-                      (setf (getf (clairn.dom:node-plist document) :controlled-responses)
+    (let* ((table (or (getf (clairn/dom:node-plist document) :controlled-responses)
+                      (setf (getf (clairn/dom:node-plist document) :controlled-responses)
                             (make-hash-table :test 'equal))))
            (known (gethash key table)))
       (when known
@@ -163,22 +163,22 @@ and CREDENTIALS.  In the main flow only."
             (:error (values nil t))
             (t (values known t)))))
       (multiple-value-bind (element-mode element-credentials) (cors-request-mode element)
-        (let* ((result (clairn.script:service-worker-subresource-response
+        (let* ((result (clairn/script:service-worker-subresource-response
                         window key :destination destination
                                    :mode (if mode-p mode element-mode)
                                    :credentials (or credentials element-credentials)
                                    :referrer referrer
-                                   :integrity (or (and element (clairn.dom:element-p element)
-                                                       (clairn.dom:get-attribute element "integrity"))
+                                   :integrity (or (and element (clairn/dom:element-p element)
+                                                       (clairn/dom:get-attribute element "integrity"))
                                                   "")))
                (response (and (consp result)
                               (destructuring-bind (status reason headers body final &rest more)
                                   result
                                 (declare (ignore more))
-                                (clairn.net:make-response
+                                (clairn/net:make-response
                                  :status status :reason reason :headers headers
                                  :body (or body (make-octets 0))
-                                 :url (or (clairn.url:parse-url final) url))))))
+                                 :url (or (clairn/url:parse-url final) url))))))
           (setf (gethash key table) (cond ((eq result :fallback) :fallback)
                                           ((null result) :error)
                                           (t response)))
@@ -187,13 +187,13 @@ and CREDENTIALS.  In the main flow only."
               (values response t)))))))
 
 (defun document-site-for-cookies (document)
-  "The site for cookies of the requests of DOCUMENT (clairn.net:cross-site-p):
+  "The site for cookies of the requests of DOCUMENT (clairn/net:cross-site-p):
 the URL of the top-level document, or :opaque in a frame under a frame of
 another site.  A frame's document has it in its plist (MAKE-FRAME-PAGE-HOST)."
-  (let ((plist (clairn.dom:node-plist document)))
+  (let ((plist (clairn/dom:node-plist document)))
     (if (getf plist :site-for-cookies)
         (getf plist :site-for-cookies)
-        (clairn.dom:document-url document))))
+        (clairn/dom:document-url document))))
 
 (defvar *base-url-cache* nil
   "(document . base URL) while the tree of the document does not change
@@ -203,17 +203,17 @@ another site.  A frame's document has it in its plist (MAKE-FRAME-PAGE-HOST)."
   "The URL that relative URLs in DOCUMENT are resolved against."
   (when (and *base-url-cache* (eq (car *base-url-cache*) document))
     (return-from document-base-url (cdr *base-url-cache*)))
-  (let ((base (clairn.dom:document-base-element document)))
+  (let ((base (clairn/dom:document-base-element document)))
     (or (and base
-             (clairn.url:parse-url (clairn.dom:get-attribute base "href")
-                                   (clairn.dom:document-url document)))
+             (clairn/url:parse-url (clairn/dom:get-attribute base "href")
+                                   (clairn/dom:document-url document)))
         ;; an iframe from srcdoc or about:blank: the base URL of its parent
-        (getf (clairn.dom:node-plist document) :fallback-base)
-        (clairn.dom:document-url document))))
+        (getf (clairn/dom:node-plist document) :fallback-base)
+        (clairn/dom:document-url document))))
 
 (defun resolve-url (document string)
   "STRING resolved against DOCUMENT's base URL: a URL, or NIL."
-  (clairn.url:parse-url (strip-ascii-whitespace string) (document-base-url document)))
+  (clairn/url:parse-url (strip-ascii-whitespace string) (document-base-url document)))
 
 ;;; ---- style sheets
 
@@ -226,44 +226,44 @@ another site.  A frame's document has it in its plist (MAKE-FRAME-PAGE-HOST)."
          (let ((end (position 34 octets :start (length prefix)
                                         :end (min (length octets) 200))))
            (and end
-                (clairn.encoding:get-encoding
+                (clairn/encoding:get-encoding
                  (octets-to-latin1 octets :start (length prefix) :end end)))))))
 
 (defun decode-css (response fallback)
-  (let ((body (clairn.net:response-body response)))
-    (multiple-value-bind (bom length) (clairn.encoding:sniff-bom body)
+  (let ((body (clairn/net:response-body response)))
+    (multiple-value-bind (bom length) (clairn/encoding:sniff-bom body)
       (let ((encoding (or bom
-                          (clairn.encoding:get-encoding
-                           (clairn.net:content-type-charset
-                            (clairn.net:response-header response "content-type")))
+                          (clairn/encoding:get-encoding
+                           (clairn/net:content-type-charset
+                            (clairn/net:response-header response "content-type")))
                           (css-charset-rule body)
                           fallback
                           "UTF-8")))
-        (clairn.encoding:decode body encoding :start (if bom length 0))))))
+        (clairn/encoding:decode body encoding :start (if bom length 0))))))
 
 (defun stylesheet-link-p (element)
-  (and (string= (clairn.dom:element-local-name element) "link")
-       (eq (clairn.dom:element-namespace element) :html)
-       (let ((rel (clairn.dom:get-attribute element "rel")))
+  (and (string= (clairn/dom:element-local-name element) "link")
+       (eq (clairn/dom:element-namespace element) :html)
+       (let ((rel (clairn/dom:get-attribute element "rel")))
          (and rel
               (let ((tokens (mapcar #'ascii-downcase (split-ascii-whitespace rel))))
                 (and (member "stylesheet" tokens :test #'string=)
                      (not (member "alternate" tokens :test #'string=))))))
-       (clairn.dom:get-attribute element "href")
-       (not (clairn.dom:has-attribute element "disabled"))))
+       (clairn/dom:get-attribute element "href")
+       (not (clairn/dom:has-attribute element "disabled"))))
 
 (defun style-element-p (element)
   ;; (the <style> of an inline <svg> styles the whole document, as in Chrome)
-  (and (string= (clairn.dom:element-local-name element) "style")
-       (member (clairn.dom:element-namespace element) '(:html :svg))
-       (let ((type (clairn.dom:get-attribute element "type")))
+  (and (string= (clairn/dom:element-local-name element) "style")
+       (member (clairn/dom:element-namespace element) '(:html :svg))
+       (let ((type (clairn/dom:get-attribute element "type")))
          (or (null type) (string= type "") (ascii-equal (strip-ascii-whitespace type) "text/css")))))
 
 (defun media-attribute (element)
-  (let ((media (if (clairn.dom:processing-instruction-p element)
+  (let ((media (if (clairn/dom:processing-instruction-p element)
                    (xml-stylesheet-attribute element "media")
-                   (clairn.dom:get-attribute element "media"))))
-    (and media (clairn.css:component-values-from-string media))))
+                   (clairn/dom:get-attribute element "media"))))
+    (and media (clairn/css:component-values-from-string media))))
 
 ;;; <?xml-stylesheet?> (Associating Style Sheets with XML documents): a
 ;;; processing instruction that is a child of the document, with
@@ -326,18 +326,18 @@ instruction, an alist of (NAME . VALUE); NIL when DATA is malformed."
                            (t (write-char (char string i) out) (incf i)))))))))
 
 (defun xml-stylesheet-attribute (instruction name)
-  (cdr (assoc name (xml-stylesheet-pseudo-attributes (clairn.dom:processing-instruction-data instruction))
+  (cdr (assoc name (xml-stylesheet-pseudo-attributes (clairn/dom:processing-instruction-data instruction))
               :test #'string=)))
 
 (defun xml-stylesheet-kind (instruction)
   "For a processing instruction INSTRUCTION that is a child of its document: :CSS
 when it is a <?xml-stylesheet?> of a CSS style sheet, :XSLT when of an
 XSLT one (as Chrome takes them), else NIL."
-  (when (and (clairn.dom:processing-instruction-p instruction)
-             (string= (clairn.dom:processing-instruction-target instruction) "xml-stylesheet")
-             (clairn.dom:document-p (clairn.dom:node-parent instruction)))
+  (when (and (clairn/dom:processing-instruction-p instruction)
+             (string= (clairn/dom:processing-instruction-target instruction) "xml-stylesheet")
+             (clairn/dom:document-p (clairn/dom:node-parent instruction)))
     (let* ((attributes (xml-stylesheet-pseudo-attributes
-                        (clairn.dom:processing-instruction-data instruction)))
+                        (clairn/dom:processing-instruction-data instruction)))
            (type (cdr (assoc "type" attributes :test #'string=)))
            (href (cdr (assoc "href" attributes :test #'string=))))
       (and href
@@ -353,9 +353,9 @@ XSLT one (as Chrome takes them), else NIL."
   "The <?xml-stylesheet?> processing instructions of CSS style sheets of
 DOCUMENT, before and after its document element."
   (let ((before '()) (after '()) (seen-root nil))
-    (loop for n = (clairn.dom:node-first-child document) then (clairn.dom:node-next-sibling n)
+    (loop for n = (clairn/dom:node-first-child document) then (clairn/dom:node-next-sibling n)
           while n
-          do (cond ((clairn.dom:element-p n) (setf seen-root t))
+          do (cond ((clairn/dom:element-p n) (setf seen-root t))
                    ((eq (xml-stylesheet-kind n) :css)
                     (if seen-root (push n after) (push n before)))))
     (values (nreverse before) (nreverse after))))
@@ -364,15 +364,15 @@ DOCUMENT, before and after its document element."
   "Fetch the style sheets that SHEET (of DOCUMENT) imports and put their
 rules in the @import rules."
   (when (< depth 6)
-    (let* ((imports (clairn.css:stylesheet-import-rules sheet))
-           (base (clairn.css:stylesheet-url sheet))
+    (let* ((imports (clairn/css:stylesheet-import-rules sheet))
+           (base (clairn/css:stylesheet-url sheet))
            ;; (the Referer: the URL of the sheet, or the document's for a <style>)
-           (referrer (or (clairn.css:stylesheet-referrer sheet)
-                         (clairn.dom:document-url document)))
+           (referrer (or (clairn/css:stylesheet-referrer sheet)
+                         (clairn/dom:document-url document)))
            (site (document-site-for-cookies document))
            ;; (those that the service worker of the document answers, first)
            (answered (mapcar (lambda (import)
-                               (let ((url (clairn.url:parse-url (cdr import) base)))
+                               (let ((url (clairn/url:parse-url (cdr import) base)))
                                  (if url
                                      (multiple-value-bind (response handled)
                                          (controlled-response document url "style"
@@ -381,38 +381,38 @@ rules in the @import rules."
                                      :network)))
                              imports))
            (loaded
-             (clairn.platform:pmap
+             (clairn/platform:pmap
               (lambda (import)
-                (let* ((url (clairn.url:parse-url (cdr import) base))
+                (let* ((url (clairn/url:parse-url (cdr import) base))
                        (known (nth (position import imports) answered))
                        (response (cond ((consp known) (first known))
                                        (url (fetch-resource url :referrer referrer
                                                                 :site-for-cookies site
                                                                 :destination :style)))))
                   (and response
-                       (< (clairn.net:response-status response) 400)
-                       (let* ((clairn.css:*base-url* url)
-                              (clairn.css:*url-referrer* (clairn.url:url-string url :fragment nil))
-                              (imported (clairn.css:parse-stylesheet
+                       (< (clairn/net:response-status response) 400)
+                       (let* ((clairn/css:*base-url* url)
+                              (clairn/css:*url-referrer* (clairn/url:url-string url :fragment nil))
+                              (imported (clairn/css:parse-stylesheet
                                          (decode-css response encoding)
-                                         :url url :referrer clairn.css:*url-referrer*)))
+                                         :url url :referrer clairn/css:*url-referrer*)))
                          imported))))
               imports)))
       (loop for import in imports
             for imported in loaded
             do (when imported
                  (load-imports imported encoding (1+ depth) document)
-                 (setf (clairn.css:at-rule-rules (car import))
-                       (clairn.css:stylesheet-rules imported)))))))
+                 (setf (clairn/css:at-rule-rules (car import))
+                       (clairn/css:stylesheet-rules imported)))))))
 
 (defun collect-stylesheets (document)
   "The author style sheets of DOCUMENT, in tree order.  Linked sheets are
 fetched (several at a time)."
   (let* ((base (document-base-url document))
-         (encoding (clairn.dom:document-encoding document))
+         (encoding (clairn/dom:document-encoding document))
          (owners (multiple-value-bind (before after) (xml-stylesheet-owners document)
                    (append before
-                           (clairn.dom:find-elements
+                           (clairn/dom:find-elements
                             document
                             (lambda (e) (or (stylesheet-link-p e) (style-element-p e))))
                            after)))
@@ -431,12 +431,12 @@ fetched (several at a time)."
                                       handled))))
                            links))
     (loop for link in links
-          for response in (clairn.platform:pmap
+          for response in (clairn/platform:pmap
                            (lambda (link)
                              (let ((url (link-url link base)))
                                (and url
                                     (not (cached-link-sheet link url))
-                                    (fetch-resource url :referrer (clairn.dom:document-url document)
+                                    (fetch-resource url :referrer (clairn/dom:document-url document)
                                                         :site-for-cookies site
                                                         :destination :style))))
                            links)
@@ -445,11 +445,11 @@ fetched (several at a time)."
       (dolist (owner owners)
         (let ((sheet
                 (cond
-                  ((and (clairn.dom:element-p owner) (style-element-p owner))
+                  ((and (clairn/dom:element-p owner) (style-element-p owner))
                    ;; parsed once, as long as the text stays the same: the
                    ;; rules that scripts insert (CSSOM) live in the sheet
-                   (let ((cache (getf (clairn.dom:node-plist owner) :sheet-cache))
-                          (sheet (clairn.script:element-stylesheet owner)))
+                   (let ((cache (getf (clairn/dom:node-plist owner) :sheet-cache))
+                          (sheet (clairn/script:element-stylesheet owner)))
                      (unless (and cache (eq (cdr cache) sheet))
                        (load-imports sheet encoding 0 document))
                      sheet))
@@ -458,46 +458,46 @@ fetched (several at a time)."
                    (let ((response (gethash owner responses))
                          (key (link-url owner base)))
                      (and response
-                          (< (clairn.net:response-status response) 400)
-                          (let* ((url (clairn.net:response-url response))
-                                 (clairn.css:*base-url* url)
-                                 (clairn.css:*url-referrer*
-                                   (clairn.url:url-string (clairn/net/fetch::as-url url)
+                          (< (clairn/net:response-status response) 400)
+                          (let* ((url (clairn/net:response-url response))
+                                 (clairn/css:*base-url* url)
+                                 (clairn/css:*url-referrer*
+                                   (clairn/url:url-string (clairn/net/fetch::as-url url)
                                                           :fragment nil))
-                                 (sheet (clairn.css:parse-stylesheet
+                                 (sheet (clairn/css:parse-stylesheet
                                          (decode-css response
-                                                     (or (clairn.encoding:get-encoding
-                                                          (if (clairn.dom:processing-instruction-p owner)
+                                                     (or (clairn/encoding:get-encoding
+                                                          (if (clairn/dom:processing-instruction-p owner)
                                                               (xml-stylesheet-attribute owner "charset")
-                                                              (clairn.dom:get-attribute owner "charset")))
+                                                              (clairn/dom:get-attribute owner "charset")))
                                                          encoding))
                                          :url url :owner owner
-                                         :referrer clairn.css:*url-referrer*
+                                         :referrer clairn/css:*url-referrer*
                                          :media (media-attribute owner))))
                             (load-imports sheet encoding 0 document)
-                            (setf (getf (clairn.dom:node-plist owner) :sheet-cache)
-                                  (cons (and key (clairn.url:url-string key)) sheet))
+                            (setf (getf (clairn/dom:node-plist owner) :sheet-cache)
+                                  (cons (and key (clairn/url:url-string key)) sheet))
                             sheet)))))))
           (when sheet
-            (setf (clairn.css:stylesheet-media sheet) (media-attribute owner))
+            (setf (clairn/css:stylesheet-media sheet) (media-attribute owner))
             (push sheet sheets))))
       (nreverse sheets))))
 
 (defun linked-sheet-owner-p (owner)
   "True for a <link> of a style sheet or an <?xml-stylesheet?>."
-  (or (clairn.dom:processing-instruction-p owner) (stylesheet-link-p owner)))
+  (or (clairn/dom:processing-instruction-p owner) (stylesheet-link-p owner)))
 
 (defun link-url (link base)
-  (clairn.url:parse-url (strip-ascii-whitespace
-                         (if (clairn.dom:processing-instruction-p link)
+  (clairn/url:parse-url (strip-ascii-whitespace
+                         (if (clairn/dom:processing-instruction-p link)
                              (xml-stylesheet-attribute link "href")
-                             (clairn.dom:get-attribute link "href")))
+                             (clairn/dom:get-attribute link "href")))
                         base))
 
 (defun cached-link-sheet (link url)
   "The style sheet already loaded for LINK, when it is still the one for URL."
-  (let ((cache (getf (clairn.dom:node-plist link) :sheet-cache)))
-    (and cache url (equal (car cache) (clairn.url:url-string url))
+  (let ((cache (getf (clairn/dom:node-plist link) :sheet-cache)))
+    (and cache url (equal (car cache) (clairn/url:url-string url))
          (cdr cache))))
 
 ;;; ---- what a response is
@@ -513,8 +513,8 @@ fetched (several at a time)."
    (filename :initarg :filename :initform nil :reader download-response-filename))
   (:report (lambda (c stream)
              (format stream "~A is a download"
-                     (let ((url (clairn.net:response-url (download-response-response c))))
-                       (if (stringp url) url (and url (clairn.url:url-string url))))))))
+                     (let ((url (clairn/net:response-url (download-response-response c))))
+                       (if (stringp url) url (and url (clairn/url:url-string url))))))))
 
 (define-condition no-content-response (error)
   ((status :initarg :status :reader no-content-response-status))
@@ -547,16 +547,16 @@ document, the navigation ends and the page that was shown stays."))
 
 (defun url-file-name (url)
   "The last segment of the path of URL, decoded (\"\" when there is none)."
-  (let* ((path (if (and (clairn.url:url-p url)
-                        (not (string= (clairn.url:url-scheme url) "data")))
-                   (clairn.url:url-path-string url)
+  (let* ((path (if (and (clairn/url:url-p url)
+                        (not (string= (clairn/url:url-scheme url) "data")))
+                   (clairn/url:url-path-string url)
                    ""))
          (slash (position #\/ path :from-end t)))
-    (clairn.url:percent-decode-to-string (if slash (subseq path (1+ slash)) path))))
+    (clairn/url:percent-decode-to-string (if slash (subseq path (1+ slash)) path))))
 
 (defun response-url-object (response)
-  (let ((url (clairn.net:response-url response)))
-    (if (stringp url) (clairn.url:parse-url url) url)))
+  (let ((url (clairn/net:response-url response)))
+    (if (stringp url) (clairn/url:parse-url url) url)))
 
 (defun sniff-octets-type (octets)
   "The type of a body that came without one, as the MIME sniffing standard
@@ -590,7 +590,7 @@ or text/plain."
                  '("<!DOCTYPE HTML" "<HTML" "<HEAD" "<SCRIPT" "<IFRAME" "<H1" "<DIV" "<FONT"
                    "<TABLE" "<A" "<STYLE" "<TITLE" "<B" "<BODY" "<BR" "<P" "<!--" "<?XML")))
          "text/html")
-        ((clairn.encoding:sniff-bom octets) "text/plain")
+        ((clairn/encoding:sniff-bom octets) "text/plain")
         ((loop for i from 0 below end
                thereis (let ((b (aref octets i)))
                          (or (<= b 8) (= b 11) (<= 14 b 26) (<= 28 b 31))))
@@ -600,17 +600,17 @@ or text/plain."
 (defun response-mime-type (response)
   "The type of RESPONSE's body: its Content-Type, or the type of its file
 name (a local file), or what its bytes look like."
-  (or (clairn.net:content-type-mime (clairn.net:response-header response "content-type"))
+  (or (clairn/net:content-type-mime (clairn/net:response-header response "content-type"))
       (let* ((name (url-file-name (response-url-object response)))
              (dot (position #\. name :from-end t)))
         (and dot (cdr (assoc (ascii-downcase (subseq name (1+ dot))) *extension-types*
                              :test #'string=))))
-      (sniff-octets-type (or (clairn.net:response-body response) (make-octets 0)))))
+      (sniff-octets-type (or (clairn/net:response-body response) (make-octets 0)))))
 
 (defun attachment-file-name (response)
   "When the Content-Disposition of RESPONSE says attachment: the file name
 it gives, or \"\"; NIL otherwise."
-  (let* ((value (clairn.net:response-header response "content-disposition"))
+  (let* ((value (clairn/net:response-header response "content-disposition"))
          (lower (and value (ascii-downcase value))))
     (when (and lower (string-prefix-p "attachment" (strip-ascii-whitespace lower)))
       (let ((pos (search "filename=" lower)))
@@ -634,17 +634,17 @@ it gives, or \"\"; NIL otherwise."
           ((string= type "text/html") :html)
           ((xml-mime-type-p type) :xml)
           ((member type *image-types* :test #'string=) :image)
-          ((clairn.css:json-mime-type-p type) :json)
+          ((clairn/css:json-mime-type-p type) :json)
           ((or (string-prefix-p "text/" type)
                (member type *text-types* :test #'string=)
                (string-suffix-p "+json" type))
            :text)
           ;; an error page of the server comes in whatever type
-          ((>= (clairn.net:response-status response) 400) :text)
+          ((>= (clairn/net:response-status response) 400) :text)
           (t :download))))
 
 (defun escaped-html (string)
-  (with-output-to-string (out) (clairn.dom:escape-html-text string out)))
+  (with-output-to-string (out) (clairn/dom:escape-html-text string out)))
 
 (defun image-document-html (response &optional frame)
   "As Chrome: the document that shows the image of RESPONSE alone, in the
@@ -652,28 +652,28 @@ middle of the viewport on a dark background, its title the file name and size.
 FRAME: the document is that of an iframe; as Chrome, the image is then at
 the top left, on no background."
   (let* ((url (response-url-object response))
-         (key (clairn.url:url-string url :fragment nil))
-         (src (clairn.url:url-string url)))
-    (clairn.platform:with-global-lock
+         (key (clairn/url:url-string url :fragment nil))
+         (src (clairn/url:url-string url)))
+    (clairn/platform:with-global-lock
       (setf (gethash key *resource-cache*) response))
     (let* ((image (fetch-image key))
            (name (let ((name (url-file-name url)))
-                   (if (plusp (length name)) name (or (clairn.url:url-host url) ""))))
+                   (if (plusp (length name)) name (or (clairn/url:url-host url) ""))))
            (title (if image
-                      (format nil "~A (~D~A~D)" name (clairn.platform:image-width image)
-                              (code-char 215) (clairn.platform:image-height image))
+                      (format nil "~A (~D~A~D)" name (clairn/platform:image-width image)
+                              (code-char 215) (clairn/platform:image-height image))
                       name)))
       (concat "<html style=\"height: 100%;\"><head><meta name=\"viewport\" content=\"width=device-width, minimum-scale=0.1\"><title>"
               (escaped-html title)
               (if frame
                   "</title></head><body style=\"margin: 0px; height: 100%;\"><img style=\"display: block;-webkit-user-select: none;\" src=\""
                   "</title></head><body style=\"margin: 0px; height: 100%; background-color: rgb(14, 14, 14);\"><img style=\"display: block;-webkit-user-select: none;margin: auto;background-color: hsl(0, 0%, 90%);transition: background-color 300ms;position: absolute;top: 0;right: 0;bottom: 0;left: 0;max-width: 100%;max-height: 100%;\" src=\"")
-              (with-output-to-string (out) (clairn.dom:escape-html-text src out t))
+              (with-output-to-string (out) (clairn/dom:escape-html-text src out t))
               "\"></body></html>"))))
 
 (defun text-document-html (response)
   "As Chrome: the document that shows the text of RESPONSE as it is."
-  (let ((text (clairn.net:decode-document response :default "UTF-8")))
+  (let ((text (clairn/net:decode-document response :default "UTF-8")))
     (concat "<html><head><meta name=\"color-scheme\" content=\"light dark\"></head><body><pre style=\"word-wrap: break-word; white-space: pre-wrap;\">"
             (escaped-html text)
             "</pre></body></html>")))
@@ -682,9 +682,9 @@ the top left, on no background."
   "As Chrome's JSON viewer: the document that shows the text of the JSON
 RESPONSE in a <pre>, under a bar with the Pretty-print checkbox (in a closed
 shadow root, as Chrome's is a user-agent one; the user-agent sheet
-CLAIRN.CSS:*JSON-DOCUMENT-SOURCE* places them).  The document's content
+CLAIRN/CSS:*JSON-DOCUMENT-SOURCE* places them).  The document's content
 type is the response's, which gives it that sheet."
-  (let ((text (clairn.net:decode-document response :default "UTF-8")))
+  (let ((text (clairn/net:decode-document response :default "UTF-8")))
     (concat "<html><head><meta name=\"color-scheme\" content=\"light dark\"><meta charset=\"utf-8\"></head><body><pre>"
             (escaped-html text)
             "</pre><div class=\"json-formatter-container\"><template shadowrootmode=\"closed\"><form autocomplete=\"off\"><label>Pretty-print<input type=\"checkbox\" aria-label=\"Pretty-print\"></label></form></template></div></body></html>")))
@@ -698,7 +698,7 @@ encoding, its MIME type and T (the text is to be read by the XML parser).
 Signals DOWNLOAD-RESPONSE when it is a file to save.  (An XML document
 shown as itself at the top level does not come here: see LOAD-PAGE.)"
   (ecase (response-kind response)
-    (:html (clairn.net:decode-document response))
+    (:html (clairn/net:decode-document response))
     (:xml (if frame
               (multiple-value-bind (text encoding) (xml-response-text response)
                 (values text encoding (response-mime-type response) t))
@@ -707,11 +707,11 @@ shown as itself at the top level does not come here: see LOAD-PAGE.)"
                 (values (xml-tree-view-html document) encoding))))
     (:image (values (image-document-html response frame) "UTF-8"))
     (:json (multiple-value-bind (text encoding)
-               (clairn.net:decode-document response :default "UTF-8")
+               (clairn/net:decode-document response :default "UTF-8")
              (declare (ignore text))
              (values (json-document-html response) encoding (response-mime-type response))))
     (:text (multiple-value-bind (text encoding)
-               (clairn.net:decode-document response :default "UTF-8")
+               (clairn/net:decode-document response :default "UTF-8")
              (declare (ignore text))
              ;; (document.contentType is that of the response: text/plain ...)
              (values (text-document-html response) encoding (response-mime-type response))))
@@ -727,28 +727,28 @@ shown as itself at the top level does not come here: see LOAD-PAGE.)"
 (defun xml-response-text (response)
   "The text of the XML RESPONSE, and its encoding: by its byte order mark,
 else the charset of its Content-Type, else its XML declaration, else UTF-8."
-  (let* ((body (or (clairn.net:response-body response) (make-octets 0)))
+  (let* ((body (or (clairn/net:response-body response) (make-octets 0)))
          (encoding (multiple-value-bind (encoding source)
-                       (clairn.net:response-encoding response :default nil)
+                       (clairn/net:response-encoding response :default nil)
                      (if (member source '(:bom :http))
                          encoding
-                         (or (clairn.encoding:get-encoding
-                              (clairn.html:xml-declared-encoding body))
+                         (or (clairn/encoding:get-encoding
+                              (clairn/html:xml-declared-encoding body))
                              "UTF-8")))))
-    (values (clairn.encoding:decode body encoding
-                                    :start (or (nth-value 1 (clairn.encoding:sniff-bom body)) 0))
+    (values (clairn/encoding:decode body encoding
+                                    :start (or (nth-value 1 (clairn/encoding:sniff-bom body)) 0))
             encoding)))
 
 (defun xml-response-document (response &key document script-hook)
   "Parse the XML RESPONSE (into DOCUMENT, a new one by default): the
-document, its errors (CLAIRN.HTML:PARSE-XML) and its encoding."
+document, its errors (CLAIRN/HTML:PARSE-XML) and its encoding."
   (multiple-value-bind (text encoding) (xml-response-text response)
     (let ((url (response-url-object response)))
       (multiple-value-bind (document errors)
-          (clairn.html:parse-xml text :url url :document document :script-hook script-hook
+          (clairn/html:parse-xml text :url url :document document :script-hook script-hook
                                       :content-type (response-mime-type response))
-        (setf (clairn.dom:document-url document) url
-              (clairn.dom:document-encoding document) encoding)
+        (setf (clairn/dom:document-url document) url
+              (clairn/dom:document-encoding document) encoding)
         (values document errors encoding)))))
 
 (defun xml-tree-view-p (document errors)
@@ -759,13 +759,13 @@ longer runs XSLT), a <?xml-stylesheet?> of an XSLT style sheet or of an
 unknown type does not count; one of the CSS type does even when it has no
 href, is an alternate or is malformed (it has no type then)."
   (and (null errors)
-       (clairn.dom:document-element document)
-       (not (clairn.dom:find-element
-             document (lambda (e) (member (clairn.dom:element-namespace e) '(:html :svg :mathml)))))
-       (not (loop for n = (clairn.dom:node-first-child document) then (clairn.dom:node-next-sibling n)
+       (clairn/dom:document-element document)
+       (not (clairn/dom:find-element
+             document (lambda (e) (member (clairn/dom:element-namespace e) '(:html :svg :mathml)))))
+       (not (loop for n = (clairn/dom:node-first-child document) then (clairn/dom:node-next-sibling n)
                   while n
-                  thereis (and (clairn.dom:processing-instruction-p n)
-                               (string= (clairn.dom:processing-instruction-target n)
+                  thereis (and (clairn/dom:processing-instruction-p n)
+                               (string= (clairn/dom:processing-instruction-target n)
                                         "xml-stylesheet")
                                (member (xml-stylesheet-attribute n "type") '(nil "" "text/css")
                                        :test #'equal))))))
@@ -787,23 +787,23 @@ details[open]>summary>.folded{display:none}"
   "The style of the tree view (as Chrome's XML viewer).")
 
 (defun xml-qualified-name (element)
-  (let ((prefix (clairn.dom:element-prefix element)))
+  (let ((prefix (clairn/dom:element-prefix element)))
     (if prefix
-        (concat prefix ":" (clairn.dom:element-local-name element))
-        (clairn.dom:element-local-name element))))
+        (concat prefix ":" (clairn/dom:element-local-name element))
+        (clairn/dom:element-local-name element))))
 
 (defun write-xml-view-tag (element out &key end empty)
   "The start (or END) tag of ELEMENT in the tree view; EMPTY: <name/>."
-  (flet ((text (string) (clairn.dom:escape-html-text string out)))
+  (flet ((text (string) (clairn/dom:escape-html-text string out)))
     (write-string "<span class=\"html-tag\">&lt;" out)
     (when end (write-char #\/ out))
     (text (xml-qualified-name element))
     (unless end
-      (dolist (a (clairn.dom:element-attributes element))
+      (dolist (a (clairn/dom:element-attributes element))
         (write-string " <span class=\"html-attribute-name\">" out)
-        (text (clairn.dom:attr-name a))
+        (text (clairn/dom:attr-name a))
         (write-string "</span>=\"<span class=\"html-attribute-value\">" out)
-        (text (clairn.dom:attr-value a))
+        (text (clairn/dom:attr-value a))
         (write-string "</span>\"" out)))
     (when empty (write-char #\/ out))
     (write-string "&gt;</span>" out)))
@@ -811,39 +811,39 @@ details[open]>summary>.folded{display:none}"
 (defun xml-view-folder-p (node)
   "True when the element NODE is shown with its children on lines of their
 own (it has children, and not a single text)."
-  (and (clairn.dom:element-p node)
-       (let ((first (clairn.dom:node-first-child node)))
+  (and (clairn/dom:element-p node)
+       (let ((first (clairn/dom:node-first-child node)))
          (and first
-              (not (and (clairn.dom:text-p first) (not (clairn.dom:cdata-section-p first))
-                        (null (clairn.dom:node-next-sibling first))))))))
+              (not (and (clairn/dom:text-p first) (not (clairn/dom:cdata-section-p first))
+                        (null (clairn/dom:node-next-sibling first))))))))
 
 (defun write-xml-view-leaf (node out)
   "The line of NODE (not a folder) in the tree view."
-  (flet ((text (string) (clairn.dom:escape-html-text string out))
+  (flet ((text (string) (clairn/dom:escape-html-text string out))
          (line (class) (format out "<div class=\"line~@[ ~A~]\">" class)))
     (typecase node
-      (clairn.dom:element
+      (clairn/dom:element
        (line nil)
-       (let ((child (clairn.dom:node-first-child node)))
+       (let ((child (clairn/dom:node-first-child node)))
          (if child
              (progn (write-xml-view-tag node out)
-                    (text (clairn.dom:text-data child))
+                    (text (clairn/dom:text-data child))
                     (write-xml-view-tag node out :end t))
              (write-xml-view-tag node out :empty t)))
        (write-string "</div>" out))
-      (clairn.dom:comment
+      (clairn/dom:comment
        (line "html-comment comment")
-       (text (concat "<!-- " (clairn.dom:comment-data node) " -->"))
+       (text (concat "<!-- " (clairn/dom:comment-data node) " -->"))
        (write-string "</div>" out))
-      (clairn.dom:processing-instruction
+      (clairn/dom:processing-instruction
        (line "html-comment comment")
-       (text (format nil "<?~A ~A?>" (clairn.dom:processing-instruction-target node)
-                     (clairn.dom:processing-instruction-data node)))
+       (text (format nil "<?~A ~A?>" (clairn/dom:processing-instruction-target node)
+                     (clairn/dom:processing-instruction-data node)))
        (write-string "</div>" out))
-      (clairn.dom:text
-       (let ((data (if (clairn.dom:cdata-section-p node)
-                       (concat "<![CDATA[ " (clairn.dom:text-data node) " ]]>")
-                       (strip-ascii-whitespace (clairn.dom:text-data node)))))
+      (clairn/dom:text
+       (let ((data (if (clairn/dom:cdata-section-p node)
+                       (concat "<![CDATA[ " (clairn/dom:text-data node) " ]]>")
+                       (strip-ascii-whitespace (clairn/dom:text-data node)))))
          (when (plusp (length data))
            (line nil) (text data) (write-string "</div>" out)))))))
 
@@ -855,16 +855,16 @@ tree of the XML DOCUMENT, each element with children in a <details>."
             *xml-tree-view-style*
             ;; (as Chrome, which no longer runs XSLT: a document with a
             ;; style sheet that is not CSS is taken for one that uses XSLT)
-            (if (loop for n = (clairn.dom:node-first-child document)
-                        then (clairn.dom:node-next-sibling n)
+            (if (loop for n = (clairn/dom:node-first-child document)
+                        then (clairn/dom:node-next-sibling n)
                       while n
-                      thereis (and (clairn.dom:processing-instruction-p n)
-                                   (string= (clairn.dom:processing-instruction-target n)
+                      thereis (and (clairn/dom:processing-instruction-p n)
+                                   (string= (clairn/dom:processing-instruction-target n)
                                             "xml-stylesheet")))
                 "This document cannot be formatted as intended. It uses XSLT, which the browser does not support. You might be able to <a target=\"_blank\" rel=\"noopener noreferrer\" href=\"https://chromewebstore.google.com/search/XSLT%20Polyfill\">install a browser extension</a> that allows you to view it."
                 "This XML file does not appear to have any style information associated with it. The document tree is shown below."))
     ;; the nodes in tree order (a loop: no recursion)
-    (let ((stack '()) (node (clairn.dom:node-first-child document)))
+    (let ((stack '()) (node (clairn/dom:node-first-child document)))
       (loop
         (cond (node
                (cond ((xml-view-folder-p node)
@@ -874,16 +874,16 @@ tree of the XML DOCUMENT, each element with children in a <details>."
                       (write-xml-view-tag node out :end t)
                       (write-string "</span></summary><div class=\"opened\">" out)
                       (push node stack)
-                      (setf node (clairn.dom:node-first-child node)))
+                      (setf node (clairn/dom:node-first-child node)))
                      (t
-                      (unless (clairn.dom:doctype-p node) (write-xml-view-leaf node out))
-                      (setf node (clairn.dom:node-next-sibling node)))))
+                      (unless (clairn/dom:doctype-p node) (write-xml-view-leaf node out))
+                      (setf node (clairn/dom:node-next-sibling node)))))
               ((null stack) (return))
               (t (let ((parent (pop stack)))
                    (write-string "</div><div class=\"line\">" out)
                    (write-xml-view-tag parent out :end t)
                    (write-string "</div></details>" out)
-                   (setf node (clairn.dom:node-next-sibling parent)))))))
+                   (setf node (clairn/dom:node-next-sibling parent)))))))
     (write-string "</div></body></html>" out)))
 
 ;;; ---- downloads
@@ -938,14 +938,14 @@ that of the type replaces it."
          (name (if (plusp (length name)) name "download")))
     (if (plusp (length attachment))
         name
-        (let* ((type (clairn.net:content-type-mime
-                      (clairn.net:response-header response "content-type")))
+        (let* ((type (clairn/net:content-type-mime
+                      (clairn/net:response-header response "content-type")))
                (extensions (and type (cdr (assoc type *download-extensions* :test #'string=))))
                (dot (let ((p (position #\. name :from-end t))) (and p (plusp p) p)))
                (extension (and dot (ascii-downcase (subseq name (1+ dot))))))
           (cond ((null extensions) name)
                 ((null dot) (concat name "." (first extensions)))
-                ((and from-url (clairn.url:url-p url) (clairn.url:url-query url)
+                ((and from-url (clairn/url:url-p url) (clairn/url:url-query url)
                       (not (member extension extensions :test #'string=)))
                  (concat (subseq name 0 dot) "." (first extensions)))
                 (t name))))))
@@ -956,16 +956,16 @@ application chooses it) as DOWNLOAD-FILE-NAME (SUGGESTED: the download
 attribute of the link); as Chrome, \"name (1).ext\" when the name is
 taken.  The path saved to."
   (let* ((name (download-file-name response suggested))
-         (dir (clairn.platform:ensure-directory directory))
+         (dir (clairn/platform:ensure-directory directory))
          (dot (let ((p (position #\. name :from-end t))) (and p (plusp p) p)))
          (path (concat dir name)))
     (loop for i from 1
-          while (clairn.platform:file-exists-p path)
+          while (clairn/platform:file-exists-p path)
           do (setf path (concat dir (if dot
                                         (format nil "~A (~D)~A" (subseq name 0 dot) i
                                                 (subseq name dot))
                                         (format nil "~A (~D)" name i)))))
-    (clairn.platform:write-file-octets path (or (clairn.net:response-body response)
+    (clairn/platform:write-file-octets path (or (clairn/net:response-body response)
                                                 (make-octets 0)))
     path))
 
@@ -974,14 +974,14 @@ taken.  The path saved to."
 (defun restyle-page (page)
   "Compute the styles of PAGE's document again."
   (ensure-animation-hook page)
-  (clairn.css:style-document (page-engine page))
+  (clairn/css:style-document (page-engine page))
   page)
 
 (defun finish-page (page)
   (let* ((document (page-document page))
          (sheets (collect-stylesheets document)))
     (setf (page-engine page)
-          (clairn.css:make-style-engine document :author-sheets sheets
+          (clairn/css:make-style-engine document :author-sheets sheets
                                                  :width (page-width page)
                                                  :height (page-height page)
                                                  :scripting (page-scripting page)))
@@ -990,18 +990,18 @@ taken.  The path saved to."
 (defun load-page-from-string (html &key (url "about:blank") (width 1280) (height 720)
                                      scripting)
   "A page for the HTML text (style sheets it links to are fetched)."
-  (let* ((url (if (stringp url) (clairn.url:parse-url url) url))
-         (document (clairn.html:parse-html html :url url :scripting scripting))
+  (let* ((url (if (stringp url) (clairn/url:parse-url url) url))
+         (document (clairn/html:parse-html html :url url :scripting scripting))
          (page (make-page :url url :document document :width width :height height
                           :scripting scripting :encoding "UTF-8")))
-    (setf (clairn.dom:document-url document) url)
+    (setf (clairn/dom:document-url document) url)
     (finish-page page)
     ;; (without scripts, the documents of the iframes are loaded now)
     (if scripting page (load-static-frames page))))
 
 (defvar *page-context* nil
   "While BROWSER-LOAD makes the page of a BROWSER: its browsing context
-(clairn.script), which the window of the page (not those of its frames) gets.")
+(clairn/script), which the window of the page (not those of its frames) gets.")
 
 (defvar *document-referrer* nil
   "While LOAD-PAGE makes its page: the Referer that the request for the
@@ -1025,41 +1025,41 @@ HISTORY: it goes to an entry of the session history (what the fetch event
 of a service worker sees)."
   ;; pages that run scripts are fetched the way scripts see the browser
   ;; (navigator.userAgent): sites choose what they send by it
-  (setf clairn.net:*user-agent* (if scripting *script-user-agent* *plain-user-agent*))
+  (setf clairn/net:*user-agent* (if scripting *script-user-agent* *plain-user-agent*))
   (let* ((controller (and scripting (not download)
-                          (clairn.script:service-worker-for-navigation
-                           (if (stringp url) url (clairn.url:url-string url)))))
-         (clairn.script:*navigation-controller* controller)
+                          (clairn/script:service-worker-for-navigation
+                           (if (stringp url) url (clairn/url:url-string url)))))
+         (clairn/script:*navigation-controller* controller)
          ;; (the id of the client that the page will be: the
          ;; resultingClientId of the fetch event)
-         (clairn.script:*navigation-client-id* (and controller (clairn.script:make-client-id)))
+         (clairn/script:*navigation-client-id* (and controller (clairn/script:make-client-id)))
          (response (or
                     ;; (the fetch event of the service worker whose scope the
                     ;; URL is under; it controls the page)
                     (and controller
-                         (clairn.script:service-worker-navigation-response
-                          controller (if (stringp url) url (clairn.url:url-string url))
+                         (clairn/script:service-worker-navigation-response
+                          controller (if (stringp url) url (clairn/url:url-string url))
                           :method (or method "GET") :body body
                           :headers (and content-type
                                         (list (cons "Content-Type" content-type)))
                           :reload reload :history history
-                          :resulting-client-id clairn.script:*navigation-client-id*))
+                          :resulting-client-id clairn/script:*navigation-client-id*))
                     (if (or body (and method (string/= method "GET")))
-                        (clairn.net:fetch url :method method :body body :referrer referrer
+                        (clairn/net:fetch url :method method :body body :referrer referrer
                                               :initiator referrer
                                               :headers (and content-type
                                                             (list (cons "Content-Type"
                                                                         content-type))))
-                        (clairn.net:fetch url :referrer referrer :initiator referrer))))
-         (final (clairn.net:response-url response))
+                        (clairn/net:fetch url :referrer referrer :initiator referrer))))
+         (final (clairn/net:response-url response))
          (*document-referrer* (and referrer final
-                                   (clairn.net:request-referrer referrer final))))
+                                   (clairn/net:request-referrer referrer final))))
     ;; (a redirect that the service worker gave, an opaqueredirect
     ;; response: the navigation goes on to its Location)
-    (let ((location (clairn.net:response-header response "location"))
-          (status (clairn.net:response-status response)))
+    (let ((location (clairn/net:response-header response "location"))
+          (status (clairn/net:response-status response)))
       (when (and controller location (<= 301 status 308) (< *service-worker-redirects* 20))
-        (let ((next (clairn.url:parse-url location (clairn.net:response-url response)))
+        (let ((next (clairn/url:parse-url location (clairn/net:response-url response)))
               (keep (not (or (= status 303)
                              (and (<= status 302) (equal method "POST")))))
               (*service-worker-redirects* (1+ *service-worker-redirects*)))
@@ -1070,8 +1070,8 @@ of a service worker sees)."
                               :content-type (and keep content-type) :download download
                               :referrer referrer :reload reload :history history))))))
     ;; (HTML: a 204 or 205 response is no document; the navigation ends)
-    (when (member (clairn.net:response-status response) '(204 205))
-      (error 'no-content-response :status (clairn.net:response-status response)))
+    (when (member (clairn/net:response-status response) '(204 205))
+      (error 'no-content-response :status (clairn/net:response-status response)))
     (when download
       (error 'download-response
              :response response
@@ -1088,19 +1088,19 @@ of a service worker sees)."
     (when scripting
       (return-from load-page (load-page-with-scripts response width height)))
     (multiple-value-bind (text encoding content-type) (response-document-text response)
-      (let* ((document (clairn.html:parse-html text :url final :scripting scripting
+      (let* ((document (clairn/html:parse-html text :url final :scripting scripting
                                                     :encoding encoding))
              (page (make-page :url final :document document :response response
                               :encoding encoding :width width :height height
                               :scripting scripting)))
-        (setf (clairn.dom:document-url document) final
-              (clairn.dom:document-encoding document) encoding)
+        (setf (clairn/dom:document-url document) final
+              (clairn/dom:document-encoding document) encoding)
         (when content-type
           ;; (a JSON document: in no-quirks mode, as Chrome's)
-          (setf (clairn.dom:document-content-type document) content-type
-                (clairn.dom:document-mode document) :no-quirks))
+          (setf (clairn/dom:document-content-type document) content-type
+                (clairn/dom:document-mode document) :no-quirks))
         (when *document-referrer*
-          (setf (getf (clairn.dom:node-plist document) :referrer) *document-referrer*))
+          (setf (getf (clairn/dom:node-plist document) :referrer) *document-referrer*))
         (finish-page page)
         ;; (the scripts do not run, but the documents of the iframes are
         ;; loaded and shown, as Chrome does with JavaScript off)
@@ -1110,11 +1110,11 @@ of a service worker sees)."
 
 (defun load-xml-page (response document errors encoding width height)
   "The PAGE that shows the XML DOCUMENT itself (its scripts do not run)."
-  (when errors (clairn.html:insert-xml-error-report document errors))
-  (let ((page (make-page :url (clairn.net:response-url response) :document document
+  (when errors (clairn/html:insert-xml-error-report document errors))
+  (let ((page (make-page :url (clairn/net:response-url response) :document document
                          :response response :encoding encoding :width width :height height)))
     (when *document-referrer*
-      (setf (getf (clairn.dom:node-plist document) :referrer) *document-referrer*))
+      (setf (getf (clairn/dom:node-plist document) :referrer) *document-referrer*))
     (finish-page page)))
 
 ;;; ---- layout
@@ -1125,19 +1125,19 @@ of a service worker sees)."
 
 (defun container-box-size (element)
   "The size of the content box of ELEMENT's box, (width . height), or NIL."
-  (let ((box (clairn.dom:element-box element)))
+  (let ((box (clairn/dom:element-box element)))
     (and box
-         (not (member (clairn.layout:box-kind box) '(:inline :text :br)))
-         (cons (clairn.layout:box-content-width box)
-               (clairn.layout:box-content-height box)))))
+         (not (member (clairn/layout:box-kind box) '(:inline :text :br)))
+         (cons (clairn/layout:box-content-width box)
+               (clairn/layout:box-content-height box)))))
 
 (defun container-scroll-state (page element)
   "The scroll state of the scroll-state container ELEMENT, as
-clairn.css:update-container-scroll-states takes it: the edges toward which
+clairn/css:update-container-scroll-states takes it: the edges toward which
 it can be scrolled (the root element: the viewport), and those it sticks to
 (position: sticky).  NIL when neither."
-  (let ((box (clairn.dom:element-box element))
-        (root (eq element (clairn.dom:document-element (page-document page))))
+  (let ((box (clairn/dom:element-box element))
+        (root (eq element (clairn/dom:document-element (page-document page))))
         (scrollable '())
         (stuck '()))
     (flet ((edges (x y max-x max-y)
@@ -1153,33 +1153,33 @@ it can be scrolled (the root element: the viewport), and those it sticks to
                  (setf scrollable
                        ;; (x from the left edge: a vertical-rl page is
                        ;; scrolled to the left of 0)
-                       (edges (- (page-scroll-x page) (clairn.layout:viewport-min-scroll-x boxes))
+                       (edges (- (page-scroll-x page) (clairn/layout:viewport-min-scroll-x boxes))
                               (page-scroll-y page)
-                              (- (clairn.layout:box-scroll-width boxes) (page-width page))
-                              (- (clairn.layout:box-scroll-height boxes) (page-height page)))))))
-            ((and box (clairn.layout:box-style box)
-                  (not (member (clairn.layout:box-kind box) '(:inline :text :br)))
-                  (not (member (svref (clairn.layout:box-style box) clairn.css:+overflow-x+)
+                              (- (clairn/layout:box-scroll-width boxes) (page-width page))
+                              (- (clairn/layout:box-scroll-height boxes) (page-height page)))))))
+            ((and box (clairn/layout:box-style box)
+                  (not (member (clairn/layout:box-kind box) '(:inline :text :br)))
+                  (not (member (svref (clairn/layout:box-style box) clairn/css:+overflow-x+)
                                '(:visible :clip))))
-             (let ((client-width (- (clairn.layout:box-width box)
-                                    (clairn.layout:box-border-left box)
-                                    (clairn.layout:box-border-right box)))
-                   (client-height (- (clairn.layout:box-height box)
-                                     (clairn.layout:box-border-top box)
-                                     (clairn.layout:box-border-bottom box))))
-               (multiple-value-bind (x y) (clairn.layout:box-scroll-offset box)
-                 (multiple-value-bind (extent-x extent-y) (clairn.layout:box-scroll-extent box)
+             (let ((client-width (- (clairn/layout:box-width box)
+                                    (clairn/layout:box-border-left box)
+                                    (clairn/layout:box-border-right box)))
+                   (client-height (- (clairn/layout:box-height box)
+                                     (clairn/layout:box-border-top box)
+                                     (clairn/layout:box-border-bottom box))))
+               (multiple-value-bind (x y) (clairn/layout:box-scroll-offset box)
+                 (multiple-value-bind (extent-x extent-y) (clairn/layout:box-scroll-extent box)
                    (setf scrollable
-                         (edges (- x (clairn.layout:box-min-scroll-x box)) y
-                                (- (max client-width (clairn.layout:box-scroll-width box) extent-x)
+                         (edges (- x (clairn/layout:box-min-scroll-x box)) y
+                                (- (max client-width (clairn/layout:box-scroll-width box) extent-x)
                                    client-width)
-                                (- (max client-height (clairn.layout:box-scroll-height box)
+                                (- (max client-height (clairn/layout:box-scroll-height box)
                                         extent-y)
                                    client-height))))))))
-      (when (and box (clairn.layout:box-style box)
-                 (eq (svref (clairn.layout:box-style box) clairn.css:+position+) :sticky))
-        (let ((dy (getf (clairn.layout:box-plist box) :sticky-dy 0d0))
-              (dx (getf (clairn.layout:box-plist box) :sticky-dx 0d0)))
+      (when (and box (clairn/layout:box-style box)
+                 (eq (svref (clairn/layout:box-style box) clairn/css:+position+) :sticky))
+        (let ((dy (getf (clairn/layout:box-plist box) :sticky-dy 0d0))
+              (dx (getf (clairn/layout:box-plist box) :sticky-dx 0d0)))
           (when (> dy 0.01d0) (push :top stuck))
           (when (< dy -0.01d0) (push :bottom stuck))
           (when (> dx 0.01d0) (push :left stuck))
@@ -1191,8 +1191,8 @@ it can be scrolled (the root element: the viewport), and those it sticks to
   "The query containers of PAGE whose size or scroll state changed since
 they were last recorded, and that container queries look at."
   (let ((engine (page-engine page)))
-    (append (clairn.css:update-container-sizes engine #'container-box-size)
-            (clairn.css:update-container-scroll-states
+    (append (clairn/css:update-container-sizes engine #'container-box-size)
+            (clairn/css:update-container-scroll-states
              engine (lambda (element) (container-scroll-state page element))))))
 
 (defun refresh-scroll-states (page)
@@ -1201,10 +1201,10 @@ queries of its containers say, compute the styles again and lay out the
 page again.  True when it did."
   (let ((engine (page-engine page)))
     (when (and engine (page-boxes page)
-               (plusp (hash-table-count (clairn.css:engine-containers engine))))
-      (let ((changed (clairn.css:update-container-scroll-states
+               (plusp (hash-table-count (clairn/css:engine-containers engine))))
+      (let ((changed (clairn/css:update-container-scroll-states
                       engine (lambda (element) (container-scroll-state page element)))))
-        (when (and changed (clairn.css:restyle-containers engine changed))
+        (when (and changed (clairn/css:restyle-containers engine changed))
           (layout-page page)
           t)))))
 
@@ -1212,22 +1212,22 @@ page again.  True when it did."
 ;;; view(), the names of scroll-timeline and view-timeline; animation-range)
 
 (defun scroll-container-element-p (element)
-  (let ((style (clairn.dom:element-style element)))
+  (let ((style (clairn/dom:element-style element)))
     (and style
-         (not (member (svref style clairn.css:+overflow-x+) '(:visible :clip)))
-         (not (member (svref style clairn.css:+overflow-y+) '(:visible :clip))))))
+         (not (member (svref style clairn/css:+overflow-x+) '(:visible :clip)))
+         (not (member (svref style clairn/css:+overflow-y+) '(:visible :clip))))))
 
 (defun timeline-parent (node)
   "The parent element of NODE, through the hosts of shadow trees."
-  (let ((p (clairn.dom:node-parent node)))
-    (cond ((clairn.dom:element-p p) p)
-          ((clairn.dom:document-fragment-p p) (clairn.dom:document-fragment-host p))
+  (let ((p (clairn/dom:node-parent node)))
+    (cond ((clairn/dom:element-p p) p)
+          ((clairn/dom:document-fragment-p p) (clairn/dom:document-fragment-host p))
           (t nil))))
 
 (defun scroll-timeline-source (element scroller)
   "The element whose scrolling the scroll() timeline of ELEMENT follows,
 or :ROOT for the page's."
-  (let ((root (clairn.dom:document-element (clairn.dom:node-document element))))
+  (let ((root (clairn/dom:document-element (clairn/dom:node-document element))))
     (ecase scroller
       (:root :root)
       (:self (if (eq element root) :root element))
@@ -1242,18 +1242,18 @@ or :ROOT for the page's."
 (defun declared-timeline (element name)
   "The timeline that ELEMENT names NAME: (:scroll SOURCE AXIS) for its
 scroll-timeline-name, (:view AXIS INSET) for its view-timeline-name; or NIL."
-  (let ((style (clairn.dom:element-style element)))
+  (let ((style (clairn/dom:element-style element)))
     (when style
-      (let ((i (position name (svref style clairn.css:+scroll-timeline-name+)
+      (let ((i (position name (svref style clairn/css:+scroll-timeline-name+)
                          :test #'equal)))
         (when i
           (return-from declared-timeline
             (list :scroll element
-                  (nth-item (svref style clairn.css:+scroll-timeline-axis+) i :block)))))
-      (let ((i (position name (svref style clairn.css:+view-timeline-name+) :test #'equal)))
+                  (nth-item (svref style clairn/css:+scroll-timeline-axis+) i :block)))))
+      (let ((i (position name (svref style clairn/css:+view-timeline-name+) :test #'equal)))
         (when i
-          (list :view (nth-item (svref style clairn.css:+view-timeline-axis+) i :block)
-                (nth-item (svref style clairn.css:+view-timeline-inset+) i '(:auto :auto))))))))
+          (list :view (nth-item (svref style clairn/css:+view-timeline-axis+) i :block)
+                (nth-item (svref style clairn/css:+view-timeline-inset+) i '(:auto :auto))))))))
 
 (defun named-timeline (element name)
   "The timeline named NAME for ELEMENT and the element that declares it:
@@ -1263,13 +1263,13 @@ the one element under the nearest ancestor whose timeline-scope has NAME."
         while p
         do (let ((timeline (declared-timeline p name)))
              (when timeline (return (values timeline p))))
-           (let ((style (clairn.dom:element-style p)))
-             (when (and style (member name (let ((scope (svref style clairn.css:+timeline-scope+)))
+           (let ((style (clairn/dom:element-style p)))
+             (when (and style (member name (let ((scope (svref style clairn/css:+timeline-scope+)))
                                              (and (consp scope) scope))
                                       :test #'equal))
                (let ((found '()))
-                 (clairn.dom:do-descendants (d p)
-                   (when (and (clairn.dom:element-p d) (declared-timeline d name))
+                 (clairn/dom:do-descendants (d p)
+                   (when (and (clairn/dom:element-p d) (declared-timeline d name))
                      (push d found)))
                  (return (and found (null (rest found))
                               (values (declared-timeline (first found) name) (first found)))))))))
@@ -1284,32 +1284,32 @@ scroll container."
         (and viewport
              (if across
                  (values (page-scroll-x page)
-                         (- (clairn.layout:box-scroll-width viewport) (page-width page))
+                         (- (clairn/layout:box-scroll-width viewport) (page-width page))
                          (page-width page) 0d0)
                  (values (page-scroll-y page)
-                         (- (clairn.layout:box-scroll-height viewport) (page-height page))
+                         (- (clairn/layout:box-scroll-height viewport) (page-height page))
                          (page-height page) 0d0))))
-      (let ((box (clairn.dom:element-box source)))
+      (let ((box (clairn/dom:element-box source)))
         (and box (scroll-container-element-p source)
-             (not (member (clairn.layout:box-kind box) '(:inline :text :br)))
+             (not (member (clairn/layout:box-kind box) '(:inline :text :br)))
              (multiple-value-bind (content-width content-height)
-                 (clairn.layout:box-scroll-extent box)
-               (multiple-value-bind (sx sy) (clairn.layout:box-scroll-offset box)
+                 (clairn/layout:box-scroll-extent box)
+               (multiple-value-bind (sx sy) (clairn/layout:box-scroll-offset box)
                  (multiple-value-bind (x y)
-                     (clairn.layout:element-rect source :scroll-x (page-scroll-x page)
+                     (clairn/layout:element-rect source :scroll-x (page-scroll-x page)
                                                         :scroll-y (page-scroll-y page)
                                                         :transforms nil)
                    (if across
-                       (let ((port (- (clairn.layout:box-width box)
-                                      (clairn.layout:box-border-left box)
-                                      (clairn.layout:box-border-right box))))
+                       (let ((port (- (clairn/layout:box-width box)
+                                      (clairn/layout:box-border-left box)
+                                      (clairn/layout:box-border-right box))))
                          (values sx (- content-width port) port
-                                 (- (+ x (clairn.layout:box-border-left box)) sx)))
-                       (let ((port (- (clairn.layout:box-height box)
-                                      (clairn.layout:box-border-top box)
-                                      (clairn.layout:box-border-bottom box))))
+                                 (- (+ x (clairn/layout:box-border-left box)) sx)))
+                       (let ((port (- (clairn/layout:box-height box)
+                                      (clairn/layout:box-border-top box)
+                                      (clairn/layout:box-border-bottom box))))
                          (values sy (- content-height port) port
-                                 (- (+ y (clairn.layout:box-border-top box)) sy)))))))))))
+                                 (- (+ y (clairn/layout:box-border-top box)) sy)))))))))))
 
 (defun view-range (name pos size port)
   "The scroll offsets where the range NAME of a view timeline starts and
@@ -1333,7 +1333,7 @@ SIZE in a scrollport of PORT."
       (destructuring-bind (name offset) boundary
         (multiple-value-bind (from to) (funcall range-fn name)
           (let ((offset (or offset (list :pct (if end-p 100 0)))))
-            (+ from (clairn.css:timeline-offset-px offset (- to from))))))))
+            (+ from (clairn/css:timeline-offset-px offset (- to from))))))))
 
 (defun timeline-progress (page element timeline range)
   "How far TIMELINE of ELEMENT (an item of animation-timeline) is in RANGE
@@ -1360,7 +1360,7 @@ layout."
             (let ((range-fn
                     (if view
                         (multiple-value-bind (x y w h)
-                            (clairn.layout:element-rect owner :scroll-x (page-scroll-x page)
+                            (clairn/layout:element-rect owner :scroll-x (page-scroll-x page)
                                                               :scroll-y (page-scroll-y page)
                                                               :transforms nil)
                           ;; (where the subject is in the content of the
@@ -1368,9 +1368,9 @@ layout."
                           ;; (an inset auto: the scroll container's scroll-padding)
                           (let* ((inset (third timeline))
                                  (paddings (multiple-value-list
-                                            (clairn.layout:element-scroll-paddings
+                                            (clairn/layout:element-scroll-paddings
                                              (if (eq source :root)
-                                                 (clairn.dom:document-element
+                                                 (clairn/dom:document-element
                                                   (page-document page))
                                                  source)
                                              port port)))
@@ -1391,7 +1391,7 @@ layout."
 (defun inset-px (inset port auto)
   "The px of an INSET of a view timeline in PORT; AUTO for auto."
   (cond ((eq inset :auto) auto)
-        (t (clairn.css:timeline-offset-px inset port))))
+        (t (clairn/css:timeline-offset-px inset port))))
 
 (defparameter *container-query-passes* 4
   "How many times a page is laid out again because the sizes of its query
@@ -1399,18 +1399,18 @@ containers changed the styles of their contents.")
 
 (defvar *partial-layout* t
   "When true, a page whose changes are in a few blocks has only those laid
-out again (CLAIRN.LAYOUT:RELAYOUT-PARTS).")
+out again (CLAIRN/LAYOUT:RELAYOUT-PARTS).")
 
-(defvar *verify-partial-layout* (and (clairn.platform:getenv "CLAIRN_VERIFY_PARTIAL") t)
+(defvar *verify-partial-layout* (and (clairn/platform:getenv "CLAIRN_VERIFY_PARTIAL") t)
   "When true, each layout of parts is checked against a layout of the whole
 document (which is then kept): the elements whose boxes differ are
 printed.  (CLAIRN_VERIFY_PARTIAL in the environment.)")
 
 (defun element-rects (document)
   (let ((rects '()))
-    (clairn.dom:do-descendants (node document)
-      (when (clairn.dom:element-p node)
-        (push (cons node (multiple-value-list (clairn.layout:element-rect node))) rects)))
+    (clairn/dom:do-descendants (node document)
+      (when (clairn/dom:element-p node)
+        (push (cons node (multiple-value-list (clairn/layout:element-rect node))) rects)))
     (nreverse rects)))
 
 (defun verify-partial-layout (page viewport)
@@ -1418,13 +1418,13 @@ printed.  (CLAIRN_VERIFY_PARTIAL in the environment.)")
 its parts were laid out): the elements placed otherwise are printed."
   (let* ((document (page-document page))
          (partial (element-rects document))
-         (whole (clairn.layout:layout-document document (page-engine page)
+         (whole (clairn/layout:layout-document document (page-engine page)
                                                :width (page-width page)
                                                :height (page-height page)
                                                :scroll-x (page-scroll-x page)
                                                :scroll-y (page-scroll-y page)))
          (differ (loop for (node . rect) in partial
-                       for again = (multiple-value-list (clairn.layout:element-rect node))
+                       for again = (multiple-value-list (clairn/layout:element-rect node))
                        unless (every (lambda (a b) (or (and (null a) (null b))
                                                        (and a b (< (abs (- a b)) 0.01))))
                                      rect again)
@@ -1432,37 +1432,37 @@ its parts were laid out): the elements placed otherwise are printed."
     (declare (ignore viewport))
     (when differ
       (format *error-output* "~&; partial layout of ~A differs in ~D elements~%"
-              (clairn.url:url-string (page-url page)) (length differ))
+              (clairn/url:url-string (page-url page)) (length differ))
       (loop for (node rect again) in differ
             repeat 5
             do (format *error-output* ";   ~A ~A: ~{~,1F~^ ~} instead of ~{~,1F~^ ~}~%"
-                       (clairn.dom:element-local-name node)
-                       (or (clairn.dom:get-attribute node "class") "")
+                       (clairn/dom:element-local-name node)
+                       (or (clairn/dom:get-attribute node "class") "")
                        rect again)))
     whole))
 
 (defvar *reuse-paint* t
   "When true, the boxes that did not change paint the items they painted
-before (see CLAIRN.PAINT::PAINT-CHILD-KEPT).")
+before (see CLAIRN/PAINT::PAINT-CHILD-KEPT).")
 
-(defvar *verify-reused-paint* (and (clairn.platform:getenv "CLAIRN_VERIFY_PAINT") t)
+(defvar *verify-reused-paint* (and (clairn/platform:getenv "CLAIRN_VERIFY_PAINT") t)
   "When true, each painting that used items of the last one is checked
 against one that does not: a difference is printed.  (CLAIRN_VERIFY_PAINT
 in the environment.)")
 
 (defun verify-reused-paint (page items)
-  (let ((fresh (let ((clairn.paint:*reuse-paint* nil))
-                 (clairn.paint:paint-document (page-boxes page)))))
+  (let ((fresh (let ((clairn/paint:*reuse-paint* nil))
+                 (clairn/paint:paint-document (page-boxes page)))))
     (unless (equalp items fresh)
       (let ((at (mismatch items fresh :test #'equalp)))
         (format *error-output* "~&; painting with kept items of ~A differs at item ~D of ~D (~D): ~S instead of ~S~%"
-                (clairn.url:url-string (page-url page)) at (length items) (length fresh)
+                (clairn/url:url-string (page-url page)) at (length items) (length fresh)
                 (and at (< at (length items))
                      (let ((item (aref items at))) (subseq item 0 (min 8 (length item)))))
                 (and at (< at (length fresh))
                      (let ((item (aref fresh at))) (subseq item 0 (min 8 (length item))))))))))
 
-(defvar *trace-partial-layout* (and (clairn.platform:getenv "CLAIRN_TRACE_PARTIAL") t)
+(defvar *trace-partial-layout* (and (clairn/platform:getenv "CLAIRN_TRACE_PARTIAL") t)
   "When true, why a page is laid out whole instead of in parts is printed.
 (CLAIRN_TRACE_PARTIAL in the environment.)")
 
@@ -1476,7 +1476,7 @@ in the environment.)")
 sizes of query containers change what their container queries (and cq
 units) say, the styles under them are computed again and the page is laid
 out again (a few times at most)."
-  (clairn.stages:with-stage (:layout)
+  (clairn/stages:with-stage (:layout)
     (layout-page-1 page)))
 
 (defmacro with-cv-selection ((page) &body body)
@@ -1484,11 +1484,11 @@ out again (a few times at most)."
 element with content-visibility: auto around it is relevant to the user)."
   (let ((p (gensym "PAGE")))
     `(let* ((,p ,page)
-            (clairn.layout:*cv-selection-test*
+            (clairn/layout:*cv-selection-test*
               (and (page-window ,p)
                    (lambda (document)
                      (declare (ignore document))
-                     (clairn.script:selection-intersection-test (page-window ,p))))))
+                     (clairn/script:selection-intersection-test (page-window ,p))))))
        ,@body)))
 
 (defun layout-page-1 (page)
@@ -1497,7 +1497,7 @@ element with content-visibility: auto around it is relevant to the user)."
     (layout-page-2 page)))
 
 (defun layout-page-2 (page)
-  (let* ((clairn.layout:*image-source* (lambda (element) (page-image page element)))
+  (let* ((clairn/layout:*image-source* (lambda (element) (page-image page element)))
          (engine (page-engine page))
          (nodes (getf (page-data page) :layout-dirty-nodes))
          (old (page-boxes page))
@@ -1506,15 +1506,15 @@ element with content-visibility: auto around it is relevant to the user)."
                             (or (equal (getf (page-data page) :laid-out-size)
                                        (cons (page-width page) (page-height page)))
                                 (trace-whole-layout :size))
-                            (or (zerop (hash-table-count (clairn.css:engine-containers engine)))
+                            (or (zerop (hash-table-count (clairn/css:engine-containers engine)))
                                 (trace-whole-layout :container-queries))
                             (let ((clairn/layout/block::*trace-partial-layout* *trace-partial-layout*))
-                              (clairn.layout:relayout-parts old engine nodes)))
+                              (clairn/layout:relayout-parts old engine nodes)))
                        (progn (incf (getf (page-data page) :partial-layouts 0))
                               (if *verify-partial-layout*
                                   (verify-partial-layout page old)
                                   old))
-                       (clairn.layout:layout-document (page-document page) engine
+                       (clairn/layout:layout-document (page-document page) engine
                                                       :width (page-width page)
                                                       :height (page-height page)
                                                       :scroll-x (page-scroll-x page)
@@ -1524,28 +1524,28 @@ element with content-visibility: auto around it is relevant to the user)."
     (remf (page-data page) :image-dirty-nodes)
     (loop repeat *container-query-passes*
           do (let* ((changed
-                      (when (plusp (hash-table-count (clairn.css:engine-containers engine)))
+                      (when (plusp (hash-table-count (clairn/css:engine-containers engine)))
                         ;; (the scroll state of a sticky box is where it sticks)
                         (setf (getf (page-data page) :boxes) viewport)
-                        (clairn.layout:apply-sticky-positions
+                        (clairn/layout:apply-sticky-positions
                          viewport (page-scroll-y page) (page-scroll-x page))
                         (page-container-changes page)))
-                    (restyled (and changed (clairn.css:restyle-containers engine changed)))
+                    (restyled (and changed (clairn/css:restyle-containers engine changed)))
                     ;; (animations on scroll() timelines: their scroll
                     ;; containers have been laid out)
                     (moved (progn (setf (getf (page-data page) :boxes) viewport)
-                                  (clairn.css:scroll-timeline-changes engine))))
-               (unless (or restyled (and moved (clairn.css:restyle-containers engine moved)))
+                                  (clairn/css:scroll-timeline-changes engine))))
+               (unless (or restyled (and moved (clairn/css:restyle-containers engine moved)))
                  (return))
                (load-images page)
-               (setf viewport (clairn.layout:layout-document (page-document page) engine
+               (setf viewport (clairn/layout:layout-document (page-document page) engine
                                                              :width (page-width page)
                                                              :height (page-height page)
                                                              :scroll-x (page-scroll-x page)
                                                              :scroll-y (page-scroll-y page)))))
     ;; (the elements with content-visibility: auto judged again: a layout of
     ;; parts does not)
-    (setf viewport (clairn.layout:settle-content-visibility
+    (setf viewport (clairn/layout:settle-content-visibility
                     viewport engine :scroll-x (page-scroll-x page) :scroll-y (page-scroll-y page)))
     ;; the layout puts boxes with position: sticky where they are at the
     ;; top of the page: put them where they stick at the current scrolling
@@ -1559,7 +1559,7 @@ element with content-visibility: auto around it is relevant to the user)."
       (scrollable-boxes viewport))
     (adjust-scroll-anchor page)
     ;; (and the scroll containers to where they are scrolled)
-    (clairn.layout:apply-sticky-positions viewport (page-scroll-y page) (page-scroll-x page))
+    (clairn/layout:apply-sticky-positions viewport (page-scroll-y page) (page-scroll-x page))
     viewport))
 
 ;;; ---- scroll anchoring
@@ -1574,15 +1574,15 @@ element with content-visibility: auto around it is relevant to the user)."
 ;;; horizontal writing modes).
 
 (defparameter *anchor-suppressing-properties*
-  (list clairn.css:+top+ clairn.css:+right+ clairn.css:+bottom+ clairn.css:+left+
-        clairn.css:+position+ clairn.css:+transform+
-        clairn.css:+width+ clairn.css:+height+
-        clairn.css:+min-width+ clairn.css:+min-height+
-        clairn.css:+max-width+ clairn.css:+max-height+
-        clairn.css:+margin-top+ clairn.css:+margin-right+
-        clairn.css:+margin-bottom+ clairn.css:+margin-left+
-        clairn.css:+padding-top+ clairn.css:+padding-right+
-        clairn.css:+padding-bottom+ clairn.css:+padding-left+)
+  (list clairn/css:+top+ clairn/css:+right+ clairn/css:+bottom+ clairn/css:+left+
+        clairn/css:+position+ clairn/css:+transform+
+        clairn/css:+width+ clairn/css:+height+
+        clairn/css:+min-width+ clairn/css:+min-height+
+        clairn/css:+max-width+ clairn/css:+max-height+
+        clairn/css:+margin-top+ clairn/css:+margin-right+
+        clairn/css:+margin-bottom+ clairn/css:+margin-left+
+        clairn/css:+padding-top+ clairn/css:+padding-right+
+        clairn/css:+padding-bottom+ clairn/css:+padding-left+)
   "A change of these on the anchor or around it suppresses the adjustment
 (the suppression triggers): the page itself moved it.")
 
@@ -1590,10 +1590,10 @@ element with content-visibility: auto around it is relevant to the user)."
   "The values of *ANCHOR-SUPPRESSING-PROPERTIES* on NODE and the elements
 around it (up to the element SCROLLER, when given)."
   (let ((values '()))
-    (do ((e node (clairn.dom:node-parent e)))
+    (do ((e node (clairn/dom:node-parent e)))
         ((null e))
-      (when (clairn.dom:element-p e)
-        (let ((style (clairn.dom:element-style e)))
+      (when (clairn/dom:element-p e)
+        (let ((style (clairn/dom:element-style e)))
           (push (and style
                      (mapcar (lambda (index) (svref style index))
                              *anchor-suppressing-properties*))
@@ -1605,29 +1605,29 @@ around it (up to the element SCROLLER, when given)."
   "What the anchor node selection does with BOX: :skip it, :continue into
 its children (an inline or anonymous box), :constrain (it is partly in
 view: an anchor among its children, else BOX), or :return it (in view)."
-  (let ((style (clairn.layout:box-style box))
-        (kind (clairn.layout:box-kind box))
-        (node (clairn.layout:box-node box)))
+  (let ((style (clairn/layout:box-style box))
+        (kind (clairn/layout:box-kind box))
+        (node (clairn/layout:box-node box)))
     (cond
       ((member kind '(:br :marker)) :skip)
-      ((and style (member (svref style clairn.css:+position+) '(:fixed :sticky :-webkit-sticky)))
+      ((and style (member (svref style clairn/css:+position+) '(:fixed :sticky :-webkit-sticky)))
        :skip)
       ((and style (not (eq kind :text))
-            (eq (svref style clairn.css:+overflow-anchor+) :none))
+            (eq (svref style clairn/css:+overflow-anchor+) :none))
        :skip)
-      ((or (null node) (clairn.layout:box-pseudo box)) :continue)
+      ((or (null node) (clairn/layout:box-pseudo box)) :continue)
       ((eq kind :inline) :continue)
       (t
-       (multiple-value-bind (x y w h) (clairn.layout:box-absolute-rect box)
+       (multiple-value-bind (x y w h) (clairn/layout:box-absolute-rect box)
          (cond ((not (and (plusp w) (plusp h)))
                 ;; (an empty box whose content overflows it)
-                (if (and (not (eq kind :text)) (clairn.layout:box-children box)
-                         (not (clairn.layout:box-clips-p box)))
+                (if (and (not (eq kind :text)) (clairn/layout:box-children box)
+                         (not (clairn/layout:box-clips-p box)))
                     :continue
                     :skip))
                ((or (>= x (+ vx vw)) (<= (+ x w) vx) (>= y (+ vy vh)) (<= (+ y h) vy)) :skip)
                ((or (eq kind :text)
-                    (clairn.layout:box-scrollable-p box)
+                    (clairn/layout:box-scrollable-p box)
                     (and (>= x vx) (>= y vy) (<= (+ x w) (+ vx vw)) (<= (+ y h) (+ vy vh))))
                 :return)
                (t :constrain)))))))
@@ -1636,7 +1636,7 @@ view: an anchor among its children, else BOX), or :return it (in view)."
   "The box of the anchor node among the boxes of VIEWPORT shown in the
 view VX, VY, VW, VH (page coordinates), or NIL."
   ;; (a loop, not a recursion: frames of (constraining box . children left))
-  (let ((stack (list (cons nil (clairn.layout:box-children viewport)))))
+  (let ((stack (list (cons nil (clairn/layout:box-children viewport)))))
     (loop
       (when (null stack) (return nil))
       (let ((frame (car stack)))
@@ -1646,22 +1646,22 @@ view VX, VY, VW, VH (page coordinates), or NIL."
             (let ((box (pop (cdr frame))))
               (ecase (anchor-candidate box vx vy vw vh)
                 (:return (return box))
-                (:continue (push (cons nil (clairn.layout:box-children box)) stack))
-                (:constrain (push (cons box (clairn.layout:box-children box)) stack))
+                (:continue (push (cons nil (clairn/layout:box-children box)) stack))
+                (:constrain (push (cons box (clairn/layout:box-children box)) stack))
                 (:skip nil))))))))
 
 (defun scroll-anchor-excluded-p (node &optional scroller)
   "True when NODE cannot be the anchor with the new styles: it or an
 element around it (up to the element SCROLLER, when given) has
 overflow-anchor: none, or is fixed or sticky."
-  (do ((e node (clairn.dom:node-parent e)))
+  (do ((e node (clairn/dom:node-parent e)))
       ((null e) nil)
-    (when (clairn.dom:element-p e)
-      (let ((style (clairn.dom:element-style e)))
+    (when (clairn/dom:element-p e)
+      (let ((style (clairn/dom:element-style e)))
         (when (and style
-                   (or (eq (svref style clairn.css:+overflow-anchor+) :none)
+                   (or (eq (svref style clairn/css:+overflow-anchor+) :none)
                        (and (not (eq e scroller))
-                            (member (svref style clairn.css:+position+)
+                            (member (svref style clairn/css:+position+)
                                     '(:fixed :sticky :-webkit-sticky)))))
           (return t))))
     (when (eq e scroller) (return nil))))
@@ -1669,23 +1669,23 @@ overflow-anchor: none, or is fixed or sticky."
 (defun scroller-view (box)
   "The scrollport of the scroll container BOX in page coordinates: x, y,
 width, height (its padding box)."
-  (multiple-value-bind (x y w h) (clairn.layout:box-absolute-rect box)
-    (values (+ x (clairn.layout:box-border-left box)) (+ y (clairn.layout:box-border-top box))
-            (- w (clairn.layout:box-border-left box) (clairn.layout:box-border-right box))
-            (- h (clairn.layout:box-border-top box) (clairn.layout:box-border-bottom box)))))
+  (multiple-value-bind (x y w h) (clairn/layout:box-absolute-rect box)
+    (values (+ x (clairn/layout:box-border-left box)) (+ y (clairn/layout:box-border-top box))
+            (- w (clairn/layout:box-border-left box) (clairn/layout:box-border-right box))
+            (- h (clairn/layout:box-border-top box) (clairn/layout:box-border-bottom box)))))
 
 (defun scrollable-boxes (viewport)
   "The scroll containers among the boxes of VIEWPORT (laid out), found once."
-  (let ((cached (getf (clairn.layout:box-plist viewport) :scrollers)))
-    (if (and cached (eql (car cached) clairn.layout:*box-styles-generation*))
+  (let ((cached (getf (clairn/layout:box-plist viewport) :scrollers)))
+    (if (and cached (eql (car cached) clairn/layout:*box-styles-generation*))
         (cdr cached)
         (let ((boxes '()))
-          (clairn.layout:do-boxes (box viewport)
-            (when (clairn.layout:box-scrollable-p box)
+          (clairn/layout:do-boxes (box viewport)
+            (when (clairn/layout:box-scrollable-p box)
               (push box boxes)))
           (setf boxes (nreverse boxes))
-          (setf (getf (clairn.layout:box-plist viewport) :scrollers)
-                (cons clairn.layout:*box-styles-generation* boxes))
+          (setf (getf (clairn/layout:box-plist viewport) :scrollers)
+                (cons clairn/layout:*box-styles-generation* boxes))
           boxes))))
 
 (defun note-scroller-anchors (viewport)
@@ -1696,16 +1696,16 @@ or, in a vertical writing mode, its left (:x) relative to the scroll
 container's."
   (let ((anchors '()))
     (dolist (box (scrollable-boxes viewport))
-      (when (and (multiple-value-bind (sx sy) (clairn.layout:box-scroll-offset box)
+      (when (and (multiple-value-bind (sx sy) (clairn/layout:box-scroll-offset box)
                    (if (vertical-box-p box) (/= 0 sx) (plusp sy)))
-                 (not (eq (svref (clairn.layout:box-style box) clairn.css:+overflow-anchor+)
+                 (not (eq (svref (clairn/layout:box-style box) clairn/css:+overflow-anchor+)
                           :none)))
         (multiple-value-bind (vx vy vw vh) (scroller-view box)
           (let ((anchor (and (plusp vw) (plusp vh)
                              (find-scroll-anchor box vx vy vw vh))))
-            (when (and anchor (clairn.layout:box-node anchor))
-              (let ((element (clairn.layout:box-node box))
-                    (node (clairn.layout:box-node anchor)))
+            (when (and anchor (clairn/layout:box-node anchor))
+              (let ((element (clairn/layout:box-node box))
+                    (node (clairn/layout:box-node anchor)))
                 (push (list element node
                             (anchor-offset anchor box (if (vertical-box-p box) :x :y))
                             (anchor-style-values node element)
@@ -1715,37 +1715,37 @@ container's."
 
 (defun vertical-box-p (box)
   "True when BOX is in a vertical writing mode: its block axis is across."
-  (let ((style (clairn.layout:box-style box)))
-    (and style (clairn.css:vertical-writing-mode-p (svref style clairn.css:+writing-mode+)))))
+  (let ((style (clairn/layout:box-style box)))
+    (and style (clairn/css:vertical-writing-mode-p (svref style clairn/css:+writing-mode+)))))
 
 (defun anchor-offset (anchor box axis)
   "Where ANCHOR is in BOX along AXIS (:x or :y), in px."
-  (multiple-value-bind (ax ay) (clairn.layout:box-absolute-rect anchor)
-    (multiple-value-bind (bx by) (clairn.layout:box-absolute-rect box)
+  (multiple-value-bind (ax ay) (clairn/layout:box-absolute-rect anchor)
+    (multiple-value-bind (bx by) (clairn/layout:box-absolute-rect box)
       (if (eq axis :x) (- ax bx) (- ay by)))))
 
 (defun adjust-scroller-anchors (page anchors)
   "After the layout of PAGE: scroll each scroll container of ANCHORS (of
 NOTE-SCROLLER-ANCHORS) by as much as its anchor moved in it."
   (loop for (element node old styles axis) in anchors
-        do (let ((box (and (clairn.dom:connected-p element) (clairn.dom:element-box element)))
-                 (anchor (and (clairn.dom:connected-p node) (node-box node))))
-             (when (and box anchor (clairn.layout:box-scrollable-p box)
-                        (not (eq (svref (clairn.layout:box-style box) clairn.css:+overflow-anchor+)
+        do (let ((box (and (clairn/dom:connected-p element) (clairn/dom:element-box element)))
+                 (anchor (and (clairn/dom:connected-p node) (node-box node))))
+             (when (and box anchor (clairn/layout:box-scrollable-p box)
+                        (not (eq (svref (clairn/layout:box-style box) clairn/css:+overflow-anchor+)
                                  :none))
                         (equalp styles (anchor-style-values node element))
                         (not (scroll-anchor-excluded-p node element))
                         ;; (the anchor is still in the scroll container)
-                        (do ((b anchor (clairn.layout:box-parent b)))
+                        (do ((b anchor (clairn/layout:box-parent b)))
                             ((null b) nil)
                           (when (eq b box) (return t))))
                (let ((delta (- (anchor-offset anchor box axis) old)))
                  (when (and (> (abs delta) 0.01d0)
                             (if (eq axis :x)
-                                (clairn.layout:scroll-box-by box delta 0d0)
-                                (clairn.layout:scroll-box-by box 0d0 delta))
+                                (clairn/layout:scroll-box-by box delta 0d0)
+                                (clairn/layout:scroll-box-by box 0d0 delta))
                             (page-window page))
-                   (clairn.script:note-element-scroll element (page-window page))))))))
+                   (clairn/script:note-element-scroll element (page-window page))))))))
 
 (defun note-scroll-anchor (page)
   "Before PAGE is styled and laid out again: choose the anchor (when the
@@ -1764,9 +1764,9 @@ page is scrolled down), and keep where it is and the styles around it."
                    (plusp (page-scroll-y page))))
       (let ((box (find-scroll-anchor viewport (page-scroll-x page) (page-scroll-y page)
                                      (car size) (cdr size))))
-        (when (and box (clairn.layout:box-node box))
-          (let ((node (clairn.layout:box-node box)))
-            (multiple-value-bind (x y) (clairn.layout:box-absolute-rect box)
+        (when (and box (clairn/layout:box-node box))
+          (let ((node (clairn/layout:box-node box)))
+            (multiple-value-bind (x y) (clairn/layout:box-absolute-rect box)
               (setf (getf (page-data page) :scroll-anchor)
                     (if (vertical-page-p viewport)
                         (list node x (anchor-style-values node) :x)
@@ -1775,24 +1775,24 @@ page is scrolled down), and keep where it is and the styles around it."
 (defun vertical-page-p (viewport)
   "True when the root element of VIEWPORT is in a vertical writing mode:
 its block axis, along which the page is anchored (as Chrome), is across."
-  (let ((root (first (clairn.layout:box-children viewport))))
+  (let ((root (first (clairn/layout:box-children viewport))))
     (and root (vertical-box-p root))))
 
 (defun node-box (node)
   "The box of the element or text NODE, or NIL."
-  (if (clairn.dom:element-p node)
-      (clairn.dom:element-box node)
-      (let ((parent (do ((p (clairn.dom:node-parent node) (clairn.dom:node-parent p)))
-                        ((or (null p) (clairn.dom:element-p p)) p))))
-        (and parent (clairn.dom:element-box parent)
-             (let ((stack (list (clairn.dom:element-box parent))))
+  (if (clairn/dom:element-p node)
+      (clairn/dom:element-box node)
+      (let ((parent (do ((p (clairn/dom:node-parent node) (clairn/dom:node-parent p)))
+                        ((or (null p) (clairn/dom:element-p p)) p))))
+        (and parent (clairn/dom:element-box parent)
+             (let ((stack (list (clairn/dom:element-box parent))))
                (loop
                  (when (null stack) (return nil))
                  (let ((b (pop stack)))
-                   (when (and (eq (clairn.layout:box-node b) node)
-                              (eq (clairn.layout:box-kind b) :text))
+                   (when (and (eq (clairn/layout:box-node b) node)
+                              (eq (clairn/layout:box-kind b) :text))
                      (return b))
-                   (setf stack (append (clairn.layout:box-children b) stack)))))))))
+                   (setf stack (append (clairn/layout:box-children b) stack)))))))))
 
 (defun adjust-scroll-anchor (page)
   "After the layout of PAGE: scroll it by as much as the anchor moved,
@@ -1806,16 +1806,16 @@ unless the anchor went or the styles around it changed."
       (adjust-scroller-anchors page scroller-anchors))
     (when anchor
       (destructuring-bind (node old styles axis) anchor
-        (let ((box (and (clairn.dom:connected-p node) (node-box node))))
+        (let ((box (and (clairn/dom:connected-p node) (node-box node))))
           (when (and box (equalp styles (anchor-style-values node))
                      (not (scroll-anchor-excluded-p node)))
-            (multiple-value-bind (x y) (clairn.layout:box-absolute-rect box)
+            (multiple-value-bind (x y) (clairn/layout:box-absolute-rect box)
               (let ((delta (- (if (eq axis :x) x y) old)))
                 (when (> (abs delta) 0.01d0)
                   (if (eq axis :x)
                       (let* ((viewport (page-boxes page))
-                             (min-x (clairn.layout:viewport-min-scroll-x viewport))
-                             (max-x (+ min-x (max 0d0 (- (clairn.layout:box-scroll-width viewport)
+                             (min-x (clairn/layout:viewport-min-scroll-x viewport))
+                             (max-x (+ min-x (max 0d0 (- (clairn/layout:box-scroll-width viewport)
                                                          (page-width page))))))
                         (setf (page-scroll-x page)
                               (max min-x (min max-x (+ (page-scroll-x page) delta)))))
@@ -1846,19 +1846,19 @@ CONTROLLED-RESPONSE), not fetched; NIL for a network error."
                                 response
                                 (fetch-image-resource url-string referrer site-for-cookies)))
                   (image (and response
-                              (< (clairn.net:response-status response) 400)
+                              (< (clairn/net:response-status response) 400)
                               (handler-case
-                               (let ((body (clairn.net:response-body response)))
+                               (let ((body (clairn/net:response-body response)))
                                  ;; (svg-text.lisp, svg-image.lisp)
                                  (add-svg-file-text
                                   (add-svg-file-images
                                    (or (svg-file-viewports-image body) ; (media.lisp)
-                                       (clairn.platform:decode-image (expand-svg-file body)))
+                                       (clairn/platform:decode-image (expand-svg-file body)))
                                    body)
                                   body)) (error () nil)))))
              (setf (gethash url-string *image-cache*) (or image :failed))
-             (when (and image (svg-octets-search "<svg" (clairn.net:response-body response)))
-               (note-svg-source image (clairn.net:response-body response)))
+             (when (and image (svg-octets-search "<svg" (clairn/net:response-body response)))
+               (note-svg-source image (clairn/net:response-body response)))
              image)))))
 
 (defvar *svg-sources* (make-hash-table :test 'eq)
@@ -1879,8 +1879,8 @@ IMAGE, is drawn so again at the size.)"
   (let ((octets (gethash image *svg-sources*))
         (w (max 1 (round width))) (h (max 1 (round height))))
     (when (and octets
-               (or (> (abs (- w (clairn.platform:image-width image))) 1)
-                   (> (abs (- h (clairn.platform:image-height image))) 1))
+               (or (> (abs (- w (clairn/platform:image-width image))) 1)
+                   (> (abs (- h (clairn/platform:image-height image))) 1))
                (<= (* w h) 16000000))
       (let ((key (list image w h)))
         (multiple-value-bind (cached found) (gethash key *svg-scaled-cache*)
@@ -1896,7 +1896,7 @@ IMAGE, is drawn so again at the size.)"
                               (add-svg-file-text
                                (add-svg-file-images
                                 (or pieces
-                                    (clairn.platform:decode-svg (expand-svg-file octets) w h))
+                                    (clairn/platform:decode-svg (expand-svg-file octets) w h))
                                 octets)
                                octets)))
                         (error () nil))))))))))
@@ -1906,10 +1906,10 @@ IMAGE, is drawn so again at the size.)"
 poster of a video) shows, and its density (image px per CSS px: a srcset
 candidate's)."
   (multiple-value-bind (src density)
-      (if (and (eq (clairn.dom:element-namespace element) :html)
-               (string= (clairn.dom:element-local-name element) "video"))
+      (if (and (eq (clairn/dom:element-namespace element) :html)
+               (string= (clairn/dom:element-local-name element) "video"))
           ;; the video itself is not decoded: its poster frame is shown
-          (values (clairn.dom:get-attribute element "poster") 1d0)
+          (values (clairn/dom:get-attribute element "poster") 1d0)
           ;; (media.lisp: srcset, <picture>; as Chrome, a candidate of a
           ;; higher density that is loaded is kept)
           (element-image-source
@@ -1923,13 +1923,13 @@ candidate's)."
 (defun element-src-url (document src)
   (let ((url (and src (plusp (length (strip-ascii-whitespace src)))
                   (resolve-url document src))))
-    (when (and url (string= (clairn.url:url-scheme url) "http")
-               (clairn.dom:document-url document)
-               (string= (clairn.url:url-scheme (clairn.dom:document-url document)) "https"))
+    (when (and url (string= (clairn/url:url-scheme url) "http")
+               (clairn/dom:document-url document)
+               (string= (clairn/url:url-scheme (clairn/dom:document-url document)) "https"))
       ;; mixed content: an image of a secure page is fetched securely
-      (setf url (clairn.url:copy-url url))
-      (setf (clairn.url:url-scheme url) "https"))
-    (and url (clairn.url:url-string url))))
+      (setf url (clairn/url:copy-url url))
+      (setf (clairn/url:url-scheme url) "https"))
+    (and url (clairn/url:url-string url))))
 
 (defun style-image-urls (style)
   "The images that the computed STYLE refers to: a list of (URL-string
@@ -1937,14 +1937,14 @@ candidate's)."
 or NIL (the document's)."
   (let ((urls '()))
     (flet ((add (image)
-             (when (and (clairn.css:css-url-p image)
+             (when (and (clairn/css:css-url-p image)
                         ;; (not url(#id): an element of the document)
-                        (not (string-prefix-p "#" (clairn.css:css-url-string image))))
-               (push (cons (clairn.css:css-url-string image) (clairn.css:css-url-referrer image))
+                        (not (string-prefix-p "#" (clairn/css:css-url-string image))))
+               (push (cons (clairn/css:css-url-string image) (clairn/css:css-url-referrer image))
                      urls))))
-      (dolist (image (svref style clairn.css:+background-image+)) (add image))
-      (dolist (image (svref style clairn.css:+mask-image+)) (add image))
-      (add (svref style clairn.css:+list-style-image+)))
+      (dolist (image (svref style clairn/css:+background-image+)) (add image))
+      (dolist (image (svref style clairn/css:+mask-image+)) (add image))
+      (add (svref style clairn/css:+list-style-image+)))
     urls))
 
 (defun load-images (page &optional parts)
@@ -1953,7 +1953,7 @@ layout knows their sizes.  PARTS: the nodes under which the tree or the
 styles changed since the last time (the parts of a partial layout), only
 whose subtrees are looked at; :NONE for none of them; NIL for all of the
 document."
-  (clairn.stages:with-stage (:images)
+  (clairn/stages:with-stage (:images)
     (load-images-1 page parts)))
 
 (defun image-search-roots (document parts)
@@ -1968,11 +1968,11 @@ not inside a root."
             (table (make-hash-table :test 'eq)) (elements '()) (singles '()))
         (dolist (part parts)
           (let ((node (if (consp part) (cdr part) part)))
-            (loop while (and node (not (eq (clairn.dom:node-root node) document)))
-                  do (let ((root (clairn.dom:node-root node)))
-                       (setf node (and (clairn.dom:document-fragment-p root)
-                                       (clairn.dom:document-fragment-host root)))))
-            (when (clairn.dom:element-p node)
+            (loop while (and node (not (eq (clairn/dom:node-root node) document)))
+                  do (let ((root (clairn/dom:node-root node)))
+                       (setf node (and (clairn/dom:document-fragment-p root)
+                                       (clairn/dom:document-fragment-host root)))))
+            (when (clairn/dom:element-p node)
               (if (and (consp part) (eq node (cdr part)))
                   (push node singles)
                   (unless (gethash node table)
@@ -1980,8 +1980,8 @@ not inside a root."
                     (push node elements))))))
         (flet ((inside (element)
                  ;; (under one of the roots)
-                 (loop for parent = (clairn.dom:node-parent element)
-                         then (clairn.dom:node-parent parent)
+                 (loop for parent = (clairn/dom:node-parent element)
+                         then (clairn/dom:node-parent parent)
                        while parent
                        thereis (gethash parent table))))
           (values (remove-if #'inside elements)
@@ -2004,36 +2004,36 @@ not inside a root."
         ;; (the images of the last style seen: many elements share theirs)
         (last-style nil) (last-urls '()))
    (flet ((visit (node)
-      (let ((shadow (and (clairn.dom:element-p node)
-                         (getf (clairn.dom:node-plist node) :shadow-root))))
+      (let ((shadow (and (clairn/dom:element-p node)
+                         (getf (clairn/dom:node-plist node) :shadow-root))))
         (when shadow (push shadow roots)))
-      (when (and (clairn.dom:element-p node) (clairn.dom:element-style node))
-        (when (and (eq (clairn.dom:element-namespace node) :html)
-                   (let ((name (clairn.dom:element-local-name node)))
-                     (or (eq name (load-time-value (clairn.dom:intern-name "img")))
-                         (eq name (load-time-value (clairn.dom:intern-name "input")))
-                         (eq name (load-time-value (clairn.dom:intern-name "video")))))
+      (when (and (clairn/dom:element-p node) (clairn/dom:element-style node))
+        (when (and (eq (clairn/dom:element-namespace node) :html)
+                   (let ((name (clairn/dom:element-local-name node)))
+                     (or (eq name (load-time-value (clairn/dom:intern-name "img")))
+                         (eq name (load-time-value (clairn/dom:intern-name "input")))
+                         (eq name (load-time-value (clairn/dom:intern-name "video")))))
                    ;; (a lazy image waits to come near the viewport: style.lisp)
-                   (not (getf (clairn.dom:node-plist node) :lazy-deferred)))
+                   (not (getf (clairn/dom:node-plist node) :lazy-deferred)))
           (let ((url (element-image-url document node)))
             (when url (pushnew (list url) urls :test #'string= :key #'car))))
-        (when (and (eq (clairn.dom:element-namespace node) :svg)
-                   (string= (clairn.dom:element-local-name node) "image")
-                   (not (clairn.platform:svg-image-supported-p)))
+        (when (and (eq (clairn/dom:element-namespace node) :svg)
+                   (string= (clairn/dom:element-local-name node) "image")
+                   (not (clairn/platform:svg-image-supported-p)))
           ;; (svg-image.lisp: drawn on the picture of the <svg>)
           (let ((url (svg-image-url node document)))
             (when url (pushnew (list url) urls :test #'string= :key #'car))))
-        (let ((style (clairn.dom:element-style node)))
+        (let ((style (clairn/dom:element-style node)))
           (unless (eq style last-style)
             (setf last-style style
                   last-urls (style-image-urls style))
             (dolist (url last-urls)
               (pushnew url urls :test #'string= :key #'car))))
         ;; (and the images of its pseudo-elements)
-        (when (getf (clairn.dom:node-plist node) :pseudo-entries)
+        (when (getf (clairn/dom:node-plist node) :pseudo-entries)
           (dolist (pseudo '(:before :after :marker))
-            (let ((style (and (clairn.css:pseudo-may-show-images-p node pseudo)
-                              (clairn.css:pseudo-style (page-engine page) node pseudo))))
+            (let ((style (and (clairn/css:pseudo-may-show-images-p node pseudo)
+                              (clairn/css:pseudo-style (page-engine page) node pseudo))))
               (when style
                 (dolist (url (style-image-urls style))
                   (pushnew url urls :test #'string= :key #'car)))))))))
@@ -2042,8 +2042,8 @@ not inside a root."
      (loop while roots
            do (let ((root (pop roots)))
                 ;; (a part is looked at itself too)
-                (when (clairn.dom:element-p root) (visit root))
-                (clairn.dom:do-descendants (node root) (visit node)))))
+                (when (clairn/dom:element-p root) (visit root))
+                (clairn/dom:do-descendants (node root) (visit node)))))
     (let ((new (remove-if (lambda (url)
                             (or (gethash (car url) *image-cache*)
                                 ;; (the service worker of the document answers it)
@@ -2056,9 +2056,9 @@ not inside a root."
                           urls)))
       ;; the files are fetched several at a time, then decoded one by one;
       ;; as Chrome, the Referer of an image of a style sheet is the sheet's URL
-      (let ((referrer (clairn.dom:document-url document))
+      (let ((referrer (clairn/dom:document-url document))
             (site (document-site-for-cookies document)))
-        (clairn.platform:pmap (lambda (url)
+        (clairn/platform:pmap (lambda (url)
                                 (fetch-image-resource (car url) (or (cdr url) referrer) site))
                               new)
         (dolist (url new)
@@ -2069,7 +2069,7 @@ not inside a root."
   "The decoded image of ELEMENT, when it is loaded, and its density (image
 px per CSS px)."
   (multiple-value-bind (url density)
-      (and (not (getf (clairn.dom:node-plist element) :lazy-deferred))
+      (and (not (getf (clairn/dom:node-plist element) :lazy-deferred))
            (element-image-url (page-document page) element))
     (let ((image (and url (gethash url *image-cache*))))
       (and image (not (eq image :failed)) (values image density)))))
@@ -2099,10 +2099,10 @@ file; NIL for none (svg-paint.lisp).")
 ;;; The text of an inline <svg> inherits the font of the page: for a
 ;;; rasterizer that draws the text (clysm), the root's attributes say it.
 (defun svg-root-font-attributes (element style)
-  (let ((families (remove :standard (svref style clairn.css:+font-family+)))
-        (size (svref style clairn.css:+font-size+)))
+  (let ((families (remove :standard (svref style clairn/css:+font-family+)))
+        (size (svref style clairn/css:+font-size+)))
     (concat
-     (if (and families (not (clairn.dom:get-attribute element "font-family")))
+     (if (and families (not (clairn/dom:get-attribute element "font-family")))
          (format nil " font-family=\"~{~A~^, ~}\""
                  (mapcar (lambda (f)
                            (if (keywordp f)
@@ -2120,7 +2120,7 @@ file; NIL for none (svg-paint.lisp).")
                                  (write-char (code-char 39) out))))
                          families))
          "")
-     (if (and (realp size) (not (clairn.dom:get-attribute element "font-size")))
+     (if (and (realp size) (not (clairn/dom:get-attribute element "font-size")))
          (format nil " font-size=\"~Fpx\"" (float size 1d0))
          ""))))
 
@@ -2128,20 +2128,20 @@ file; NIL for none (svg-paint.lisp).")
   "The inline <svg> ELEMENT rasterized at WIDTH x HEIGHT px (cached), or
 at that size in device px when the page is zoomed."
   (let ((*svg-root-box* t))
-    (let* ((zoom (let ((ratio clairn.css:*device-pixel-ratio*))
+    (let* ((zoom (let ((ratio clairn/css:*device-pixel-ratio*))
                    (if (<= (* width height ratio ratio) 16000000) ratio 1)))
            (zoomed-width (* width zoom)) (zoomed-height (* height zoom))
-           (color (clairn.css:color-string (svref style clairn.css:+color+)))
-           (fill (svref style clairn.css:+fill+)))
+           (color (clairn/css:color-string (svref style clairn/css:+color+)))
+           (fill (svref style clairn/css:+fill+)))
       (labels ((prepared (text)
                  ;; the root needs the namespace; colors come from CSS
                  (let* ((close (position #\> text))
                         (text (concat "<svg xmlns=\"http://www.w3.org/2000/svg\""
                                       (if (search "xmlns:xlink" text) ""
                                           " xmlns:xlink=\"http://www.w3.org/1999/xlink\"")
-                                      (if (and (clairn.css:color-p fill)
-                                               (not (clairn.dom:get-attribute element "fill")))
-                                          (format nil " fill=\"~A\"" (clairn.css:color-string fill))
+                                      (if (and (clairn/css:color-p fill)
+                                               (not (clairn/dom:get-attribute element "fill")))
+                                          (format nil " fill=\"~A\"" (clairn/css:color-string fill))
                                           "")
                                       (format nil " color=\"~A\"" color)
                                       (svg-root-font-attributes element style)
@@ -2157,7 +2157,7 @@ at that size in device px when the page is zoomed."
                            (return))))
                    (get-output-stream-string out)))
                (rasterize (text)
-                 (clairn.platform:decode-svg (string-to-utf8 text) zoomed-width zoomed-height))
+                 (clairn/platform:decode-svg (string-to-utf8 text) zoomed-width zoomed-height))
                (zoomed-overlay (o)
                  (list* (first o) (second o)
                         (svg-multiply (list zoom 0d0 0d0 zoom 0d0 0d0) (third o))
@@ -2183,13 +2183,13 @@ at that size in device px when the page is zoomed."
                  (destructuring-bind (kind node matrix opacity &optional path viewport) o
                    (if (eq kind :image)
                        (draw-svg-image-element layer node matrix opacity
-                                               (clairn.dom:node-document element) clip nil)
+                                               (clairn/dom:node-document element) clip nil)
                        (draw-svg-text-placement
                         layer node matrix opacity path viewport
-                        :fill (if (clairn.css:color-p fill) fill nil)
-                        :color (svref style clairn.css:+color+)
-                        :families (svref style clairn.css:+font-family+)
-                        :size (svref style clairn.css:+font-size+))))))
+                        :fill (if (clairn/css:color-p fill) fill nil)
+                        :color (svref style clairn/css:+color+)
+                        :families (svref style clairn/css:+font-family+)
+                        :size (svref style clairn/css:+font-size+))))))
         ;; (media.lisp: <use> is expanded, and the root is WIDTH x HEIGHT px
         ;; with its viewBox applied)
         (multiple-value-bind (markup segments late) (svg-markup element width height)
@@ -2204,8 +2204,8 @@ at that size in device px when the page is zoomed."
                     (when (> (hash-table-count *svg-cache*) 2000) (clrhash *svg-cache*))
                     (setf (gethash key *svg-cache*)
                           (handler-case
-                              (let* ((document (clairn.dom:node-document element))
-                                     (segmented (and (not (clairn.platform:svg-clip-supported-p))
+                              (let* ((document (clairn/dom:node-document element))
+                                     (segmented (and (not (clairn/platform:svg-clip-supported-p))
                                                      (svg-segments-affordable-p
                                                       segments zoomed-width zoomed-height markup)))
                                      ;; the images drawn with the segments
@@ -2228,7 +2228,7 @@ at that size in device px when the page is zoomed."
                                               (dolist (o overlays)
                                                 (draw-overlay layer o clip))))
                                            (rasterize text))))
-                                (when (and image (not (clairn.platform:svg-image-supported-p))
+                                (when (and image (not (clairn/platform:svg-image-supported-p))
                                            (svg-has-image-p element))
                                   (draw-svg-images image element document overlaid))
                                 (when image
@@ -2244,12 +2244,12 @@ at that size in device px when the page is zoomed."
                                 image)
                             (error () nil))))))))))))
 
-(setf clairn.layout:*frame-hit-test*
+(setf clairn/layout:*frame-hit-test*
       (lambda (element x y)
         (let ((page (handler-case (frame-page-laid-out element) (error () nil))))
           (and page (page-boxes page)
                ;; (X, Y in its viewport: the document may be scrolled)
-               (clairn.layout:hit-test (page-boxes page) (+ x (page-scroll-x page))
+               (clairn/layout:hit-test (page-boxes page) (+ x (page-scroll-x page))
                                        (+ y (page-scroll-y page))
                                        :scroll-x (page-scroll-x page)
                                        :scroll-y (page-scroll-y page))))))
@@ -2271,35 +2271,35 @@ it is scrolled, across and down, as two more values."
 
 (defun paint-page (page)
   "Lay out PAGE if needed and make its display list."
-  (clairn.stages:with-stage (:paint)
+  (clairn/stages:with-stage (:paint)
     (paint-page-1 page)))
 
 (defmacro with-paint-hooks ((page live) &body body)
   "Evaluate BODY with what painting PAGE needs (its images, frames,
 canvases...); LIVE is bound to whether its animations move."
   `(let* ((,live (and (page-engine ,page)
-                      (clairn.css:engine-animations-live (page-engine ,page))))
-          (clairn.paint:*reuse-paint* *reuse-paint*)
-          (clairn.paint:*image-for-url* #'cached-image)
-          (clairn.paint:*svg-image* #'svg-element-image)
-          (clairn.paint:*svg-mask* #'svg-css-mask)
-          (clairn.paint:*image-at-scale* #'svg-image-at-scale)
+                      (clairn/css:engine-animations-live (page-engine ,page))))
+          (clairn/paint:*reuse-paint* *reuse-paint*)
+          (clairn/paint:*image-for-url* #'cached-image)
+          (clairn/paint:*svg-image* #'svg-element-image)
+          (clairn/paint:*svg-mask* #'svg-css-mask)
+          (clairn/paint:*image-at-scale* #'svg-image-at-scale)
           (*svg-css-engine* (page-engine ,page))   ; (svg-paint.lisp)
-          (clairn.paint:*frame-items* #'frame-display-list)
-          (clairn.paint:*canvas-image* #'clairn.script:element-canvas-image)
-          (clairn.paint:*video-image* #'clairn.script:element-video-image)
-          (clairn.paint:*progress-phase* (and ,live (progress-phase)))
-          (clairn.paint:*painted-indeterminate-progress* nil))
+          (clairn/paint:*frame-items* #'frame-display-list)
+          (clairn/paint:*canvas-image* #'clairn/script:element-canvas-image)
+          (clairn/paint:*video-image* #'clairn/script:element-video-image)
+          (clairn/paint:*progress-phase* (and ,live (progress-phase)))
+          (clairn/paint:*painted-indeterminate-progress* nil))
      ,@body))
 
 (defun element-image-items (page element)
   "The display list of ELEMENT of PAGE alone (with what is in it), where
 it is on the page: the picture of a dragged element.  NIL when it has no box."
-  (let ((box (clairn.dom:element-box element)))
+  (let ((box (clairn/dom:element-box element)))
     (when (and box (page-boxes page))
       (with-paint-hooks (page live)
         (declare (ignorable live))
-        (clairn.paint:paint-box-image box)))))
+        (clairn/paint:paint-box-image box)))))
 
 (defun paint-page-1 (page)
   ;; (a scroll container may have been scrolled: the animations on its
@@ -2308,24 +2308,24 @@ it is on the page: the picture of a dragged element.  NIL when it has no box."
     (page-flush page))
   (unless (page-boxes page) (layout-page page))
   ;; a scroll container may have scrolled: the sticky boxes in it follow
-  (clairn.layout:apply-sticky-positions (page-boxes page) (page-scroll-y page) (page-scroll-x page))
+  (clairn/layout:apply-sticky-positions (page-boxes page) (page-scroll-y page) (page-scroll-x page))
   ;; (and what scroll-state() says)
   (refresh-scroll-states page)
   (setf (page-paint-dirty page) nil)
   (with-paint-hooks (page live)
     (prog1 (setf (getf (page-data page) :display-list)
-                 (let ((items (clairn.paint:paint-document (page-boxes page))))
+                 (let ((items (clairn/paint:paint-document (page-boxes page))))
                    (when (and *verify-reused-paint* *reuse-paint*)
                      (verify-reused-paint page items))
                    items))
       ;; an indeterminate progress bar moves: paint again in a moment
       (setf (getf (page-data page) :moving-progress)
-            (and live clairn.paint:*painted-indeterminate-progress*))
+            (and live clairn/paint:*painted-indeterminate-progress*))
       (when (getf (page-data page) :moving-progress)
         (schedule-animation-tick page 40)))))
 
 (defun progress-phase ()
   "Where the piece of an indeterminate progress bar is now: from 0 to 1
 and back in 2 s."
-  (let ((p (/ (mod (clairn.platform:current-time-ms) 2000) 1000d0)))
+  (let ((p (/ (mod (clairn/platform:current-time-ms) 2000) 1000d0)))
     (if (> p 1) (- 2 p) p)))

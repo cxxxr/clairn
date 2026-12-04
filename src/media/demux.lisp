@@ -1,7 +1,7 @@
 ;;;; Which demuxer reads a media file.
 
 (defpackage :clairn/media/demux
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/media/container #:media-error)
   (:import-from :clairn/media/webm #:webm-p #:parse-webm)
   (:import-from :clairn/media/mp4 #:mp4-p #:parse-mp4)

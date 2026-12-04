@@ -2,7 +2,7 @@
 ;;;; DOM Standard (capture, target, bubble; activation behavior).
 
 (defpackage :clairn/script/events
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*window* #:host-element-rect #:host-scroll-position #:wdata
                 #:window #:window-document #:window-host #:window-js #:window-listeners #:window-p
                 #:window-start-time)
@@ -38,7 +38,7 @@
 (in-package :clairn/script/events)
 
 (defstruct (event (:constructor %make-event))
-  (type "" :type string)     ; interned (clairn.dom:intern-name)
+  (type "" :type string)     ; interned (clairn/dom:intern-name)
   (iface "Event")
   (target nil)               ; the data of the target (a node, a window, a TARGET)
   (current-target nil)
@@ -78,7 +78,7 @@
     (:bool (value-to-boolean value))
     (:str (value-to-string value))))
 
-(defun now-ms () (clairn.platform:current-time-ms))
+(defun now-ms () (clairn/platform:current-time-ms))
 
 (defun event-timestamp ()
   (let ((window *window*))
@@ -833,7 +833,7 @@ column 0)."
   (let ((line (syntax-error-line value)))
     (if line
         (values line 0 "")
-        (multiple-value-bind (line column name) (clairn.js:exception-location value)
+        (multiple-value-bind (line column name) (clairn/js:exception-location value)
           (if line (values line column (or name "")) (values 0 0 ""))))))
 
 (defun fire-error-event (window value text &optional (line 0) (column 0) (filename ""))

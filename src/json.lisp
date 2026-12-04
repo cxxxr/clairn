@@ -4,8 +4,7 @@
 ;;;; true and false are T and NIL, null is :NULL.
 
 (defpackage :clairn/json
-  (:nicknames :clairn.json)
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:export #:parse-json #:json-get #:write-json #:json-string))
 
 (in-package :clairn/json)

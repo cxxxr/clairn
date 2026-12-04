@@ -1,7 +1,7 @@
 ;;;; The commands of the application, in the table of `clairn COMMAND`.
 
 (defpackage :clairn-app/commands
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn #:define-command #:*scripting*)
   (:import-from :clairn-app/window #:run-browser)
   (:import-from :clairn-app/script #:run-browser-script))

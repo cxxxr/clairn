@@ -4,7 +4,7 @@
 ;;;; paint the <text> Clairn draws itself (svg-text.lisp).
 
 (defpackage :clairn/browser/svg-paint
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/browser/loader #:*svg-css-engine*)
   (:import-from :clairn/browser/media #:+svg-identity+ #:svg-attribute-value #:svg-file-css-engine
                 #:svg-length #:svg-property #:svg-root-style #:svg-style-attribute-with-css
@@ -40,8 +40,8 @@ the keywords of the cascade (the attribute or the parent's value counts)."
            nil)
           ((search "var(" lower)
            (handler-case
-               (let ((style (clairn.css:element-computed-style engine element)))
-                 (and style (clairn.css:property-value-string style name)))
+               (let ((style (clairn/css:element-computed-style engine element)))
+                 (and style (clairn/css:property-value-string style name)))
              (error () nil)))
           (t value))))
 
@@ -51,14 +51,14 @@ the keywords of the cascade (the attribute or the parent's value counts)."
 Kept in the plist of the element with its computed style (a new style is
 computed when its rules may have changed)."
   (let ((engine *svg-css-engine*))
-    (when (and engine (clairn.dom:element-p element))
-      (let ((style (clairn.dom:element-style element))
-            (cache (getf (clairn.dom:node-plist element) :svg-css)))
+    (when (and engine (clairn/dom:element-p element))
+      (let ((style (clairn/dom:element-style element))
+            (cache (getf (clairn/dom:node-plist element) :svg-css)))
         (if (and style cache (eq (first cache) style) (eq (second cache) engine))
             (cddr cache)
             (let ((declarations
                     (handler-case
-                        (loop for (name . value) in (clairn.css:author-declarations
+                        (loop for (name . value) in (clairn/css:author-declarations
                                                      engine element)
                               for resolved = (and (member name +svg-css-properties+
                                                           :test #'string=)
@@ -67,7 +67,7 @@ computed when its rules may have changed)."
                               when resolved collect (cons name resolved))
                       (error () nil))))
               (when style
-                (setf (getf (clairn.dom:node-plist element) :svg-css)
+                (setf (getf (clairn/dom:node-plist element) :svg-css)
                       (list* style engine declarations)))
               declarations))))))
 
@@ -80,14 +80,14 @@ computed when its rules may have changed)."
 (defun svg-attribute-value (element attribute)
   "The value of ATTRIBUTE of ELEMENT for the rasterizer: a presentation
 attribute with var() (fill=\"var(--accent)\") as its computed value, which
-the cascade substituted (clairn.css presentational hints); else as written."
-  (let ((name (clairn.dom:attr-name attribute))
-        (value (clairn.dom:attr-value attribute)))
+the cascade substituted (clairn/css presentational hints); else as written."
+  (let ((name (clairn/dom:attr-name attribute))
+        (value (clairn/dom:attr-value attribute)))
     (or (and (search "var(" value)
              (member name +svg-css-properties+ :test #'string=)
-             (let ((style (clairn.dom:element-style element)))
+             (let ((style (clairn/dom:element-style element)))
                (and style
-                    (handler-case (clairn.css:property-value-string style name)
+                    (handler-case (clairn/css:property-value-string style name)
                       (error () nil)))))
         value)))
 
@@ -97,7 +97,7 @@ written before its own declarations (which win); NIL when neither has
 any."
   (let ((declarations (remove-if (lambda (pair) (svg-transform-property-p (car pair)))
                                   (svg-css-declarations element)))
-        (own (clairn.dom:get-attribute element "style")))
+        (own (clairn/dom:get-attribute element "style")))
     ;; (the transform is written as an attribute: svg-markup)
     (when (and own (search "transform" own))
       (setf own (with-output-to-string (out)
@@ -149,8 +149,8 @@ of +SVG-ROOT-STYLE-PREFIXES+, or NIL when none is left."
 
 (defun svg-style-elements (element)
   "The <style> elements of the SVG ELEMENT."
-  (clairn.dom:find-elements
-   element (lambda (e) (string= (clairn.dom:element-local-name e) "style"))))
+  (clairn/dom:find-elements
+   element (lambda (e) (string= (clairn/dom:element-local-name e) "style"))))
 
 (defun svg-file-css-engine (element)
   "A style engine with the <style> elements of the SVG file whose root is
@@ -158,11 +158,11 @@ ELEMENT as its author sheets, or NIL when it has none."
   (let ((styles (svg-style-elements element)))
     (when styles
       (handler-case
-          (clairn.css:make-style-engine
-           (clairn.dom:node-document element)
+          (clairn/css:make-style-engine
+           (clairn/dom:node-document element)
            :author-sheets (mapcar (lambda (style)
-                                    (clairn.css:parse-stylesheet
-                                     (clairn.dom:text-content style)))
+                                    (clairn/css:parse-stylesheet
+                                     (clairn/dom:text-content style)))
                                   styles))
         (error () nil)))))
 
@@ -183,13 +183,13 @@ ELEMENT as its author sheets, or NIL when it has none."
 refers to with href."
   (loop repeat 8
         while element
-        do (let ((v (clairn.dom:get-attribute element name)))
+        do (let ((v (clairn/dom:get-attribute element name)))
              (when v (return v))
              (setf element (svg-gradient-href element)))))
 
 (defun svg-gradient-href (element)
-  (let ((target (svg-use-target (clairn.dom:node-document element) element)))
-    (and target (member (clairn.dom:element-local-name target)
+  (let ((target (svg-use-target (clairn/dom:node-document element) element)))
+    (and target (member (clairn/dom:element-local-name target)
                         '("linearGradient" "radialGradient") :test #'string=)
          target)))
 
@@ -199,10 +199,10 @@ has none), as in the STOPS of SVG-GRADIENT.  COLOR is for currentColor."
   (loop repeat 8
         while element
         do (let ((stops '()) (last 0d0))
-             (clairn.dom:do-children (child element)
-               (when (and (clairn.dom:element-p child)
-                          (string= (clairn.dom:element-local-name child) "stop"))
-                 (let* ((v (or (clairn.dom:get-attribute child "offset") "0"))
+             (clairn/dom:do-children (child element)
+               (when (and (clairn/dom:element-p child)
+                          (string= (clairn/dom:element-local-name child) "stop"))
+                 (let* ((v (or (clairn/dom:get-attribute child "offset") "0"))
                         (n (or (svg-scan-number v 0) 0d0))
                         (offset (max last (min 1d0 (max 0d0
                                                         (if (search "%" v) (/ n 100) n)))))
@@ -211,9 +211,9 @@ has none), as in the STOPS of SVG-GRADIENT.  COLOR is for currentColor."
                         (opacity (svg-opacity (svg-property child "stop-opacity"))))
                    (setf last offset)
                    (push (if paint
-                             (list offset (clairn.css:color-r paint) (clairn.css:color-g paint)
-                                   (clairn.css:color-b paint)
-                                   (* opacity (clairn.css:color-a paint)))
+                             (list offset (clairn/css:color-r paint) (clairn/css:color-g paint)
+                                   (clairn/css:color-b paint)
+                                   (* opacity (clairn/css:color-a paint)))
                              (list offset 0 0 0 0d0))
                          stops))))
              (when stops (return (coerce (nreverse stops) 'vector)))
@@ -235,10 +235,10 @@ REFERENCE)."
 ELEMENT refers to, or NIL.  COLOR is for currentColor; percentages of
 userSpaceOnUse are of the viewport VIEWPORT-WIDTH x VIEWPORT-HEIGHT."
   (let ((target (and value (search "url(" value)
-                     (svg-url-target (clairn.dom:node-document element) value))))
-    (when (and target (member (clairn.dom:element-local-name target)
+                     (svg-url-target (clairn/dom:node-document element) value))))
+    (when (and target (member (clairn/dom:element-local-name target)
                               '("linearGradient" "radialGradient") :test #'string=))
-      (let* ((radial (string= (clairn.dom:element-local-name target) "radialGradient"))
+      (let* ((radial (string= (clairn/dom:element-local-name target) "radialGradient"))
              (units (svg-gradient-attribute target "gradientUnits"))
              (box (not (equal units "userSpaceOnUse")))
              (diagonal (/ (sqrt (+ (* viewport-width viewport-width)

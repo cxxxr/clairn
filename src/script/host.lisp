@@ -1,4 +1,4 @@
-;;;; Scripting: the bindings between the JavaScript engine (clairn.js) and
+;;;; Scripting: the bindings between the JavaScript engine (clairn/js) and
 ;;;; the DOM, the Web APIs of a window, and the loading of scripts.
 ;;;;
 ;;;; A WINDOW holds what one page's scripts see: a realm of the engine, the
@@ -25,7 +25,7 @@
 ;;;;   interaction  default actions and the events of the user's input
 
 (defpackage :clairn/script/host
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/dom #:document #:element #:node)
   (:export #:%make-window #:*console-to-stderr* #:*dom-version* #:*window* #:host #:host-alert
            #:host-animation-frame #:host-caret-position #:host-confirm #:host-control-text-rects
@@ -186,7 +186,7 @@ nothing, so that a window works without a browser."
   ;; load now (its srcset candidate for the viewport and devicePixelRatio)
   ;; and its density (image px per CSS px), or NIL when that is not known
   (image-url (lambda (element) (declare (ignore element)) nil))
-  ;; (url-string) -> the decoded image (a clairn.platform:image) of a URL
+  ;; (url-string) -> the decoded image (a clairn/platform:image) of a URL
   ;; that LOAD-IMAGE loaded, or NIL (drawImage needs its pixels)
   (image-for-url (lambda (url) (declare (ignore url)) nil))
   (get-cookies (lambda () ""))
@@ -212,7 +212,7 @@ nothing, so that a window works without a browser."
                     (default-frame-response headers body)))
   ;; (window): the window that uses this host was made
   (window-created (lambda (window) (declare (ignore window))))
-  ;; () -> the clairn.css style engine of the page, with styles up to date
+  ;; () -> the clairn/css style engine of the page, with styles up to date
   ;; after FLUSH-LAYOUT; NIL: the window keeps a style engine of its own
   (style-engine (lambda () nil))
   ;; (): a frame is about to run its requestAnimationFrame callbacks: bring
@@ -223,7 +223,7 @@ nothing, so that a window works without a browser."
   ;; and who we really are (Wikimedia refuses a browser-like User-Agent
   ;; without a contact from a client that does not look like the browser)
   (user-agent "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36 Clairn/0.1 (+https://github.com/cxxxr/clairn)")
-  ;; NIL: clairn.css:*device-pixel-ratio* (the zoom of the page)
+  ;; NIL: clairn/css:*device-pixel-ratio* (the zoom of the page)
   (device-pixel-ratio nil))
 
 ;;; ---- windows
@@ -248,7 +248,7 @@ of another window (a frame), whose mutations that window counts.")
   (errors '())               ; messages of uncaught exceptions, newest first
   (console-hook nil)         ; (lambda (level text)), or NIL: stderr
   (data (make-hash-table :test 'eq))            ; for the other files
-  (url nil)                  ; the URL of the document (a clairn.url:url)
+  (url nil)                  ; the URL of the document (a clairn/url:url)
   (parser nil)               ; the parser, while the document is parsed
   (ready-state "loading")
   (current-script nil)

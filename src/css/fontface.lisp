@@ -1,7 +1,7 @@
 ;;;; @font-face rules: their descriptors.
 
 (defpackage :clairn/css/fontface
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/css/syntax #:name-char-p #:ident-p #:ident-name #:ident-is #:fn-p
                 #:fn-name #:fn-args #:token-number-p #:token-percentage-p #:token-dimension-p
                 #:strip-ws #:split-on-comma #:split-on-ws #:serialize-string

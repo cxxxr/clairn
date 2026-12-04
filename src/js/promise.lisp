@@ -2,7 +2,7 @@
 ;;;; constructor and its methods are in builtins-promise.lisp.)
 
 (defpackage :clairn/js/promise
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/types #:*realm* #:+no-slots+ #:js-object-p #:js-promise-p #:key
                 #:make-js-promise #:promise-fulfill-reactions #:promise-handled
                 #:promise-reject-reactions #:promise-result #:promise-state #:realm #:realm-hooks

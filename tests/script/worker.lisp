@@ -1,7 +1,7 @@
 ;;;; Dedicated and shared workers: a realm of their own, messages both ways, errors.
 
 (defpackage :clairn-tests/script/worker
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/script/support #:js #:js-all)
   (:import-from :clairn/dom)
   (:import-from :clairn/loop)
@@ -135,8 +135,8 @@ seen.push([self instanceof ServiceWorkerGlobalScope, typeof postMessage, registr
 (deftest service-worker-registration
   ;; register runs the script, then install (waitUntil) and
   ;; activate; the states reach the page; the messages of the errors as Chrome
-  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url "https://example.com/a/page.html")))
-         (host (clairn.script:make-host
+  (let* ((document (clairn/dom:make-document :url (clairn/url:parse-url "https://example.com/a/page.html")))
+         (host (clairn/script:make-host
                 :fetch (lambda (url &key method headers body cache referrer destination
                                   &allow-other-keys)
                          (declare (ignore method headers body cache referrer destination))
@@ -146,9 +146,9 @@ seen.push([self instanceof ServiceWorkerGlobalScope, typeof postMessage, registr
                            (cond ((search "/sw.js" url) (reply 200 *service-worker-script*))
                                  ((search "/throw.js" url) (reply 200 "throw new Error('bad')"))
                                  (t (reply 404 "")))))))
-         (window (clairn.script:make-window document :host host))
-         (clairn.script:*console-to-stderr* nil))
-    (clairn.script:load-document-with-scripts window "<!doctype html><body></body>")
+         (window (clairn/script:make-window document :host host))
+         (clairn/script:*console-to-stderr* nil))
+    (clairn/script:load-document-with-scripts window "<!doctype html><body></body>")
     (flet ((run (source) (js window source)))
       (is-equal "true null" (run "var log = [], st = [], c = navigator.serviceWorker; c.ready.then(r => st.push('ready ' + r.active.state)); c.register('sw.js').then(reg => { log.push('reg ' + reg.scope + ' ' + (reg.installing && reg.installing.state)); var w = reg.installing; w.onstatechange = () => st.push(w.state); }); c.register('sw.js', {scope: '/'}).catch(e => log.push('scope ' + e.name)); c.register('https://other.example/sw.js').catch(e => log.push('other ' + e.name)); c.register('none.js', {scope: 'x/'}).catch(e => log.push('missing ' + e.message)); c.register('throw.js', {scope: 'y/'}).catch(e => log.push('throw ' + e.name + ' ' + e.message)); (c instanceof ServiceWorkerContainer) + ' ' + c.controller"))
       (is-equal "missing Failed to register a ServiceWorker for scope ('https://example.com/a/x/') with script ('https://example.com/a/none.js'): A bad HTTP response code (404) was received when fetching the script.|other SecurityError|reg https://example.com/a/ installing|scope SecurityError|throw TypeError Failed to register a ServiceWorker for scope ('https://example.com/a/y/') with script ('https://example.com/a/throw.js'): ServiceWorker script evaluation failed"
@@ -166,8 +166,8 @@ seen.push([self instanceof ServiceWorkerGlobalScope, typeof postMessage, registr
 (defun sw-test-window (&optional (url "https://example.com/a/page.html"))
   "A window of URL whose network serves /sw.js: a service worker that
 answers a message with its version (*SW-VERSION*) and its events."
-  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url url)))
-         (host (clairn.script:make-host
+  (let* ((document (clairn/dom:make-document :url (clairn/url:parse-url url)))
+         (host (clairn/script:make-host
                 :fetch (lambda (url &key method headers body cache referrer destination
                                   &allow-other-keys)
                          (declare (ignore method headers body cache referrer destination))
@@ -179,8 +179,8 @@ self.addEventListener('message', e => e.ports[0].postMessage(v + ' ' + seen.join
                                (values 200 "" '(("Content-Type" . "text/javascript"))
                                        (map '(vector (unsigned-byte 8)) #'char-code text) url)
                                (values 404 "" '() (make-array 0 :element-type '(unsigned-byte 8)) url))))))
-         (window (clairn.script:make-window document :host host)))
-    (clairn.script:load-document-with-scripts window "<!doctype html><body></body>")
+         (window (clairn/script:make-window document :host host)))
+    (clairn/script:load-document-with-scripts window "<!doctype html><body></body>")
     window))
 
 (deftest service-worker-versions
@@ -189,12 +189,12 @@ self.addEventListener('message', e => e.ports[0].postMessage(v + ' ' + seen.join
   ;; active one (no page is controlled, or skipWaiting); the active version
   ;; is kept in the profile and runs again when a page posts to it
   (let* ((dir (format nil "~A/clairn-profile-~D-~D/"
-                      (or (clairn.platform:getenv "TMPDIR") "/tmp")
-                      (clairn.platform:current-time-ms) (random 1000000000)))
-         (clairn.net:*profile-directory* dir)
+                      (or (clairn/platform:getenv "TMPDIR") "/tmp")
+                      (clairn/platform:current-time-ms) (random 1000000000)))
+         (clairn/net:*profile-directory* dir)
          (clairn/script/worker::*service-worker-registrations* '())
          (clairn/script/worker::*service-workers-loaded-from* nil)
-         (clairn.script:*console-to-stderr* nil)
+         (clairn/script:*console-to-stderr* nil)
          (window (progn (setf *sw-version* "1") ; (not bound: the fetch may run in a thread)
                         (sw-test-window))))
     (flet ((run (source) (js window source)))
@@ -208,7 +208,7 @@ self.addEventListener('message', e => e.ports[0].postMessage(v + ' ' + seen.join
                 (run "log.join('|') + '|' + (reg.active !== a1)"))
       (is-equal "x" (run "log = []; var mc = new MessageChannel(); mc.port1.onmessage = e => log.push(e.data); reg.active.postMessage('hi', [mc.port2]); 'x'"))
       (is-equal "2 install+activate" (run "log.join()")))
-    (clairn.net:save-profile)
+    (clairn/net:save-profile)
     ;; a new run: the registration comes from the profile; its script runs
     ;; again (no install event) when a page posts to it
     (dolist (reg clairn/script/worker::*service-worker-registrations*)
@@ -220,14 +220,14 @@ self.addEventListener('message', e => e.ports[0].postMessage(v + ' ' + seen.join
       (is-equal "https://example.com/a/ activated|2 " (js w "log.join('|')"))
       (is-equal "x" (js w "log = []; navigator.serviceWorker.getRegistration().then(r => r.unregister()).then(v => { log.push(v); return navigator.serviceWorker.getRegistrations() }).then(l => log.push(l.length)); 'x'"))
       (is-equal "true,0" (js w "log.join()")))
-    (clairn.net:save-profile)
+    (clairn/net:save-profile)
     (setf clairn/script/worker::*service-worker-registrations* '()
           clairn/script/worker::*service-workers-loaded-from* nil)
     (let ((w (sw-test-window)))
       (is-equal "x" (js w "navigator.serviceWorker.getRegistrations().then(l => window.n = l.length); 'x'"))
       (is-equal "0" (js w "String(n)")))
     ;; the workers that went no longer run
-    (is-equal 0 (length clairn.loop::*background-loops*))))
+    (is-equal 0 (length clairn/loop::*background-loops*))))
 
 (defparameter *fetch-service-worker-script*
   "self.addEventListener('install', e => { skipWaiting(); e.waitUntil(caches.open('sw').then(c => c.put('pre', new Response('precached')))); });
@@ -250,8 +250,8 @@ self.addEventListener('fetch', e => {
                              (script *fetch-service-worker-script*))
   "A window of URL whose network serves sw.js (SCRIPT) and net.txt;
 CONTROLLED: its navigation went through the service worker of its scope."
-  (let* ((document (clairn.dom:make-document :url (clairn.url:parse-url url)))
-         (host (clairn.script:make-host
+  (let* ((document (clairn/dom:make-document :url (clairn/url:parse-url url)))
+         (host (clairn/script:make-host
                 :fetch (lambda (url &key method headers body cache referrer destination
                                   &allow-other-keys)
                          (declare (ignore method headers body cache referrer destination))
@@ -262,10 +262,10 @@ CONTROLLED: its navigation went through the service worker of its scope."
                                   (reply 200 script "text/javascript"))
                                  ((search "/net.txt" url) (reply 200 "net"))
                                  (t (reply 404 "none")))))))
-         (window (let ((clairn.script:*navigation-controller*
-                         (and controlled (clairn.script:service-worker-for-navigation url))))
-                   (clairn.script:make-window document :host host))))
-    (clairn.script:load-document-with-scripts window "<!doctype html><body></body>")
+         (window (let ((clairn/script:*navigation-controller*
+                         (and controlled (clairn/script:service-worker-for-navigation url))))
+                   (clairn/script:make-window document :host host))))
+    (clairn/script:load-document-with-scripts window "<!doctype html><body></body>")
     window))
 
 (deftest service-worker-fetch-event
@@ -275,8 +275,8 @@ CONTROLLED: its navigation went through the service worker of its scope."
   ;; error; without respondWith the request goes to the network
   (let ((clairn/script/worker::*service-worker-registrations* '())
         (clairn/script/worker::*service-workers-loaded-from* nil)
-        (clairn.net:*profile-directory* nil)
-        (clairn.script:*console-to-stderr* nil)
+        (clairn/net:*profile-directory* nil)
+        (clairn/script:*console-to-stderr* nil)
         (clairn/script/cache::*caches* '())
         (clairn/script/cache::*caches-loaded-from* nil)
         (first (fetch-sw-window)))
@@ -301,7 +301,7 @@ CONTROLLED: its navigation went through the service worker of its scope."
         (is-equal "x" (run "log = []; caches.open('page').then(c => c.put('put', new Response('put by the page'))).then(() => Promise.all(['pre', 'put', 'none'].map(p => fetch(p).then(r => r.text())))).then(l => log.push(l.join())); 'x'"))
         (is-equal "precached,put by the page,none" (run "log.join()"))))
     (setf clairn/script/cache::*caches* '())
-    (is-equal 1 (length clairn.loop::*background-loops*))
+    (is-equal 1 (length clairn/loop::*background-loops*))
     (dolist (reg clairn/script/worker::*service-worker-registrations*)
       (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))))
 
@@ -324,8 +324,8 @@ self.addEventListener('fetch', e => {
   ;; with isReloadNavigation); a text/plain response is a text document
   (let ((clairn/script/worker::*service-worker-registrations* '())
         (clairn/script/worker::*service-workers-loaded-from* nil)
-        (clairn.net:*profile-directory* nil)
-        (clairn.script:*console-to-stderr* nil)
+        (clairn/net:*profile-directory* nil)
+        (clairn/script:*console-to-stderr* nil)
         (first (fetch-sw-window :script *request-fields-service-worker-script*)))
     (is-equal "x" (js first "navigator.serviceWorker.register('sw.js'); 'x'"))
     (let ((page (fetch-sw-window :controlled t :script *request-fields-service-worker-script*)))
@@ -351,12 +351,12 @@ self.addEventListener('fetch', e => {
   ;; deleted cache still works; the caches are kept in the profile; a page
   ;; of another origin has others
   (let* ((dir (format nil "~A/clairn-profile-~D-~D/"
-                      (or (clairn.platform:getenv "TMPDIR") "/tmp")
-                      (clairn.platform:current-time-ms) (random 1000000000)))
-         (clairn.net:*profile-directory* dir)
+                      (or (clairn/platform:getenv "TMPDIR") "/tmp")
+                      (clairn/platform:current-time-ms) (random 1000000000)))
+         (clairn/net:*profile-directory* dir)
          (clairn/script/cache::*caches* '())
          (clairn/script/cache::*caches-loaded-from* nil)
-         (clairn.script:*console-to-stderr* nil)
+         (clairn/script:*console-to-stderr* nil)
          (window (fetch-sw-window)))
     (flet ((run (source) (js window source)))
       (is-equal "x" (run "var log = [], c; caches.open('v1').then(x => { c = x; return c.put('a?q=1#f', new Response('A', {status: 203, statusText: 'ok', headers: {'x-a': '1'}})); }).then(() => c.put(new Request('b', {headers: {'x-v': 'one'}}), new Response('B', {headers: {vary: 'x-v'}}))).then(() => log.push('put')); 'x'"))
@@ -368,7 +368,7 @@ self.addEventListener('fetch', e => {
       (is-equal "true,false,true,false,L" (run "log.join()"))
       (is-equal "x" (run "log = []; caches.open('kept').then(x => x.put('k', new Response(new Uint8Array([0, 255, 10, 9])))).then(() => log.push('ok')); 'x'"))
       (is-equal "ok" (run "log.join()")))
-    (clairn.net:save-profile)
+    (clairn/net:save-profile)
     ;; a new run: the caches come from the profile
     (setf clairn/script/cache::*caches* '()
           clairn/script/cache::*caches-loaded-from* nil)
@@ -397,8 +397,8 @@ self.addEventListener('fetch', e => {
   ;; navigator.serviceWorker, whose source is the ServiceWorker
   (let ((clairn/script/worker::*service-worker-registrations* '())
         (clairn/script/worker::*service-workers-loaded-from* nil)
-        (clairn.net:*profile-directory* nil)
-        (clairn.script:*console-to-stderr* nil)
+        (clairn/net:*profile-directory* nil)
+        (clairn/script:*console-to-stderr* nil)
         (script *fetch-service-worker-script*))
     ;; (set, not bound: the script is fetched in another thread)
     (setf clairn/script/worker::*service-worker-clients* '()

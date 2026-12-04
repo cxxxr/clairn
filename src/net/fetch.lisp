@@ -1,7 +1,7 @@
 ;;;; Fetching: redirects, cookies, and the decoding of documents to strings.
 
 (defpackage :clairn/net/fetch
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/url
                 #:url #:parse-url #:url-string #:copy-url #:url-scheme #:url-username
                 #:url-password #:url-host #:url-fragment #:url-path-string #:url-origin
@@ -15,7 +15,7 @@
                 #:write-records)
   (:import-from :clairn/net/public-suffix-data #:*public-suffix-rules*)
   (:import-from :clairn/encoding)
-  (:import-from :clairn.platform)
+  (:import-from :clairn/platform)
   (:export #:fetch #:fetch-text #:decode-document
            #:prescan-meta-charset #:content-type-charset #:content-type-mime
            #:*cookie-jar* #:clear-cookies
@@ -42,7 +42,7 @@
 
 (defun cookie-now ()
   "The time now in Unix seconds."
-  (values (floor (clairn.platform:current-time-ms) 1000)))
+  (values (floor (clairn/platform:current-time-ms) 1000)))
 
 (defparameter *cookie-max-lifetime* (* 400 24 60 60)
   "The longest a cookie may live (Chrome caps Expires and Max-Age at 400 days).")
@@ -70,7 +70,7 @@
 
 (defun public-suffixes ()
   (or *public-suffixes*
-      (clairn.platform:with-global-lock
+      (clairn/platform:with-global-lock
         (or *public-suffixes*
             (let ((table (make-hash-table :test 'equal :size 12000)))
               (dolist (line (split-string *public-suffix-rules* #\Newline))
@@ -312,7 +312,7 @@ request, or NIL for a top-level navigation."
               (and (cross-site-p url site-for-cookies)
                    (not (eq (cookie-same-site cookie) :none))))
       (return-from store-cookie nil))
-    (clairn.platform:with-global-lock
+    (clairn/platform:with-global-lock
       (let ((old (find-if (lambda (c) (cookie-key-equal c cookie)) *cookie-jar*)))
         (unless (or
                  ;; a script does not replace an HttpOnly cookie
@@ -352,7 +352,7 @@ GET from another site: not Strict ones) or :cross-site (only None)."
         (context (or context (if (cross-site-p url site-for-cookies) :cross-site :same-site)))
         (now (cookie-now))
         (matches '()))
-    (dolist (c (clairn.platform:with-global-lock (copy-list *cookie-jar*)))
+    (dolist (c (clairn/platform:with-global-lock (copy-list *cookie-jar*)))
       (when (and (if (cookie-host-only c)
                      (string= host (cookie-domain c))
                      (domain-match-p host (cookie-domain c)))
@@ -401,7 +401,7 @@ GET from another site: not Strict ones) or :cross-site (only None)."
       (let ((records (handler-case (read-records (concat dir "cookies") *cookies-header*)
                        (error () nil)))
             (now (cookie-now)))
-        (clairn.platform:with-global-lock
+        (clairn/platform:with-global-lock
           (unless (equal dir *cookies-loaded-from*)
             (setf *cookies-loaded-from* dir)
             (dolist (record records)
@@ -444,7 +444,7 @@ session cookies are not kept)."
                            (sort (remove-if (lambda (c)
                                               (or (null (cookie-expiry c))
                                                   (cookie-expired-p c now)))
-                                            (clairn.platform:with-global-lock
+                                            (clairn/platform:with-global-lock
                                               (copy-list *cookie-jar*)))
                                  #'< :key #'cookie-creation)))))
 
@@ -523,7 +523,7 @@ The query is part of the body; the fragment is not."
 ;;;
 ;;; URL.createObjectURL registers its Blob here, so that every fetch of the
 ;;; URL (a navigation, an iframe, fetch() of another window) finds it.  The
-;;; origin of a blob: URL is in its path (clairn.url:url-origin), that of
+;;; origin of a blob: URL is in its path (clairn/url:url-origin), that of
 ;;; the document that made it.
 
 (defvar *blob-url-store* (make-hash-table :test 'equal)
@@ -537,19 +537,19 @@ The query is part of the body; the fragment is not."
 (defun register-blob-url (url type bytes)
   "Add URL (a string) to the blob URL store: a Blob of the MIME type TYPE
 whose data are BYTES (octets)."
-  (clairn.platform:with-global-lock
+  (clairn/platform:with-global-lock
     (setf (gethash (blob-url-key url) *blob-url-store*) (cons type bytes)))
   url)
 
 (defun revoke-blob-url (url)
   "Remove URL from the blob URL store."
-  (clairn.platform:with-global-lock
+  (clairn/platform:with-global-lock
     (remhash (blob-url-key url) *blob-url-store*)))
 
 (defun blob-url-entry (url)
   "The type and the bytes of the Blob of the blob: URL (a string or URL; its
 fragment does not count), or NIL when the store does not have it."
-  (let ((entry (clairn.platform:with-global-lock
+  (let ((entry (clairn/platform:with-global-lock
                  (gethash (blob-url-key url) *blob-url-store*))))
     (and entry (values (car entry) (cdr entry)))))
 
@@ -750,7 +750,7 @@ out), or :FAIL when one is not a token."
 (defun clear-preflight-cache () (setf *preflight-cache* '()))
 
 (defun preflight-cache-match-p (origin url include kind name)
-  (let ((now (clairn.platform:current-time-ms)))
+  (let ((now (clairn/platform:current-time-ms)))
     (setf *preflight-cache* (delete-if (lambda (e) (<= (sixth e) now)) *preflight-cache*))
     (some (lambda (e)
             (destructuring-bind (o u i k n x) e
@@ -764,7 +764,7 @@ out), or :FAIL when one is not a token."
 (defun preflight-cache-add (origin url include kind name max-age)
   (setf *preflight-cache*
         (cons (list origin url include kind name
-                    (+ (clairn.platform:current-time-ms) (* 1000 max-age)))
+                    (+ (clairn/platform:current-time-ms) (* 1000 max-age)))
               (delete-if (lambda (e)
                            (and (string= (first e) origin) (string= (second e) url)
                                 (eq (third e) include) (eq (fourth e) kind)
@@ -888,7 +888,7 @@ cookies are sent and stored, REDIRECT (:follow, :error or :manual) what a
 redirect does, and FORCE-PREFLIGHT sends a preflight even for a simple
 request.  Its response has a RESPONSE-TYPE and the headers of the filtered
 response.  A network error signals an HTTP-ERROR."
-  (clairn.stages:with-stage (:fetch)
+  (clairn/stages:with-stage (:fetch)
     (fetch-1 url method headers body max-redirects referrer site-for-cookies initiator
              destination (and origin mode) credentials redirect origin force-preflight)))
 
@@ -932,7 +932,7 @@ response.  A network error signals an HTTP-ERROR."
         ((string= (url-scheme url) "file")
          (return (make-response
                   :status 200 :reason "OK" :url url
-                  :body (clairn.platform:read-file-octets
+                  :body (clairn/platform:read-file-octets
                          (percent-decode-to-string (url-path-string url))))))
         ((string= (url-scheme url) "about")
          (return (make-response :status 200 :reason "OK" :url url
@@ -1119,10 +1119,10 @@ The encoding's name, or NIL."
                                  (let ((found (let ((p (search "charset" value)))
                                                 (and p (extract-charset value (+ p 7))))))
                                    (when (and found (null charset))
-                                     (let ((enc (clairn.encoding:get-encoding found)))
+                                     (let ((enc (clairn/encoding:get-encoding found)))
                                        (when enc (setf charset enc need-pragma t))))))
                                 ((string= name "charset")
-                                 (let ((enc (clairn.encoding:get-encoding value)))
+                                 (let ((enc (clairn/encoding:get-encoding value)))
                                    (setf charset enc need-pragma nil)))))))
                     (when (and charset
                                (not (eq need-pragma :unknown))
@@ -1148,11 +1148,11 @@ The encoding's name, or NIL."
   "The encoding of RESPONSE's body and how it was found
 (:bom, :http, :meta or :default)."
   (let ((body (response-body response)))
-    (multiple-value-bind (bom length) (clairn.encoding:sniff-bom body)
+    (multiple-value-bind (bom length) (clairn/encoding:sniff-bom body)
       (declare (ignore length))
       (cond (bom (values bom :bom))
             (t
-             (let ((http (clairn.encoding:get-encoding
+             (let ((http (clairn/encoding:get-encoding
                           (content-type-charset (response-header response "content-type")))))
                (cond (http (values http :http))
                      (t
@@ -1163,16 +1163,16 @@ The encoding's name, or NIL."
 
 (defun decode-document (response &key (default "windows-1252"))
   "The body of RESPONSE as a string, and the encoding used."
-  (clairn.stages:with-stage (:decode)
+  (clairn/stages:with-stage (:decode)
     (decode-document-1 response default)))
 
 (defun decode-document-1 (response default)
   (let ((body (response-body response)))
     (multiple-value-bind (encoding source) (response-encoding response :default default)
       (let ((start (if (eq source :bom)
-                       (nth-value 1 (clairn.encoding:sniff-bom body))
+                       (nth-value 1 (clairn/encoding:sniff-bom body))
                        0)))
-        (values (clairn.encoding:decode body encoding :start start) encoding)))))
+        (values (clairn/encoding:decode body encoding :start start) encoding)))))
 
 (defun fetch-text (url &rest args)
   "Fetch URL; the decoded text, the response and the encoding."

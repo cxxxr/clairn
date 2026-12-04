@@ -1,7 +1,7 @@
 ;;;; The clysm host: Node.js (or Electron) through the JS package.
 
 (defpackage :clairn/platform/clysm
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/platform/common #:*posted* #:*wake-window* #:background-result
                                         #:collect-garbage-when-idle #:command-line-arguments
                                         #:current-time-ms #:ensure-directory #:exchange #:exit
@@ -126,7 +126,7 @@ when it collected."
   (values (floor (js:call (js:global "Date") "now"))))
 
 ;;; (the clock of the stages: performance.now(), finer than ms)
-(setf clairn.stages:*clock*
+(setf clairn/stages:*clock*
       (lambda () (float (js:call (js:global "performance") "now") 1d0)))
 
 (defvar *random-state-fallback* nil)
@@ -162,7 +162,7 @@ when it collected."
   "Call FUNCTION on each element of LIST, several at a time (they wait for
 the network); the results in order.  An error in a call gives NIL."
   ;; (the time goes to fetching: see WITH-STAGE)
-  (clairn.stages:with-stage (:fetch)
+  (clairn/stages:with-stage (:fetch)
     (pmap-1 function list limit)))
 
 (defun pmap-1 (function list limit)
@@ -210,7 +210,7 @@ the network); the results in order.  An error in a call gives NIL."
 
 (defun wait-for-posted (timeout-ms)
   "Wait until something is posted, at most TIMEOUT-MS."
-  (clairn.stages:with-stage (:idle)
+  (clairn/stages:with-stage (:idle)
     (wait-for-posted-1 timeout-ms)))
 
 (defun wait-for-posted-1 (timeout-ms)

@@ -2,7 +2,7 @@
 ;;;; the user's input, which the window controller of the browser feeds in.
 
 (defpackage :clairn/script/interaction
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*window* #:host #:host-element-metric #:host-element-rect
                 #:host-flush-layout #:host-reveal #:host-row-edge-caret
                 #:host-scroll-position #:host-vertical-caret #:wdata #:window #:window-data
@@ -184,7 +184,7 @@ ELEMENT asks for with its modifier keys (LINK-CLICK-NEW-CONTEXT), or NIL."
 ;;; ---- the JSON viewer
 ;;;
 ;;; As Chrome, a JSON response is shown in a <pre>, under a bar with the
-;;; Pretty-print checkbox in a closed shadow root (CLAIRN.BROWSER's
+;;; Pretty-print checkbox in a closed shadow root (CLAIRN/BROWSER's
 ;;; JSON-DOCUMENT-HTML).  Checking it puts the pretty-printed JSON in the
 ;;; <pre> (the helper prettyJSON of the prelude); unchecking it, the text of
 ;;; the response again.
@@ -198,7 +198,7 @@ ELEMENT asks for with its modifier keys (LINK-CLICK-NEW-CONTEXT), or NIL."
                 (equal (get-attribute host "class") "json-formatter-container")
                 (document-p document)
                 (eq (node-parent host) (document-body document))
-                (clairn.css:json-mime-type-p (document-content-type document)))))))
+                (clairn/css:json-mime-type-p (document-content-type document)))))))
 
 (defun json-viewer-pretty-print (checkbox)
   (let ((pre (find-if (lambda (e) (html-named-p e "pre"))
@@ -291,7 +291,7 @@ or a FORM-FILE."
                 (cons (str (svref v 0))
                       (if (> (length v) 2)
                           (make-form-file (str (svref v 1)) (str (svref v 3))
-                                          (coerce (or (clairn.js:buffer-source-bytes (svref v 2))
+                                          (coerce (or (clairn/js:buffer-source-bytes (svref v 2))
                                                       (make-octets 0))
                                                   'octets))
                           (str (svref v 1))))))
@@ -339,7 +339,7 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
      (let ((boundary (format nil "----ClairnFormBoundary~36R~36R"
                              (random 100000000) (random 100000000)))
            (chunks '()))
-       (flet ((text (string) (push (clairn.encoding:encode-utf8 string) chunks)))
+       (flet ((text (string) (push (clairn/encoding:encode-utf8 string) chunks)))
          (dolist (entry entries)
            (let ((value (cdr entry)))
              (text (format nil "--~A~C~CContent-Disposition: form-data; name=\"~A\""
@@ -359,12 +359,12 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
        (values (join-octets (nreverse chunks))
                (concat "multipart/form-data; boundary=" boundary))))
     ((string= enctype "text/plain")
-     (values (clairn.encoding:encode-utf8
+     (values (clairn/encoding:encode-utf8
               (with-output-to-string (out)
                 (dolist (entry entries)
                   (format out "~A=~A~C~C" (car entry) (cdr entry) #\Return #\Newline))))
              "text/plain"))
-    (t (values (clairn.encoding:encode-utf8 (form-encode entries))
+    (t (values (clairn/encoding:encode-utf8 (form-encode entries))
                "application/x-www-form-urlencoded"))))
 
 (defun submit-form (form submitter &optional from-submit-button)
@@ -380,7 +380,7 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
                                       (get-attribute form "enctype")
                                       "")))
          (url-string (resolve-url action (node-owner form)))
-         (url (and url-string (clairn.url:parse-url url-string))))
+         (url (and url-string (clairn/url:parse-url url-string))))
     (cond
       ;; (HTML: a document sandboxed without allow-forms submits nothing)
       ((sandboxed-p :forms (document-window (node-owner form))))
@@ -396,7 +396,7 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
            (close-dialog p (and submitter (get-attribute submitter "value")))
            (return))))
       ((null url))
-      ((string= (clairn.url:url-scheme url) "javascript")
+      ((string= (clairn/url:url-scheme url) "javascript")
        (queue-task (lambda () (run-javascript-url url-string))))
       (t
        ;; (HTML: the line breaks of names and values are CR LF when they are sent)
@@ -433,9 +433,9 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
                   (multiple-value-bind (body content-type) (encode-form-body entries enctype)
                     (send url-string :method "POST" :body body :content-type content-type)))
                  (t
-                  (let ((copy (clairn.url:copy-url url)))
-                    (setf (clairn.url:url-query copy) (form-encode entries))
-                    (send (clairn.url:url-string copy)))))))))))
+                  (let ((copy (clairn/url:copy-url url)))
+                    (setf (clairn/url:url-query copy) (form-encode entries))
+                    (send (clairn/url:url-string copy)))))))))))
 
 (defun request-submit (form submitter)
   "Submit FORM as the user does: the submit event first."
@@ -454,8 +454,8 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
       (remf (node-plist control) :checked)
       (setf (element-state control)
             (if (has-attribute control "checked")
-                (logior (element-state control) clairn.css:+state-checked+)
-                (logandc2 (element-state control) clairn.css:+state-checked+))))
+                (logior (element-state control) clairn/css:+state-checked+)
+                (logandc2 (element-state control) clairn/css:+state-checked+))))
     (when (html-named-p control "select")
       (dolist (o (select-options control)) (remf (node-plist o) :selected)))
     (when (getf (node-plist control) :files)
@@ -492,7 +492,7 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
 
 (defun path-file (path)
   "A File of the file at PATH (a string), or NIL when it cannot be read."
-  (let ((bytes (handler-case (clairn.platform:read-file-octets path) (error () nil))))
+  (let ((bytes (handler-case (clairn/platform:read-file-octets path) (error () nil))))
     (when bytes
       (let ((name (subseq path (1+ (or (position #\/ path :from-end t) -1)))))
         (call-helper "makeFile" (js-string name) (octets-object bytes)
@@ -609,16 +609,16 @@ type IDL attribute): an input's type, select-one, select-multiple, textarea."
 the names of its first two named controls whose state is kept."
   (let* ((action (get-attribute form "action"))
          (url (and action (resolve-url action (node-owner form))))
-         (parsed (and url (clairn.url:parse-url url)))
+         (parsed (and url (clairn/url:parse-url url)))
          (names (loop with count = 0
                       for control in (form-controls form)
                       for name = (get-attribute control "name")
                       while (< count 2)
                       when (and name (plusp (length name)) (form-state-control-p control))
                         collect name and do (incf count))))
-    (when parsed (setf (clairn.url:url-query parsed) nil))
+    (when parsed (setf (clairn/url:url-query parsed) nil))
     (with-output-to-string (out)
-      (when parsed (write-string (clairn.url:url-string parsed) out))
+      (when parsed (write-string (clairn/url:url-string parsed) out))
       (write-string " [" out)
       (dolist (name names) (write-string name out) (write-char #\Space out))
       (write-string "]" out))))
@@ -711,16 +711,16 @@ root and the body (the viewport scrolls for them)."
          (not (eq element (document-body document)))
          (let ((style (element-style element)))
            (and style
-                (or (member (svref style clairn.css:+overflow-x+) '(:auto :scroll))
-                    (member (svref style clairn.css:+overflow-y+) '(:auto :scroll)))
+                (or (member (svref style clairn/css:+overflow-x+) '(:auto :scroll))
+                    (member (svref style clairn/css:+overflow-y+) '(:auto :scroll)))
                 (progn (flush-layout) (element-box element))
                 (let ((style (element-style element)))
                   (flet ((scrolls (property scroll client)
                            (and (member (svref style property) '(:auto :scroll))
                                 (> (round-px (metric element scroll))
                                    (round-px (metric element client))))))
-                    (or (scrolls clairn.css:+overflow-x+ :scroll-width :client-width)
-                        (scrolls clairn.css:+overflow-y+ :scroll-height :client-height)))))))))
+                    (or (scrolls clairn/css:+overflow-x+ :scroll-width :client-width)
+                        (scrolls clairn/css:+overflow-y+ :scroll-height :client-height)))))))))
 
 (defun focusable-by-markup-p (element)
   "True when ELEMENT can be focused by what it is (a control, a link, a
@@ -739,15 +739,15 @@ tabindex, contenteditable, a summary, an iframe)."
 
 (defun in-skipped-contents-p (element)
   "True when ELEMENT has no box because it is in the contents of an element
-with content-visibility: auto that are skipped (the layout of CLAIRN.LAYOUT
+with content-visibility: auto that are skipped (the layout of CLAIRN/LAYOUT
 keeps :cv-state on it): focused, that element is relevant to the user and
 they are laid out."
   (do ((n (node-parent element) (node-parent n)))
       ((not (element-p n)) nil)
     (let ((style (element-style n)))
-      (cond ((or (null style) (eq (svref style clairn.css:+display+) :none))
+      (cond ((or (null style) (eq (svref style clairn/css:+display+) :none))
              (return nil))
-            ((and (eq (svref style clairn.css:+content-visibility+) :auto)
+            ((and (eq (svref style clairn/css:+content-visibility+) :auto)
                   (not (eq (getf (node-plist n) :cv-state) :relevant))
                   (element-box n))
              (return t))
@@ -765,9 +765,9 @@ browser), only display: none counts."
                ((and root (element-box root))
                 (and (or (element-box element) (in-skipped-contents-p element))
                      style
-                     (not (eq (svref style clairn.css:+display+) :none))
-                     (eq (svref style clairn.css:+visibility+) :visible)))
-               (t (or (null style) (not (eq (svref style clairn.css:+display+) :none))))))))
+                     (not (eq (svref style clairn/css:+display+) :none))
+                     (eq (svref style clairn/css:+visibility+) :visible)))
+               (t (or (null style) (not (eq (svref style clairn/css:+display+) :none))))))))
 
 (defun text-control-p (element)
   "True when the user can type into ELEMENT."
@@ -814,9 +814,9 @@ user last focused something with the pointer (and pressed no key since)."
                           (not (wdata :pointer-focus window)))
                       visible)))
     (when (and (eq old element) element visible
-               (not (logtest (element-state element) clairn.css:+state-focus-visible+)))
+               (not (logtest (element-state element) clairn/css:+state-focus-visible+)))
       (setf (element-state element)
-            (logior (element-state element) clairn.css:+state-focus-visible+))
+            (logior (element-state element) clairn/css:+state-focus-visible+))
       (invalidate :state element :focus))
     (unless (eq old element)
       ;; (the Navigation API asks whether the focus moved during a navigation)
@@ -827,7 +827,7 @@ user last focused something with the pointer (and pressed no key since)."
       (when old
         (setf (element-state old)
               (logandc2 (element-state old)
-                        (logior clairn.css:+state-focus+ clairn.css:+state-focus-visible+)))
+                        (logior clairn/css:+state-focus+ clairn/css:+state-focus-visible+)))
         (when (in-main-document-p old) (invalidate :state old :focus))
         (set-focus-ancestors window nil)
         ;; as Chrome: a text field that loses the focus shows the start of
@@ -845,8 +845,8 @@ user last focused something with the pointer (and pressed no key since)."
         (setf (window-focus window) element)
         (set-focus-start element)
         (setf (element-state element)
-              (logior (element-state element) clairn.css:+state-focus+
-                      (if visible clairn.css:+state-focus-visible+ 0)))
+              (logior (element-state element) clairn/css:+state-focus+
+                      (if visible clairn/css:+state-focus-visible+ 0)))
         (set-focus-ancestors window element)
         (when (text-control-p element)
           (setf (getf (node-plist element) :committed-value) (control-value element)))
@@ -884,14 +884,14 @@ ancestors in the flat tree :focus-within."
                                            (logandc2 (element-state e) bit)))
                (when (in-main-document-p e)
                  ;; (:focus-within: that state alone, which few rules look at)
-                 (invalidate :state e (and (= bit clairn.css:+state-focus-within+)
+                 (invalidate :state e (and (= bit clairn/css:+state-focus-within+)
                                            :focus-within))))))
       (dolist (e old-hosts)
-        (unless (member e hosts) (change e clairn.css:+state-focus+ nil)))
+        (unless (member e hosts) (change e clairn/css:+state-focus+ nil)))
       (dolist (e old-chain)
-        (unless (member e chain) (change e clairn.css:+state-focus-within+ nil)))
-      (dolist (e hosts) (change e clairn.css:+state-focus+ t))
-      (dolist (e chain) (change e clairn.css:+state-focus-within+ t)))
+        (unless (member e chain) (change e clairn/css:+state-focus-within+ nil)))
+      (dolist (e hosts) (change e clairn/css:+state-focus+ t))
+      (dolist (e chain) (change e clairn/css:+state-focus-within+ t)))
     (setf (wdata :focus-hosts window) hosts
           (wdata :focus-chain window) chain)))
 
@@ -958,8 +958,8 @@ focused); Tab goes on from there."
 ring now, and so do those that scripts focus."
   (setf (wdata :pointer-focus window) nil)
   (let ((focus (focused-element window)))
-    (when (and focus (not (logtest (element-state focus) clairn.css:+state-focus-visible+)))
-      (setf (element-state focus) (logior (element-state focus) clairn.css:+state-focus-visible+))
+    (when (and focus (not (logtest (element-state focus) clairn/css:+state-focus-visible+)))
+      (setf (element-state focus) (logior (element-state focus) clairn/css:+state-focus-visible+))
       (when (in-main-document-p focus) (invalidate :state focus :focus)))))
 
 (defun focus-element (window element)
@@ -1383,7 +1383,7 @@ coordinates X, Y).  Dispatches the events and runs the default actions."
   (clear-active-chain window)
   (let ((chain (flat-tree-element-chain target)))
     (dolist (e chain)
-      (setf (element-state e) (logior (element-state e) clairn.css:+state-active+)))
+      (setf (element-state e) (logior (element-state e) clairn/css:+state-active+)))
     (setf (wdata :active-chain window) chain)
     (dolist (e chain) (invalidate :state e :active))))
 
@@ -1391,7 +1391,7 @@ coordinates X, Y).  Dispatches the events and runs the default actions."
   (let ((chain (wdata :active-chain window)))
     (when chain
       (dolist (e chain)
-        (setf (element-state e) (logandc2 (element-state e) clairn.css:+state-active+)))
+        (setf (element-state e) (logandc2 (element-state e) clairn/css:+state-active+)))
       (setf (wdata :active-chain window) nil)
       (dolist (e chain)
         (when (connected-p e) (invalidate :state e :active))))))
@@ -1587,11 +1587,11 @@ into it or leaves it).  True when the hover state of an element changed."
               (new-chain (and new (flat-tree-element-chain new))))
           (dolist (e old-chain)
             (unless (member e new-chain)
-              (setf (element-state e) (logandc2 (element-state e) clairn.css:+state-hover+))
+              (setf (element-state e) (logandc2 (element-state e) clairn/css:+state-hover+))
               (push e changed)))
           (dolist (e new-chain)
-            (unless (logtest (element-state e) clairn.css:+state-hover+)
-              (setf (element-state e) (logior (element-state e) clairn.css:+state-hover+))
+            (unless (logtest (element-state e) clairn/css:+state-hover+)
+              (setf (element-state e) (logior (element-state e) clairn/css:+state-hover+))
               (push e changed)))
           (setf (wdata :hover window) new)
           ;; each element whose state changed (:hover: only that state
@@ -2639,9 +2639,9 @@ clipboardData.setData.  True when something was done."
              (cond ((not proceed)
                     (let ((set (call-helper "clipboardDataText" data)))
                       (when (stringp set)
-                        (clairn.platform:set-clipboard-text (lisp-string set)))))
+                        (clairn/platform:set-clipboard-text (lisp-string set)))))
                    ((plusp (length text))
-                    (clairn.platform:set-clipboard-text text)
+                    (clairn/platform:set-clipboard-text text)
                     (when (eq key :x)
                       (cond (editable (replace-selection control "" "deleteByCut" nil))
                             ((and host (connected-p host))
@@ -2649,7 +2649,7 @@ clipboardData.setData.  True when something was done."
                                               (lambda () (delete-edit-selection host)))))))))
            t))
         (:v
-         (let* ((text (clairn.platform:clipboard-text))
+         (let* ((text (clairn/platform:clipboard-text))
                 (proceed (fire-clipboard-event (clipboard-event-target window control)
                                                "paste" text)))
            (when (and proceed host (connected-p host) (plusp (length text)))
@@ -3302,7 +3302,7 @@ inline element with no block inside."
       (and (element-p node)
            (or (html-named-p node "br")
                (and (let ((style (element-style node)))
-                      (and style (eq (svref style clairn.css:+display+) :inline)))
+                      (and style (eq (svref style clairn/css:+display+) :inline)))
                     (do-descendants (d node t)
                       (when (block-element-p d) (return nil))))))))
 
@@ -3313,14 +3313,14 @@ inline element with no block inside."
                                                 "tfoot" "caption" "summary" "figcaption")
                     :test #'string=))
        (let ((style (element-style node)))
-         (and style (member (svref style clairn.css:+display+) '(:block :table :flex :grid))))))
+         (and style (member (svref style clairn/css:+display+) '(:block :table :flex :grid))))))
 
 (defun drop-mergeable-block-p (node)
   "True for a block whose line joins the line of the drop at the edge of
 the dropped range (as Chrome's ReplaceSelectionCommand merges the first
 and the last paragraph): one with only text and inline content, not a
 heading."
-  (and (eq (svref (element-style node) clairn.css:+display+) :block)
+  (and (eq (svref (element-style node) clairn/css:+display+) :block)
        (not (member (element-local-name node) '("hr" "pre" "h1" "h2" "h3" "h4" "h5" "h6")
                     :test #'string=))
        (do-descendants (d node t)
@@ -3694,7 +3694,7 @@ inserted (a node and an offset); the caret goes to its end."
   "True when the spaces of the text node TEXT collapse (its white-space)."
   (let* ((parent (node-parent text))
          (style (and (element-p parent) (element-style parent))))
-    (not (and style (member (svref style clairn.css:+white-space+)
+    (not (and style (member (svref style clairn/css:+white-space+)
                             '(:pre :pre-wrap :pre-line :break-spaces))))))
 
 (defun line-edge-p (host text before)

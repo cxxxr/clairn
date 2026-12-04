@@ -16,7 +16,7 @@
 ;;;;   gradient           GRADIENT
 
 (defpackage :clairn/css/values
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/url)
   (:import-from :clairn/css/syntax #:ident-p #:ident-name #:ident-is #:fn-p #:fn-name #:fn-args
                 #:token-number-p #:token-percentage-p #:token-dimension-p #:strip-ws
@@ -803,8 +803,8 @@ QUIRK: accept hex colors without # (quirks mode)."
   "STRING as a CSS-URL, resolved against *BASE-URL*; a fragment alone
 \(url(#id): an element of the document) is kept as it is."
   (let ((url (and *base-url* (not (string-prefix-p "#" string))
-                  (clairn.url:parse-url string *base-url*))))
-    (make-css-url (if url (clairn.url:url-string url) string))))
+                  (clairn/url:parse-url string *base-url*))))
+    (make-css-url (if url (clairn/url:url-string url) string))))
 
 (defun parse-url-value (value)
   (cond ((and (consp value) (eq (car value) :url)) (resolve-css-url (cdr value)))

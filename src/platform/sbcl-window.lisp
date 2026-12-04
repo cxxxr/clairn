@@ -2,7 +2,7 @@
 
 ; mallet:suppress unused-imported-symbols -- os-window-p: the predicate of (defstruct os-window)
 (defpackage :clairn/platform/sbcl-window
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/platform/common #:*posted* #:*wake-window* #:canvas #:canvas-height
                                         #:canvas-pixels #:canvas-save-png #:canvas-start-recording
                                         #:canvas-stop-recording #:canvas-width

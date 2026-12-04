@@ -2,7 +2,7 @@
 ;;;; but where V8 does not read the property `flags`.)
 
 (defpackage :clairn-tests/js/builtins-regexp
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn-tests/js/unicode #:js))
 
 (in-package :clairn-tests/js/builtins-regexp)

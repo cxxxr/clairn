@@ -3,7 +3,7 @@
 ;;;; zlib checks them.
 
 (defpackage :clairn/compress/inflate
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/compress/common
                 #:corrupt #:crc32 #:crc32-value #:decoder-format #:decoder-phase
                 #:decoder-crc-hi #:decoder-crc-lo #:decoder-adler-a #:decoder-adler-b

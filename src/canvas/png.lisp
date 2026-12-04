@@ -4,7 +4,7 @@
 ;;;; bits or so: the CRC is kept as two halves.
 
 (defpackage :clairn/canvas/png
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/canvas/raster #:bitmap #:bitmap-width #:bitmap-height #:bitmap-rgba)
   (:export #:encode-png #:base64-encode))
 (in-package :clairn/canvas/png)

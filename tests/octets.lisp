@@ -2,7 +2,7 @@
 ;;;; vectors of octets and the general one find the same.
 
 (defpackage :clairn-tests/octets
-  (:use :cl :clairn.util :clairn.test))
+  (:use :cl :clairn/util :clairn/test))
 
 (in-package :clairn-tests/octets)
 

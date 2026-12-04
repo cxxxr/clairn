@@ -24,7 +24,7 @@
 ;;;; do not depend on the reader.
 
 (defpackage :clairn/js/builtins-math
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:+-infinity+ #:+infinity+ #:+nan+ #:double-bits #:f64* #:f64+
                 #:f64- #:f64/ #:finite-p #:infinite-p #:js-fround #:make-double-from-bits
                 #:minus-zero-p #:nan-p)

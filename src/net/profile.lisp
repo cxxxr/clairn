@@ -10,9 +10,9 @@
 ;;;; chooses).
 
 (defpackage :clairn/net/profile
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/encoding)
-  (:import-from :clairn.platform)
+  (:import-from :clairn/platform)
   (:export #:*profile-directory* #:profile-directory #:directory-name
            #:register-profile-part #:profile-changed #:save-profile
            #:write-records #:read-records))
@@ -43,17 +43,17 @@ nothing is kept.  The application sets it (docs/architecture.md).")
         (setf *profile-savers* (append *profile-savers* (list (cons name saver)))))))
 
 (defun profile-changed (name)
-  (clairn.platform:with-global-lock
+  (clairn/platform:with-global-lock
     (pushnew name *profile-changed* :test #'string=)))
 
 (defun save-profile ()
   "Write the parts of the profile that changed.  Errors (a directory that
 cannot be written) are ignored: the browser goes on without saving."
   (let ((dir (profile-directory))
-        (changed (clairn.platform:with-global-lock
+        (changed (clairn/platform:with-global-lock
                    (prog1 *profile-changed* (setf *profile-changed* '())))))
     (when (and dir changed)
-      (handler-case (clairn.platform:ensure-directory dir) (error () nil))
+      (handler-case (clairn/platform:ensure-directory dir) (error () nil))
       (dolist (part *profile-savers*)
         (when (member (car part) changed :test #'string=)
           (handler-case (funcall (cdr part) dir) (error () nil)))))))
@@ -94,14 +94,14 @@ cannot be written) are ignored: the browser goes on without saving."
                         do (escape-field field out)
                            (when more (write-char #\Tab out)))
                   (terpri out)))))
-    (clairn.platform:write-file-octets path (string-to-utf8 text))))
+    (clairn/platform:write-file-octets path (string-to-utf8 text))))
 
 (defun read-records (path header)
   "The records of the file PATH (written by WRITE-RECORDS with HEADER), or
 NIL when there is no such file or it is not one."
-  (when (clairn.platform:file-exists-p path)
-    (let* ((text (handler-case (clairn.encoding:decode-utf8
-                                (clairn.platform:read-file-octets path))
+  (when (clairn/platform:file-exists-p path)
+    (let* ((text (handler-case (clairn/encoding:decode-utf8
+                                (clairn/platform:read-file-octets path))
                    (error () "")))
            (lines (split-string text #\Newline)))
       (when (and lines (string= (first lines) header))

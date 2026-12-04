@@ -1,7 +1,7 @@
 ;;;; MutationObserver and custom elements.
 
 (defpackage :clairn/script/observers
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*window* #:wdata #:window #:window-document #:window-js)
   (:import-from :clairn/script/binding #:arg #:call-helper #:call-reporting #:definterface
                 #:dict-bool #:dict-get #:dom-throw #:instance-for #:js-entry #:js-list #:js-object

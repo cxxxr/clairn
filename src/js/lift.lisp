@@ -24,7 +24,7 @@
 ;;;; PKEY as name; they become variables of the function.
 
 (defpackage :clairn/js/lift
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/types #:%make-pkey #:key #:next-key-hash #:pkey-p #:source)
   (:export #:lift-function-body)
   ;; Forward declarations: this file calls these first; their definitions are in scope.lisp

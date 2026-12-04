@@ -3,11 +3,9 @@
 ;;;; writing modes) that place the boxes; the stacking of the boxes and the
 ;;;; queries on the laid out tree (hit testing, the rectangles of elements).
 ;;;;
-;;;; The entry of src/layout/, which re-exports the names the other parts
-;;;; use.  The nickname clairn.layout is the name the callers have used.
+;;;; The entry of src/layout/, which re-exports the names the other parts use.
 
 (defpackage :clairn/layout
-  (:nicknames :clairn.layout)
   (:use)
   (:import-from :clairn/layout/box #:*box-styles-generation* #:*layer-piece* #:*minimum-font-size*
                 #:*viewport-height* #:*viewport-width* #:box #:box-absolute-position

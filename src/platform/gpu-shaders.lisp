@@ -2,7 +2,7 @@
 ;;;; and gpu/quad.frag by scripts/gen-gpu-shaders: do not edit.
 
 (defpackage :clairn/platform/gpu-shaders
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:export #:*fragment-msl* #:*fragment-spirv* #:*vertex-msl* #:*vertex-spirv*))
 
 (in-package :clairn/platform/gpu-shaders)

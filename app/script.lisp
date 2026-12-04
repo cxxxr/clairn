@@ -2,8 +2,8 @@
 ;;;; commands act on the tab that is shown, as a user does.
 
 (defpackage :clairn-app/script
-  (:use :cl :clairn.util)
-  (:import-from :clairn.browser
+  (:use :cl :clairn/util)
+  (:import-from :clairn/browser
                 #:browser-page #:browser-url #:browser-navigate #:browser-run-loop
                 #:browser-script-command #:browser-record-frames)
   (:import-from :clairn-app/tabs
@@ -24,7 +24,7 @@
 
 (defun run-browser-script (url commands &key (width 1280) (height 800) (scripting t))
   "Drive a browser without a window: go to URL, then run COMMANDS, a list
-of strings: those of CLAIRN.BROWSER:BROWSER-SCRIPT-COMMAND, and
+of strings: those of CLAIRN/BROWSER:BROWSER-SCRIPT-COMMAND, and
   record-frames on|off: after each command, print the pictures the window
   would show while the scripts run (see BROWSER-RECORD-FRAMES)
 the tabs (the commands act on the tab that is shown):

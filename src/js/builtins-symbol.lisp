@@ -1,7 +1,7 @@
 ;;;; Built-ins: Symbol and Boolean.
 
 (defpackage :clairn/js/builtins-symbol
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/types #:*symbol-to-primitive* #:*symbol-to-string-tag*
                 #:*well-known-symbols* #:+attr-configurable+ #:+attr-none+ #:intrinsic
                 #:js-symbol-p #:js-symbol-registry-key #:js-wrapper-p #:key #:make-js-symbol

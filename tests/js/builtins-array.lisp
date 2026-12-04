@@ -5,7 +5,7 @@
 ;;;; ones about very long sparse objects, follow ECMA-262).
 
 (defpackage :clairn-tests/js/builtins-array
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn-tests/js/unicode #:js))
 
 (in-package :clairn-tests/js/builtins-array)

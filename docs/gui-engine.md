@@ -120,7 +120,7 @@ Clairn のコアを、ブラウザとしてだけでなく、**ネイティブ�
 ### まだ確かめていないこと
 
 - JavaScript を切った `browser` で、イベントの配送(`dispatch-event`、`src/script/events.lisp:647`)がどこまで動くか。
-  配送は `clairn.script` の中にあり、`*window*`(JavaScript の文脈)を前提にしている。
+  配送は `clairn/script` の中にあり、`*window*`(JavaScript の文脈)を前提にしている。
 - `ui.css` と `lem.css` を Clairn が Chrome と同じに描くか。
 - ネイティブ版のソフトウェアラスタライザの速さが SBCL 版と比べてどうか。
 - SDL3 の GPU の API のうち、使う関数がすべて構造体をポインタで渡すか。
@@ -218,7 +218,7 @@ Clairn のコアを、ブラウザとしてだけでなく、**ネイティブ�
 - レイアウトでは置換要素(`<img>` と同じ)になり、子は描かない。CSS の width と height が決めないところは
   `(native-intrinsic-size object)` が返す `(values w h)` を使う(NIL なら 300×150)。
 - `(native-paint object width height)` は内容の箱の大きさを受け取り、`native-rect`、`native-rrect`、`native-border`、
-  `native-text`(`native-font` か、要素の CSS の font-family と font-size から作る `native-element-font` のフォントで書き、幅を返す。どちらも `clairn.native-element` にあり、`native-element-font` は `clairn.browser` からも同じ名前で使える)、`native-image`、`native-clip`、
+  `native-text`(`native-font` か、要素の CSS の font-family と font-size から作る `native-element-font` のフォントで書き、幅を返す。どちらも `clairn/native-element` にあり、`native-element-font` は `clairn/browser` からも同じ名前で使える)、`native-image`、`native-clip`、
   `native-item`(任意の項目)で、内容の箱の左上を原点とする座標の項目を出す。項目はページの表示リストに
   `:clip` と `:origin` で囲んで入るので、内容の箱の外は切られ、あとに描くもの(位置指定したポップアップ)が上に重なる。
 - 項目は要素ごとに保存し、大きさが変わらないかぎり使い回す。`(native-invalidate element)` は描き直しだけを求め、
@@ -397,9 +397,9 @@ Lem(`~/src/clysm-lem` のブランチ `feat/clysm-native-clairn`)は、段階の
   グリッドの項目の高さを内容によらないと扱い、GC をフレームの間に寄せた(clysm #171 の `rt_gc_idle` が要る)。
   数字は `docs/perf.md` の 2026-12-03 の項
 - [x] 段階 4(2026-12-02): `CLAIRN_NATIVE_BODY=1` で題材の本文 1 万行を 1 つのネイティブの要素
-  (`clairn.native-element`)が描く。要素の木で描くのと比べ(ネイティブ版、中央値): 最初のフレーム 595 → 14 ms、
+  (`clairn/native-element`)が描く。要素の木で描くのと比べ(ネイティブ版、中央値): 最初のフレーム 595 → 14 ms、
   1 文字 4 → 1 ms、スクロール 2 → 2 ms、ドラッグで選択 3 → 2 ms。打つ、スクロール、選択、Ctrl+P、Ctrl+F が動く
-- [x] 段階 5(2026-12-02): `clairn.platform:run-in-background`(SBCL は sb-thread、ネイティブ版は clysm の
+- [x] 段階 5(2026-12-02): `clairn/platform:run-in-background`(SBCL は sb-thread、ネイティブ版は clysm の
   OS のスレッド、clysm #164)。題材の Ctrl+F が 1 万行の検索を裏で動かし(70〜120 ms)、その間に打つフレームは
   中央値 2 ms、最大 4 ms(ネイティブの本文)、要素の木の本文でも中央値 5 ms、最大 11 ms
 
@@ -421,7 +421,7 @@ Lem(`~/src/clysm-lem` のブランチ `feat/clysm-native-clairn`)は、段階の
   アプリが実行をまたいで持つテキストの総称関数 `stele/ui:stored-text`、`stele/ui:store-text` を足し、`examples/todo` は
   `js:` を使わなくなった(clysm の PR #160、#162)。
 - Clairn のコア(5.2): `browser-show-document`、`browser-set-app-sheets`(`src/browser/document.lisp`)、
-  Lisp の関数のリスナー `clairn.script:add-lisp-listener`、スクリプトを動かさないページで DOM のメソッドと
+  Lisp の関数のリスナー `clairn/script:add-lisp-listener`、スクリプトを動かさないページで DOM のメソッドと
   プロパティを使う `dom-call`、`dom-property`、`set-dom-property`。テストは `tests/browser/lisp-document.lisp`。
 - clairn-backend(5.1): `stele/backend.lisp`、ウィンドウとフレーム `stele/window.lisp`。
   テストは `scripts/test-native clairn/stele-tests`(ネイティブ版だけ。Wasm 版のテストにはフォントがない)。
@@ -448,7 +448,7 @@ Lem(`~/src/clysm-lem` のブランチ `feat/clysm-native-clairn`)は、段階の
 
 ## 8. 測り方と確かめ方
 
-- **測る**: `docs/perf.md` の `clairn.stages` の段階(style、layout、paint、render)を、1 フレームごとに出す。
+- **測る**: `docs/perf.md` の `clairn/stages` の段階(style、layout、paint、render)を、1 フレームごとに出す。
   入力のイベントを受けてから、そのフレームを出し終えるまでの時間も出す。ネイティブ版、SBCL 版、Wasm 版で比べる。
 - **題材**: Zed を模した画面。5000 項目のツリー、タブ、1 万行の本文、絞り込みのあるコマンドパレット。
   操作は「1 文字打つ」「パレットで 1 文字絞る」「本文をスクロールする」「ツリーを開く」。

@@ -3,7 +3,7 @@
 ;;;; Clairn does; on clysm the host draws them (and the tests have no canvas).
 
 (defpackage :clairn-tests/browser/svg-image
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/browser/stacking)
   (:import-from :clairn-tests/browser/window)
   (:import-from :clairn/browser/loader)
@@ -47,13 +47,13 @@
 </svg>")
 
 (defun file-image (text)
-  (let ((octets (clairn.util:string-to-utf8 text)))
+  (let ((octets (clairn/util:string-to-utf8 text)))
     (clairn/browser/svg-image::add-svg-file-images
-     (clairn.platform:decode-image (clairn/browser/media::expand-svg-file octets))
+     (clairn/platform:decode-image (clairn/browser/media::expand-svg-file octets))
      octets)))
 
 (defun pixel (image x y)
-  (aref (clairn.platform:image-data image) (+ (* y (clairn.platform:image-width image)) x)))
+  (aref (clairn/platform:image-data image) (+ (* y (clairn/platform:image-width image)) x)))
 
 #-(and clysm (not clysm-native))
 (deftest svg-marker-is-drawn-at-the-end-of-a-line
@@ -110,7 +110,7 @@
 (deftest svg-image-of-an-svg-file-loads-only-data-urls
   ;; an SVG shown as an image loads nothing else
   (let ((svg (clairn/browser/media::svg-file-element
-               (clairn.util:string-to-utf8
+               (clairn/util:string-to-utf8
                 "<svg xmlns=\"http://www.w3.org/2000/svg\"><image href=\"a.png\"/></svg>"))))
     (is-equal '() (clairn/browser/svg-image::svg-image-urls svg nil))))
 
@@ -123,7 +123,7 @@
   ;; (the page is a data: URL: a "%" in it is written %25)
   (clairn-tests/browser/window::open-test-browser
    (format nil "<body style='margin:0'><svg width=200 height=100 style='display:block'>~{~A~^%25~}</svg>"
-           (clairn.util:split-string content #\%))))
+           (clairn/util:split-string content #\%))))
 
 #-(and clysm (not clysm-native))
 (deftest svg-marker-content-is-clipped-to-its-viewport
@@ -253,28 +253,28 @@
 (deftest svg-image-href-as-a-data-url
   ;; for a rasterizer that reads only the markup (clysm), the picture of an
   ;; <image> is given as a data: URL of what Clairn loaded
-  (let* ((doc (clairn.html:parse-html
+  (let* ((doc (clairn/html:parse-html
                "<!DOCTYPE html><svg><image href='pic.svg'/><image href='data:image/png;base64,AA=='/><image href='missing.png'/></svg>"))
-         (images (clairn.dom:find-elements
-                  doc (lambda (e) (string= (clairn.dom:element-local-name e) "image"))))
-         (body (clairn.util:string-to-utf8 "<svg xmlns='http://www.w3.org/2000/svg'/>")))
-    (setf (clairn.dom:document-url doc) (clairn.url:parse-url "http://svg-image.test/a/"))
+         (images (clairn/dom:find-elements
+                  doc (lambda (e) (string= (clairn/dom:element-local-name e) "image"))))
+         (body (clairn/util:string-to-utf8 "<svg xmlns='http://www.w3.org/2000/svg'/>")))
+    (setf (clairn/dom:document-url doc) (clairn/url:parse-url "http://svg-image.test/a/"))
     (clrhash clairn/browser/svg-image::*svg-image-data-urls*)
     (setf (gethash "http://svg-image.test/a/pic.svg" clairn/browser/loader::*resource-cache*)
-          (clairn.net:make-response :status 200 :headers '() :body body))
+          (clairn/net:make-response :status 200 :headers '() :body body))
     (is-equal (concat-base64 "data:image/svg+xml;base64," body)
               (clairn/browser/svg-image::svg-image-data-url (first images) doc))
     (is-equal "data:image/png;base64,AA=="
               (clairn/browser/svg-image::svg-image-data-url (second images) doc))
     (setf (gethash "http://svg-image.test/a/missing.png" clairn/browser/loader::*resource-cache*)
-          (clairn.net:make-response :status 404 :headers '() :body body))
+          (clairn/net:make-response :status 404 :headers '() :body body))
     (is-equal nil (clairn/browser/svg-image::svg-image-data-url (third images) doc))
     (remhash "http://svg-image.test/a/pic.svg" clairn/browser/loader::*resource-cache*)
     (remhash "http://svg-image.test/a/missing.png" clairn/browser/loader::*resource-cache*)
     (clrhash clairn/browser/svg-image::*svg-image-data-urls*)))
 
 (defun concat-base64 (prefix octets)
-  (concatenate 'string prefix (clairn.canvas:base64-encode octets)))
+  (concatenate 'string prefix (clairn/canvas:base64-encode octets)))
 
 #-(and clysm (not clysm-native))
 (deftest svg-opacity-attribute-is-the-opacity-of-its-box

@@ -8,7 +8,7 @@
 ;;;; (SYS::%NATIVE-WAIT-INPUT) before they read.
 
 (defpackage :clairn/platform/native
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/platform/common #:*posted* #:*wake-window* #:background-result
                                         #:collect-garbage-when-idle #:command-line-arguments
                                         #:current-time-ms #:ensure-directory #:exchange #:exit

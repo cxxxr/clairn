@@ -5,8 +5,8 @@
 ;;;; of the caller when the tokenizer runs alone).
 
 (defpackage :clairn/html/parser
-  (:use :cl :clairn.util)
-  (:import-from :clairn.dom #:document)
+  (:use :cl :clairn/util)
+  (:import-from :clairn/dom #:document)
   (:export #:chars #:to-chars #:sbuf #:sbuf-str #:sbuf-len #:sbuf-push #:sbuf-clear #:sbuf-append
            #:sbuf-equal
            #:sbuf-string #:token #:token-type #:token-name #:token-attributes #:token-self-closing
@@ -99,7 +99,7 @@
   ;; :end-tag, :comment, :doctype or :eof
   (type :eof)
   (name nil)                   ; tag name (interned) or DOCTYPE name (or NIL)
-  (attributes '())             ; list of CLAIRN.DOM:ATTR, in source order
+  (attributes '())             ; list of CLAIRN/DOM:ATTR, in source order
   (self-closing nil)
   ;; :characters -- the run is DATA from START to END (DATA is only valid
   ;; during the call of the handler); :comment -- DATA is the text

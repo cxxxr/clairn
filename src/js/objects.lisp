@@ -6,7 +6,7 @@
 ;;;; array index), a PKEY or a JS-SYMBOL.  See TO-PROPERTY-KEY.
 
 (defpackage :clairn/js/objects
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/types #:*depth* #:*exception* #:*vm* #:+attr-accessor+
                 #:+attr-configurable+ #:+attr-default+ #:+attr-enumerable+ #:+attr-writable+
                 #:accessor #:accessor-descriptor-p #:accessor-getter #:accessor-setter

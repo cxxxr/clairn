@@ -1,7 +1,6 @@
 ;;;; Small utilities shared by every module.  Only ANSI Common Lisp here.
 
 (defpackage :clairn/util
-  (:nicknames :clairn.util)
   (:use :cl)
   (:export #:octet #:octets #:make-octets #:index
            #:ascii-upper-p #:ascii-lower-p #:ascii-alpha-p #:ascii-digit-p

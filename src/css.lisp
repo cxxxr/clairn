@@ -1,11 +1,9 @@
 ;;;; CSS: the syntax, selectors, values and properties, the cascade and the
 ;;;; computed styles, and the animations.
 ;;;;
-;;;; The entry of src/css/, which re-exports the names the other parts
-;;;; use.  The nickname clairn.css is the name the callers have used.
+;;;; The entry of src/css/, which re-exports the names the other parts use.
 
 (defpackage :clairn/css
-  (:nicknames :clairn.css)
   (:use)
   (:import-from :clairn/css/syntax #:tokenize #:ident-p #:ident-name #:ident-is #:fn-p #:fn-name
                 #:fn-args #:token-number-p #:token-percentage-p #:token-dimension-p

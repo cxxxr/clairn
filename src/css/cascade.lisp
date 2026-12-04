@@ -3,13 +3,13 @@
 ;;;;
 ;;;; A STYLE-ENGINE holds the style sheets of a document and an index of
 ;;;; their rules.  STYLE-DOCUMENT computes the style of every element and
-;;;; stores it in (clairn.dom:element-style element): a simple-vector
+;;;; stores it in (clairn/dom:element-style element): a simple-vector
 ;;;; indexed by property, e.g. (style-ref style +display+).
 
 (defpackage :clairn/css/cascade
-  (:use :cl :clairn.util)
-  (:import-from :clairn.dom)
-  (:import-from :clairn.platform)
+  (:use :cl :clairn/util)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/platform)
   (:import-from :clairn/css/syntax #:ident-is #:fn-p #:fn-name #:fn-args #:token-number-p
                 #:strip-ws #:split-on-comma #:split-on-ws #:serialize-component-values
                 #:stylesheet-rules #:stylesheet-url #:stylesheet-referrer #:stylesheet-origin
@@ -139,7 +139,7 @@
   (animation-ids (make-hash-table))   ; id -> ANIM, for the scripts
   (animation-hook nil)       ; called when animations need the timeline to run
   (animations-live nil)      ; true: shown at the current time (a window); else settled
-  (time-origin (clairn.platform:current-time-ms))   ; ms: the zero of the document timeline
+  (time-origin (clairn/platform:current-time-ms))   ; ms: the zero of the document timeline
   (clock nil)                ; NIL, or a function giving the timeline time (ms) instead
   ;; NIL, or a function of an element, its timeline (an item of
   ;; animation-timeline: (:scroll SCROLLER AXIS), (:view AXIS INSET) or a
@@ -176,8 +176,8 @@ those with the values of its animations.")
                                      scripting)
   (%make-style-engine
    :document document
-   :ua-sheets (ua-sheets (eq (clairn.dom:document-mode document) :quirks) scripting
-                         (json-mime-type-p (clairn.dom:document-content-type document)))
+   :ua-sheets (ua-sheets (eq (clairn/dom:document-mode document) :quirks) scripting
+                         (json-mime-type-p (clairn/dom:document-content-type document)))
    :author-sheets author-sheets
    :width (coerce width 'double-float)
    :height (coerce height 'double-float)
@@ -350,7 +350,7 @@ name if it has layer() (\"\" for an anonymous layer)."
 ;;; ---- the rules of shadow trees
 ;;;
 ;;; The elements of a shadow tree see the user agent sheet and the style
-;;; sheets of their own tree (its <style> elements, and what clairn.script
+;;; sheets of their own tree (its <style> elements, and what clairn/script
 ;;; puts under :ADOPTED-CSS-SHEETS in the plist of the root), not those of
 ;;; the document.
 
@@ -360,21 +360,21 @@ name if it has layer() (\"\" for an anonymous layer)."
 (defun shadow-root-sheets (root)
   "The style sheets of the shadow tree under ROOT (parsed once per text)."
   (let ((sheets '()))
-    (clairn.dom:do-descendants (d root)
-      (when (and (clairn.dom:element-p d)
-                 (string= (clairn.dom:element-local-name d) "style"))
-        (let ((text (clairn.dom:text-content d))
-               (cache (getf (clairn.dom:node-plist d) :sheet-cache)))
+    (clairn/dom:do-descendants (d root)
+      (when (and (clairn/dom:element-p d)
+                 (string= (clairn/dom:element-local-name d) "style"))
+        (let ((text (clairn/dom:text-content d))
+               (cache (getf (clairn/dom:node-plist d) :sheet-cache)))
           (unless (and cache (stringp (car cache)) (string= (car cache) text))
             ;; url()s resolve against the document's URL, as in its
             ;; own <style> elements
-            (setf cache (cons text (let* ((doc (clairn.dom:node-document d))
-                                          (*base-url* (and doc (clairn.dom:document-url doc))))
+            (setf cache (cons text (let* ((doc (clairn/dom:node-document d))
+                                          (*base-url* (and doc (clairn/dom:document-url doc))))
                                      (parse-stylesheet text :owner d :url *base-url*)))
-                  (getf (clairn.dom:node-plist d) :sheet-cache) cache))
+                  (getf (clairn/dom:node-plist d) :sheet-cache) cache))
           (push (cdr cache) sheets))))
     (append (nreverse sheets)
-            (copy-list (getf (clairn.dom:node-plist root) :adopted-css-sheets)))))
+            (copy-list (getf (clairn/dom:node-plist root) :adopted-css-sheets)))))
 
 (defun build-rule-index (engine sheets)
   (let ((index (make-rule-index))
@@ -400,18 +400,18 @@ or the engine change)."
               (let ((index (build-rule-index engine (engine-ua-sheets engine))))
                 (setf (engine-ua-only-index engine) (cons (engine-generation engine) index))
                 index)))
-        (let ((cache (getf (clairn.dom:node-plist root) :shadow-index)))
+        (let ((cache (getf (clairn/dom:node-plist root) :shadow-index)))
           (if (and cache (eq (first cache) engine)
                    (eql (second cache) (engine-generation engine))
                    (equal (third cache) sheets))
               (fourth cache)
               (let ((index (build-rule-index engine (append (engine-ua-sheets engine) sheets))))
-                (setf (getf (clairn.dom:node-plist root) :shadow-index)
+                (setf (getf (clairn/dom:node-plist root) :shadow-index)
                       (list engine (engine-generation engine) sheets index))
                 index))))))
 
 (defun element-shadow-root (element)
-  (let ((plist (clairn.dom:node-plist element)))
+  (let ((plist (clairn/dom:node-plist element)))
     (and plist (getf plist :shadow-root))))
 
 (defun host-scoped-entries (engine host element)
@@ -432,18 +432,18 @@ itself, or one of its children) only because of :host or ::slotted()."
   "The style of the slot of HOST's shadow tree that the child CHILD of HOST
 is assigned to, or NIL."
   (let ((root (element-shadow-root host))
-        (name (or (and (clairn.dom:element-p child) (clairn.dom:get-attribute child "slot")) "")))
+        (name (or (and (clairn/dom:element-p child) (clairn/dom:get-attribute child "slot")) "")))
     (and root
-         (clairn.dom:do-descendants (d root)
-           (when (and (clairn.dom:element-p d)
-                      (string= (clairn.dom:element-local-name d) "slot")
-                      (string= (or (clairn.dom:get-attribute d "name") "") name))
-             (return (clairn.dom:element-style d)))))))
+         (clairn/dom:do-descendants (d root)
+           (when (and (clairn/dom:element-p d)
+                      (string= (clairn/dom:element-local-name d) "slot")
+                      (string= (or (clairn/dom:get-attribute d "name") "") name))
+             (return (clairn/dom:element-style d)))))))
 
 (defun exported-part-names (host names)
   "The part names that the names NAMES of the shadow tree of HOST have in
 the tree of HOST, by its exportparts attribute (\"inner: outer, name\")."
-  (let ((attribute (clairn.dom:get-attribute host "exportparts")) (result '()))
+  (let ((attribute (clairn/dom:get-attribute host "exportparts")) (result '()))
     (when attribute
       (let ((start 0) (n (length attribute)))
         (loop
@@ -489,12 +489,12 @@ exported to (exportparts).  They are entries of origin 4 and more, more for
 a host further out: the rules of an outer tree win over those of an inner
 one (and lose to them when important)."
   (let ((host *shadow-host*)
-        (attribute (clairn.dom:get-attribute element "part"))
+        (attribute (clairn/dom:get-attribute element "part"))
         (result '()))
     (when attribute
       (let ((parts (split-ascii-whitespace attribute)) (origin 4))
         (loop while (and host parts)
-              do (dolist (entry (getf (clairn.dom:node-plist host) :pseudo-entries))
+              do (dolist (entry (getf (clairn/dom:node-plist host) :pseudo-entries))
                    (let ((csel (entry-csel entry)))
                      (when (and (eq (csel-pseudo-element csel) :part)
                                 (every (lambda (name) (member name parts :test #'string=))
@@ -507,9 +507,9 @@ one (and lose to them when important)."
                        (push (part-entry-copy entry origin) result))))
                  (setf parts (exported-part-names host parts)
                        origin (1+ origin)
-                       host (let ((root (clairn.dom:node-root host)))
-                              (and (clairn.dom:document-fragment-p root)
-                                   (clairn.dom:document-fragment-host root)))))))
+                       host (let ((root (clairn/dom:node-root host)))
+                              (and (clairn/dom:document-fragment-p root)
+                                   (clairn/dom:document-fragment-host root)))))))
     result))
 
 (defun font-face-rules (engine) (index-font-faces (ensure-index engine)))
@@ -540,25 +540,25 @@ gets the same entries."
                               (matches-csel-p csel element))
                      (push entry result)))))))
       (declare (inline try))
-      (let ((id (clairn.dom:element-id element)))
+      (let ((id (clairn/dom:element-id element)))
         (when id
           (if *quirks-mode*
               (maphash (lambda (k v) (when (ascii-equal k id) (try v))) (index-ids index))
               (try (gethash id (index-ids index))))))
-      (dolist (class (clairn.dom:element-class-list element))
+      (dolist (class (clairn/dom:element-class-list element))
         (if *quirks-mode*
             (maphash (lambda (k v) (when (ascii-equal k class) (try v))) (index-classes index))
             (try (gethash class (index-classes index)))))
-      (try (gethash (clairn.dom:element-local-name element) (index-tags index)))
-      (unless (eq (clairn.dom:element-namespace element) :html)
+      (try (gethash (clairn/dom:element-local-name element) (index-tags index)))
+      (unless (eq (clairn/dom:element-namespace element) :html)
         ;; foreign element names keep their case; tag keys are lowercase
-        (let ((lower (ascii-downcase (clairn.dom:element-local-name element))))
-          (unless (eq lower (clairn.dom:element-local-name element))
-            (try (gethash (clairn.dom:intern-name lower) (index-tags index))))))
+        (let ((lower (ascii-downcase (clairn/dom:element-local-name element))))
+          (unless (eq lower (clairn/dom:element-local-name element))
+            (try (gethash (clairn/dom:intern-name lower) (index-tags index))))))
       (when (plusp (hash-table-count (index-attributes index)))
-        (dolist (a (clairn.dom:element-attributes element))
-          (try (gethash (clairn.dom:attr-name a) (index-attributes index)))))
-      (when (and (index-root index) (clairn.dom:document-p (clairn.dom:node-parent element)))
+        (dolist (a (clairn/dom:element-attributes element))
+          (try (gethash (clairn/dom:attr-name a) (index-attributes index)))))
+      (when (and (index-root index) (clairn/dom:document-p (clairn/dom:node-parent element)))
         (try (index-root index)))
       (try (index-universal index)))
     (values result pure)))
@@ -582,29 +582,29 @@ of a tree are computed.")
 (defun same-attributes-p (a b)
   "True when the elements A and B have the same name, attributes and state
 (the bits of :hover ..., the marks of :popover-open and :modal)."
-  (and (eq (clairn.dom:element-local-name a) (clairn.dom:element-local-name b))
-       (= (clairn.dom:element-state a) (clairn.dom:element-state b))
-       (let ((pa (clairn.dom:node-plist a)) (pb (clairn.dom:node-plist b)))
+  (and (eq (clairn/dom:element-local-name a) (clairn/dom:element-local-name b))
+       (= (clairn/dom:element-state a) (clairn/dom:element-state b))
+       (let ((pa (clairn/dom:node-plist a)) (pb (clairn/dom:node-plist b)))
          (and (eq (and (getf pa :popover-open) t) (and (getf pb :popover-open) t))
               (eq (and (getf pa :modal) t) (and (getf pb :modal) t))))
-       (eq (clairn.dom:element-namespace a) (clairn.dom:element-namespace b))
-       (equal (clairn.dom:element-prefix a) (clairn.dom:element-prefix b))
-       (let ((as (clairn.dom:element-attributes a)) (bs (clairn.dom:element-attributes b)))
+       (eq (clairn/dom:element-namespace a) (clairn/dom:element-namespace b))
+       (equal (clairn/dom:element-prefix a) (clairn/dom:element-prefix b))
+       (let ((as (clairn/dom:element-attributes a)) (bs (clairn/dom:element-attributes b)))
          (and (= (length as) (length bs))
               (dolist (attr as t)
-                (let ((other (find (clairn.dom:attr-name attr) bs
-                                   :key #'clairn.dom:attr-name :test #'eq)))
+                (let ((other (find (clairn/dom:attr-name attr) bs
+                                   :key #'clairn/dom:attr-name :test #'eq)))
                   (unless (and other
-                               (eq (clairn.dom:attr-namespace attr)
-                                   (clairn.dom:attr-namespace other))
-                               (string= (clairn.dom:attr-value attr)
-                                        (clairn.dom:attr-value other)))
+                               (eq (clairn/dom:attr-namespace attr)
+                                   (clairn/dom:attr-namespace other))
+                               (string= (clairn/dom:attr-value attr)
+                                        (clairn/dom:attr-value other)))
                     (return nil))))))))
 
 (defun shared-matching-entries (index element)
   "MATCHING-ENTRIES, or the entries of a sibling of ELEMENT with the same
 name and attributes when they were all pure (*SIBLING-MATCHES*)."
-  (let ((parent (clairn.dom:node-parent element)))
+  (let ((parent (clairn/dom:node-parent element)))
     (if (or (null *sibling-matches*) (null parent) (eq element *shadow-host*)
             *scope-element*)
         (matching-entries index element)
@@ -660,7 +660,7 @@ CSS.registerProperty(), in the plist of the document)."
                 ;; (CSS.registerProperty(), above @property)
                 (let ((document (engine-document engine)))
                   (when document
-                    (dolist (registered (getf (clairn.dom:node-plist document)
+                    (dolist (registered (getf (clairn/dom:node-plist document)
                                               :registered-properties))
                       (setf (gethash (registered-name registered) table) registered))))
                 table)))))
@@ -833,15 +833,15 @@ the size before the minimum was applied."
 
 (defun style-attribute-declarations (element)
   "The declarations of ELEMENT's style attribute (cached on the element)."
-  (let ((text (clairn.dom:get-attribute element "style")))
+  (let ((text (clairn/dom:get-attribute element "style")))
     (and text
-         (let ((cache (getf (clairn.dom:node-plist element) :style-attribute)))
+         (let ((cache (getf (clairn/dom:node-plist element) :style-attribute)))
            (if (and cache (eq (car cache) text))
                (cdr cache)
-               (let ((decls (let ((*base-url* (let ((doc (clairn.dom:node-document element)))
-                                               (and doc (clairn.dom:document-url doc)))))
+               (let ((decls (let ((*base-url* (let ((doc (clairn/dom:node-document element)))
+                                               (and doc (clairn/dom:document-url doc)))))
                               (parse-declaration-list text))))
-                 (setf (getf (clairn.dom:node-plist element) :style-attribute)
+                 (setf (getf (clairn/dom:node-plist element) :style-attribute)
                        (cons text decls))
                  decls))))))
 
@@ -883,8 +883,8 @@ STYLE-SUBTREE computes styles.")
          (unless (eq (svref a i) (svref b i)) (return nil)))))
 
 (defun matched-cache-lookup (engine element parent entries)
-  (let ((name (clairn.dom:element-local-name element))
-        (namespace (clairn.dom:element-namespace element))
+  (let ((name (clairn/dom:element-local-name element))
+        (namespace (clairn/dom:element-namespace element))
         (rfs (engine-root-font-size engine))
         (cousins :unknown))
     (dolist (r (car *matched-cache*) nil)
@@ -904,8 +904,8 @@ STYLE-SUBTREE computes styles.")
 
 (defun matched-cache-add (engine element parent entries style)
   (let ((records (car *matched-cache*)))
-    (push (vector parent (copy-list entries) (clairn.dom:element-local-name element)
-                  (clairn.dom:element-namespace element) (engine-root-font-size engine)
+    (push (vector parent (copy-list entries) (clairn/dom:element-local-name element)
+                  (clairn/dom:element-namespace element) (engine-root-font-size engine)
                   style)
           records)
     (when (> (length records) +matched-cache-size+)
@@ -920,10 +920,10 @@ EXTRA: (PROP . specified value) entries above the normal declarations and
 below the important ones (the values of a keyframe of an animation)."
   (if (and *matched-cache* engine parent (not pseudo) (null extra)
            (null *animated-custom-properties*)
-           (not (clairn.dom:document-p (clairn.dom:node-parent element)))
+           (not (clairn/dom:document-p (clairn/dom:node-parent element)))
            (null (style-attribute-declarations element)))
-      (let ((hints (let ((document (clairn.dom:node-document element)))
-                     (let ((*base-url* (and document (clairn.dom:document-url document))))
+      (let ((hints (let ((document (clairn/dom:node-document element)))
+                     (let ((*base-url* (and document (clairn/dom:document-url document))))
                        (presentational-hints element)))))
         (if hints
             (cascade-and-compute-1 engine element parent entries pseudo extra hints)
@@ -947,7 +947,7 @@ below the important ones (the values of a keyframe of an animation)."
         (custom '())
         (logical '())               ; (prop value ua order), newest first
         (any-important nil)
-        (document (clairn.dom:node-document element)))
+        (document (clairn/dom:node-document element)))
     (declare (simple-vector cascaded cascaded-ua order ua-order) (fixnum counter))
     (labels ((set-value (prop value ua)
                (let ((i (prop-index prop)))
@@ -983,7 +983,7 @@ below the important ones (the values of a keyframe of an animation)."
                    (setf hints-done t)
                    (dolist (pair (if (eq hints :compute)
                                      (let ((*base-url* (and document
-                                                            (clairn.dom:document-url document))))
+                                                            (clairn/dom:document-url document))))
                                        (presentational-hints element))
                                      hints))
                      (set-value (car pair) (cdr pair) nil)))))
@@ -997,7 +997,7 @@ below the important ones (the values of a keyframe of an animation)."
       (let ((style-decls (and (not pseudo) (style-attribute-declarations element))))
         (when style-decls
           (apply-declarations style-decls nil nil
-                              (and document (clairn.dom:document-url document))))
+                              (and document (clairn/dom:document-url document))))
         (dolist (pair extra)
           (set-value (car pair) (cdr pair) nil))
         ;; important declarations
@@ -1030,7 +1030,7 @@ below the important ones (the values of a keyframe of an animation)."
     ;; ---- compute
     (let ((style (if parent (inherit-style parent) (copy-seq *initial-style*)))
           (root (and (not pseudo)
-                     (clairn.dom:document-p (clairn.dom:node-parent element))))
+                     (clairn/dom:document-p (clairn/dom:node-parent element))))
           (pending-cache '())
           (dark nil)
           (registry nil)               ; the registered custom properties
@@ -1081,7 +1081,7 @@ below the important ones (the values of a keyframe of an animation)."
                                                    (let ((*base-url*
                                                            (or (pending-base-url pending)
                                                                (and document
-                                                                    (clairn.dom:document-url
+                                                                    (clairn/dom:document-url
                                                                      document))))
                                                          (*url-referrer*
                                                            (pending-referrer pending)))
@@ -1157,14 +1157,14 @@ below the important ones (the values of a keyframe of an animation)."
                          ;; normal: what the font says (looked up only when
                          ;; a length in lh is computed)
                          (lambda ()
-                           (let ((font (clairn.platform:open-font
+                           (let ((font (clairn/platform:open-font
                                         (svref style +font-family+) (svref style +font-size+)
                                         (let ((w (svref style +font-weight+)))
                                           (if (realp w) w 400))
                                         (not (eq (svref style +font-style+) :normal)))))
-                             (+ (clairn.platform:font-ascent font)
-                                (clairn.platform:font-descent font)
-                                (clairn.platform:font-line-gap font))))))))
+                             (+ (clairn/platform:font-ascent font)
+                                (clairn/platform:font-descent font)
+                                (clairn/platform:font-line-gap font))))))))
           (dolist (i touched)
             (unless (or (= i +font-family+) (= i +font-size+) (= i +line-height+))
               (compute i)))))
@@ -1192,16 +1192,16 @@ below the important ones (the values of a keyframe of an animation)."
       ;; a legend is always a block-level box, as Chrome's StyleAdjuster does
       ;; (inline is block, inline-flex is flex ...)
       (when (and (not pseudo)
-                 (clairn.dom:html-element-p element)
-                 (string= (clairn.dom:element-local-name element) "legend"))
+                 (clairn/dom:html-element-p element)
+                 (string= (clairn/dom:element-local-name element) "legend"))
         (setf (svref style +display+) (blockify (svref style +display+))))
       ;; tables reset the -webkit- alignments (from <center> and align) to
       ;; start, as Chrome's StyleAdjuster does: they center the table, not its cells
       (when (and (not pseudo)
                  (member (svref style +text-align+)
                          '(:-webkit-center :-webkit-left :-webkit-right))
-                 (clairn.dom:html-element-p element)
-                 (string= (clairn.dom:element-local-name element) "table"))
+                 (clairn/dom:html-element-p element)
+                 (string= (clairn/dom:element-local-name element) "table"))
         (setf (svref style +text-align+) :start))
       style)))
 
@@ -1246,12 +1246,12 @@ pseudo-element when PSEUDO), PARENT being the style it inherits from: that
 of the nearest ancestor that is not display: contents."
   (let ((display (svref parent +display+)))
     (when (eq display :contents)
-      (let ((node (if pseudo element (clairn.dom:node-parent element))))
+      (let ((node (if pseudo element (clairn/dom:node-parent element))))
         ;; (not for the child of a host, whose parent style is its slot's)
-        (when (and (clairn.dom:element-p node) (eq (clairn.dom:element-style node) parent))
+        (when (and (clairn/dom:element-p node) (eq (clairn/dom:element-style node) parent))
           (loop
             (setf node (flat-tree-parent node))
-            (let ((style (and node (clairn.dom:element-style node))))
+            (let ((style (and node (clairn/dom:element-style node))))
               (unless style (return))
               (setf display (svref style +display+))
               (unless (eq display :contents) (return)))))))
@@ -1310,9 +1310,9 @@ of the nearest ancestor that is not display: contents."
 
 (defun flat-tree-parent (node)
   "The parent element of NODE, the host for the top of a shadow tree."
-  (let ((p (clairn.dom:node-parent node)))
-    (cond ((clairn.dom:element-p p) p)
-          ((clairn.dom:document-fragment-p p) (clairn.dom:document-fragment-host p))
+  (let ((p (clairn/dom:node-parent node)))
+    (cond ((clairn/dom:element-p p) p)
+          ((clairn/dom:document-fragment-p p) (clairn/dom:document-fragment-host p))
           (t nil))))
 
 (defun find-container (element include-self test)
@@ -1321,7 +1321,7 @@ whose style satisfies TEST, a function of the style and the container
 type (any element is a container for style())."
   (let ((node (if include-self element (flat-tree-parent element))))
     (loop while node
-          do (let ((style (clairn.dom:element-style node)))
+          do (let ((style (clairn/dom:element-style node)))
                (when (and style (funcall test style (svref style +container-type+)))
                  (return node)))
              (setf node (flat-tree-parent node)))))
@@ -1346,7 +1346,7 @@ type (any element is a container for style())."
              (if (eq query :starting-style)
                  *starting-style*
                  (and container
-                      (let ((style (clairn.dom:element-style container))
+                      (let ((style (clairn/dom:element-style container))
                             (parent (flat-tree-parent container)))
                         (when (or (container-query-axes query) (container-query-scroll-state-p query))
                           (setf (gethash container (engine-queried engine)) t))
@@ -1354,7 +1354,7 @@ type (any element is a container for style())."
                          query (gethash container (engine-containers engine))
                          (svref style +container-type+) (svref style +font-size+)
                          :style style
-                         :parent-style (and parent (clairn.dom:element-style parent))
+                         :parent-style (and parent (clairn/dom:element-style parent))
                          :scroll-state (gethash container (engine-scroll-states engine))))))))
          conditions))
 
@@ -1395,7 +1395,7 @@ again."
         (table (engine-containers engine))
         (queried (engine-queried engine)))
     (maphash (lambda (element old)
-               (let ((style (clairn.dom:element-style element)))
+               (let ((style (clairn/dom:element-style element)))
                  (if (or (null style) (eq (svref style +container-type+) :normal))
                      (progn (remhash element table) (remhash element queried)
                             (remhash element (engine-scroll-states engine)))
@@ -1418,7 +1418,7 @@ container query looked at, as UPDATE-CONTAINER-SIZES."
         (queried (engine-queried engine)))
     (maphash (lambda (element size)
                (declare (ignore size))
-               (let ((style (clairn.dom:element-style element)))
+               (let ((style (clairn/dom:element-style element)))
                  (when (and style (container-scroll-state-type-p (svref style +container-type+)))
                    (let ((old (gethash element states))
                          (new (funcall state-of element)))
@@ -1572,7 +1572,7 @@ it.  PARENT-STYLE decides what an automatic minimum size resolves to."
        (join-strings (mapcar (lambda (f)
                                (if (keywordp f)
                                    (if (eq f :standard)
-                                       (format nil "\"~A\"" (clairn.platform:default-font-family))
+                                       (format nil "\"~A\"" (clairn/platform:default-font-family))
                                        (string-downcase (symbol-name f)))
                                    (if (every (lambda (c) (or (ascii-alphanumeric-p c)
                                                               (char= c #\-)))

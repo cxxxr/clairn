@@ -3,7 +3,7 @@
 ;;;; line is aligned.
 
 (defpackage :clairn/layout/inline
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/layout/box #:box #:box-baseline #:box-border-bottom #:box-border-left
                 #:box-border-right #:box-border-top #:box-children #:box-content-x #:box-content-y
                 #:box-font #:box-fragments #:box-height #:box-kind #:box-lines #:box-margin-bottom
@@ -38,8 +38,8 @@
                 #:+text-wrap-mode+ #:+unicode-bidi+ #:+vertical-align+ #:+white-space+
                 #:+word-break+ #:+word-spacing+ #:pct-p #:pct-value)
   (:import-from :clairn/bidi #:bidi-levels #:bidi-rtl-free-p #:bidi-visual-order)
-  (:import-from :clairn.dom #:element-local-name #:element-p #:name-member #:text-data #:text-p)
-  (:import-from :clairn.platform)
+  (:import-from :clairn/dom #:element-local-name #:element-p #:name-member #:text-data #:text-p)
+  (:import-from :clairn/platform)
   (:export #:segment))
 (in-package :clairn/layout/inline)
 
@@ -165,7 +165,7 @@ next to other punctuation (text-spacing-trim: normal), else NIL."
                     (t nil))))
     ;; (only a glyph a full em wide: not a proportional one)
     (and kind
-         (>= (clairn.platform:char-width font c) (* 0.9d0 (clairn.platform:font-size font)))
+         (>= (clairn/platform:char-width font c) (* 0.9d0 (clairn/platform:font-size font)))
          kind)))
 
 (defvar *fallback-extents* (make-hash-table :test 'eq)
@@ -197,16 +197,16 @@ other scripts draw some of it and reach further than FONT; else NIL.
                        (unless entry
                          (setf entry
                                (multiple-value-bind (a d)
-                                   (clairn.platform:text-extent font string i (1+ i))
-                                 (if (and (<= a (clairn.platform:font-ascent font))
-                                          (<= d (clairn.platform:font-descent font)))
+                                   (clairn/platform:text-extent font string i (1+ i))
+                                 (if (and (<= a (clairn/platform:font-ascent font))
+                                          (<= d (clairn/platform:font-descent font)))
                                      :same
                                      (cons a d))))
                          (setf (gethash block table) entry))
                        (when (consp entry)
-                         (setf ascent (max (or ascent (clairn.platform:font-ascent font))
+                         (setf ascent (max (or ascent (clairn/platform:font-ascent font))
                                            (car entry))
-                               descent (max (or descent (clairn.platform:font-descent font))
+                               descent (max (or descent (clairn/platform:font-descent font))
                                             (cdr entry))))))))))
     (values ascent descent)))
 
@@ -420,7 +420,7 @@ white space as its white-space property says."
                          (t nil)))
          (raw (let ((node (box-node box)))
                 (transform-text (if (and node (text-p node) (null (box-pseudo box)))
-                                    (clairn.dom:text-data node)
+                                    (clairn/dom:text-data node)
                                     ;; the text given to the box (generated
                                     ;; content, the value of a form control):
                                     ;; BOX-TEXT becomes the text after
@@ -449,7 +449,7 @@ white space as its white-space property says."
          (vertical-advance
            (cond ((eq (sref style +text-combine-upright+) :vertical-all) :combine)
                  ((eq (sref style +text-orientation+) :vertical-upright)
-                  (clairn.platform:font-size font))))
+                  (clairn/platform:font-size font))))
          (small nil)                    ; the current part is in SMALL-FONT
          (letter-spacing (px (sref style +letter-spacing+) 0d0))
          (word-spacing (px (sref style +word-spacing+) 0d0))
@@ -472,12 +472,12 @@ white space as its white-space property says."
                  (when (> end part-start)
                    (let ((width (cond
                                   ((eq vertical-advance :combine)
-                                   (/ (* (clairn.platform:font-size font) (- end part-start))
+                                   (/ (* (clairn/platform:font-size font) (- end part-start))
                                       (max 1 (length (string-trim " " raw)))))
                                   (vertical-advance
                                    (* (- end part-start) (+ vertical-advance letter-spacing)))
                                   (t
-                                   (+ (clairn.platform:text-width font out part-start end)
+                                   (+ (clairn/platform:text-width font out part-start end)
                                    (* letter-spacing (- end part-start))
                                    ;; the font may kern the two characters
                                    ;; that the parts are split between (kana)
@@ -485,7 +485,7 @@ white space as its white-space property says."
                                        (pair-kerning font (char out (1- end)) next)
                                        0d0)
                                    (if trim
-                                       (* -0.5d0 (clairn.platform:char-width
+                                       (* -0.5d0 (clairn/platform:char-width
                                                   font (char out part-start)))
                                        0d0)))))
                          (part nil))
@@ -515,7 +515,7 @@ white space as its white-space property says."
                (let ((part (find :text *word-parts* :key #'part-kind)))
                  (when part
                    (setf (part-autospace-inner part) (eq (part-box part) box))
-                   (let ((space (/ (clairn.platform:font-size (box-font (part-box part))) 8)))
+                   (let ((space (/ (clairn/platform:font-size (box-font (part-box part))) 8)))
                      (incf (part-width part) space)
                      (incf (part-autospace part) space)))))
              (boundary-wrap ()
@@ -534,7 +534,7 @@ white space as its white-space property says."
                (let ((end (length out))
                      (width (+ (if (realp vertical-advance)
                                    vertical-advance
-                                   (clairn.platform:font-space-width font))
+                                   (clairn/platform:font-space-width font))
                                letter-spacing word-spacing)))
                  (push (make-segment
                         :kind :space
@@ -556,7 +556,7 @@ white space as its white-space property says."
                  (push (make-segment
                         :kind :tab
                         :parts (list (make-part :text box (1- end) end 0d0))
-                        :width (* 8 (clairn.platform:font-space-width font))
+                        :width (* 8 (clairn/platform:font-space-width font))
                         :wrap wrap :preserve t)
                        *segments*)
                  (setf part-start end))))
@@ -613,7 +613,7 @@ white space as its white-space property says."
                (when lead
                  ;; the space at the start of this box: a part of no characters
                  (end-part)
-                 (let ((space (/ (clairn.platform:font-size font) 8))
+                 (let ((space (/ (clairn/platform:font-size font) 8))
                        (at (length out)))
                    (let ((part (make-part :text box at at space)))
                      (setf (part-autospace part) space)
@@ -651,9 +651,9 @@ white space as its white-space property says."
   "The advance of an inside disc, circle or square marker in FONT, as
 Chrome: the bullet is (ascent * 2/3 + 1) / 2 + 2 wide (in whole pixels),
 with a margin of -1px before it and 1em after it."
-  (let ((ascent (round (clairn.platform:font-ascent font))))
+  (let ((ascent (round (clairn/platform:font-ascent font))))
     (+ -1 (+ (floor (+ (floor (* ascent 2) 3) 1) 2) 2)
-       (clairn.platform:font-size font))))
+       (clairn/platform:font-size font))))
 
 (defun collect-inline (box cb-width)
   "Collect the segments of the inline-level BOX and its descendants."
@@ -670,7 +670,7 @@ with a margin of -1px before it and 1em after it."
        (let* ((font (style-font (box-style box)))
               (width (if (getf (box-plist box) :symbol)
                          (inside-symbol-marker-width font)
-                         (clairn.platform:text-width font (box-text box)))))
+                         (clairn/platform:text-width font (box-text box)))))
          (setf (box-font box) font)
          (push (make-part :text box 0 (length (box-text box)) width) *word-parts*)
          (setf *word-has-text* t *last-char* #\Space *last-autospace* nil
@@ -857,7 +857,7 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
                                    (let* ((end (+ (part-start part) i))
                                           (piece (make-part
                                                   :text box start end
-                                                  (+ (clairn.platform:text-width
+                                                  (+ (clairn/platform:text-width
                                                       font text start end)
                                                      (* letter-spacing (- end start))))))
                                      (setf (part-level piece) (svref levels (+ index i -1))
@@ -896,7 +896,7 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
        ;; central baseline of the line (as Chrome)
        (let ((font (style-font (box-style (box-parent box)))))
          (+ margin-top (/ (box-height box) 2)
-            (/ (- (clairn.platform:font-ascent font) (clairn.platform:font-descent font)) 2))))
+            (/ (- (clairn/platform:font-ascent font) (clairn/platform:font-descent font)) 2))))
       ((eq (box-kind box) :ruby)
        (+ margin-top (or (box-baseline box) (box-height box))))
       ((and (null (box-pseudo box)) (html-element-named (box-node box) "input")
@@ -985,8 +985,8 @@ line (or NIL when it is empty)."
                    (setf (getf (box-plist box) :base)
                          (make-box :block nil (anonymous-style style)))))
          (base-line nil) (width 0d0)
-         (ascent (clairn.platform:font-ascent font))
-         (descent (clairn.platform:font-descent font)))
+         (ascent (clairn/platform:font-ascent font))
+         (descent (clairn/platform:font-descent font)))
     (setf (box-children base) base-children
           (box-parent base) box)
     (dolist (c base-children) (setf (box-parent c) base))
@@ -1020,14 +1020,14 @@ line (or NIL when it is empty)."
           (dolist (entry annotation-lines)
             (let* ((rt (car entry)) (line (cdr entry))
                    (rt-font (style-font (box-style rt)))
-                   (rt-ascent (clairn.platform:font-ascent rt-font))
-                   (rt-descent (clairn.platform:font-descent rt-font))
+                   (rt-ascent (clairn/platform:font-ascent rt-font))
+                   (rt-descent (clairn/platform:font-descent rt-font))
                    ;; the box of the annotation is the box of its glyphs
                    ;; (whatever its line-height); it ends where the em box
                    ;; of the base begins (5 px below the top of the base's
                    ;; glyphs at 16 px: CJK glyphs have no ink there)
                    (rt-height (+ rt-ascent rt-descent))
-                   (em-top (- ascent (fround (* 0.88d0 (clairn.platform:font-size font)))))
+                   (em-top (- ascent (fround (* 0.88d0 (clairn/platform:font-size font)))))
                    (rt-y (- em-top rt-height)))
               ;; (the line was just made, starting at x 0 with its own
               ;; line-height: it is centered, its baseline at the ascent)
@@ -1058,15 +1058,15 @@ line (or NIL when it is empty)."
                   (dolist (entry annotation-lines over)
                     (setf over
                           (max over
-                               (- (clairn.platform:font-size
+                               (- (clairn/platform:font-size
                                    (style-font (box-style (car entry))))
-                                  (- ascent (clairn.platform:font-size font))))))))))
+                                  (- ascent (clairn/platform:font-size font))))))))))
       ;; A wide annotation may hang over the neighbouring text (not over
       ;; another ruby): negative margins let the neighbours come closer.
       (let* ((excess (/ (- width base-width) 2))
              (rt (first annotations))
              (limit (if rt
-                        (/ (clairn.platform:font-size (style-font (box-style rt))) 2)
+                        (/ (clairn/platform:font-size (style-font (box-style rt))) 2)
                         0d0))
              ;; the base is set with space around its characters (half a
              ;; space at each end): that much may hang over the neighbours
@@ -1134,9 +1134,9 @@ soft wrap: not the first line, nor one after a forced break)."
                (start (part-start part))
                (end (part-end part))
                (c (char text start))
-               (width (clairn.platform:char-width font c)))
+               (width (clairn/platform:char-width font c)))
           (if (or (not (find c *trim-open*))
-                  (< width (* 0.9d0 (clairn.platform:font-size font))))
+                  (< width (* 0.9d0 (clairn/platform:font-size font))))
               segment
               (let* ((letter-spacing (px (sref (box-style box) +letter-spacing+) 0d0))
                      (half (make-part :text box start (1+ start)
@@ -1151,10 +1151,10 @@ soft wrap: not the first line, nor one after a forced break)."
                   ;; the rest keeps what the part's width adds to its
                   ;; shaped text (kerning with the next part)
                   (let ((rest (make-part :text box (1+ start) end
-                                         (+ (clairn.platform:text-width font text (1+ start) end)
+                                         (+ (clairn/platform:text-width font text (1+ start) end)
                                             (* letter-spacing (- end start 1))
                                             (- (part-width part)
-                                               (clairn.platform:text-width font text start end)
+                                               (clairn/platform:text-width font text start end)
                                                (* letter-spacing (- end start)))))))
                     (setf (part-level rest) (part-level part)
                           (part-font rest) (part-font part)
@@ -1195,13 +1195,13 @@ it does not fit."
                       ;; the shaped width of the characters before I: the
                       ;; font may kern or join them, so it is less than the
                       ;; sum of the characters' widths
-                      (+ (clairn.platform:text-width font text start i)
+                      (+ (clairn/platform:text-width font text start i)
                          (* letter-spacing (- i start))))
                     (fits (width) (<= (+ used width) (+ available 0.01d0))))
                ;; first guess from the characters' widths, then the shaped
                ;; width decides
                (loop for i from start below end
-                     do (let ((cw (+ (clairn.platform:char-width font (char text i))
+                     do (let ((cw (+ (clairn/platform:char-width font (char text i))
                                      letter-spacing)))
                           (when (> (+ used w cw) available) (return))
                           (incf w cw)
@@ -1217,7 +1217,7 @@ it does not fit."
                         (null (remove :open head :key #'part-kind)))
                ;; nothing fits: take one character anyway
                (setf cut (1+ (part-start part))
-                     w (+ (clairn.platform:char-width font (char text (part-start part)))
+                     w (+ (clairn/platform:char-width font (char text (part-start part)))
                           letter-spacing)))
              (when (= cut (part-start part))
                (return))
@@ -1229,10 +1229,10 @@ it does not fit."
                    ;; stays with it
                    (second-piece
                      (make-part :text box cut end
-                                (+ (clairn.platform:text-width font text cut end)
+                                (+ (clairn/platform:text-width font text cut end)
                                    (* letter-spacing (- end cut))
                                    (- (part-width part)
-                                      (clairn.platform:text-width font text start end)
+                                      (clairn/platform:text-width font text start end)
                                       (* letter-spacing (- end start)))))))
                (setf (part-level first-piece) (part-level part)
                      (part-level second-piece) (part-level part)
@@ -1302,7 +1302,7 @@ hyphen part to show after it at the end of a line, or NIL."
             (let* ((font (text-part-font text))
                    (hyphen (string (code-char #x2010)))
                    (part (make-part :text box end end
-                                    (+ (clairn.platform:text-width font hyphen)
+                                    (+ (clairn/platform:text-width font hyphen)
                                        (px (sref (box-style box) +letter-spacing+) 0d0)))))
               (setf (part-text part) hyphen
                     (part-font part) (part-font text)
@@ -1366,7 +1366,7 @@ Returns the lines; their coordinates are relative to the content box."
                    (place-static-positions line (pl-positioned current) rtl)
                    (make-room-for-annotations
                     line (first lines) content-y
-                    (fround (* 0.12d0 (clairn.platform:font-size strut-font))))
+                    (fround (* 0.12d0 (clairn/platform:font-size strut-font))))
                    (push line lines)
                    (setf y (+ (line-y line) (line-height line)))))
                (setf current (make-pending-line) first-line nil after-forced forced))
@@ -1574,13 +1574,13 @@ parent's baseline; or :top / :bottom."
           ((eq value :bottom) :bottom)
           ((eq value :middle)
            ;; midpoint of the box at the parent's baseline + half its x-height
-           (+ (/ (clairn.platform:font-x-height parent-font) 2)
-              (- (/ (- (clairn.platform:font-ascent font) (clairn.platform:font-descent font))
+           (+ (/ (clairn/platform:font-x-height parent-font) 2)
+              (- (/ (- (clairn/platform:font-ascent font) (clairn/platform:font-descent font))
                     2))))
           ((eq value :text-top)
-           (- (clairn.platform:font-ascent parent-font) (clairn.platform:font-ascent font)))
+           (- (clairn/platform:font-ascent parent-font) (clairn/platform:font-ascent font)))
           ((eq value :text-bottom)
-           (- (clairn.platform:font-descent font) (clairn.platform:font-descent parent-font)))
+           (- (clairn/platform:font-descent font) (clairn/platform:font-descent parent-font)))
           ((pct-p value) (* (pct-value value) 0.01d0 (font-line-height style font)))
           ((realp value) (coerce value 'double-float))
           (t 0d0))))
@@ -1721,8 +1721,8 @@ CONTAINER): positions the fragments and aligns them."
          (frags '())               ; newest first; x relative to the line start, y to baseline
          (open '())                ; open inline boxes: (box start-x shift font . first-p)
          ;; extents above and below the baseline
-         (strut-ascent (clairn.platform:font-ascent strut-font))
-         (strut-descent (clairn.platform:font-descent strut-font))
+         (strut-ascent (clairn/platform:font-ascent strut-font))
+         (strut-descent (clairn/platform:font-descent strut-font))
          (half-leading (/ (- strut-height strut-ascent strut-descent) 2))
          ;; the line-height quirk: in quirks mode the strut and the inline
          ;; boxes count only when they have text of their own
@@ -1780,8 +1780,8 @@ CONTAINER): positions the fragments and aligns them."
                (let* ((box (part-box part))
                       (font (box-font box))
                       (bstyle (box-style box))
-                      (ascent (or (part-ascent part) (clairn.platform:font-ascent font)))
-                      (descent (or (part-descent part) (clairn.platform:font-descent font)))
+                      (ascent (or (part-ascent part) (clairn/platform:font-ascent font)))
+                      (descent (or (part-descent part) (clairn/platform:font-descent font)))
                       (lh (if (part-ascent part)
                               (+ ascent descent)
                               (font-line-height bstyle font)))
@@ -1839,8 +1839,8 @@ CONTAINER): positions the fragments and aligns them."
                  (when first-p
                    (incf pen (+ (box-border-left box) (box-padding-left box))))
                  ;; an inline box contributes its strut even when empty
-                 (let* ((ascent (clairn.platform:font-ascent font))
-                        (descent (clairn.platform:font-descent font))
+                 (let* ((ascent (clairn/platform:font-ascent font))
+                        (descent (clairn/platform:font-descent font))
                         (lh (font-line-height bstyle font))
                         (half (/ (- lh ascent descent) 2)))
                    (when (and (realp shift)
@@ -1855,8 +1855,8 @@ CONTAINER): positions the fragments and aligns them."
                      (incf pen (+ (box-padding-right box) (box-border-right box))))
                    (destructuring-bind (b start shift font . first-p) entry
                      (declare (ignore b) (ignorable shift))
-                     (let ((ascent (clairn.platform:font-ascent font))
-                            (descent (clairn.platform:font-descent font))
+                     (let ((ascent (clairn/platform:font-ascent font))
+                            (descent (clairn/platform:font-descent font))
                             (total-shift (progn
                                            ;; shift of this box: sum over itself and outer ones
                                            (current-shift))))
@@ -1891,12 +1891,12 @@ CONTAINER): positions the fragments and aligns them."
                  (cond ((eq align :top) (push box top-aligned))
                        ((eq align :bottom) (push box bottom-aligned))
                        ((eq align :middle)
-                        (setf top (- (- shift) (/ (clairn.platform:font-x-height parent-font) 2)
+                        (setf top (- (- shift) (/ (clairn/platform:font-x-height parent-font) 2)
                                      (/ outer-height 2))))
                        ((eq align :text-top)
-                        (setf top (- (- shift) (clairn.platform:font-ascent parent-font))))
+                        (setf top (- (- shift) (clairn/platform:font-ascent parent-font))))
                        ((eq align :text-bottom)
-                        (setf top (- (+ (- shift) (clairn.platform:font-descent parent-font))
+                        (setf top (- (+ (- shift) (clairn/platform:font-descent parent-font))
                                      outer-height)))
                        ((eq align :sub)
                         (setf top (- (+ (- shift) (* 0.2d0 (sref parent-style +font-size+)))
@@ -1952,8 +1952,8 @@ CONTAINER): positions the fragments and aligns them."
                    ((and *quirks* in-inline)
                     (let* ((pstyle (box-style (box-parent box)))
                            (font (style-font pstyle))
-                           (ascent (clairn.platform:font-ascent font))
-                           (descent (clairn.platform:font-descent font))
+                           (ascent (clairn/platform:font-ascent font))
+                           (descent (clairn/platform:font-descent font))
                            (half (/ (- (font-line-height pstyle font) ascent descent) 2)))
                       (note-extent (+ ascent (leading-over half)) (+ descent (leading-under half)) (current-shift))))
                    (t (setf root-text t)))
@@ -1961,8 +1961,8 @@ CONTAINER): positions the fragments and aligns them."
              (when (and box (eq (box-kind box) :br))
                ;; a fragment without text marks where the <br> is
                (let* ((font (or (box-font box) strut-font))
-                      (ascent (if flat 0d0 (clairn.platform:font-ascent font)))
-                      (descent (if flat 0d0 (clairn.platform:font-descent font))))
+                      (ascent (if flat 0d0 (clairn/platform:font-ascent font)))
+                      (descent (if flat 0d0 (clairn/platform:font-descent font))))
                  (setf (box-fragments box) '())
                  (let ((frag (make-frag :kind :text :box box :x pen :y (- ascent)
                                         :width 0d0 :height (+ ascent descent) :baseline 0d0
@@ -2113,7 +2113,7 @@ fits (the line is the last one shown of a clamped block)."
     (when last-text
       (let* ((font (frag-font last-text))
              (ellipsis (string (code-char #x2026)))
-             (ellipsis-width (clairn.platform:text-width font ellipsis))
+             (ellipsis-width (clairn/platform:text-width font ellipsis))
              (limit (- right ellipsis-width)))
         (when (or always (> (+ (line-x line) (line-width line)) (+ right 0.5d0)))
           ;; drop the fragments that start beyond the limit, cut the one that crosses it
@@ -2135,7 +2135,7 @@ fits (the line is the last one shown of a clamped block)."
                         (cut (frag-start f)) (width 0d0))
                    (when text
                      (loop for i from (frag-start f) below (frag-end f)
-                           do (let ((w (clairn.platform:text-width ffont text (frag-start f)
+                           do (let ((w (clairn/platform:text-width ffont text (frag-start f)
                                                                    (1+ i))))
                                 (when (> (+ (frag-x f) w) limit) (return))
                                 (setf cut (1+ i) width w))))
@@ -2205,7 +2205,7 @@ text fragment at the start of the line."
          (not (integerp (sref style +-webkit-line-clamp+)))
          (zerop (px (sref style +text-indent+) content-width))
          (not (and (element-p node)
-                   (clairn.dom:name-member (element-local-name node) '("select")))))))
+                   (clairn/dom:name-member (element-local-name node) '("select")))))))
 
 (defun find-text-template (box text content-width cx)
   "The template of the lines of the containers like BOX of a text box with
@@ -2354,12 +2354,12 @@ under edge.  Returns the content height."
         (let* ((edge (sref style +text-box-edge+))
                (font (style-font style))
                (over (case (if (consp edge) (first edge) :text)
-                       (:cap (clairn.platform:font-cap-height font))
-                       (:ex (clairn.platform:font-x-height font))
-                       (t (clairn.platform:font-ascent font))))
+                       (:cap (clairn/platform:font-cap-height font))
+                       (:ex (clairn/platform:font-x-height font))
+                       (t (clairn/platform:font-ascent font))))
                (under (case (if (consp edge) (second edge) :text)
                         (:alphabetic 0d0)
-                        (t (clairn.platform:font-descent font)))))
+                        (t (clairn/platform:font-descent font)))))
           (when (member trim '(:trim-start :trim-both))
             (let ((cut (- (line-baseline (first lines)) over content-y)))
               (unless (zerop cut)
@@ -2449,7 +2449,7 @@ to it (as Chrome counts it)."
                (incf lead (part-autospace part))
                (loop for i from (part-start part) below end
                      do (setf widest (max widest
-                                          (+ (clairn.platform:char-width font (char text i))
+                                          (+ (clairn/platform:char-width font (char text i))
                                              lead
                                              (if (= i (1- end)) (part-autospace part) 0d0)))
                               lead 0d0)))))

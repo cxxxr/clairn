@@ -4,7 +4,7 @@
 ;;;; is off in documents of an opaque origin (data: URLs).
 
 (defpackage :clairn-tests/browser/navigation
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/browser/window #:+view-top+ #:browser-js #:with-fake-sites)
   (:import-from :clairn/browser)
   (:import-from :clairn/util))
@@ -20,10 +20,10 @@
 (defmacro with-navigation-browser-1 ((browser routes) &body body)
   (let ((log (gensym)))
     `(with-fake-sites (,log ,routes)
-       (let ((,browser (clairn.browser:make-browser :view-top +view-top+ :width 800 :height 600
+       (let ((,browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600
                                                     :scripting t)))
-         (clairn.browser:browser-navigate ,browser (first (first ,routes)))
-         (clairn.browser::browser-run-loop ,browser)
+         (clairn/browser:browser-navigate ,browser (first (first ,routes)))
+         (clairn/browser::browser-run-loop ,browser)
          ,@body))))
 
 (defparameter *navigation-log-script*
@@ -62,7 +62,7 @@ addEventListener('popstate', () => log.push('popstate'));
               (browser-js browser "[navigation.entries().map(e => name(e.url)).join(), navigation.currentEntry.index, navigation.canGoBack, navigation.canGoForward].join(' ')"))
     ;; a canceled navigate event: nothing changes
     (browser-js browser "location.hash = 'no'; 1")
-    (is (clairn.util:string-suffix-p "p.html?q" (clairn.browser:browser-url browser)))
+    (is (clairn/util:string-suffix-p "p.html?q" (clairn/browser:browser-url browser)))
     (is-equal "3" (browser-js browser "navigation.entries().length"))))
 
 #-(and clysm (not clysm-native))
@@ -72,17 +72,17 @@ addEventListener('popstate', () => log.push('popstate'));
   ;; and the browser's back go to the entry before, forward() returns
   (with-navigation-browser (browser `(("https://a.test/p.html" "text/html" ,*navigation-log-script*)))
     (browser-js browser "const r = navigation.navigate('#i', {state: {n: 5}}); r.committed.then(e => log.push('committed ' + e.getState().n)); r.finished.then(e => log.push('finished ' + e.index)); 1")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "navigate push p.html#i true, change push p.html, handler, success, committed 5, finished 1"
               (navigation-log browser))
     (is-equal "5" (browser-js browser "navigation.currentEntry.getState().n"))
     (browser-js browser "navigation.back().finished.then(e => log.push('back ' + e.index)); 1")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "navigate traverse p.html true, change traverse p.html#i, popstate, success, back 0"
               (navigation-log browser))
     (is-equal "0 true" (browser-js browser "[navigation.currentEntry.index, navigation.canGoForward].join(' ')"))
-    (clairn.browser:browser-forward browser)
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-forward browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "1 p.html#i"
               (browser-js browser "[navigation.currentEntry.index, name(location.href)].join(' ')"))))
 
@@ -94,18 +94,18 @@ addEventListener('popstate', () => log.push('popstate'));
                                       ("https://a.test/q.html" "text/html" "<p>q</p>")
                                       ("https://b.test/r.html" "text/html" "<p>r</p>")))
     (browser-js browser "history.pushState(null, '', '#x'); 1")
-    (clairn.browser:browser-navigate browser "https://a.test/q.html")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-navigate browser "https://a.test/q.html")
+    (clairn/browser::browser-run-loop browser)
     (is-equal "p.html,p.html#x,q.html push p.html#x true false"
               (browser-js browser "const n = (u) => u.slice(u.lastIndexOf('/') + 1); [navigation.entries().map(e => n(e.url)).join(), navigation.activation.navigationType, n(navigation.activation.from.url), navigation.currentEntry.sameDocument, navigation.entries()[1].sameDocument].join(' ')"))
-    (clairn.browser:browser-reload browser)
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-reload browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "reload 3" (browser-js browser "navigation.activation.navigationType + ' ' + navigation.entries().length"))
-    (clairn.browser:browser-navigate browser "https://b.test/r.html")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-navigate browser "https://b.test/r.html")
+    (clairn/browser::browser-run-loop browser)
     (is-equal "1 0" (browser-js browser "navigation.entries().length + ' ' + navigation.currentEntry.index"))
-    (clairn.browser:browser-back browser)
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser:browser-back browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "q.html 2 traverse"
               (browser-js browser "location.pathname.slice(1) + ' ' + navigation.currentEntry.index + ' ' + navigation.activation.navigationType"))))
 
@@ -115,7 +115,7 @@ addEventListener('popstate', () => log.push('popstate'));
   ;; updateCurrentEntry changes the state and fires currententrychange
   (with-navigation-browser (browser `(("https://a.test/p.html" "text/html" ,*navigation-log-script*)))
     (browser-js browser "window.errs = []; const add = (p) => p.committed.catch(e => errs.push(e.name)); add(navigation.navigate('http://[bad')); add(navigation.navigate('javascript:1')); add(navigation.back()); add(navigation.traverseTo('nokey')); add(navigation.navigate('#a', {state: () => 1})); 1")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "SyntaxError,NotSupportedError,InvalidStateError,InvalidStateError,DataCloneError"
               (browser-js browser "errs.join()"))
     (browser-js browser "navigation.updateCurrentEntry({state: 7}); 1")
@@ -129,13 +129,13 @@ addEventListener('popstate', () => log.push('popstate'));
   ;; rejected one stays where it was
   (with-navigation-browser (browser `(("https://a.test/p.html" "text/html" ,*navigation-log-script*)))
     (browser-js browser "navigation.onnavigate = e => { if (e.navigationType !== 'traverse') e.intercept({precommitHandler: c => { log.push('pre ' + name(location.href)); c.redirect('#r', {state: 3}); }}); }; navigation.navigate('#i').committed.then(e => log.push('committed ' + name(e.url) + ' ' + e.getState())); 1")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "navigate push p.html#i true, pre p.html, change push p.html, handler, committed p.html#r 3, success"
               (navigation-log browser))
     (browser-js browser "navigation.onnavigate = e => e.intercept({precommitHandler: () => Promise.reject(new Error('x'))}); navigation.back().finished.catch(e => log.push('rejected ' + e.message)); 1")
     ;; (the traversal, then the task that runs the precommit handler's promise)
-    (clairn.browser::browser-run-loop browser)
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal "navigate traverse p.html true, error Error, rejected x" (navigation-log browser))
     (is-equal "1 p.html#r" (browser-js browser "[navigation.currentEntry.index, name(location.href)].join(' ')"))))
 
@@ -147,7 +147,7 @@ addEventListener('popstate', () => log.push('popstate'));
                                        ,(concatenate 'string *navigation-log-script*
                                                 "<form id=f method=post action=q.html><input name=n value=v><button id=b>b</button></form><a id=l href=#x>l</a>"))))
     (browser-js browser "navigation.onnavigate = e => { e.preventDefault(); log.push([e.navigationType, name(e.destination.url), e.sourceElement && e.sourceElement.id, e.formData && e.formData.get('n')].join(' ')); }; f.requestSubmit(b); f.method = 'get'; f.requestSubmit(); l.click(); 1")
-    (clairn.browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
     (is-equal (concatenate 'string "navigate push q.html false, push q.html b v, error AbortError, "
                            "navigate push q.html?n=v false, push q.html?n=v f , error AbortError, "
                            "navigate push p.html#x true, push p.html#x l , error AbortError")

@@ -11,7 +11,7 @@ mkdir -p build
 # build would run the old one (and could pass).
 rm -f "$out"
 "$CLYSM" build --asd "$root/clairn.asd" --system "$system" \
-  --eval '(clairn.platform:run-main (function clairn.test:run-tests-and-exit))' \
+  --eval '(clairn/platform:run-main (function clairn/test:run-tests-and-exit))' \
   -o "$out" 2>&1 | grep -v '^;'
 [ -f "$out" ] || { echo "test-clysm: the build of $system failed" >&2; exit 1; }
 exec "$CLYSM" exec "$out"

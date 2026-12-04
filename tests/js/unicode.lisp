@@ -6,7 +6,7 @@
 ;;;; *UNICODE-CASES* are those of Node.js, for characters of Unicode 16.
 
 (defpackage :clairn-tests/js/unicode
-  (:use :cl :clairn.util :clairn.test)
+  (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn/js/unicode)
   ;; Forward declarations: this file uses these first; their definitions are in
   ;; engine.lisp (which imports them from here).

@@ -3,7 +3,7 @@
 ;;;; platform's fonts, which the tests on clysm (Node.js) do not have.
 
 (defpackage :clairn-tests/script/canvas
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn-tests/script/support #:js-all)
   (:import-from :clairn/canvas)
   (:import-from :clairn/compress))
@@ -219,12 +219,12 @@ function px(px, py) { return Array.from(x.getImageData(px, py, 1, 1).data).join(
     "x.fillStyle = 'red'; x.fillRect(4990, 4990, 10, 10); px(4995, 4995) + ' ' + px(10, 10)" "255:0:0:255 0:0:0:0"
     "x.getImageData(4000, 4000, 1000, 1000).data.length" "4000000"
     "c.width = 40000; c.height = 10; x.fillRect(0, 0, 1, 1); px(0, 0)" "0:0:0:0")
-  (let ((bitmap (clairn.canvas:make-bitmap 6000 6000))
+  (let ((bitmap (clairn/canvas:make-bitmap 6000 6000))
         (pixels (make-array 4 :element-type '(unsigned-byte 8) :initial-contents '(0 0 255 255))))
-    (clairn.canvas:put-rgba bitmap pixels 1 1 5999 5999)
-    (is-equal 1 (clairn.canvas:bitmap-tile-count bitmap))
+    (clairn/canvas:put-rgba bitmap pixels 1 1 5999 5999)
+    (is-equal 1 (clairn/canvas:bitmap-tile-count bitmap))
     ;; (shown smaller; images need the host's canvas on clysm)
-    #-(and clysm (not clysm-native)) (is (clairn.canvas:bitmap-image bitmap))))
+    #-(and clysm (not clysm-native)) (is (clairn/canvas:bitmap-image bitmap))))
 
 #-(and clysm (not clysm-native))
 (deftest canvas-text-spacing-and-stroke
@@ -242,16 +242,16 @@ function px(px, py) { return Array.from(x.getImageData(px, py, 1, 1).data).join(
 
 (deftest canvas-png
   ;; the PNG file inflates (chipz) to the filtered rows of the pixels
-  (let ((bitmap (clairn.canvas:make-bitmap 3 2)))
-    (clairn.canvas:put-rgba bitmap (coerce '(255 0 0 255  255 0 0 255  255 0 0 255
+  (let ((bitmap (clairn/canvas:make-bitmap 3 2)))
+    (clairn/canvas:put-rgba bitmap (coerce '(255 0 0 255  255 0 0 255  255 0 0 255
                                              0 0 0 0  0 0 255 128  0 0 255 128)
                                            '(vector (unsigned-byte 8)))
                             3 2 0 0)
-    (let* ((png (clairn.canvas:encode-png bitmap))
+    (let* ((png (clairn/canvas:encode-png bitmap))
            (idat (search (map 'vector #'char-code "IDAT") png))
            (length (+ (ash (aref png (- idat 4)) 24) (ash (aref png (- idat 3)) 16)
                       (ash (aref png (- idat 2)) 8) (aref png (- idat 1))))
-           (raw (clairn.compress:decompress-octets (subseq png (+ idat 4) (+ idat 4 length)) :zlib)))
+           (raw (clairn/compress:decompress-octets (subseq png (+ idat 4) (+ idat 4 length)) :zlib)))
       (is-equal '(137 80 78 71) (coerce (subseq png 0 4) 'list))
       ;; Sub filter: each byte less the one four before
       (is-equal '(1 255 0 0 255 0 0 0 0 0 0 0 0  1 0 0 0 0 0 0 255 128 0 0 0 0)

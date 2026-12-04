@@ -2,7 +2,7 @@
 ;;;;
 ;;;; A RegExp object is a JS-REGEXP: SOURCE and FLAGS are the strings given
 ;;;; ([[OriginalSource]], [[OriginalFlags]]), MATCHER the compiled regex of
-;;;; clairn.regex, DATA a fixnum: one bit for each flag, one that says
+;;;; clairn/regex, DATA a fixnum: one bit for each flag, one that says
 ;;;; whether the legacy static properties follow this object, and from bit
 ;;;; 9 up the number of the realm that made it.  Its lastIndex is an
 ;;;; ordinary data property that is always in slot 0.
@@ -17,7 +17,7 @@
 ;;;; skip can then be observed.
 
 (defpackage :clairn/js/builtins-regexp
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/unicode #:high-surrogate-code-p #:js-whitespace-char-p
                 #:low-surrogate-code-p #:surrogate-code-p)
   (:import-from :clairn/js/types #:%make-array #:*realm* #:*symbol-match* #:*symbol-match-all*

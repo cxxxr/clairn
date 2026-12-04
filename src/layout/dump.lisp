@@ -1,7 +1,7 @@
 ;;;; Reading the result of layout: rectangles of elements, hit testing.
 
 (defpackage :clairn/layout/dump
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/layout/box #:*box-styles-generation* #:*layer-piece* #:box
                 #:box-absolute-position #:box-absolute-rect #:box-border-bottom #:box-border-left
                 #:box-border-right #:box-border-top #:box-children #:box-container
@@ -27,9 +27,9 @@
                 #:+scroll-padding-left+ #:+scroll-padding-right+ #:+scroll-padding-top+
                 #:+visibility+ #:origin-x #:origin-y #:pending #:resolve-lp-or-zero
                 #:transformed-style-p)
-  (:import-from :clairn.dom #:element-box #:element-local-name #:element-namespace #:element-p
+  (:import-from :clairn/dom #:element-box #:element-local-name #:element-namespace #:element-p
                 #:element-style #:node-parent #:node-plist #:text-data #:text-p)
-  (:import-from :clairn.platform)
+  (:import-from :clairn/platform)
   (:export #:*char-under-point* #:*frame-hit-test* #:*svg-element-rect* #:box-clip-rect
            #:box-min-scroll-x #:box-positioned-p #:box-scroll-extent #:box-scroll-limits
            #:box-scrollable-p #:content-extent #:control-caret-rect #:control-row-edge-index
@@ -117,7 +117,7 @@ its own: what it draws (*SVG-ELEMENT-RECT*), placed in the box of the
 <svg>; NIL when it is not in one or draws nothing."
   (when *svg-element-rect*
     (let ((svg (do ((p (node-parent element) (node-parent p)))
-                   ((not (and (element-p p) (eq (clairn.dom:element-namespace p) :svg))) nil)
+                   ((not (and (element-p p) (eq (clairn/dom:element-namespace p) :svg))) nil)
                  (when (element-box p) (return p)))))
       (when (and svg (string= (element-local-name svg) "svg"))
         (let* ((box (element-box svg))
@@ -169,7 +169,7 @@ box.  TRANSFORMS NIL: without the transforms of ELEMENT and its ancestors."
           (if (inside-fixed-p box)
               (values (+ x scroll-x) (+ y scroll-y) w h)
               (values x y w h)))
-        (let ((rect (and (element-p element) (eq (clairn.dom:element-namespace element) :svg)
+        (let ((rect (and (element-p element) (eq (clairn/dom:element-namespace element) :svg)
                          (svg-element-rect element scroll-x scroll-y))))
           (if rect
               (values-list rect)
@@ -439,7 +439,7 @@ it goes.  True when the scroll position changed."
       (let ((nx (max min-x (min max-x (+ sx dx))))
             (ny (max 0d0 (min max-y (+ sy dy)))))
         (unless (and (= nx sx) (= ny sy))
-          (setf (getf (clairn.dom:node-plist (box-node box)) :scroll) (cons nx ny))
+          (setf (getf (clairn/dom:node-plist (box-node box)) :scroll) (cons nx ny))
           t)))))
 
 ;;; ---- where SCROLL-CONTAINER-AT can find something in a subtree
@@ -477,7 +477,7 @@ it goes.  True when the scroll position changed."
   (or (getf (box-plist box) :no-clip)
       (let ((node (box-node box)))
         (and node (null (box-pseudo box)) (element-p node)
-             (getf (clairn.dom:node-plist node) :scroll)))))
+             (getf (clairn/dom:node-plist node) :scroll)))))
 
 (defun ensure-scroll-reach (root)
   "Compute the scroll reaches of ROOT and of the boxes under it that have
@@ -928,7 +928,7 @@ and the box itself (see STACKING-LAYERS)."
 
 ;;; ---- positions in the text (selections made with the mouse)
 
-(defun text-offset-map (box &optional (raw (clairn.dom:text-data (box-node box))))
+(defun text-offset-map (box &optional (raw (clairn/dom:text-data (box-node box))))
   "For the text box BOX of a text node: a vector that gives, for each
 index of the text that layout kept (BOX-TEXT, white space collapsed), the
 index in the text of the node (or in RAW); one more entry for the end."
@@ -950,7 +950,7 @@ index in the text of the node (or in RAW); one more entry for the end."
 
 (defun selectable-text-box-p (box)
   (and (eq (box-kind box) :text) (null (box-pseudo box))
-       (clairn.dom:text-p (box-node box)) (box-fragments box)
+       (clairn/dom:text-p (box-node box)) (box-fragments box)
        (box-style box) (eq (sref (box-style box) +visibility+) :visible)))
 
 (defun frag-page-rect (frag origin-x origin-y)
@@ -987,7 +987,7 @@ FX); with *CHAR-UNDER-POINT*, that of the character drawn there."
           (t
            (let ((left fx))
              (loop for i from start below end
-                   do (let ((right (+ fx (clairn.platform:text-width font text start (1+ i)))))
+                   do (let ((right (+ fx (clairn/platform:text-width font text start (1+ i)))))
                         ;; (as Chrome, a point just on the middle of a
                         ;; character is before it)
                         (when (if *char-under-point*
@@ -1069,7 +1069,7 @@ character before I with it (not for the scripts whose characters join)."
     (cond ((or (null font) (<= i start)) 0d0)
           ((>= i (frag-end frag)) (frag-width frag))
           (t
-           (let ((x (clairn.platform:text-width font text start i))
+           (let ((x (clairn/platform:text-width font text start i))
                  (a (char-code (char text (1- i)))) (b (char-code (char text i))))
              (flet ((simple (code) (or (< code #x590) (<= #x2E80 code #xFFEF))))
                (if (and (simple a) (simple b))
@@ -1173,7 +1173,7 @@ the user presses there.  NIL when the control shows no text."
   "True when the caret of the text control ELEMENT is at INDEX and belongs
 to the end of the row before it (where Up or Down put it at the end of a
 row that wraps): it is drawn there, not at the start of the next row."
-  (let ((plist (clairn.dom:node-plist element)))
+  (let ((plist (clairn/dom:node-plist element)))
     (eql index (getf plist :caret-upstream))))
 
 (defun control-caret-place (element raw index)
@@ -1206,7 +1206,7 @@ the fragment, relative to the box's container (NIL when it shows no text)."
                 (values box
                         (+ (frag-x frag)
                            (if (and font (> at (frag-start frag)))
-                               (clairn.platform:text-width font (box-text box)
+                               (clairn/platform:text-width font (box-text box)
                                                            (frag-start frag) at)
                                0d0))
                         frag)))))))))
@@ -1265,8 +1265,8 @@ as shows the caret, and no further than the end of the text.  Its scroll positio
         (setf scroll (max 0d0 (min most scroll)))
         (let ((element (box-node box)))
           (if (zerop scroll)
-              (remf (clairn.dom:node-plist element) :scroll)
-              (setf (getf (clairn.dom:node-plist element) :scroll) (cons scroll 0d0))))))))
+              (remf (clairn/dom:node-plist element) :scroll)
+              (setf (getf (clairn/dom:node-plist element) :scroll) (cons scroll 0d0))))))))
 
 ;;; ---- the rows of a textarea: Up and Down, and the caret in view
 
@@ -1422,8 +1422,8 @@ kept on its element (:scroll)."
                   (let ((nx (reveal sx cx w view-width max-x))
                         (ny (reveal sy cy h view-height max-y)))
                     (if (and (zerop nx) (zerop ny))
-                        (remf (clairn.dom:node-plist element) :scroll)
-                        (setf (getf (clairn.dom:node-plist element) :scroll)
+                        (remf (clairn/dom:node-plist element) :scroll)
+                        (setf (getf (clairn/dom:node-plist element) :scroll)
                               (cons nx ny)))))))))))))
 
 ;;; ---- the caret in an editing host (contenteditable)
@@ -1468,7 +1468,7 @@ PIECE (as far as the fragment goes)."
     (let ((font (frag-font frag)))
       (cond ((>= at (frag-end frag)) (+ x (frag-width frag)))
             ((and font (box-text box) (> at (frag-start frag)))
-             (+ x (clairn.platform:text-width font (box-text box) (frag-start frag) at)))
+             (+ x (clairn/platform:text-width font (box-text box) (frag-start frag) at)))
             (t x)))))
 
 (defun editable-caret-rect (node offset &key upstream (scroll-x 0d0) (scroll-y 0d0))
@@ -1515,7 +1515,7 @@ drawn."
               (font (style-font (box-style box))))
          (multiple-value-bind (x y) (element-rect node :scroll-x scroll-x :scroll-y scroll-y)
            (list (+ x (box-content-x box)) (+ y (box-content-y box)) 1d0
-                 (+ (clairn.platform:font-ascent font) (clairn.platform:font-descent font)))))))))
+                 (+ (clairn/platform:font-ascent font) (clairn/platform:font-descent font)))))))))
 
 (defun editable-rows (element)
   "The rows (the lines as drawn) of the text in the editing host ELEMENT,
@@ -1697,7 +1697,7 @@ is at the character FROM of the text NODE."
                                (if (< at (frag-end frag))
                                    (frag-char-x frag (box-text box) at)
                                    (if (frag-font frag)
-                                       (clairn.platform:text-width
+                                       (clairn/platform:text-width
                                         (frag-font frag) (box-text box) (frag-start frag) at)
                                        0d0)))
                             (+ oy (frag-y frag)) 0d0 (frag-height frag))

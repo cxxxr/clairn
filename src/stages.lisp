@@ -9,7 +9,6 @@
 ;;;; for the network) to :IDLE.  scripts/bench-pages reads them.
 
 (defpackage :clairn/stages
-  (:nicknames :clairn.stages)
   (:use :cl)
   (:export #:with-stage #:without-stages #:+stages+ #:reset-stage-times #:stage-times
            #:*clock* #:now-ms))
@@ -58,7 +57,7 @@ of INDEX.  The previous stage."
 (defmacro with-stage ((stage) &body body)
   "Run BODY with its time counted under STAGE (a keyword of +STAGES+).
 Inside :FETCH nothing else is counted: the fetches done several at a
-time (CLAIRN.PLATFORM:PMAP) would mix their stages."
+time (CLAIRN/PLATFORM:PMAP) would mix their stages."
   (let ((index (stage-index stage)) (outer (gensym "OUTER")))
     `(if (or (eql *stage* ,index) (eql *stage* ,(stage-index :fetch)) (null *stage*))
          (progn ,@body)

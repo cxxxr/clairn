@@ -3,7 +3,7 @@
 ;;;; module namespaces and host objects have their own files.)
 
 (defpackage :clairn/js/exotics
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/js/types #:*realm* #:+attr-enumerable+ #:+attr-none+ #:+no-slots+
                 #:accessor-descriptor-p #:arguments-env #:arguments-map #:copy-descriptor
                 #:desc-value #:desc-writable #:key #:make-descriptor #:make-js-wrapper

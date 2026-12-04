@@ -5,7 +5,7 @@
 ;;;; CJK family of Google Fonts).
 
 (defpackage :clairn/browser/fonts
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:import-from :clairn/browser/loader #:controlled-response #:document-site-for-cookies
                 #:fetch-resource #:load-web-fonts #:page-document #:page-engine #:page-url)
   (:import-from :clairn/css)
@@ -22,7 +22,7 @@
 
 (defun font-source-url (face)
   "The URL of the source of FACE to use, or NIL."
-  (let ((sources (clairn.css:font-face-sources face)))
+  (let ((sources (clairn/css:font-face-sources face)))
     (or (dolist (format *font-formats* nil)
           (let ((source (find format sources :key #'cdr :test #'equal)))
             (when source (return (car source)))))
@@ -36,12 +36,12 @@
 
 (defun font-face-score (face weight italic)
   "How far FACE is from WEIGHT and ITALIC (0: it is for them)."
-  (let ((min (clairn.css:font-face-weight-min face))
-        (max (clairn.css:font-face-weight-max face)))
+  (let ((min (clairn/css:font-face-weight-min face))
+        (max (clairn/css:font-face-weight-max face)))
     (+ (cond ((<= min weight max) 0)
              ((< weight min) (- min weight))
              (t (- weight max)))
-       (if (eq (and (clairn.css:font-face-italic face) t) (and italic t)) 0 2000))))
+       (if (eq (and (clairn/css:font-face-italic face) t) (and italic t)) 0 2000))))
 
 (defun best-font-faces (faces weight italic &optional (stretch 100))
   "The faces among FACES (of one family, in order) that match STRETCH,
@@ -49,7 +49,7 @@ WEIGHT and ITALIC best, as the font matching of CSS Fonts goes (the
 font-stretch first; a face without one is for 100%): those of the best
 score, which differ in their unicode-range."
   (flet ((stretch-score (face)
-           (clairn.platform:font-stretch-score (or (clairn.css:font-face-stretch face) '(100 . 100))
+           (clairn/platform:font-stretch-score (or (clairn/css:font-face-stretch face) '(100 . 100))
                                                stretch)))
     (let* ((best-stretch (loop for face in faces minimize (stretch-score face)))
            (faces (remove-if-not (lambda (face) (= (stretch-score face) best-stretch)) faces))
@@ -58,7 +58,7 @@ score, which differ in their unicode-range."
 
 (defun font-face-range-vector (face)
   "The unicode-range of FACE as a vector of low, high, ... sorted by low."
-  (let ((ranges (sort (copy-list (clairn.css:font-face-ranges face)) #'< :key #'car)))
+  (let ((ranges (sort (copy-list (clairn/css:font-face-ranges face)) #'< :key #'car)))
     (coerce (loop for (low . high) in ranges collect low collect high) 'simple-vector)))
 
 (defun range-vector-has-p (vector code)
@@ -86,7 +86,7 @@ cases: text-transform may change them)."
 
 (defun pseudo-content-text (style)
   "The strings of the content property of the computed STYLE."
-  (let ((content (svref style clairn.css:+content+)))
+  (let ((content (svref style clairn/css:+content+)))
     (if (consp content)
         (apply #'concat (remove-if-not #'stringp content))
         "")))
@@ -99,17 +99,17 @@ until one with a face for every character."
   (let ((uses (make-hash-table :test 'equal))
         (engine (page-engine page)))
     (labels ((note (style string)
-               (dolist (family (svref style clairn.css:+font-family+))
+               (dolist (family (svref style clairn/css:+font-family+))
                  (let ((faces (and (stringp family)
                                    (gethash (ascii-downcase family) families))))
                    (when faces
                      (let* ((key (list (ascii-downcase family)
-                                       (let ((w (svref style clairn.css:+font-weight+)))
+                                       (let ((w (svref style clairn/css:+font-weight+)))
                                          (if (realp w) (round w) 400))
-                                       (not (eq (svref style clairn.css:+font-style+)
+                                       (not (eq (svref style clairn/css:+font-style+)
                                                 :normal))
-                                       (clairn.css:font-stretch-percent
-                                        (svref style clairn.css:+font-stretch+))))
+                                       (clairn/css:font-stretch-percent
+                                        (svref style clairn/css:+font-stretch+))))
                             (codes (or (gethash key uses)
                                        (setf (gethash key uses)
                                              (let ((table (make-hash-table)))
@@ -118,30 +118,30 @@ until one with a face for every character."
                                                (setf (gethash 32 table) t)
                                                table)))))
                        (note-text-codes codes string)
-                       (when (some (lambda (face) (null (clairn.css:font-face-ranges face)))
+                       (when (some (lambda (face) (null (clairn/css:font-face-ranges face)))
                                    faces)
                          (return))))))))
-      (clairn.dom:do-descendants (node (page-document page))
+      (clairn/dom:do-descendants (node (page-document page))
         (cond
-          ((clairn.dom:text-p node)
-           (let ((parent (clairn.dom:node-parent node)))
-             (when (and (clairn.dom:element-p parent) (clairn.dom:element-style parent))
-               (note (clairn.dom:element-style parent) (clairn.dom:text-data node)))))
-          ((clairn.dom:element-p node)
-           (let ((style (clairn.dom:element-style node)))
+          ((clairn/dom:text-p node)
+           (let ((parent (clairn/dom:node-parent node)))
+             (when (and (clairn/dom:element-p parent) (clairn/dom:element-style parent))
+               (note (clairn/dom:element-style parent) (clairn/dom:text-data node)))))
+          ((clairn/dom:element-p node)
+           (let ((style (clairn/dom:element-style node)))
              (when style
                ;; an element with no text still has the space of its font
                (note style "")
-               (let ((value (and (member (clairn.dom:element-local-name node)
+               (let ((value (and (member (clairn/dom:element-local-name node)
                                          '("input" "textarea" "button" "select")
                                          :test #'string=)
-                                 (or (clairn.dom:get-attribute node "value")
-                                     (clairn.dom:get-attribute node "placeholder")))))
+                                 (or (clairn/dom:get-attribute node "value")
+                                     (clairn/dom:get-attribute node "placeholder")))))
                  (when value (note style value)))
-               (when (getf (clairn.dom:node-plist node) :pseudo-entries)
+               (when (getf (clairn/dom:node-plist node) :pseudo-entries)
                  (dolist (pseudo '(:before :after))
                    (let ((pseudo-style (handler-case
-                                           (clairn.css:pseudo-style engine node pseudo)
+                                           (clairn/css:pseudo-style engine node pseudo)
                                          (error () nil))))
                      (when pseudo-style
                        (note pseudo-style (pseudo-content-text pseudo-style))))))))))))
@@ -151,9 +151,9 @@ until one with a face for every character."
   "(URL family weight-min italic stretch) of the font files given to the platform.")
 
 (defun font-face-key (face)
-  (list (font-source-url face) (ascii-downcase (clairn.css:font-face-family face))
-        (clairn.css:font-face-weight-min face) (clairn.css:font-face-italic face)
-        (clairn.css:font-face-stretch face)))
+  (list (font-source-url face) (ascii-downcase (clairn/css:font-face-family face))
+        (clairn/css:font-face-weight-min face) (clairn/css:font-face-italic face)
+        (clairn/css:font-face-stretch face)))
 
 (defun wanted-font-faces (families uses)
   "The faces to load for USES (WEB-FONT-USES): for each family, weight,
@@ -164,7 +164,7 @@ style and stretch, the best faces whose unicode-range has a character of the tex
        (destructuring-bind (family weight italic stretch) key
          (dolist (face (best-font-faces (gethash family families) weight italic stretch))
            (unless (member face chosen)
-             (when (or (null (clairn.css:font-face-ranges face))
+             (when (or (null (clairn/css:font-face-ranges face))
                        (let ((vector (or (gethash face vectors)
                                          (setf (gethash face vectors)
                                                (font-face-range-vector face)))))
@@ -181,11 +181,11 @@ style and stretch, the best faces whose unicode-range has a character of the tex
 
 (defun load-web-fonts (page)
   "Fetch the web fonts that the styles of PAGE use and register them."
-  (let ((faces (clairn.css:engine-font-faces (page-engine page))))
+  (let ((faces (clairn/css:engine-font-faces (page-engine page))))
     (when faces
       (let ((families (make-hash-table :test 'equal)))
         (dolist (face faces)
-          (push face (gethash (ascii-downcase (clairn.css:font-face-family face)) families)))
+          (push face (gethash (ascii-downcase (clairn/css:font-face-family face)) families)))
         (maphash (lambda (family list) (setf (gethash family families) (nreverse list)))
                  families)
         (let* ((chosen (wanted-font-faces families (web-font-uses page families)))
@@ -201,18 +201,18 @@ style and stretch, the best faces whose unicode-range has a character of the tex
                                    (multiple-value-bind (response handled)
                                        (controlled-response
                                         (page-document page) (font-source-url face) "font"
-                                        :referrer (clairn.css:font-face-referrer face)
+                                        :referrer (clairn/css:font-face-referrer face)
                                         :mode "cors" :credentials "same-origin")
                                      (if handled (list response) :network)))
                                  new))
-               (responses (clairn.platform:pmap
+               (responses (clairn/platform:pmap
                            (lambda (face)
                              (let ((known (nth (position face new) answered)))
                                (if (consp known)
                                    (first known)
                                    ;; (as Chrome, the Referer is the URL of the style sheet)
                                    (fetch-resource (font-source-url face)
-                                                   :referrer (or (clairn.css:font-face-referrer face)
+                                                   :referrer (or (clairn/css:font-face-referrer face)
                                                                  (page-url page))
                                                    :site-for-cookies (document-site-for-cookies
                                                                       (page-document page))
@@ -220,19 +220,19 @@ style and stretch, the best faces whose unicode-range has a character of the tex
                            new)))
           (loop for face in new
                 for response in responses
-                do (when (and response (< (clairn.net:response-status response) 400)
-                              (plusp (length (clairn.net:response-body response))))
+                do (when (and response (< (clairn/net:response-status response) 400)
+                              (plusp (length (clairn/net:response-body response))))
                      (push (font-face-key face) *registered-fonts*)
                      (handler-case
-                      (clairn.platform:register-web-font
-                       (clairn.css:font-face-family face)
-                       (clairn.net:response-body response)
-                       (clairn.css:font-face-weight-min face)
-                       (clairn.css:font-face-weight-max face)
-                       (clairn.css:font-face-italic face)
-                       (clairn.css:font-face-ranges face)
-                       (clairn.css:font-face-size-adjust face)
-                       (clairn.css:font-face-weight-auto face)
-                       (clairn.css:font-face-stretch face))
+                      (clairn/platform:register-web-font
+                       (clairn/css:font-face-family face)
+                       (clairn/net:response-body response)
+                       (clairn/css:font-face-weight-min face)
+                       (clairn/css:font-face-weight-max face)
+                       (clairn/css:font-face-italic face)
+                       (clairn/css:font-face-ranges face)
+                       (clairn/css:font-face-size-adjust face)
+                       (clairn/css:font-face-weight-auto face)
+                       (clairn/css:font-face-stretch face))
                        (error () nil))))))))
   page)

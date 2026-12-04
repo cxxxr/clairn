@@ -1,11 +1,11 @@
-;;;; Tests of CLAIRN.LAYOUT:SCROLL-CONTAINER-AT, which looks only at the
+;;;; Tests of CLAIRN/LAYOUT:SCROLL-CONTAINER-AT, which looks only at the
 ;;;; children whose scroll reach is at the point: at every point of the
 ;;;; page, the scroll containers it finds are those that going over every
 ;;;; box finds (the walk it had before, kept here), in the same order.
 ;;;; Laying out needs fonts: SBCL and the native program only.
 
 (defpackage :clairn-tests/browser/scroll-container-at
-  (:use :cl :clairn.test)
+  (:use :cl :clairn/test)
   (:import-from :clairn/browser #:browser-document #:browser-page #:browser-settle
                                #:browser-show-document #:make-blank-document #:make-browser)
   (:import-from :clairn/css)
@@ -25,17 +25,17 @@ box (with a stack): what SCROLL-CONTAINER-AT must find."
         (stack (list (list viewport 0d0 0d0))))
     (loop while stack
           do (destructuring-bind (box ox oy) (pop stack)
-               (let* ((inline (eq (clairn.layout:box-kind box) :inline))
-                      (bx (if inline ox (+ ox (clairn.layout:box-x box))))
-                      (by (if inline oy (+ oy (clairn.layout:box-y box)))))
-                 (unless (member (clairn.layout:box-kind box) '(:text :br))
+               (let* ((inline (eq (clairn/layout:box-kind box) :inline))
+                      (bx (if inline ox (+ ox (clairn/layout:box-x box))))
+                      (by (if inline oy (+ oy (clairn/layout:box-y box)))))
+                 (unless (member (clairn/layout:box-kind box) '(:text :br))
                    (let ((inside (or inline
-                                     (and (>= x bx) (< x (+ bx (clairn.layout:box-width box)))
-                                          (>= y by) (< y (+ by (clairn.layout:box-height box)))))))
+                                     (and (>= x bx) (< x (+ bx (clairn/layout:box-width box)))
+                                          (>= y by) (< y (+ by (clairn/layout:box-height box)))))))
                      (when (and inside (clairn/layout/dump::box-scrollable-p box)) (push box found))
-                     (when (or inside (not (clairn.layout:box-clips-p box)))
-                       (multiple-value-bind (sx sy) (clairn.layout:box-scroll-offset box)
-                         (dolist (child (reverse (clairn.layout:box-children box)))
+                     (when (or inside (not (clairn/layout:box-clips-p box)))
+                       (multiple-value-bind (sx sy) (clairn/layout:box-scroll-offset box)
+                         (dolist (child (reverse (clairn/layout:box-children box)))
                            (push (list child (- bx sx) (- by sy)) stack)))))))))
     found))
 
@@ -43,20 +43,20 @@ box (with a stack): what SCROLL-CONTAINER-AT must find."
   (let ((browser (make-browser :width width :height height))
         (document (make-blank-document)))
     (browser-show-document browser document :app-sheets (list sheet))
-    (clairn.script:with-window ((clairn.browser:browser-window-of-page browser))
-      (clairn/script/element::set-inner-html (clairn.dom:document-body document) html))
+    (clairn/script:with-window ((clairn/browser:browser-window-of-page browser))
+      (clairn/script/element::set-inner-html (clairn/dom:document-body document) html))
     (browser-settle browser)
     browser))
 
 (defun boxes (browser)
-  (clairn.browser::page-boxes (browser-page browser)))
+  (clairn/browser::page-boxes (browser-page browser)))
 
 (defun element-box (browser selector)
-  (let ((element (first (clairn.css:query-selector-all (browser-document browser) selector))))
+  (let ((element (first (clairn/css:query-selector-all (browser-document browser) selector))))
     (block found
-      (clairn.layout:do-boxes (box (boxes browser))
-        (when (and (eq (clairn.layout:box-node box) element)
-                   (null (clairn.layout:box-pseudo box)))
+      (clairn/layout:do-boxes (box (boxes browser))
+        (when (and (eq (clairn/layout:box-node box) element)
+                   (null (clairn/layout:box-pseudo box)))
           (return-from found box))))))
 
 (defun same-everywhere-p (browser &key (width 700) (height 1200) (step 3))
@@ -66,7 +66,7 @@ every STEP px of WIDTH x HEIGHT (from -20, -20), and it found some."
     (loop for y from -20 below height by step
           do (loop for x from -20 below width by step
                    do (let ((walked (walk-scroll-containers viewport x y))
-                            (found (clairn.layout:scroll-container-at viewport x y)))
+                            (found (clairn/layout:scroll-container-at viewport x y)))
                         (when walked (setf some t))
                         (unless (and (= (length walked) (length found))
                                      (every #'eq walked found))
@@ -124,8 +124,8 @@ every STEP px of WIDTH x HEIGHT (from -20, -20), and it found some."
     (is (same-everywhere-p browser))
     ;; (a scroll container scrolled, and the sticky boxes where they stick
     ;; when the page is scrolled down)
-    (clairn.layout:scroll-box-by (element-box browser ".outer") 0d0 120d0)
-    (is (clairn.layout:apply-sticky-positions (boxes browser) 400d0))
+    (clairn/layout:scroll-box-by (element-box browser ".outer") 0d0 120d0)
+    (is (clairn/layout:apply-sticky-positions (boxes browser) 400d0))
     (is (same-everywhere-p browser))))
 
 #-(and clysm (not clysm-native))
@@ -142,8 +142,8 @@ every STEP px of WIDTH x HEIGHT (from -20, -20), and it found some."
                      <div style='height: 500px'></div>
                    </div>")))
     (is (same-everywhere-p browser))
-    (clairn.layout:scroll-box-by (element-box browser ".a") 0d0 40d0)
-    (clairn.layout:scroll-box-by (element-box browser ".b") 30d0 20d0)
+    (clairn/layout:scroll-box-by (element-box browser ".a") 0d0 40d0)
+    (clairn/layout:scroll-box-by (element-box browser ".b") 30d0 20d0)
     (is (same-everywhere-p browser))))
 
 (defun many-lines-html (n)
@@ -167,13 +167,13 @@ every STEP px of WIDTH x HEIGHT (from -20, -20), and it found some."
   (let ((browser (reach-browser *sheet* (many-lines-html 80))))
     (is (same-everywhere-p browser))
     ;; (a line changed (laid out again in part): the reach of its new box)
-    (let ((line (nth 3 (clairn.css:query-selector-all (browser-document browser) ".line"))))
-      (clairn.script:with-window ((clairn.browser:browser-window-of-page browser))
+    (let ((line (nth 3 (clairn/css:query-selector-all (browser-document browser) ".line"))))
+      (clairn/script:with-window ((clairn/browser:browser-window-of-page browser))
         (clairn/script/element::set-inner-html
          line "<div class=s style='margin-left: 300px; height: 30px'><div></div></div>"))
       (browser-settle browser)
       (is (same-everywhere-p browser))
-      (clairn.script:with-window ((clairn.browser:browser-window-of-page browser))
+      (clairn/script:with-window ((clairn/browser:browser-window-of-page browser))
         (clairn/script/element::set-inner-html line "plain text"))
       (browser-settle browser)
       (is (same-everywhere-p browser)))))

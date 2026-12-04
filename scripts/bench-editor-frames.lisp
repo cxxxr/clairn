@@ -34,7 +34,7 @@
     (if in
         (let ((octets (make-array (file-length in) :element-type '(unsigned-byte 8))))
           (read-sequence octets in)
-          (clairn.encoding:decode-utf8 octets))
+          (clairn/encoding:decode-utf8 octets))
         "")))
 
 (defparameter *here* (directory-namestring (or *load-truename* *default-pathname-defaults*)))
@@ -46,7 +46,7 @@
         "html, body { margin: 0; height: 100%; }
 body { background: var(--ui-bg); color: var(--ui-fg); font: var(--ui-font); }"
         (file-text (merge-pathnames "../stele/examples/editor.css" *here*))
-        (let ((height (clairn.platform:getenv "CLAIRN_BENCH_CV")))
+        (let ((height (clairn/platform:getenv "CLAIRN_BENCH_CV")))
           (if (and height (plusp (length height)))
               (format nil ".command { content-visibility: auto; contain-intrinsic-size: auto ~Apx }"
                       height)
@@ -70,11 +70,11 @@ body { background: var(--ui-bg); color: var(--ui-fg); font: var(--ui-font); }"
 (defvar *document*)
 
 (defun el (tag class &rest children)
-  (let ((element (clairn.dom:make-element *document* tag)))
-    (when class (clairn.dom:set-attribute element "class" class))
+  (let ((element (clairn/dom:make-element *document* tag)))
+    (when class (clairn/dom:set-attribute element "class" class))
     (dolist (child children element)
-      (clairn.dom:append-child element (if (stringp child)
-                                           (clairn.dom:make-text *document* child)
+      (clairn/dom:append-child element (if (stringp child)
+                                           (clairn/dom:make-text *document* child)
                                            child)))))
 
 (defun line-text (i)
@@ -83,7 +83,7 @@ body { background: var(--ui-bg); color: var(--ui-fg); font: var(--ui-font); }"
 
 (defvar *canvas* nil)
 
-(defvar *gpu* (clairn.platform:gpu-window-p)
+(defvar *gpu* (clairn/platform:gpu-window-p)
   "True with CLAIRN_GPU=1 (and a GPU device): the canvas records, and the
 recording is drawn by the GPU on a texture not shown, as the window does.
 The frame's stage :gpu is the time of that work (until the commands are
@@ -92,31 +92,31 @@ submitted), :gpu-wait the time then waited until the GPU has drawn it.")
 (defvar *gpu-times* '())
 
 (defun draw ()
-  (unless *canvas* (setf *canvas* (clairn.platform:make-canvas 1280 800)))
+  (unless *canvas* (setf *canvas* (clairn/platform:make-canvas 1280 800)))
   (if *gpu*
       (progn
-        (clairn.platform:canvas-start-recording *canvas*)
-        (clairn.browser:browser-draw *browser* *canvas*)
-        (let* ((recording (clairn.platform:canvas-stop-recording *canvas*))
-               (start (clairn.stages:now-ms))
-               (fence (clairn.platform:gpu-submit-offscreen recording 1280 800))
-               (submitted (clairn.stages:now-ms)))
-          (clairn.platform:gpu-wait-fence fence)
+        (clairn/platform:canvas-start-recording *canvas*)
+        (clairn/browser:browser-draw *browser* *canvas*)
+        (let* ((recording (clairn/platform:canvas-stop-recording *canvas*))
+               (start (clairn/stages:now-ms))
+               (fence (clairn/platform:gpu-submit-offscreen recording 1280 800))
+               (submitted (clairn/stages:now-ms)))
+          (clairn/platform:gpu-wait-fence fence)
           (setf *gpu-times* (list :gpu (- submitted start)
-                                  :gpu-wait (- (clairn.stages:now-ms) submitted)))))
-      (clairn.browser:browser-draw *browser* *canvas*)))
+                                  :gpu-wait (- (clairn/stages:now-ms) submitted)))))
+      (clairn/browser:browser-draw *browser* *canvas*)))
 
 (defvar *queried* (make-hash-table :test 'equal))
 
 (defun make-editor ()
   (clrhash *queried*)
-  (setf *browser* (clairn.browser:make-browser :width 1280 :height 800 :live-animations t
+  (setf *browser* (clairn/browser:make-browser :width 1280 :height 800 :live-animations t
                                                  :partial-redraw t)
-        *document* (clairn.browser:make-blank-document))
+        *document* (clairn/browser:make-blank-document))
   (let ((app (el "div" nil)))
-    (clairn.dom:set-attribute app "id" "app")
-    (clairn.dom:append-child (clairn.dom:document-body *document*) app)
-    (clairn.browser:browser-show-document *browser* *document* :app-sheets (sheets))
+    (clairn/dom:set-attribute app "id" "app")
+    (clairn/dom:append-child (clairn/dom:document-body *document*) app)
+    (clairn/browser:browser-show-document *browser* *document* :app-sheets (sheets))
     (let ((tree (el "nav" "tree"
                     (apply #'el "ul" nil
                            (loop for i below 50
@@ -133,13 +133,13 @@ submitted), :gpu-wait the time then waited until the GPU has drawn it.")
                                              collect (el "div" "line"
                                                          (el "span" "number" (princ-to-string (1+ i)))
                                                          (el "span" "text" (line-text i)))))))
-                      (clairn.dom:set-attribute body "tabindex" "0")
+                      (clairn/dom:set-attribute body "tabindex" "0")
                       body))))
-      (clairn.dom:append-child app (el "div" "editor" tree main (el "footer" "status" "Ln 1, Col 1"))))
-    (clairn.browser:browser-settle *browser*)
+      (clairn/dom:append-child app (el "div" "editor" tree main (el "footer" "status" "Ln 1, Col 1"))))
+    (clairn/browser:browser-settle *browser*)
     (draw)))
 
-(defun window () (clairn.browser:browser-window-of-page *browser*))
+(defun window () (clairn/browser:browser-window-of-page *browser*))
 
 
 (defun query (selector)
@@ -147,7 +147,7 @@ submitted), :gpu-wait the time then waited until the GPU has drawn it.")
 framework keeps the elements it made (a query walks the 30,000 elements of
 the body before the palette)."
   (or (gethash selector *queried*)
-      (setf (gethash selector *queried*) (clairn.css:query-selector *document* selector))))
+      (setf (gethash selector *queried*) (clairn/css:query-selector *document* selector))))
 
 (defvar *palette* nil "The .palette-back and the .commands of the open palette.")
 
@@ -156,26 +156,26 @@ the body before the palette)."
 
 (defun page-snapshot ()
   (let ((list '()))
-    (clairn.dom:do-descendants (node *document*)
-      (when (clairn.dom:element-p node)
-        (let ((style (clairn.dom:element-style node)))
+    (clairn/dom:do-descendants (node *document*)
+      (when (clairn/dom:element-p node)
+        (let ((style (clairn/dom:element-style node)))
           (push (list node (and style (copy-seq style))
-                      (multiple-value-list (clairn.layout:element-rect node)))
+                      (multiple-value-list (clairn/layout:element-rect node)))
                 list))))
     (nreverse list)))
 
 (defun check-whole (name)
   ;; the canvas, drawn again only where it changed, as drawing all
-  (let ((fresh (clairn.platform:make-canvas 1280 800)))
+  (let ((fresh (clairn/platform:make-canvas 1280 800)))
     (clairn/browser/window::draw-whole *browser* fresh)
-    (unless (equalp (clairn.platform:canvas-pixels *canvas*) (clairn.platform:canvas-pixels fresh))
+    (unless (equalp (clairn/platform:canvas-pixels *canvas*) (clairn/platform:canvas-pixels fresh))
       (incf *mismatches*)
       (format t "~&PIXELS DIFFER after ~A~%" name)))
-  (let ((page (clairn.browser:browser-page *browser*))
+  (let ((page (clairn/browser:browser-page *browser*))
         (now (page-snapshot)))
     (setf (clairn/browser/loader::page-style-dirty page) t)
     (clairn/browser/scripting::note-layout-dirty page)
-    (clairn.browser:browser-settle *browser*)
+    (clairn/browser:browser-settle *browser*)
     (let ((whole (page-snapshot)))
       (unless (equalp now whole)
         (incf *mismatches*)
@@ -183,8 +183,8 @@ the body before the palette)."
         (loop for a in now for b in whole
               for i from 0
               unless (equalp a b)
-                do (format t "  ~A ~S~%    ~S~%    ~S~%" (clairn.dom:element-local-name (first a))
-                           (clairn.dom:get-attribute (first a) "class")
+                do (format t "  ~A ~S~%    ~S~%    ~S~%" (clairn/dom:element-local-name (first a))
+                           (clairn/dom:get-attribute (first a) "class")
                            (rest a) (rest b))
                 and count t into n
               while (< n 5))))))
@@ -193,16 +193,16 @@ the body before the palette)."
 
 (defun frame (name function)
   "Run FUNCTION as one frame named NAME, counting its stages."
-  (clairn.stages:reset-stage-times)
+  (clairn/stages:reset-stage-times)
   (setf *gpu-times* '())
-  (let ((start (clairn.stages:now-ms))
+  (let ((start (clairn/stages:now-ms))
         (gc sb-ext:*gc-run-time*)
         (consed (sb-ext:get-bytes-consed)))
     (funcall function)
-    (clairn.browser:browser-settle *browser*)
+    (clairn/browser:browser-settle *browser*)
     (draw)
-    (let ((total (- (clairn.stages:now-ms) start))
-          (stages (clairn.stages:stage-times)))
+    (let ((total (- (clairn/stages:now-ms) start))
+          (stages (clairn/stages:stage-times)))
       (push (list* :total total
                    ;; (SBCL: the time of the collections in it, and the MB allocated)
                    :gc (/ (* 1000d0 (- sb-ext:*gc-run-time* gc)) internal-time-units-per-second)
@@ -216,30 +216,30 @@ the body before the palette)."
          (list (apply #'el "ul" "commands"
                       (mapcar (lambda (command) (el "li" "command" command)) *commands*)))
          (back (el "div" "palette-back" (el "div" "palette" input list))))
-    (clairn.dom:set-attribute input "placeholder" "Command")
+    (clairn/dom:set-attribute input "placeholder" "Command")
     (setf *palette* (cons back list))
-    (clairn.dom:append-child (query ".editor") back)
-    (clairn.script:dom-call (window) input "focus")))
+    (clairn/dom:append-child (query ".editor") back)
+    (clairn/script:dom-call (window) input "focus")))
 
 (defun filter-palette (text)
   "Type the last character of TEXT into the field and show the commands
 that contain TEXT, as the framework does: the texts of the first items
 change, the items left over are removed."
-  (clairn.browser:browser-page-event *browser* (list :text (string (char text (1- (length text))))))
+  (clairn/browser:browser-page-event *browser* (list :text (string (char text (1- (length text))))))
   (let* ((matches (remove-if-not (lambda (command) (search text command)) *commands*))
          (list (cdr *palette*))
-         (items (clairn.dom:child-elements list)))
+         (items (clairn/dom:child-elements list)))
     (loop for item in items
           for rest on matches
-          do (let ((node (clairn.dom:node-first-child item)))
-               (unless (string= (clairn.dom:text-data node) (first rest))
-                 (clairn.dom:set-text-content node (first rest)))))
+          do (let ((node (clairn/dom:node-first-child item)))
+               (unless (string= (clairn/dom:text-data node) (first rest))
+                 (clairn/dom:set-text-content node (first rest)))))
     (dolist (item (nthcdr (length matches) items))
-      (clairn.dom:remove-node item))))
+      (clairn/dom:remove-node item))))
 
 (defun close-palette ()
-  (clairn.dom:remove-node (car *palette*))
-  (clairn.script:dom-call (window) (query ".body") "focus"))
+  (clairn/dom:remove-node (car *palette*))
+  (clairn/script:dom-call (window) (query ".body") "focus"))
 
 (defun median (values)
   (let ((sorted (sort (copy-list values) #'<)))
@@ -249,29 +249,29 @@ change, the items left over are removed."
 
 (defun scroll-palette (k)
   "Scroll the list of the open palette down by 400px (the K-th time)."
-  (clairn.script:set-dom-property (window) (cdr *palette*) "scrollTop" (* 400 (1+ k))))
+  (clairn/script:set-dom-property (window) (cdr *palette*) "scrollTop" (* 400 (1+ k))))
 
 (defun note-items ()
   "Print the height of an item of the palette and how many are laid out."
   (open-palette)
-  (clairn.browser:browser-settle *browser*)
-  (let ((items (clairn.dom:child-elements (cdr *palette*))))
+  (clairn/browser:browser-settle *browser*)
+  (let ((items (clairn/dom:child-elements (cdr *palette*))))
     (format t "~&.command: ~,2Fpx, ~D of ~D laid out with their contents~%"
-            (nth-value 3 (clairn.layout:element-rect (first items)))
+            (nth-value 3 (clairn/layout:element-rect (first items)))
             (count-if (lambda (item)
-                        ;; (not skipped: see CLAIRN.LAYOUT::CV-SKIP-CONTENTS-P)
-                        (let ((plist (clairn.dom:node-plist item)))
+                        ;; (not skipped: see CLAIRN/LAYOUT::CV-SKIP-CONTENTS-P)
+                        (let ((plist (clairn/dom:node-plist item)))
                           (or (not (getf plist :cv-state)) (eq (getf plist :cv-state) :relevant)
                               (getf plist :cv-kept))))
                       items)
             (length items)))
   (close-palette)
-  (clairn.browser:browser-settle *browser*))
+  (clairn/browser:browser-settle *browser*))
 
 (defun edit-line (i)
   "Change one character of the text of the first line of the body."
-  (let ((text (clairn.dom:node-first-child (query ".line .text"))))
-    (clairn.dom:set-text-content text (format nil "(defun f~D (x)" (mod i 10)))))
+  (let ((text (clairn/dom:node-first-child (query ".line .text"))))
+    (clairn/dom:set-text-content text (format nil "(defun f~D (x)" (mod i 10)))))
 
 (defun report ()
   (dolist (name *names*)
@@ -292,7 +292,7 @@ change, the items left over are removed."
       (frame "open" #'open-palette)
       (dotimes (k 3)
         (let ((k k)) (frame "scroll" (lambda () (scroll-palette k)))))
-      (clairn.script:set-dom-property (window) (cdr *palette*) "scrollTop" 0)
+      (clairn/script:set-dom-property (window) (cdr *palette*) "scrollTop" 0)
       (loop for text in '("o" "op" "ope" "open")
             for name in (nthcdr 2 *names*)
             do (let ((text text)) (frame name (lambda () (filter-palette text)))))

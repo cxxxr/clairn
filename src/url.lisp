@@ -1,8 +1,7 @@
 ;;;; URL parsing and serialization after the WHATWG URL Standard.
 
 (defpackage :clairn/url
-  (:nicknames :clairn.url)
-  (:use :cl :clairn.util)
+  (:use :cl :clairn/util)
   (:export #:url #:url-p #:parse-url #:url-string #:copy-url
            #:url-scheme #:url-username #:url-password #:url-host #:url-port
            #:url-path #:url-query #:url-fragment

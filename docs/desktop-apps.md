@@ -148,17 +148,17 @@ Stele のフレームワークのバックエンドの総称関数(`backend-mess
 
 SDL 3.4 は、zenity も kdialog もなく X11 のディスプレイも開けない(Wayland だけの)ときに X11 のメッセージボックスに
 落ちてプログラムを終えてしまうので、その場合は SDL を呼ばずにページの中のダイアログにする
-(`clairn.platform:show-message-box`)。メッセージボックスが出ている間、ウィンドウは描き直されない。
+(`clairn/platform:show-message-box`)。メッセージボックスが出ている間、ウィンドウは描き直されない。
 
 **ウィンドウのクラス**(Wayland の app_id、X11 の WM_CLASS)はプログラムの名前にする
 (`stele/backend:application-id`)。`stele run` ではシステムの名前(`stele.sexp` の `:app-id` があればそれ)、
 ネイティブ版では実行ファイルの名前(`stele.sexp` に `:app-id` があればそれ)。`scripts/ui-package` の
 `NAME.desktop` の `StartupWMClass=NAME` と合うので、デスクトップがウィンドウをそのアプリとして扱う(アイコン、ドック)。
-SDL3 の `SDL_HINT_APP_ID` とアプリのメタデータ(`clairn.platform:set-application-metadata`)をウィンドウを開く前に与え、
+SDL3 の `SDL_HINT_APP_ID` とアプリのメタデータ(`clairn/platform:set-application-metadata`)をウィンドウを開く前に与え、
 X11 では SDL が WM_CLASS のインスタンスを実行ファイルの名前(SBCL なら `sbcl`)にするので、ウィンドウを出したあとに
-両方を書き直す(`clairn.platform:set-window-class`)。`recently-used.xbel` のアプリの名前も同じ。
+両方を書き直す(`clairn/platform:set-window-class`)。`recently-used.xbel` のアプリの名前も同じ。
 
-**別のスレッドの処理**の `clairn.platform:background-result` は `(values done-p result error)` を返す。
+**別のスレッドの処理**の `clairn/platform:background-result` は `(values done-p result error)` を返す。
 終わっていなければ `nil`、終わっていれば `t` と関数の値、エラーで終わったときは `t`、`nil` とコンディション。
 2 つの値だけを受け取る呼び出しはそのまま動く。
 
@@ -188,4 +188,4 @@ Electron と同じように、ブラウザのドラッグ&ドロップ(HTML の�
   開発中の読み込み直し(`dev.lisp`)、プロジェクトの読み書き(`project.lisp`)、テンプレート(`template/`)、例(`examples/`)
 - `scripts/ui-sbcl`、`scripts/ui-build`、`scripts/ui-package`、`scripts/ui-compare`
 - テスト: `tests/stele/`(`scripts/test-native clairn/stele-tests`、SBCL では
-  `scripts/ui-sbcl --main '(progn (asdf:load-system "clairn/stele-tests") (clairn.test:run-tests-and-exit))' '' ''`)
+  `scripts/ui-sbcl --main '(progn (asdf:load-system "clairn/stele-tests") (clairn/test:run-tests-and-exit))' '' ''`)

@@ -10,8 +10,8 @@
 ;;;; the rest to be reprocessed.
 
 (defpackage :clairn/html/tree
-  (:use :cl :clairn.util)
-  (:import-from :clairn.dom #:node #:node-parent #:node-first-child #:node-last-child
+  (:use :cl :clairn/util)
+  (:import-from :clairn/dom #:node #:node-parent #:node-first-child #:node-last-child
                 #:node-previous-sibling #:node-document #:node-plist #:document #:document-p
                 #:make-document #:document-mode #:document-encoding #:make-doctype #:element
                 #:element-p #:make-element #:element-local-name #:element-namespace
@@ -34,7 +34,7 @@
                 #:preprocess-input #:parser-line-column #:parser-tail #:parser-input
                 #:parser-pos #:parser-end #:parser-write-mark)
   (:import-from :clairn/html/tokenizer #:st #:*replacement-string* #:run-tokenizer)
-  (:import-from :clairn.stages)
+  (:import-from :clairn/stages)
   (:export #:make-parser #:make-fragment-parser #:run-parser #:parse-html #:parse-html-fragment
            #:run-parser-partly #:parse-written-input))
 (in-package :clairn/html/tree)
@@ -1929,7 +1929,7 @@ its context (the HTML fragment parsing algorithm)."
 
 (defun run-parser (parser)
   "Parse the input of PARSER to its end.  Returns PARSER."
-  (clairn.stages:with-stage (:parse)
+  (clairn/stages:with-stage (:parse)
     (run-tokenizer parser)
     (flush-text parser)
     parser))
@@ -1957,7 +1957,7 @@ the insertion point."
     parser))
 
 (defun parse-html (string &key url scripting encoding script-hook (shadow-roots t))
-  "Parse the HTML document in STRING and return the CLAIRN.DOM:DOCUMENT.
+  "Parse the HTML document in STRING and return the CLAIRN/DOM:DOCUMENT.
 SCRIPTING is the scripting flag (it changes how noscript is parsed).
 SHADOW-ROOTS allows declarative shadow roots (<template shadowrootmode>)."
   (parser-document
