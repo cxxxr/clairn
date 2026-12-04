@@ -1,5 +1,5 @@
-;;;; Tests of native elements (src/native-element.lisp, src/browser/native.lisp;
-;;;; docs/gui-engine.md 5.6): elements of the DOM that a Lisp object paints
+;;;; Tests of native elements (src/native-element.lisp, src/browser/native.lisp):
+;;;; elements of the DOM that a Lisp object paints
 ;;;; and that get the events.  Laying out needs fonts: SBCL and the native
 ;;;; program only.
 

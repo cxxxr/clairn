@@ -2,11 +2,11 @@
 # Test Stele's GUI framework (stele/ui/) on its S-expression backend, with
 # clysm: tests/stele/ui/ui.lisp (components, state, commands),
 # tests/stele/ui/pane.lisp (panes, presentations, dialogs...),
-# tests/stele/ui/names.lisp (the names docs/stele/internals.md gives exist)
+# tests/stele/ui/names.lisp (the names of the table of CAPI and CLIM in the guide exist)
 # and the examples of the guide (docs/stele/guide) are compiled ahead of time,
 # and loaded by the REPL image (which compiles every form at run time); the
 # outputs are compared with tests/stele/ui/NAME.expected.  Also checks that
-# docs/stele/reference is up to date (scripts/stele-doc.py --check).
+# every exported symbol has a docstring (scripts/stele-doc.py --check).
 # CLYSM is the clysm command (by default ~/src/clysm/bin/clysm).
 #   scripts/test-stele-ui
 here=$(cd "$(dirname "$0")" && pwd)
@@ -37,12 +37,12 @@ run() {
   name="$1"; shift
   run_files "$name" "$@" "tests/stele/ui/$name.lisp"
 }
-# the names that the table of CAPI and CLIM in docs/stele/internals.md gives for this framework:
-# what is in backquotes in the right column — and in the left one where the
-# right one says "the same" — and is a plain symbol (not a keyword, not T)
+# the names that the tables of CAPI and CLIM (docs/stele/guide/17-capi-and-clim.md) give for this
+# framework: what is in backquotes in the second column — and in the first one where the
+# second one says "同じ" (the same) — and is a plain symbol (not a keyword, not T)
 readme_names() {
-  sed -n '/^### What of CAPI and CLIM is here/,/^### Commands/p' docs/stele/internals.md | grep '^|' | grep -v '^| CAPI\|^| CLIM\|^|---' \
-    | awk -F'|' '{ if ($3 ~ /the same/) print $2 " " $3; else print $3 }' \
+  sed -n '/^## 17.1 CAPI/,/^## 17.3/p' docs/stele/guide/17-capi-and-clim.md | grep '^|' | grep -v '^| CAPI\|^| CLIM\|^|---' \
+    | awk -F'|' '{ if ($3 ~ /同じ/) print $2 " " $3; else print $3 }' \
     | grep -o '`[^`]*`' | tr -d '`' | sed 's#stele/ui:##g' | tr ' /' '\n\n' \
     | grep -x '[a-z*][a-z0-9*-]*[a-z0-9*]' | grep -v -x 'nil' | sort -u
 }
@@ -60,11 +60,11 @@ check pane asdf
 python3 scripts/stele-doc.py --examples build/tests/guide-examples.lisp >/dev/null
 run_files examples $ui/ui.lisp $ui/command.lisp $ui/present.lisp $ui/pane.lisp $ui/dialog.lisp $ui/graphics.lisp \
   $ui/stream.lisp $ui/sexp.lisp tests/stele/ui/examples.lisp build/tests/guide-examples.lisp
-# every exported symbol is documented, and docs/stele/reference is up to date
-if python3 scripts/stele-doc.py --check > build/tests/reference.out; then
-  echo "reference: passed"
+# every exported symbol is documented
+if python3 scripts/stele-doc.py --check > build/tests/docstrings.out; then
+  echo "docstrings: passed"
 else
-  echo "FAIL reference"; cat build/tests/reference.out; status=1
+  echo "FAIL docstrings"; cat build/tests/docstrings.out; status=1
 fi
 run names $ui/ui.lisp $ui/command.lisp $ui/present.lisp $ui/pane.lisp $ui/dialog.lisp $ui/graphics.lisp $ui/stream.lisp \
   $ui/sexp.lisp build/tests/readme-names.lisp

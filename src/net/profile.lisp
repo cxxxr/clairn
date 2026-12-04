@@ -20,7 +20,7 @@
 
 (defvar *profile-directory* nil
   "The directory (a string ending in /) where the profile is kept, or NIL:
-nothing is kept.  The application sets it (docs/architecture.md).")
+nothing is kept.  The application sets it.")
 
 (defun directory-name (string)
   "STRING as the name of a directory (ending in /), or NIL when it is NIL or empty."

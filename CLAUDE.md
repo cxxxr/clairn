@@ -1,6 +1,6 @@
 # Clairn
 
-Common Lisp でフルスクラッチ実装する Web ブラウザ。ゴールと前提は `docs/tech-stack.md`、設計は `docs/architecture.md`。
+Common Lisp でフルスクラッチ実装する Web ブラウザ。ゴールと前提は `docs/tech-stack.md`。
 コアを GUI アプリの描画エンジンとしても使う仕組みが **Stele**(`docs/gui-engine.md`、`docs/desktop-apps.md`、GUI フレームワーク `stele/ui/` のマニュアルは `docs/stele/`)。
 
 ## 動かし方

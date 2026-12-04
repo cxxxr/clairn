@@ -120,7 +120,7 @@
                "clairn-tests/browser/editor-frames" "clairn-tests/browser/scroll-container-at"
                (:feature (:or :sbcl :clysm-native) "clairn-tests/browser/gpu")))
 
-;;; The application (docs/architecture.md): the window with its tabs and
+;;; The application: the window with its tabs and
 ;;; toolbar, on the core above.  Nothing of the core refers to it.  Its files
 ;;; are the package-inferred system clairn-app (clairn-app.asd, app/): the
 ;;; package clairn-app/tabs is app/tabs.lisp.

@@ -1,4 +1,4 @@
-;;;; What the core asks the application (docs/architecture.md).
+;;;; What the core asks the application.
 ;;;;
 ;;;; A BROWSER is one browsing context: its page, history, scrolling, zoom,
 ;;;; selection and input.  It knows nothing of tabs or of a toolbar.  When a

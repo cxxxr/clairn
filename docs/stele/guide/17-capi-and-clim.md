@@ -13,7 +13,7 @@
 | `slider`、`progress-bar`、`toolbar`、`browser-pane`、`output-pane` | 同じ名前 | |
 | `column-layout`、`row-layout`、`grid-layout`、`tab-layout`、`switchable-layout`、`simple-layout`、`pinboard-layout`、`docking-layout` | 同じ名前 | [レイアウト](06-layouts.md) |
 | `:items`、`:print-function`、`:interaction`、`:selection-callback`、`:action-callback`、`:callback-type`、`choice-selected-item(s)` | 同じ | |
-| `:menus`、`:menu-bar`、`menu`、`menu-item`、ニーモニック、accelerator、`:pane-menu` | 同じ（項目は `menu-entry`） | [コマンドとメニュー](07-commands-and-menus.md) |
+| `:menus`、`:menu-bar`、`menu`、ニーモニック、accelerator、`:pane-menu` | 同じ | CAPI の `menu-item` にあたるのは `menu-entry`。[コマンドとメニュー](07-commands-and-menus.md) |
 | `display-dialog`、`exit-dialog`、`abort-dialog`、`popup-confirmer`、`display-message`、`prompt-for-string`、`prompt-for-number`、`prompt-for-confirmation`、`prompt-with-list`、`prompt-for-file`、`prompt-for-color` | 同じ名前（`:continuation` で答えを受け取る） | [ダイアログ](09-dialogs.md) |
 | `gp:draw-line` などのグラフィックスポート、`with-graphics-state`、変換 | `draw-line` など、同じ名前のマクロ | 図形の木。[描画](10-graphics.md) |
 | `:input-model` | `:press-callback`、`:motion-callback`、`:release-callback` | |

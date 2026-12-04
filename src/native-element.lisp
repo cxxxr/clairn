@@ -1,4 +1,4 @@
-;;;; Native elements (docs/gui-engine.md 5.6).
+;;;; Native elements.
 ;;;;
 ;;;; A native element is an element of the DOM (a <div>, a custom tag)
 ;;;; that a Lisp object draws: ATTACH-NATIVE-ELEMENT gives the element the

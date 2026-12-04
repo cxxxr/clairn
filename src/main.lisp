@@ -27,7 +27,7 @@
 
 (defvar *call-command* #'funcall
   "The function that runs a command, called with a function of no arguments:
-the application keeps its profile around it (docs/architecture.md).")
+the application keeps its profile around it.")
 
 (defun load-page* (url &key (width 1280) (height 720))
   "The page at URL for a command: with scripts (run until the page is idle) or without."

@@ -1,5 +1,5 @@
-;;;; Measures the frames of the subject (editor.lisp) without a window
-;;;; (docs/gui-engine.md 8): each operation is done several times as the
+;;;; Measures the frames of the subject (editor.lisp) without a window:
+;;;; each operation is done several times as the
 ;;;; window would send its events, and the time of each stage of its frames
 ;;;; is printed (the median and the slowest of the frames that changed the
 ;;;; page).

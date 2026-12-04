@@ -5,7 +5,7 @@
 # - Mallet (github.com/cxxxr/mallet), with the rules of .mallet.lisp, when
 #   mallet is on PATH; on FILE... only (the pre-commit hook passes the staged
 #   files), else on the whole tree.
-# - the core does not refer to the application (docs/architecture.md):
+# - the core does not refer to the application (CLAUDE.md):
 #   no file of src/ or of tests/ (but tests/app/) names a package clairn-app/...,
 #   the system clairn/app or the directory app/, and no system of clairn.asd
 #   but clairn/app and clairn/app-tests depends on clairn/app.
@@ -37,7 +37,7 @@ done
 hits=$(grep -rn -E 'clairn-app|clairn/app|(^|[^A-Za-z0-9_.-])app/' \
          --include='*.lisp' --include='*.js' src tests | grep -v '^tests/app/')
 if [ -n "$hits" ]; then
-  echo "the core refers to the application (docs/architecture.md):"
+  echo "the core refers to the application (CLAUDE.md):"
   echo "$hits"
   status=1
 fi
@@ -45,7 +45,7 @@ hits=$(awk '/^\(defsystem /{ name = $2 }
             name != "\"clairn/app\"" && name != "\"clairn/app-tests\"" &&
             /"clairn(\/app"|-app\/)/ { print "clairn.asd:" NR ": " name ": " $0 }' clairn.asd)
 if [ -n "$hits" ]; then
-  echo "a system of the core depends on the application (docs/architecture.md):"
+  echo "a system of the core depends on the application (CLAUDE.md):"
   echo "$hits"
   status=1
 fi

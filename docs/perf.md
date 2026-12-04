@@ -35,7 +35,7 @@ scripts/bench-pages --impl sbcl cl-net   # 処理系とページを絞る
 
 ## 2026-12-03 本文を要素の木で描く題材の最も遅いフレーム(ネイティブ版、段階 3)
 
-`docs/gui-engine.md` の段階 3 の残り。`flock /tmp/clairn-native.lock env SDL_VIDEO_DRIVER=offscreen CLAIRN_GPU=1
+GUI エンジンの段階 3 の残り。`flock /tmp/clairn-native.lock env SDL_VIDEO_DRIVER=offscreen CLAIRN_GPU=1
 CLAIRN_BENCH_REPEAT=10 CLAIRN_BENCH_FRAMES=1 [CLAIRN_NATIVE_BODY=1] build/editor-bench`(既定の最適化、RADV)。
 中央値 / 最大(ms、ネイティブ版は 1 ms 単位)。
 
@@ -299,7 +299,7 @@ Lisp で組み立て、SBCL で 1 フレーム(イベントから描き終える
 
 ## 2026-12-02 GUI の題材を GPU で描く(ネイティブ版、段階 3)
 
-`docs/gui-engine.md` の段階 3。`CLAIRN_GPU=1 SDL_VIDEO_DRIVER=offscreen build/editor-bench`(Radeon 8060S、RADV)。
+GUI エンジンの段階 3。`CLAIRN_GPU=1 SDL_VIDEO_DRIVER=offscreen build/editor-bench`(Radeon 8060S、RADV)。
 キャンバスは描かずに記録し(render がほぼ 0 になる)、その記録を GPU でオフスクリーンに描いて描き終えるまで待つ時間が gpu。
 total は gpu を含む。中央値、ms。
 
@@ -319,7 +319,7 @@ total は gpu を含む。中央値、ms。
 
 ## 2026-12-02 GUI の題材: 部分のレイアウト、表示項目の使い回し、合成だけのスクロール(ネイティブ版、段階 2)
 
-`docs/gui-engine.md` の段階 2。測り方は下の段階 0 の項と同じ(`stele/examples/bench.lisp`、中央値、ms)。
+GUI エンジンの段階 2。測り方は下の段階 0 の項と同じ(`stele/examples/bench.lisp`、中央値、ms)。
 
 | 操作 | total | app | style | layout | paint | render | 段階 0 の total |
 |---|---|---|---|---|---|---|---|
@@ -342,7 +342,7 @@ total は gpu を含む。中央値、ms。
 
 ## 2026-12-02 GUI の題材の基準(ネイティブ版、段階 0)
 
-`docs/gui-engine.md` の段階 0。clysm の `ui` で書いた Zed を模した画面(`stele/examples/editor.lisp`:
+GUI エンジンの段階 0。clysm の `ui` で書いた Zed を模した画面(`stele/examples/editor.lisp`:
 5000 項目のツリー、タブ、1 万行の本文、2000 のコマンドを絞り込むパレット)を、clairn-backend で
 ネイティブ版として動かし、ウィンドウなしで操作を送って 1 フレームごとに測る(`stele/examples/bench.lisp`)。
 

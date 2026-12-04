@@ -89,7 +89,7 @@ restyled stay in it until then)."
        (clairn/dom:name-member (element-local-name node) names)))
 
 (defun replaced-element-p (element)
-  (or (clairn/native-element:native-element-p element)  ; (docs/gui-engine.md 5.6)
+  (or (clairn/native-element:native-element-p element)
       (html-element-named element "img" "video" "iframe" "embed" "object" "audio")
       ;; (when scripting is disabled a canvas is its fallback content, as
       ;; Chrome: an ordinary element)

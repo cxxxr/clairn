@@ -1,6 +1,6 @@
 ;;;; Tests of documents built in Lisp (src/browser/document.lisp): shown
 ;;;; without navigating, styled by the sheets of the application, changed
-;;;; in Lisp, with listeners of Lisp (docs/gui-engine.md 5.2).  Laying out
+;;;; in Lisp, with listeners of Lisp.  Laying out
 ;;;; needs fonts: SBCL and the native program only.
 
 (defpackage :clairn-tests/browser/lisp-document

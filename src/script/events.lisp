@@ -686,7 +686,7 @@ handlers that belong to the window follow at once."
 ;;; ---- listeners of Lisp
 ;;;
 ;;; A program that builds the document in Lisp (a GUI drawn by Clairn,
-;;; docs/gui-engine.md) listens to its events with Lisp functions.  They go
+;;; Stele) listens to its events with Lisp functions.  They go
 ;;; through the same dispatch as those of the scripts (capture, target,
 ;;; bubble, default actions), also in a window whose scripts do not run.
 

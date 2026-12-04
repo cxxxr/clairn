@@ -1,5 +1,4 @@
-;;;; The backend of Stele's GUI framework (stele/ui) that Clairn draws
-;;;; (docs/gui-engine.md 5.1).
+;;;; The backend of Stele's GUI framework (stele/ui) that Clairn draws.
 ;;;;
 ;;;; The nodes of the display are the nodes of a document of clairn/dom shown
 ;;;; in a BROWSER (BROWSER-SHOW-DOCUMENT).  Properties follow the rule of the

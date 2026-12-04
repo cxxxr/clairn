@@ -82,7 +82,7 @@ S 式バックエンドでは、ユーザーが答える部分を関数で代わ
 
 ## 15.4 バックエンドを作る
 
-バックエンドは、総称関数のプロトコルを実装したクラスです。必要なメソッドは次のとおりです（説明は [リファレンス](../reference/core.md) にあります）。
+バックエンドは、総称関数のプロトコルを実装したクラスです。必要なメソッドは次のとおりです（説明は `stele/ui/ui.lisp` の docstring にあります）。
 
 - 画面: `make-element-node`、`make-text-node`、`set-node-text`、`set-property`、`remove-property`、`set-listener`、`insert-node`、`remove-node`、`replace-node`、`node-follows-p`、`request-flush`、`resolve-container`
 - エラー: `choose-restart`

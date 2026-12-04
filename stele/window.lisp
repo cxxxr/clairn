@@ -1,5 +1,4 @@
-;;;; An application of clysm's ui drawn by Clairn: its window, its frames
-;;;; (docs/gui-engine.md 5.1, 5.3, 8).
+;;;; An application of clysm's ui drawn by Clairn: its window, its frames.
 ;;;;
 ;;;; An APPLICATION is a BROWSER showing a blank document (styled by the
 ;;;; framework's ui.css and the application's sheets) and the backend that
@@ -593,7 +592,7 @@ entry point, bin/stele build), else NIL (the program mounted itself)."
           `(run-application ,start :application (install-application)
                                 :title ,title :width ,width :height ,height))))
 
-;;; ---- comparing with Chrome (docs/gui-engine.md 8)
+;;; ---- comparing with Chrome
 
 (defun print-rects (&key (application (install-application)) (width 1280) (height 720))
   "Print the border box of every element of the page of APPLICATION, laid

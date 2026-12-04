@@ -1,18 +1,14 @@
 #!/usr/bin/env python3
-"""Generate the reference manual of Stele's GUI framework (stele/ui/) from its source.
+"""Check the documentation of Stele's GUI framework (stele/ui/) in its source.
 
-    scripts/stele-doc.py            write docs/stele/reference/*.md
-    scripts/stele-doc.py --check    fail if an exported symbol has no documentation,
-                                    or if docs/stele/reference is not up to date
+    scripts/stele-doc.py --check    fail if an exported symbol has no documentation
     scripts/stele-doc.py --examples OUT.lisp
                                     write the examples of the guide (docs/stele/guide)
 
 Every symbol that the package STELE/UI exports is documented where it is defined:
 functions, macros, generic functions, variables and classes by their
 docstrings, and the accessors of a class by the comment above their slot (or
-the slot's :documentation).  The reference lists, for each of them, its kind,
-its lambda list, its description and, for classes, the superclasses, the
-initargs with their default values and the accessors.
+the slot's :documentation).
 """
 
 import os
@@ -21,7 +17,6 @@ import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 UI = os.path.join(ROOT, 'stele', 'ui')
-OUT = os.path.join(ROOT, 'docs', 'stele', 'reference')
 
 # the files, in the order of the manual, with their titles
 FILES = [
@@ -199,10 +194,6 @@ def comment_text(lines):
             continue
         out.append(body)
     return ' '.join(x for x in out if x).strip()
-
-
-def strip_package(name):
-    return name.split(':')[-1].lower()
 
 
 # ---------------------------------------------------------------------------
@@ -408,7 +399,7 @@ def exported_symbols():
 
 
 # ---------------------------------------------------------------------------
-# The manual
+# The check
 
 
 FILE_OF = {short: 'stele/ui/' + filename for filename, short, _ in FILES}
@@ -416,11 +407,6 @@ FILE_OF = {short: 'stele/ui/' + filename for filename, short, _ in FILES}
 
 def anchor(name):
     return re.sub(r'[^a-z0-9-]', '', name.replace(' ', '-').replace('*', 'x').replace('&', '').lower())
-
-
-def lisp(name):
-    """A name as it is written in a program: (setf foo) stays, others get stele/ui:."""
-    return name
 
 
 def build():
@@ -434,7 +420,6 @@ def build():
         text, defs = collect(os.path.join(UI, filename), short)
         files.append((filename, short, title, defs))
         all_defs += defs
-    classes = {d.name: d for d in all_defs if d.slots or d.kind in ('Model class', 'Class', 'Structure', 'Condition')}
     for d in all_defs:
         for slot in d.slots:
             for _, reader in slot.readers:
@@ -490,161 +475,7 @@ def build():
                     problems.append('%s: the slot %s (accessor %s) has no comment'
                                     % (d.name, slot.name, ', '.join(r for _, r in slot.readers)))
 
-    def link(name, here=None):
-        name = name.lower()
-        base = name[6:-1] if name.startswith('(setf ') else name
-        if base in owner:
-            short, anc, _ = owner[base]
-            target = ('#' + anc) if short == here else ('%s.md#%s' % (short, anc))
-            return '[`%s`](%s)' % (name, target)
-        return '`%s`' % name
-
-    def initargs_of(d, seen=None):
-        """(initarg default slot owner) of D and its superclasses."""
-        seen = seen or set()
-        out = []
-        for slot in d.slots:
-            for arg in slot.initargs:
-                out.append((arg, slot, d))
-        for s in d.supers:
-            if s in classes and s not in seen:
-                seen.add(s)
-                out += initargs_of(classes[s], seen)
-        return out
-
-    def default_initargs(d):
-        for key, value in d.extra:
-            if key == 'default-initargs':
-                return value
-        return None
-
-    pages = {}
-    for filename, short, title, defs in files:
-        entries = entries_by_file[short]
-        out = ['# %s' % title, '',
-               '*Generated from `stele/ui/%s` by `scripts/stele-doc.py`; do not edit.*' % filename, '']
-        # the sections, with the entries in them
-        sections = []
-        for d in entries:
-            if not sections or sections[-1][0] != d.section:
-                sections.append((d.section, []))
-            sections[-1][1].append(d)
-        if len(sections) > 1 or (sections and sections[0][0]):
-            out.append('**Contents**')
-            out.append('')
-            for name, items in sections:
-                if name:
-                    out.append('- %s: %s' % (name, ', '.join(link(x.name, short) for x in items)))
-                else:
-                    out.append('- %s' % ', '.join(link(x.name, short) for x in items))
-            out.append('')
-        for section, items in sections:
-            if section:
-                out += ['## %s' % section, '']
-            for d in items:
-                out.append('<a id="%s"></a>' % anchor(d.name))
-                out.append('### %s' % d.name)
-                out.append('')
-                out.append('*%s*' % d.kind)
-                out.append('')
-                if d.lambda_list is not None:
-                    if d.kind == 'Command':
-                        out += ['```lisp', '(%s %s)' % (d.name, d.lambda_list[1:-1]) if len(d.lambda_list) > 2 else '(%s)' % d.name, '```', '']
-                    elif d.name.startswith('(setf '):
-                        ll = d.lambda_list[1:-1].split(' ', 1)
-                        out += ['```lisp', '(setf (%s %s) %s)' % (d.name[6:-1], ll[1] if len(ll) > 1 else '', ll[0]), '```', '']
-                    else:
-                        inner = d.lambda_list[1:-1]
-                        out += ['```lisp', ('(%s %s)' % (d.name, inner)) if inner else '(%s)' % d.name, '```', '']
-                if d.value is not None and d.kind in ('Variable', 'State'):
-                    out += ['Initial value: `%s`' % d.value, '']
-                if d.supers:
-                    out += ['Superclasses: %s' % ', '.join(link(s, short) for s in d.supers), '']
-                if d.doc:
-                    out += [format_doc(d.doc), '']
-                for key, value in d.extra:
-                    if key == 'options':
-                        out += ['Options: `%s`' % value, '']
-                    elif key == 'constructor':
-                        out += ['Constructor: `%s`' % value, '']
-                if d.kind in ('Model class', 'Class', 'Condition', 'Structure') or d.slots:
-                    own = [s for s in d.slots if s.initargs or any(r in exported_set for _, r in s.readers)]
-                    if own:
-                        out += ['| Slot | Initargs | Default | Accessors | Description |', '|---|---|---|---|---|']
-                        for s in own:
-                            readers = ', '.join(link(r, short) if r in exported_set else '`%s`' % r
-                                                for _, r in s.readers)
-                            out.append('| %s | %s | %s | %s | %s |' % (
-                                s.name, ', '.join('`%s`' % a for a in s.initargs),
-                                ('`%s`' % source_of(s.initform)) if s.initform is not None else '',
-                                readers, format_doc(s.doc).replace('|', '\\|').replace('\n', ' ')))
-                        out.append('')
-                    inherited = [(arg, owner_d) for arg, slot, owner_d in initargs_of(d) if owner_d is not d]
-                    if inherited:
-                        by_class = {}
-                        for arg, owner_d in inherited:
-                            by_class.setdefault(owner_d.name, []).append(arg)
-                        out.append('Inherited initargs: ' + '; '.join(
-                            '%s from %s' % (', '.join('`%s`' % a for a in args), link(cls, short))
-                            for cls, args in by_class.items()))
-                        out.append('')
-                    di = default_initargs(d)
-                    if di:
-                        out += ['Default initargs: `%s`' % di, '']
-                out.append('')
-        pages[short] = '\n'.join(out).rstrip() + '\n'
-
-    # the index of all symbols
-    index = ['# Reference: index of symbols', '',
-             '*Generated by `scripts/stele-doc.py`; do not edit.*', '',
-             'Every symbol exported by the package `STELE/UI`, with what it is and where it is documented.', '',
-             '| Symbol | Kind | Chapter |', '|---|---|---|']
-    titles = {short: title for _, short, title in FILES}
-    for name in sorted(exported):
-        if name in owner:
-            short, anc, kind = owner[name]
-            index.append('| [`%s`](%s.md#%s) | %s | [%s](%s.md) |' % (name, short, anc, kind, titles[short], short))
-        else:
-            index.append('| `%s` | ? | |' % name)
-    pages['index'] = '\n'.join(index) + '\n'
-    return pages, problems
-
-
-_source_text = {}
-
-
-def source_of(node):
-    return re.sub(r'\s+', ' ', NODE_TEXT[id(node)]) if id(node) in NODE_TEXT else '...'
-
-
-NODE_TEXT = {}
-
-
-PLAIN_WORDS = {'OK', 'CSS', 'DOM', 'SVG', 'URL', 'JSON', 'CAPI', 'CLIM', 'HTML', 'REPL', 'IME',
-               'JSPI', 'CSV', 'JS', 'API'}
-SYMBOL = re.compile(r'(?<![\w`&:*-])([&:]?[A-Z*][A-Z0-9*+]*(?:-[A-Z0-9*+]+)+|[&:]?[A-Z*]{2,}[A-Z0-9*]*)(?![\w`])')
-
-
-def format_doc(doc):
-    """A docstring as Markdown: names in capitals are code in lower case, and
-    the indented lines are a code block."""
-    out = []
-    code = []
-
-    def end_code():
-        if code:
-            out.extend(['', '```lisp'] + code + ['```', ''])
-            del code[:]
-
-    for line in doc.split('\n'):
-        if line.startswith('  ') and line.strip():
-            code.append(SYMBOL.sub(lambda m: m.group(1).lower(), line[2:]))
-        else:
-            end_code()
-            out.append(SYMBOL.sub(lambda m: m.group(1) if m.group(1) in PLAIN_WORDS
-                                  else '`%s`' % m.group(1).lower(), line.strip()))
-    end_code()
-    return re.sub(r'\n{3,}', '\n\n', '\n'.join(out)).strip()
+    return problems
 
 
 def examples(out_path):
@@ -683,43 +514,13 @@ def main():
     if '--examples' in sys.argv:
         examples(sys.argv[sys.argv.index('--examples') + 1])
         return
-    # keep the text of the slot initforms
-    original_collect = collect
-
-    def collect_with_text(path, short):
-        text, defs = original_collect(path, short)
-        for d in defs:
-            for s in d.slots:
-                if s.initform is not None:
-                    NODE_TEXT[id(s.initform)] = text[s.initform.start:s.initform.end]
-        return text, defs
-    globals()['collect'] = collect_with_text
-
-    pages, problems = build()
-    check = '--check' in sys.argv
+    problems = build()
     if problems:
         print('undocumented:')
         for p in problems:
             print('  ' + p)
-        if check:
-            sys.exit(1)
-    if check:
-        stale = []
-        for short, page in pages.items():
-            path = os.path.join(OUT, short + '.md')
-            if not os.path.exists(path) or open(path, encoding='utf-8').read() != page:
-                stale.append(path)
-        if stale:
-            print('not up to date (run scripts/stele-doc.py):', ', '.join(os.path.relpath(p, ROOT) for p in stale))
-            sys.exit(1)
-        print('reference: %d symbols documented, up to date' % len(exported_symbols()))
-        return
-    os.makedirs(OUT, exist_ok=True)
-    for short, page in pages.items():
-        with open(os.path.join(OUT, short + '.md'), 'w', encoding='utf-8') as f:
-            f.write(page)
-    print('wrote %d pages to %s' % (len(pages), os.path.relpath(OUT, ROOT)))
-
+        sys.exit(1)
+    print('%d symbols documented' % len(exported_symbols()))
 
 if __name__ == '__main__':
     main()

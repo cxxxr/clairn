@@ -1,4 +1,4 @@
-;;;; Native elements in the browser (docs/gui-engine.md 5.6; the protocol
+;;;; Native elements in the browser (the protocol
 ;;;; is src/native-element.lisp).
 ;;;;
 ;;;; The page tells the native elements of its document what it does with

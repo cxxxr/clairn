@@ -1,7 +1,7 @@
-;;;; Every name that the table "What of CAPI and CLIM is here" of docs/stele/internals.md
+;;;; Every name that the tables of CAPI and CLIM (docs/stele/guide/17-capi-and-clim.md)
 ;;;; gives for this framework is an exported symbol of the UI package (or a
 ;;;; name of Common Lisp) that names a class, a function, a macro or a variable.  scripts/test-stele-ui takes
-;;;; the names from docs/stele/internals.md (*README-NAMES*) and compares the output with
+;;;; the names from the guide (*README-NAMES*) and compares the output with
 ;;;; names.expected.
 
 (in-package "CL-USER")

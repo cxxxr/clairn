@@ -144,7 +144,7 @@ when it collected."
         (dotimes (i n out) (setf (aref out i) (random 256 state))))))
 
 
-;;; Work in the background (docs/gui-engine.md 5.7): FUNCTION runs on
+;;; Work in the background: FUNCTION runs on
 ;;; another thread of the OS while the window goes on drawing frames.
 ;;; BACKGROUND-RESULT does not wait: (values done-p result error).  An error
 ;;; in FUNCTION gives the result NIL and the error (a condition) as the

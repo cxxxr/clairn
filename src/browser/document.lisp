@@ -1,4 +1,4 @@
-;;;; Documents built in Lisp (docs/gui-engine.md 5.2).
+;;;; Documents built in Lisp.
 ;;;;
 ;;;; A program that draws its own screen with Clairn (a GUI) does not
 ;;;; navigate: it builds a document with clairn/dom, shows it in a BROWSER

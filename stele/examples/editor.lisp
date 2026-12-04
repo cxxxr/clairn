@@ -1,4 +1,4 @@
-;;;; The subject of the measurements of the GUI engine (docs/gui-engine.md 8):
+;;;; The subject of the measurements of the GUI engine:
 ;;;; a screen in the manner of Zed, written with clysm's ui.  A tree of 5000
 ;;;; files, tabs, a body of 10,000 lines and a command palette that filters
 ;;;; 2000 commands.  The operations measured: typing a character in the
@@ -8,8 +8,8 @@
 ;;;; Each line and each folder is a model: typing a character changes the
 ;;;; text of one line, which renders only the component of that line.
 ;;;;
-;;;; With CLAIRN_NATIVE_BODY=1, the body is one native element of Clairn
-;;;; (docs/gui-engine.md 5.6, stage 4): a Lisp object draws the lines that
+;;;; With CLAIRN_NATIVE_BODY=1, the body is one native element of Clairn:
+;;;; a Lisp object draws the lines that
 ;;;; are shown, scrolls and takes the keys itself; the page has no element
 ;;;; for each line.
 ;;;;
@@ -98,8 +98,8 @@
 that the window goes on drawing frames meanwhile).")
 
 (defun search-body (text)
-  "Count the lines that have TEXT, on another thread (docs/gui-engine.md
-5.7): the window goes on with its frames, and *SEARCH* gets the number."
+  "Count the lines that have TEXT, on another thread:
+the window goes on with its frames, and *SEARCH* gets the number."
   (let* ((lines (map 'list #'line-text *lines*))    ; (the texts now)
          (handle (clairn/platform:run-in-background
                   (lambda ()

@@ -1,6 +1,6 @@
 ;;;; The menus of an application of clysm's ui drawn by Clairn: a menu bar
 ;;;; at the top of the main window and menus in popup windows of the system
-;;;; (docs/desktop-apps.md, docs/gui-engine.md 5.9).
+;;;; (docs/desktop-apps.md).
 ;;;;
 ;;;; As GTK and Electron do on Linux (GNOME has no menu bar of its own for
 ;;;; the applications): the menu bar is in the window, at its top, and a

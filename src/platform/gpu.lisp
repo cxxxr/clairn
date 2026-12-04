@@ -1,5 +1,4 @@
-;;;; Drawing with the GPU (SDL3's GPU API: Vulkan, Metal, Direct3D 12),
-;;;; docs/gui-engine.md 5.5.
+;;;; Drawing with the GPU (SDL3's GPU API: Vulkan, Metal, Direct3D 12).
 ;;;;
 ;;;; A canvas that records (CANVAS-RECORDING, see sbcl-canvas.lisp) keeps
 ;;;; what is drawn on it as a list of operations.  GPU-RENDER-RECORDING

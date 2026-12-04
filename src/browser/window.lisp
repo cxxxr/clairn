@@ -1,5 +1,4 @@
-;;;; A browsing context: the page, scrolling, links and history
-;;;; (docs/architecture.md).
+;;;; A browsing context: the page, scrolling, links and history.
 ;;;;
 ;;;; This file knows nothing of the platform nor of the application:
 ;;;; BROWSER-PAGE-EVENT takes events (lists such as (:wheel dx dy) or

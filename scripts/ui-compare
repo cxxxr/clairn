@@ -1,6 +1,6 @@
 #!/bin/sh
 # Compare a program of clysm's ui drawn by Clairn with the same program in
-# Chrome on clysm's DOM backend (docs/gui-engine.md 8): the border box of
+# Chrome on clysm's DOM backend: the border box of
 # every element, as scripts/layout-diff does for pages.
 #   scripts/ui-compare [-v] CSS-FILES FILE...
 # CSS-FILES: the style sheets of the program ("" for none).  Builds

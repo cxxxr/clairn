@@ -2,10 +2,7 @@
 
 Stele の GUI フレームワーク（`stele/ui/`、パッケージ `STELE/UI`。もとは clysm の `ui`）は、Common Lisp で書いたプログラムを clysm で WebAssembly にコンパイルして、ブラウザやデスクトップ（Electron、または Clairn で描くネイティブの実行ファイル）で動く GUI アプリケーションにするためのフレームワークです。LispWorks の CAPI と、McCLIM（CLIM）を参考にしています。
 
-このマニュアルは2部に分かれています。
-
-- **ユーザーガイド**（日本語）: 概念と使い方を、動く例とともに順に説明します。
-- **リファレンス**（英語）: 公開しているすべての関数・マクロ・クラス・変数の説明です。ソースの docstring から生成しています。
+このマニュアルは、概念と使い方を動く例とともに順に説明するユーザーガイドです。公開しているすべての関数・マクロ・クラス・変数の説明は、ソース（`stele/ui/`）の docstring にあります。
 
 ## ユーザーガイド
 
@@ -28,23 +25,8 @@ Stele の GUI フレームワーク（`stele/ui/`、パッケージ `STELE/UI`�
 17. [付録: CAPI・CLIM との対応](guide/17-capi-and-clim.md)
 18. [ネイティブのデスクトップアプリケーション（Stele）](guide/18-native.md) — ブラウザも Electron もない実行ファイルにする
 
-## リファレンス
-
-- [シンボル索引](reference/index.md) — すべての公開シンボル
-- [Markup, components and state](reference/core.md)
-- [Commands and menu items](reference/commands.md)
-- [Panes, layouts, menus and interfaces](reference/panes.md)
-- [Presentations and popup menus](reference/presentations.md)
-- [Dialogs, files and the clipboard](reference/dialogs.md)
-- [Drawing and graphs](reference/graphics.md)
-- [Stream panes and the interactor](reference/streams.md)
-- [The DOM backend](reference/dom.md)
-- [The desktop backend](reference/desktop.md)
-- [The S-expression backend](reference/sexp.md)
-
 ## このマニュアルについて
 
 - ガイドの例のうち `;;; example:` で始まるものは、`scripts/test-stele-ui` で実際にコンパイルして実行し、表示される内容を `tests/stele/ui/examples.expected` と照合しています。
-- リファレンスは `scripts/stele-doc.py` で生成します。ソースの docstring を変えたら再生成してください。`scripts/test-stele-ui` は、公開シンボルに説明のないものがあるときと、リファレンスが古いときに失敗します。
-- フレームワークの作り（英語）は [internals.md](internals.md) にあります。
+- `scripts/test-stele-ui` は、公開シンボルに docstring のないものがあるときに失敗します。
 - パスは Clairn のリポジトリのルートからのものです。clysm は `~/src/clysm` にあるものとし、ほかの場所なら環境変数 `CLYSM` にその `bin/clysm` を設定します。

@@ -1,5 +1,5 @@
-;;;; clairn-app.asd — the files of Clairn's browser application (app/,
-;;;; docs/architecture.md), one package for each file (docs/packages.md): the
+;;;; clairn-app.asd — the files of Clairn's browser application (app/),
+;;;; one package for each file (docs/packages.md): the
 ;;;; system of the package clairn-app/tabs is app/tabs.lisp.  The system
 ;;;; clairn/app (clairn.asd) depends on them; load that one.
 

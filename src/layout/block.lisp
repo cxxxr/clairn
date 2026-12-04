@@ -1591,7 +1591,7 @@ value is the changes of their states."
            (remf (clairn/dom:node-plist element) :reveal-caret)
            (scroll-text-area field value index)))))
 
-;;; ---- laying out only the parts that changed (docs/gui-engine.md, stage 2)
+;;; ---- laying out only the parts that changed
 ;;;
 ;;; When what changed in the document since its layout is in a few blocks
 ;;; (the text of a line, the children of an element), the boxes of the

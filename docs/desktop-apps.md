@@ -15,7 +15,7 @@ clysm のネイティブ版を使う)、実行時にブラウザも Electron も
 
 使い方の説明は [Stele のマニュアル](stele/README.md)。ネイティブのアプリは
 [18 章 ネイティブのデスクトップアプリケーション](stele/guide/18-native.md)。何もないマシンで使えるようにする手順は
-[stele-setup.md](stele-setup.md)。設計と測った数字は [gui-engine.md](gui-engine.md)。
+[stele-setup.md](stele-setup.md)。ゴールと決めた理由は [gui-engine.md](gui-engine.md)、測った数字は [perf.md](perf.md)。
 
 ## まず見る例
 
@@ -69,8 +69,6 @@ scripts/ui-sbcl "Windows" stele/examples/windows.css stele/examples/windows.lisp
 scripts/ui-build build/windows "Windows" stele/examples/windows.css stele/examples/windows.lisp
 ```
 
-設計は [gui-engine.md](gui-engine.md) の 5.10。
-
 ## メニュー
 
 `(stele/ui:install-commands stele/ui:*backend*)` で、主のウィンドウの上端にメニューバーが付く(GNOME の GTK のアプリと同じ形)。
@@ -98,8 +96,6 @@ scripts/ui-build build/windows "Windows" stele/examples/windows.css stele/exampl
 scripts/ui-sbcl "Menus" stele/examples/menus.css stele/examples/menus.lisp
 scripts/ui-build build/menus "Menus" stele/examples/menus.css stele/examples/menus.lisp
 ```
-
-設計は [gui-engine.md](gui-engine.md) の 5.11。
 
 ## 環境変数
 
@@ -129,7 +125,7 @@ SDL のウィンドウは IME の変換中の文字(preedit)を自分で描き(S
   (inputType `insertCompositionText`、isComposing true)、確定で compositionend が出る(`src/script/composition.lisp`)。
   空の preedit と Escape は取り消し(元に戻す)、ほかを押すとそのまま確定する。変換中のキーは IME のもので、ページには行かない。
 - フォーカスのある入力欄のキャレットを `SDL_SetTextInputArea` で知らせ、候補がそこに出る。
-- ネイティブ要素には `(:text-editing ...)` がそのまま渡る(自分で描く。docs/gui-engine.md 5.6)。
+- ネイティブ要素には `(:text-editing ...)` がそのまま渡る(自分で描く)。
 - 確かめ方: `CLAIRN_WINDOW_TEST` の `preedit START LENGTH [STRING]` が `SDL_EVENT_TEXT_EDITING` を合成する。
   Wayland では SDL がコンポジタに入力の位置を送るたびにコンポジタの持つ preedit(合成したものは知らないので空)が
   送り返されて取り消されるので、合成したイベントで確かめるときは `SDL_VIDEO_DRIVER=x11` にする
