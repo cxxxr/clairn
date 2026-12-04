@@ -230,7 +230,8 @@ Clairn のコアを、ブラウザとしてだけでなく、**ネイティブ�
   `(:wheel dx dy x y)`、`(:key name ctrl alt shift)`、`(:text string)`、`(:text-editing string start length)`、
   `(:focus)`、`(:blur)` で、x と y は内容の箱の座標。
   当たり判定はページと同じ(上に重なる要素があればそちらに行く)。押すとキーのフォーカスを得て(`native-focused-element`)、
-  ほかを押すと失う。押しているあいだの移動と離すのは、外に出てもその要素に行く。
+  ほかを押すと失う。プログラムからは `(setf native-focused-element)` で与える(Stele では要素への `node-call` の
+  `"focus"`、`"blur"`)。与えると要素の外の DOM のフォーカスは外れ、DOM のフォーカスが外に移るとオブジェクトに `(:blur)` が行く。押しているあいだの移動と離すのは、外に出てもその要素に行く。
 - IME の変換中の文字(preedit)は `(:text-editing string start length)` で来る。オブジェクトが自分で描く(`""` は
   変換中の文字がなくなった。取り消しも同じ)。`start` から `length` 文字が変換中の文節(-1 はない)。確定した文字は
   そのあとに `(:text string)` で来る。`native-caret-rect`(内容の箱の座標の `(x y w h)`)を定義すると、

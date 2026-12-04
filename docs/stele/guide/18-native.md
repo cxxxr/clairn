@@ -316,6 +316,26 @@ Clairn は Chrome と同じ結果になるように作られていますが、CS
 | `native-size-changed (element)` | 中身の大きさが変わったことを知らせる |
 | `native-font (families size &key weight italic)` | フォント。幅は `clairn.platform:text-width`、`font-ascent`、`font-descent` |
 
+要素は押されるとキーのフォーカスを得て、`(:focus)` を受け取ります。プログラムからフォーカスを与えるには、要素に `node-call` で `"focus"` を呼びます（`"blur"` で外します）。ウィンドウが開いたときに本文にキーを向けるなら、`:on-mount` の中で呼びます。フォーカスを得ると、それまでフォーカスがあった入力欄などはフォーカスを失います。反対に、入力欄にフォーカスが移ると、ネイティブ要素は `(:blur)` を受け取ります。
+
+```lisp
+(defun mounted (node)
+  (clairn.native-element:attach-native-element node (make-view :element node))
+  (node-call *backend* node "focus"))
+```
+
+Stele の外から（Clairn のブラウザを直接使うとき）は `(setf (clairn.browser:native-focused-element browser) element)` です（`nil` で外します）。
+
+ネイティブ要素のパッケージ `clairn.native-element` と `clairn.platform`（`run-in-background`、`text-width` など）は Clairn のシステムにあり、`stele` には入っていません。これらを使うプロジェクトは、`.asd` の依存に `"clairn/native-element"` も書きます。
+
+```lisp
+(defsystem "notes"
+  :depends-on ("stele" "clairn/native-element")
+  ...)
+```
+
+`"stele"` だけだと、`stele run` では動いても（先に Clairn を読むため）、REPL からプロジェクトを先に読むときや、プロジェクトのテストのシステムでは `Package CLAIRN.NATIVE-ELEMENT does not exist` になります。`"clairn/native-element"` はブラウザ全体ではなく、DOM、CSS、プラットフォームの層だけを読みます。`stele build` も、Clairn のシステムのあとにプロジェクトを読むので、この依存のまま作れます。
+
 使った例は Clairn の `stele/examples/editor.lisp`（`CLAIRN_NATIVE_BODY=1` のとき本文をこの方法で描きます）です。同じエディタで、要素で描く本文とネイティブ要素の本文を比べると、最初のフレームが 595 ms から 14 ms に、1文字の入力が 4 ms から 1 ms になりました。
 
 ネイティブ要素や `run-in-background` を使うと、そのプログラムは Clairn でしか動きません（ブラウザや Electron では、これらのパッケージがありません）。

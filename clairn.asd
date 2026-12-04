@@ -386,4 +386,5 @@
                (:file "windows")
                (:file "desktop")
                (:file "drag")
-               (:file "menus")))
+               (:file "menus")
+               (:file "native")))

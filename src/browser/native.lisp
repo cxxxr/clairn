@@ -8,7 +8,8 @@
 ;;;; before the page does anything with them.
 ;;;;
 ;;;; A native element gets the focus of the keys when it is pressed, and
-;;;; loses it when something else is.  While a button pressed on it is held,
+;;;; loses it when something else is; a program gives it with
+;;;; (SETF NATIVE-FOCUSED-ELEMENT).  While a button pressed on it is held,
 ;;;; the moves of the pointer and the release go to it wherever the pointer is.
 
 (in-package :clairn.browser)
@@ -66,8 +67,13 @@ content box of ELEMENT."
                              (clairn.layout:box-border-top box) (clairn.layout:box-padding-top box))
                           'double-float))))))
 
+(defun send-native-event (element event)
+  (clairn.native-element:native-event (clairn.native-element:native-object element) event))
+
 (defun native-focused-element (browser)
-  "The native element of the page of BROWSER that has the focus of the keys, or NIL."
+  "The native element of the page of BROWSER that has the focus of the keys, or NIL.
+An element of the page focused since outside of it (a field that a script
+focused) takes the focus from it: its object then gets (:blur)."
   (let* ((page (browser-page browser))
          (element (and page (getf (page-data page) :native-focus))))
     (if (and element (clairn.dom:connected-p element)
@@ -79,13 +85,21 @@ content box of ELEMENT."
                (or (null focused) (eq (native-element-at focused) element))))
         element
         (progn (when page (remf (page-data page) :native-focus))
+               ;; (its object hears that the keys stopped coming to it)
+               (when (and element (clairn.native-element:native-element-p element))
+                 (send-native-event element (list :blur)))
                nil))))
 
-(defun send-native-event (element event)
-  (clairn.native-element:native-event (clairn.native-element:native-object element) event))
-
 (defun set-native-focus (browser element)
-  "Give the focus of the keys to the native ELEMENT (NIL: to none)."
+  "Give the focus of the keys to the native ELEMENT (NIL: to none).  The
+element of the page focused outside of ELEMENT (a field) loses its focus,
+as it does when something that cannot be focused is pressed: the keys
+are ELEMENT's."
+  (let ((window (and element (browser-page browser) (browser-window-of-page browser))))
+    (when window
+      (let ((focused (clairn.script:focused-element window)))
+        (when (and focused (not (eq (native-element-at focused) element)))
+          (clairn.script:blur-focused window)))))
   (let ((page (browser-page browser))
         (old (native-focused-element browser)))
     (unless (eq old element)
@@ -95,6 +109,21 @@ content box of ELEMENT."
             (remf (page-data page) :native-focus)))
       (when old (send-native-event old (list :blur)))
       (when element (send-native-event element (list :focus))))))
+
+(defun (setf native-focused-element) (element browser)
+  "Give the focus of the keys to the native ELEMENT, an element of the
+document of the page of BROWSER (NIL: to none): the keys and the text then
+go to its object, which gets (:focus) (and the one that had it (:blur)),
+as when it is pressed.  An element of the page that had the focus outside
+of ELEMENT loses it.  ELEMENT."
+  (when element
+    (unless (and (clairn.native-element:native-element-p element)
+                 (browser-page browser)
+                 (eq (clairn.dom:node-document element) (page-document (browser-page browser)))
+                 (clairn.dom:connected-p element))
+      (error "~S is not a native element of the page of ~S" element browser)))
+  (set-native-focus browser element)
+  element)
 
 (defun native-page-event (browser event)
   "Give EVENT (positions of the view) to the native element it is for, if

@@ -225,6 +225,45 @@
     (browser-event browser (list :text "z"))
     (is-equal "z" (clairn.script:control-value (by-id browser "field")))))
 
+(deftest native-element-focused-by-the-program
+  ;; ((setf native-focused-element): as a press, without one; the field
+  ;; focused before loses the focus, and the keys are the object's)
+  (let* ((browser (native-browser *sheet* "<div id=n></div><div id=m></div><input id=field>"))
+         (element (by-id browser "n"))
+         (other (by-id browser "m"))
+         (swatch (make-swatch :take t))
+         (swatch-2 (make-swatch :take t))
+         (window (browser-window-of-page browser))
+         (blurs 0))
+    (attach-native-element element swatch)
+    (attach-native-element other swatch-2)
+    (browser-settle browser)
+    (clairn.script:focus-element window (by-id browser "field"))
+    (clairn.script:add-lisp-listener window (by-id browser "field") "blur"
+                                     (lambda (event) (declare (ignore event)) (incf blurs)))
+    (is (eq element (setf (native-focused-element browser) element)))
+    (is (eq element (native-focused-element browser)))
+    (is (null (clairn.script:focused-element window)))
+    (is-equal 1 blurs)
+    (browser-event browser (list :text "a"))
+    (is-equal '((:text "a") (:focus)) (swatch-events swatch))
+    (is-equal "" (clairn.script:control-value (by-id browser "field")))
+    ;; (again: nothing happens)
+    (setf (native-focused-element browser) element)
+    (is-equal '((:text "a") (:focus)) (swatch-events swatch))
+    ;; to another
+    (setf (native-focused-element browser) other)
+    (is (eq other (native-focused-element browser)))
+    (is-equal '(:blur) (first (swatch-events swatch)))
+    (is-equal '((:focus)) (swatch-events swatch-2))
+    ;; to none
+    (is (null (setf (native-focused-element browser) nil)))
+    (is (null (native-focused-element browser)))
+    (is-equal '(:blur) (first (swatch-events swatch-2)))
+    ;; (only a native element of the page)
+    (is (handler-case (progn (setf (native-focused-element browser) (by-id browser "field")) nil)
+          (error () t)))))
+
 #-(and clysm (not clysm-native))
 (deftest native-element-events-not-taken-go-on
   ;; (an object that does not take an event: the page gets it, its
