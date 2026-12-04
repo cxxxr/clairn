@@ -1750,7 +1750,7 @@ that follows a redirect of STATUS of a request of METHOD: GET without a
 body after a 303 (but of HEAD), and after a 301 or 302 of a POST."
   (if (or (and (= status 303) (not (member method '("GET" "HEAD") :test #'string=)))
           (and (member status '(301 302)) (string= method "POST")))
-      (values "GET" nil (remove "Content-Type" headers :key #'car :test #'string-equal))
+      (values "GET" nil (remove "Content-Type" headers :key #'car :test #'ascii-equal))
       (values method body headers)))
 
 (defun fetch-frame-document (element parent generation url-string method body headers request
@@ -1783,7 +1783,7 @@ answers it, and the reserved client goes when the origin changes."
          (with-window (parent)
            (let* ((location (and manual (member status '(301 302 303 307 308))
                                  (cdr (assoc "location" response-headers
-                                             :test #'string-equal))))
+                                             :test #'ascii-equal))))
                   (next (and location url (< redirects 20)
                              (handler-case (clairn/url:parse-url location url)
                                (error () nil)))))
