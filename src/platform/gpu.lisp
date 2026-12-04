@@ -159,6 +159,7 @@ p1 4, p2 4.")
   (white nil)                           ; a 1x1 texture for the binding not used
   (stops nil)                           ; the gradient stops of a frame (RGBA32F)
   (images (make-hash-table :test 'eq)) ; image -> texture
+  (title-bars '())                      ; (width height texture) of GPU-RENDER-RECORDING, newest first
   (vertex-buffer nil) (vertex-capacity 0)
   ;; kept from frame to frame: the floats of the quads, the gradient stops,
   ;; the transfer buffers of the vertices and of the texture uploads (with
@@ -1034,14 +1035,48 @@ kept for the next frames that draw the same.)"
             do (build-entry fb entry)))
     fb))
 
-(defun gpu-render-recording (recording texture width height &key (gpu *gpu*) command-buffer)
+(defun fb-title-bar (fb canvas)
+  "Draw the software CANVAS above the canvas of FB (at negative y, as
+high as it is): the title bar of a window (sbcl-window.lisp).  Its pixels
+go to a texture of its size, kept for the next frames (the last few sizes)."
+  (let* ((gpu (fb-gpu fb))
+         (w (canvas-width canvas)) (h (canvas-height canvas))
+         (kept (find-if (lambda (entry) (and (= (first entry) w) (= (second entry) h)))
+                        (gpu-title-bars gpu)))
+         (texture (if kept
+                      (third kept)
+                      (make-gpu-texture (gpu-device gpu) 4 w h)))
+         (pixels (canvas-pixels canvas))
+         (octets (make-array (* 4 w h) :element-type '(unsigned-byte 8))))
+    (declare (type (simple-array (unsigned-byte 32) (*)) pixels))
+    (setf (gpu-title-bars gpu)
+          (cons (or kept (list w h texture)) (remove kept (gpu-title-bars gpu))))
+    (when (> (length (gpu-title-bars gpu)) 4)
+      (push (third (car (last (gpu-title-bars gpu)))) (fb-temporary fb))
+      (setf (gpu-title-bars gpu) (butlast (gpu-title-bars gpu))))
+    (dotimes (i (* w h))
+      (let ((p (aref pixels i)))
+        (setf (aref octets (* 4 i)) (ldb (byte 8 16) p)
+              (aref octets (+ 1 (* 4 i))) (ldb (byte 8 8) p)
+              (aref octets (+ 2 (* 4 i))) (ldb (byte 8 0) p)
+              (aref octets (+ 3 (* 4 i))) 255)))
+    (push (list texture 0 0 w h octets) (fb-uploads fb))
+    (fb-put-quad fb (vector 0 (- h) w 0) texture 0 (- h) w 0 0 0 1 1 0 0 0 1 3)))
+
+(defun gpu-render-recording (recording texture width height &key (gpu *gpu*) command-buffer
+                                                                    title-bar)
   "Draw RECORDING on TEXTURE (WIDTH x HEIGHT, of the format of the
 pipeline).  With COMMAND-BUFFER, the commands go to it (submitted by the
-caller); else to one submitted here."
+caller); else to one submitted here.  TITLE-BAR: a software canvas as
+wide, drawn above the canvas of RECORDING, which is then drawn that many
+px down a texture that much taller (the title bar of a window,
+sbcl-window.lisp)."
   (let* ((device (gpu-device gpu))
          (fb (build-recording gpu recording width height))
+         (top (if title-bar (canvas-height title-bar) 0))
          (cmd (or command-buffer
                   (cffi:foreign-funcall "SDL_AcquireGPUCommandBuffer" :pointer device :pointer))))
+    (when title-bar (fb-title-bar fb title-bar))
     ;; uploads: the new glyphs, the images, the gradient stops, the vertices
     (let ((copy (cffi:foreign-funcall "SDL_BeginGPUCopyPass" :pointer cmd :pointer)))
       (let ((uploads (fb-uploads fb)))
@@ -1066,8 +1101,8 @@ caller); else to one submitted here."
       (gpu-render-pass gpu cmd (svref pass 0) (svref pass 3) (svref pass 4)
                        (svref pass 1) (svref pass 2) (svref pass 5) (plusp (fb-fill fb))
                        nil :cycle t))
-    (gpu-render-pass gpu cmd texture width height 0 0 (fb-batches fb) (plusp (fb-fill fb))
-                     (or (recording-clear recording) #xFFFFFF))
+    (gpu-render-pass gpu cmd texture width (+ height top) 0 (- top) (fb-batches fb)
+                     (plusp (fb-fill fb)) (or (recording-clear recording) #xFFFFFF))
     (unless command-buffer
       (cffi:foreign-funcall "SDL_SubmitGPUCommandBuffer" :pointer cmd :uint8))
     ;; (the textures of this frame only: released once the GPU is done)
@@ -1187,9 +1222,10 @@ GPU's.)"
 (to measure what a frame costs)."
   (gpu-wait-fence (gpu-submit-offscreen recording width height :gpu gpu) :gpu gpu))
 
-(defun gpu-render-to-canvas (recording canvas &key (gpu *gpu*))
+(defun gpu-render-to-canvas (recording canvas &key (gpu *gpu*) title-bar)
   "Draw RECORDING with the GPU and put the pixels on the software CANVAS
-(its size): how the GPU drew it, to compare."
+(its size; with TITLE-BAR, GPU-RENDER-RECORDING, RECORDING is below it):
+how the GPU drew it, to compare."
   (let ((device (gpu-device gpu))
          (width (canvas-width canvas)) (height (canvas-height canvas)))
     (let* ((texture (gpu-offscreen-texture gpu width height))
@@ -1201,7 +1237,9 @@ GPU's.)"
                              (cffi:mem-ref info :uint32 8) 0)
                        (cffi:foreign-funcall "SDL_CreateGPUTransferBuffer" :pointer device
                                                                            :pointer info :pointer))))
-      (gpu-render-recording recording texture width height :gpu gpu :command-buffer cmd)
+      (gpu-render-recording recording texture width
+                            (- height (if title-bar (canvas-height title-bar) 0))
+                            :gpu gpu :command-buffer cmd :title-bar title-bar)
       (let ((copy (cffi:foreign-funcall "SDL_BeginGPUCopyPass" :pointer cmd :pointer)))
         (cffi:with-foreign-objects ((region :uint8 40) (destination :uint8 24))
           (dotimes (i 40) (setf (cffi:mem-aref region :uint8 i) 0))
@@ -1237,9 +1275,9 @@ can be made."
   (and (equal (getenv "CLAIRN_GPU") "1")
        (gpu-available-p)))
 
-(defun gpu-present-recording (window recording width height)
-  "Draw RECORDING (of a canvas WIDTH x HEIGHT) on the swapchain of WINDOW
-and show it."
+(defun gpu-present-recording (window recording width height &key title-bar)
+  "Draw RECORDING (of a canvas WIDTH x HEIGHT) on the swapchain of WINDOW,
+below TITLE-BAR (GPU-RENDER-RECORDING), and show it."
   (let* ((gpu (make-gpu window))
          (device (gpu-device gpu))
          (cmd (cffi:foreign-funcall "SDL_AcquireGPUCommandBuffer" :pointer device :pointer)))
@@ -1253,5 +1291,6 @@ and show it."
           (setf (gethash (cffi:pointer-address target) *gpu-target-formats*)
                 (cffi:foreign-funcall "SDL_GetGPUSwapchainTextureFormat" :pointer device
                                                                          :pointer window :uint32))
-          (gpu-render-recording recording target width height :gpu gpu :command-buffer cmd))))
+          (gpu-render-recording recording target width height :gpu gpu :command-buffer cmd
+                                                                :title-bar title-bar))))
     (cffi:foreign-funcall "SDL_SubmitGPUCommandBuffer" :pointer cmd :uint8)))

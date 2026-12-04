@@ -85,6 +85,11 @@ Clairn のコアを、ブラウザとしてだけでなく、**ネイティブ�
   (GTK や Linux の Electron と同じ。dbusmenu や NSMenu は使わない)。
 - **メニューの向きはこちらで変える。** SDL 3.4 の Wayland の xdg_positioner は SLIDE だけで FLIP がなく、X11 も画面の中へずらすだけなので、
   ずらされたことを見て置き直す。
+- **GNOME の Wayland ではタイトルバーをこちらで描く**(`src/platform/window-frame.lisp`)。mutter は枠を描かず、SDL は libdecor に描かせるが、
+  libdecor の GTK のプラグインは端をドラッグする間、提案された大きさごとに枠と影を描き直し(数 ms〜10 ms)、
+  SDL はそれを片づけるまでイベントを返さないので、ドラッグの間ウィンドウが大きさを知れない(#310)。ウィンドウは枠なしにして、
+  タイトルバー(題とボタン)を中身の上に描き、移動とリサイズは SDL のヒットテストでコンポジタに任せる。
+  ハンドラのキャンバスとイベントの座標は中身のもの。環境変数 `CLAIRN_WINDOW_FRAME=own|system` で選び直せる。
 - **配布物にシステムのライブラリを入れない。** AppImage の excludelist と同じ考えで、glibc、GL、Vulkan、X11、Wayland、fontconfig、FreeType、
   HarfBuzz などは走らせる側のものを使う。プログラムとライブラリは作った機械の glibc 以降を要る。
 
