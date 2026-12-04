@@ -5869,15 +5869,19 @@
       t.finished.reject(error);
       cleanUp(t);
     };
-    const fireNavError = (nav, error) => {
+    // (OURS: the browser made ERROR (an abort), not a script: as Chrome,
+    // its place is the document)
+    const fireNavError = (nav, error, ours) => {
       let info = ["", "", 0, 0];
-      try { info = $host.navErrorInfo(error); } catch (e) { }
+      if (ours) info = [String(error), String(G.location.href), 0, 0];
+      else try { info = $host.navErrorInfo(error); } catch (e) { }
       const ev = new G.ErrorEvent("navigateerror", { error, message: info[0], filename: info[1], lineno: info[2], colno: info[3] });
       $host.navDispatch(nav, ev);
     };
     const abortOngoing = (nav, error) => {
       const event = ongoingEvent;
       if (!event) return;
+      const ours = !error;
       error = error || new DOMException("Navigation was aborted", "AbortError");
       ongoingEvent = null;
       const controller = ongoingController;
@@ -5885,7 +5889,7 @@
       if (isDispatching(event)) $host.navCancel(event);
       controller.abort(error);
       finishEvent(event, false);
-      fireNavError(nav, error);
+      fireNavError(nav, error, ours);
       if (ongoingTracker) rejectFinished(ongoingTracker, error);
       if (transition) { transition._finishedDeferred.reject(error); transition = null; }
     };
@@ -6179,7 +6183,7 @@
       $host.navStopLoad();
       const error = new DOMException("Navigation was aborted", "AbortError");
       pending.controller.abort(error);
-      fireNavError(theNav(), error);
+      fireNavError(theNav(), error, true);
       if (pending.tracker) rejectFinished(pending.tracker, error);
     };
     // the current entry changed within the document: the promise of the
