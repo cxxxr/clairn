@@ -1,0 +1,12 @@
+#!/bin/sh
+# Review changes by the rules of REVIEW.md, with Claude Code
+# (.claude/skills/review-rules/SKILL.md), without an interactive session.
+#   scripts/review              the changes in the working tree (or HEAD when there are none)
+#   scripts/review COMMIT       a commit
+#   scripts/review A..B         a range of commits, or a branch (compared with main)
+#   scripts/review 123          a pull request
+# The review is printed; nothing is changed.
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$(dirname "$here")" || exit 1
+exec claude -p "/review-rules $*" \
+  --allowedTools "Read,Grep,Glob,Bash(git diff *),Bash(git show *),Bash(git log *),Bash(git status *),Bash(gh pr diff *),Bash(gh pr view *)"
