@@ -229,6 +229,9 @@ Clairn のコアを、ブラウザとしてだけでなく、**ネイティブ�
   形は `(:mouse-down x y button count ctrl shift alt meta)`、`(:mouse-up x y button ctrl shift alt meta)`、`(:mouse-move x y)`、
   `(:wheel dx dy x y)`、`(:key name ctrl alt shift)`、`(:text string)`、`(:text-editing string start length)`、
   `(:focus)`、`(:blur)` で、x と y は内容の箱の座標。
+  `:key` の名前は、文字を打つキーなら Shift を当てない文字(`:A`、`:|1|`、`:|,|`、`:/`。Shift+`,` は `:|,|` と shift が真)、
+  ほかは `:return`、`:escape`、`:left`、`:page-up`、`:f1`〜`:f12` など。英字はいつも `:key` で来る(打った `:text` も来る)。
+  数字と記号は Ctrl か Alt を押しているときだけ `:key` で来て、ほかは `:text` だけ。
   当たり判定はページと同じ(上に重なる要素があればそちらに行く)。押すとキーのフォーカスを得て(`native-focused-element`)、
   ほかを押すと失う。押しているあいだの移動と離すのは、外に出てもその要素に行く。
 - IME の変換中の文字(preedit)は `(:text-editing string start length)` で来る。オブジェクトが自分で描く(`""` は

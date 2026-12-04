@@ -73,7 +73,14 @@ input method shows its candidates there.")
   (:mouse-move x y)          the pointer moved over the element (or anywhere
                              while a button pressed on it is held)
   (:wheel dx dy x y)         DX, DY: px to scroll (positive: right, down)
-  (:key name ctrl alt shift) NAME a keyword, as the window gives it
+  (:key name ctrl alt shift) NAME a keyword, as the window gives it: a
+                             key that types a character is named by that
+                             character without Shift (:A, :|1|, :|,|, :/;
+                             Shift+, is :|,| with SHIFT true), the others
+                             :return, :escape, :left, :page-up, :f1 to :f12
+                             ...  A letter comes as a key always (with the
+                             :text it types); a digit or a sign only with
+                             Ctrl or Alt (else only its :text)
   (:text string)             text typed (or committed by an input method)
   (:text-editing string start length)
                              what an input method composes (its preedit),

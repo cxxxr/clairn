@@ -57,6 +57,7 @@
                (:file "compress")
                (:file "bidi")
                (:file "svg-colors")
+               (:file "platform-keys")
                (:file "stages")
                (:file "background")
                (:file "octets")
