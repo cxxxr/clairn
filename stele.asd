@@ -14,6 +14,10 @@
 ;;;; Clairn's backend, which draws an application in a native window, is
 ;;;; clairn/stele (clairn.asd).  docs/stele/ is the manual.
 
+;;; An application that is a package-inferred-system uses the package
+;;; STELE/UI: ASDF infers the system stele from (:use #:stele/ui).
+(register-system-packages "stele" '(#:stele/ui))
+
 (defsystem "stele"
   :description "Stele's GUI framework, without a backend"
   :pathname "stele/ui/"

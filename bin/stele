@@ -130,6 +130,16 @@ case $cmd in
       sbcl --noinform --non-interactive --no-userinit --eval '(require :asdf)' \
         --load "$CLAIRN/stele/project.lisp" --eval '(stele/project::build-main)') || exit 1
     eval "$settings"
+    # (the ASDF of the build finds the project's systems in its directory
+    # first, not a system of the same name in ASDF's search, as
+    # ~/common-lisp/ when the project is a git worktree of it: #303.  A
+    # registry written as an S-expression is left as it is.)
+    case ${CL_SOURCE_REGISTRY:-} in
+      '') CL_SOURCE_REGISTRY=$DIR: ;;
+      '('*) ;;
+      *) CL_SOURCE_REGISTRY=$DIR:$CL_SOURCE_REGISTRY ;;
+    esac
+    export CL_SOURCE_REGISTRY
     [ -n "$out" ] || out=$dir/build/$SYSTEM
     case $out in /*) ;; *) out=$(pwd)/$out ;; esac
     mkdir -p "$(dirname "$out")"

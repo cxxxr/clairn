@@ -57,6 +57,39 @@
             settings))
         '())))
 
+;;; ASDF looks for a system in its source registry (~/common-lisp/ and so
+;;; on) even after LOAD-ASD: FIND-SYSTEM loads the .asd it finds there when
+;;; it is not the one loaded, so a copy of the project elsewhere (a git
+;;; worktree) would run the code of the registry's copy (#303).  The .asd
+;;; files of a project's directory come first, by a search function of
+;;; ASDF before the others (the source registry itself is left as it is).
+
+(defvar *project-asds* (make-hash-table :test 'equal)
+  "The .asd files of the projects' directories, by name (FIND-PROJECT).")
+
+(defun search-project-asd (name)
+  "For ASDF:*SYSTEM-DEFINITION-SEARCH-FUNCTIONS*: the .asd of a project's
+directory for NAME or for a system NAME/... (as the source registry)."
+  (values (gethash (asdf:primary-system-name name) *project-asds*)))
+
+(defun prefer-project-directory (directory)
+  "Make ASDF find the systems of the .asd files in DIRECTORY there."
+  (dolist (asd (directory (merge-pathnames "*.asd" directory)))
+    (setf (gethash (pathname-name asd) *project-asds*) asd))
+  (unless (member 'search-project-asd asdf:*system-definition-search-functions*)
+    ;; (after the search of package-inferred-systems, which makes the system
+    ;; of a file NAME/FILE, and before the registries; given the .asd for
+    ;; NAME/FILE, FIND-SYSTEM would not look further)
+    (let* ((functions asdf:*system-definition-search-functions*)
+           (inferred (member (find-symbol "SYSDEF-PACKAGE-INFERRED-SYSTEM-SEARCH" :asdf)
+                             functions)))
+      (setf asdf:*system-definition-search-functions*
+            (if inferred
+                (append (ldiff functions (rest inferred))
+                        (list 'search-project-asd)
+                        (rest inferred))
+                (cons 'search-project-asd functions))))))
+
 (defun find-project (directory &optional system)
   "The project in DIRECTORY: its .asd (SYSTEM.asd when SYSTEM is given, else
 the only .asd there), loaded into ASDF."
@@ -75,6 +108,7 @@ the only .asd there), loaded into ASDF."
                      (project-error "~D .asd files in ~A: choose one with --system NAME"
                                     (length asds) (namestring directory)))
                     (t (first asds)))))
+    (prefer-project-directory directory)
     (asdf:load-asd asd)
     (let ((name (or system (pathname-name asd))))
       (unless (asdf:find-system name nil)
@@ -102,8 +136,39 @@ the only .asd there), loaded into ASDF."
   "The entry point of the system: a string \"package:function\", or NIL."
   (asdf/system:component-entry-point (asdf:find-system (project-system project))))
 
+(defun dependency-name (spec)
+  "The name of the system of a dependency SPEC of :depends-on, or NIL."
+  (cond ((or (stringp spec) (symbolp spec)) (asdf:coerce-name spec))
+        ((and (consp spec) (eq (first spec) :version)) (dependency-name (second spec)))
+        ((and (consp spec) (eq (first spec) :feature))
+         (and (uiop:featurep (second spec)) (dependency-name (third spec))))))
+
+(defun project-systems (project)
+  "The system of PROJECT, then the systems NAME/... that it depends on, in
+any depth: the files of a package-inferred-system (each one its own
+system, a dependency rather than a child) and the secondary systems."
+  (let* ((name (project-system project))
+         (prefix (concatenate 'string name "/"))
+         (seen (list name))
+         (queue (list (asdf:find-system name)))
+         (systems '()))
+    (loop while queue
+          do (let ((system (pop queue)))
+               (push system systems)
+               (dolist (spec (asdf:system-depends-on system))
+                 (let ((dependency (dependency-name spec)))
+                   (when (and dependency
+                              (> (length dependency) (length prefix))
+                              (string= prefix dependency :end2 (length prefix))
+                              (not (member dependency seen :test #'string=)))
+                     (push dependency seen)
+                     (let ((found (asdf:find-system dependency nil)))
+                       (when found
+                         (setf queue (append queue (list found))))))))))
+    (nreverse systems)))
+
 (defun components (project type)
-  (let ((found '()) (stack (list (asdf:find-system (project-system project)))))
+  (let ((found '()) (stack (project-systems project)))
     (loop while stack
           do (let ((component (pop stack)))
                (cond ((typep component 'asdf:parent-component)
@@ -121,7 +186,8 @@ its system of type css, in their order."
           collect path))
 
 (defun project-source-files (project)
-  "The .asd and the Lisp files of the system (what bin/stele run --watch watches)."
+  "The .asd and the Lisp files of the system and of its systems NAME/...
+\(what bin/stele run --watch watches)."
   (cons (project-asd project)
         (mapcar #'asdf:component-pathname (components project 'asdf:cl-source-file))))
 
