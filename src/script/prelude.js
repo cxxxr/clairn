@@ -2187,6 +2187,8 @@
   }
   def("FormData", FormData);
   // [name, value] of a string; [name, file name, bytes, type] of a file
+  // (the formData of the navigate event of a form POST: Navigation API)
+  helpers.formDataOf = (form, submitter) => new FormData(form, submitter);
   helpers.formEntries = (form, submitter) => new FormData(form, submitter)._list.map((p) =>
     typeof p[1] === "string" ? p : [p[0], p[1].name, p[1]._bytes, p[1].type || "application/octet-stream"]);
 

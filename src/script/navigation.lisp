@@ -15,7 +15,7 @@
   (:import-from :clairn/script/host #:*window* #:host-history-go #:host-history-go-to
                 #:host-history-push #:host-navigate #:wdata #:window #:window-closed
                 #:window-document #:window-host #:window-js)
-  (:import-from :clairn/script/binding #:call-helper #:exception-position #:exception-text #:jbool #:js-entry
+  (:import-from :clairn/script/binding #:call-helper #:exception-position #:exception-text #:jbool
                 #:js-list #:report-js-condition #:target #:unwrap #:with-window)
   (:import-from :clairn/script/events #:dispatch-event #:event #:event-canceled #:event-dispatching
                 #:event-target-data #:event-trusted)
@@ -227,9 +227,7 @@ again once they fulfill, navTraverseCommit) or :CANCEL."
                (can-intercept (and (url-rewritable-p (current-url-string) url)
                                    (or (not (eq kind :traverse)) same-document))))
           (handler-case
-              ;; (an entry: when the browser fires it, the microtasks run
-              ;; after it, as after any event; the precommit handlers go on)
-              (let ((result (js-entry (call-helper "navFire" (js-string (navigation-type-name kind))
+              (let ((result (call-helper "navFire" (js-string (navigation-type-name kind))
                                          (js-string url)
                                          (if target (js-string (nav-entry-key target)) (js-string ""))
                                          (if target (nav-id window target) (js-string ""))
@@ -237,7 +235,7 @@ again once they fulfill, navTraverseCommit) or :CANCEL."
                                          (jbool can-intercept) (jbool user-initiated)
                                          (jbool hash-change) form-data download source
                                          classic-state
-                                         (nav-id window state-entry)))))
+                                         (nav-id window state-entry))))
                 (cond ((not (stringp result)) :continue)
                       ((string= (lisp-string result) "cancel") :cancel)
                       ((string= (lisp-string result) "intercept") :intercept)

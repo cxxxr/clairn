@@ -4,7 +4,7 @@
 (defpackage :clairn/script/interaction
   (:use :cl :clairn.util)
   (:import-from :clairn/script/host #:*window* #:host #:host-element-metric #:host-element-rect
-                #:host-flush-layout #:host-navigate #:host-reveal #:host-row-edge-caret
+                #:host-flush-layout #:host-reveal #:host-row-edge-caret
                 #:host-scroll-position #:host-vertical-caret #:wdata #:window #:window-data
                 #:window-document #:window-focus #:window-host #:window-js)
   (:import-from :clairn/script/binding #:call-helper #:frame-tree-windows #:jbool #:jnum #:js-entry
@@ -35,7 +35,7 @@
                 #:make-style-decl #:parse-entries)
   (:import-from :clairn/script/context #:context-link-click-fn #:current-url-string
                 #:element-target #:follow-hyperlink #:link-open-flags #:navigate-target
-                #:navigate-to #:note-user-activation #:sandboxed-p #:target-self-p #:top-context)
+                #:*navigation-source* #:navigate-to #:note-user-activation #:sandboxed-p #:target-self-p #:top-context)
   (:import-from :clairn/script/window #:focus-fragment-target #:form-encode #:notify-popstate
                 #:run-javascript-url #:set-current-url)
   (:import-from :clairn/script/range #:char-offset-units #:contained-p #:control-selected-text
@@ -414,9 +414,17 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
          (flet ((send (url &rest request)
                   ;; in the form's target (context.lisp): this window, a
                   ;; frame, another browsing context or a new one
-                  (let ((target (element-target form submitter)))
+                  (let ((target (element-target form submitter))
+                        ;; (the navigate event: the submitter or the form,
+                        ;; and for a POST the data)
+                        (*navigation-source*
+                          (list :source (or submitter form) :form t
+                                :form-data (if (and (string= method "post")
+                                                    (not (wdata :scripts-off window)))
+                                               (call-helper "formDataOf" (wrap form) (wrap submitter))
+                                               :null))))
                     (if (target-self-p window target)
-                        (apply (host-navigate (window-host window)) url request)
+                        (navigate-to url :request request)
                         (multiple-value-bind (noopener noreferrer)
                             (link-open-flags form target)
                           (apply #'navigate-target window target url
@@ -2497,6 +2505,10 @@ its NAV-ENTRY).  As HTML (traverse the history): the navigate event first,
 which may cancel it (then NIL); popstate fires now, before the window
 restores the scroll; hashchange is a task, so it sees the restored scroll."
   (unless (navigation-traverse window nav-target)
+    ;; (the microtasks of the event (its precommit handlers, the promises
+    ;; of a canceled traversal) run in a task, after the browser has put
+    ;; the history back)
+    (with-window (window) (queue-task (lambda () nil)))
     (return-from notify-popstate nil))
   (with-window (window)
     (let ((old (current-url-string)))
