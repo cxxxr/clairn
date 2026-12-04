@@ -418,6 +418,15 @@ f.src = \"data:text/html,<script>parent.postMessage([String(frameElement), (() =
     "Object.setPrototypeOf(P, Object.prototype); String(location.nothing)"
     "undefined"))
 
+(deftest pathname-setter-keeps-question-mark-and-hash-in-the-path
+  ;; URL (WPT location-pathname-setter-question-mark): with the path start
+  ;; state override, "?" and "#" are part of the path
+  (js-all "<p>x</p>"
+    "var a = document.createElement('a'); a.href = 'https://a.test/x?q#f'; a.pathname = '?'; a.href"
+    "https://a.test/%3F?q#f"
+    "a.pathname = 'b#c'; a.pathname"
+    "/b%23c"))
+
 (deftest location-hash-and-about-blank-query
   ;; HTML: setting the empty hash where there is none does nothing; a frame
   ;; of about:blank with a query keeps it (WPT location_search)
