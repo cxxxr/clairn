@@ -149,3 +149,16 @@
       ;; the narrow video: volume about 108, no fullscreen
       (is (lit-p 104 (+ 240 52)))
       (is (not (lit-p 60 (+ 240 52)))))))
+
+#-(and clysm (not clysm-native))
+(deftest audio-controls-draw-volume-when-wide-enough
+  ;; audio's volume button is 58 px from the right; under 144 px it goes
+  ;; into the menu
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><audio src=x.mp3 controls style='display: block'></audio>
+<audio src=x.mp3 controls style='display: block; width: 140px'></audio>")))
+    (flet ((inked-p (x y) (< (logand (page-pixel browser x y) #xFF) 200)))
+      ;; the speaker left of 242
+      (is (inked-p 240 24))
+      ;; the narrow one: nothing about 82 (140 less 58) above the timeline
+      (is (not (inked-p 78 (+ 54 24)))))))
