@@ -37,7 +37,7 @@ build/album
 | `stele new NAME [DIR]` | プロジェクト(`NAME.asd`、`src/`、`css/`、`stele.sexp`、`asdf.conf`)を作る。`asdf.conf` はこのマシンの Clairn(`stele.asd`)の場所で(git に入れない。`run` と `build` はなければ作る)、`.asd` は ASDF が `stele` を知らないときにそれを読む。SLIME、Lem、素の SBCL からもシステムを読める |
 | `stele run [--watch] [--swank PORT] [--width W --height H --title T]` | SBCL で動かす。`--watch` は Lisp のファイルを保存したら読み込み直す。スタイルシートはいつも読み込み直す |
 | `stele eval [--port PORT] FORM` | `run --swank` で動いているプログラムで式を評価する(既定のポートは 4005) |
-| `stele build [-o OUT] [-O LEVEL]` | ネイティブの実行ファイルを作る(既定は `build/NAME`。数分と数 GB のメモリがかかる。`-O 1` で C のコンパイルが半分ほど) |
+| `stele build [-o OUT] [-O LEVEL]` | ネイティブの実行ファイルを作る(既定は `build/NAME`。数 GB のメモリがかかる。初めては数分、`-O 1` で C のコンパイルが半分ほど。Linux では clysm がコンパイルした C をキャッシュに残し(`~/.cache/clysm/native`、`CLYSM_NATIVE_CACHE`)、アプリを少し変えたあとは 1 分ほど) |
 | `stele package PROGRAM OUT-DIR --name NAME ...` | 配る形(AppDir、`install.sh`、tar.gz、`--appimage`)にする(`scripts/ui-package`) |
 
 REPL(SLIME、Lem、素の SBCL)からは、`(asdf:load-system "stele/dev")` のあと `(stele/dev:run "NAME")`
@@ -111,6 +111,7 @@ scripts/ui-build build/menus "Menus" stele/examples/menus.css stele/examples/men
 | `CLAIRN_HEAP_MB` | `run` の SBCL のヒープ(既定 4096) |
 | `CLAIRN_WINDOW_TEST` | ウィンドウに本物の SDL のイベントとして送る手順(`;` 区切り。`click X Y`、`key NAME`、`keyup NAME`、`text S`、`drop-file X Y PATH...`、`drop-text X Y TEXT`、`drag-file X Y`、`drag-leave`、`shot FILE`、`close`、`window N` で N 番目のウィンドウへ、`windows` で開いているウィンドウの題(ポップアップは大きさと親からの位置)を出す。`key` の名前は `f10`、`f11`、`alt` なども。`src/platform/sbcl-window.lisp`) |
 | `CLYSM_NATIVE_JOBS` | `build` の C のコンパイルの並列数(既定 8) |
+| `CLYSM_NATIVE_CACHE` | `build` が C のオブジェクトファイルを残すキャッシュ(既定 `~/.cache/clysm/native`。`off` で使わない。14 日使われなかったものは消える) |
 
 ## 日本語入力(IME)
 

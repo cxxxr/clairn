@@ -11,6 +11,8 @@
 #   stele build [OPTIONS]          build the project into a native executable
 #       -o OUT                     (default build/NAME)
 #       -O LEVEL                   the C compiler's optimization (default 2; 1 builds faster)
+#                                  (on Linux, clysm keeps the C it compiled in a cache, so
+#                                  that a build after a small change takes about a minute)
 #   stele eval [--port PORT] FORM  evaluate FORM in the running application
 #                                  (run --swank PORT; default 4005)
 #   stele package [ARGS]           package the executable (scripts/ui-package)
@@ -152,6 +154,8 @@ case $cmd in
       tail -25 "$log" >&2
       exit 1
     fi
+    # (how many of the C files native/build.sh took from its cache)
+    grep -h 'from the cache' "$log" | sed 's/^native\/build.sh: /stele: /' >&2 || true
     echo "stele: wrote $out in $((end - start)) s ($(du -h "$out" | cut -f1))" >&2
     ;;
 
