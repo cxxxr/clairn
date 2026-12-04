@@ -43,7 +43,7 @@ if [ -n "$hits" ]; then
 fi
 hits=$(awk '/^\(defsystem /{ name = $2 }
             name != "\"clairn/app\"" && name != "\"clairn/app-tests\"" &&
-            /"clairn\/app"/ { print "clairn.asd:" NR ": " name ": " $0 }' clairn.asd)
+            /"clairn(\/app"|-app\/)/ { print "clairn.asd:" NR ": " name ": " $0 }' clairn.asd)
 if [ -n "$hits" ]; then
   echo "a system of the core depends on the application (docs/architecture.md):"
   echo "$hits"
@@ -59,7 +59,8 @@ if [ -n "$hits" ]; then
 fi
 hits=$(awk '/^\(defsystem /{ name = $2 }
             name !~ /^"clairn\/stele/ &&
-            /"clairn\/stele"/ { print "clairn.asd:" NR ": " name ": " $0 }' clairn.asd)
+            /"(clairn\/stele"|stele\/(recent|backend|window|menus|project|dev)")/ {
+              print "clairn.asd:" NR ": " name ": " $0 }' clairn.asd)
 if [ -n "$hits" ]; then
   echo "a system of the core depends on Stele (docs/gui-engine.md):"
   echo "$hits"

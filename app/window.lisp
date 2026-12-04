@@ -5,6 +5,7 @@
 
 (defpackage :clairn-app/window
   (:use :cl :clairn.util)
+  (:import-from :clairn/net) (:import-from :clairn/platform)
   (:import-from :clairn.browser
                 #:browser-navigate #:browser-back #:browser-forward #:browser-reload
                 #:browser-url #:browser-title #:browser-page-event #:browser-settle

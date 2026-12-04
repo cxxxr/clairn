@@ -4,6 +4,7 @@
 
 (defpackage :clairn-app/toolbar
   (:use :cl :clairn.util)
+  (:import-from :clairn/platform)
   (:import-from :clairn.browser
                 #:browser-width #:browser-title #:browser-zoom #:browser-hover
                 #:browser-can-go-p #:browser-draw)

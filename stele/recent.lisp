@@ -13,6 +13,7 @@
 
 (defpackage :stele/recent
   (:use :cl)
+  (:import-from :clairn/util) (:import-from :clairn/platform) (:import-from :clairn/encoding)
   (:export #:recent-file #:*recent-file* #:add-recent-document #:update-recent-text #:file-uri
            #:mime-type #:iso-time))
 

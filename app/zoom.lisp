@@ -6,6 +6,7 @@
 
 (defpackage :clairn-app/zoom
   (:use :cl :clairn.util)
+  (:import-from :clairn/net) (:import-from :clairn/url)
   (:import-from :clairn.browser
                 #:browser-page #:browser-zoom #:browser-set-zoom #:page-url)
   (:export #:*zoom-levels* #:*host-zooms* #:url-zoom #:set-site-zoom #:zoom-step

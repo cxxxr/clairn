@@ -242,20 +242,18 @@
                (:file "gpu" :if-feature (:or :sbcl :clysm-native))))
 
 ;;; The application (docs/architecture.md): the window with its tabs and
-;;; toolbar, on the core above.  Nothing of the core refers to it.
+;;; toolbar, on the core above.  Nothing of the core refers to it.  Its files
+;;; are the package-inferred system clairn-app (clairn-app.asd, app/): the
+;;; package clairn-app/tabs is app/tabs.lisp.  The packages of the browser
+;;; not moved yet (docs/packages.md) are in the system clairn.
+
+(register-system-packages "clairn" '(:clairn.browser))
 
 (defsystem "clairn/app"
-  :depends-on ("clairn")
-  :pathname "app/"
-  :serial t
-  :components ((:file "profile")
-               (:file "downloads")
-               (:file "zoom")
-               (:file "tabs")
-               (:file "toolbar")
-               (:file "window")
-               (:file "script")
-               (:file "commands")))
+  :description "The browser application: its window, tabs and toolbar"
+  :depends-on ("clairn-app/profile" "clairn-app/downloads" "clairn-app/zoom"
+               "clairn-app/tabs" "clairn-app/toolbar" "clairn-app/window"
+               "clairn-app/script" "clairn-app/commands"))
 
 (defsystem "clairn/app-tests"
   :depends-on ("clairn/app" "clairn/tests")
@@ -266,16 +264,12 @@
 ;;; Stele's backend for Clairn (docs/gui-engine.md): applications written with
 ;;; Stele's GUI framework (the system stele, stele.asd), drawn by the core in
 ;;; a native window.  Nothing of the core nor of the browser application
-;;; refers to it.
+;;; refers to it.  Its files are systems of the package-inferred system stele
+;;; (stele.asd, stele/): the package stele/backend is stele/backend.lisp.
 
 (defsystem "clairn/stele"
-  :depends-on ("clairn" "stele")
-  :pathname "stele/"
-  :serial t
-  :components ((:file "recent")
-               (:file "backend")
-               (:file "window")
-               (:file "menus")))
+  :description "Stele's backend for Clairn"
+  :depends-on ("stele/recent" "stele/backend" "stele/window" "stele/menus"))
 
 (defsystem "clairn/stele-tests"
   :depends-on ("clairn/stele" "clairn/core")
