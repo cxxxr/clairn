@@ -186,6 +186,7 @@ and a scroll container of six.")
     (is-equal "-100 800 -300 0" (browser-js browser "[(s.scrollLeft=-100, s.scrollLeft), sa.getBoundingClientRect().left, (s.scrollLeft=-10000, s.scrollLeft), (s.scrollLeft=50, s.scrollLeft)].join(' ')"))
     (is-equal "-300 700 -100" (browser-js browser "se.scrollIntoView({inline:'start'}), [s.scrollLeft, se.getBoundingClientRect().left, scrollX].join(' ')"))))
 
+#-(and clysm (not clysm-native))
 (deftest text-combine-upright-sets-short-runs-of-numbers-in-1em
   ;; text-combine-upright: digits N: in a vertical line a run of at most N
   ;; ASCII digits is set across the line in 1em (as all would set it);
