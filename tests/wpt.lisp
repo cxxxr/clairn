@@ -130,6 +130,35 @@
     (is-equal "http://a.test/x?redirect_status=307&location=http%3A%2F%2Fa.test%2Fx&count=1"
               (cdr (assoc "location" headers :test #'string=)))))
 
+(deftest wpt-dispatcher-handlers
+  ;; common/dispatcher/dispatcher.py: a queue of messages for each uuid
+  (let ((path "common/dispatcher/dispatcher.py")
+        (url "http://web-platform.test:8000/common/dispatcher/dispatcher.py?uuid=u-test-1"))
+    (is-equal "not ready" (nth-value 2 (handler-response path url)))
+    (is-equal "done" (nth-value 2 (handler-response path url :method "POST" :body "one")))
+    (is-equal "done" (nth-value 2 (handler-response path url :method "POST" :body "two")))
+    (is-equal "one" (nth-value 2 (handler-response path url)))
+    (is-equal "two" (nth-value 2 (handler-response path url)))
+    (is-equal "not ready" (nth-value 2 (handler-response path url)))
+    (multiple-value-bind (status headers body)
+        (handler-response path url :method "OPTIONS"
+                                   :headers '(("Origin" . "http://www1.web-platform.test:8000")))
+      (is (eql 200 status))
+      (is-equal "" body)
+      (is-equal "http://www1.web-platform.test:8000"
+                (cdr (assoc "access-control-allow-origin" headers :test #'string=)))))
+  ;; executor-window.py: the page of an executor of RemoteContextHelper
+  (multiple-value-bind (status headers body)
+      (handler-response "html/browsers/browsing-the-web/remote-context-helper/resources/executor-window.py"
+                        "http://web-platform.test:8000/html/browsers/browsing-the-web/remote-context-helper/resources/executor-window.py?uuid=abc&script=%2Fa.js&startOn=pageshow"
+                        :headers '(("Accept" . "text/html")))
+    (is (eql 200 status))
+    (is-equal "text/html" (cdr (assoc "content-type" headers :test #'string=)))
+    (is (search "<base href=\"http://web-platform.test:8000/html/browsers/browsing-the-web/remote-context-helper/resources/executor-window.py?uuid=abc&amp;script=%2Fa.js&amp;startOn=pageshow\">" body))
+    (is (search "<script src='/a.js'></script>" body))
+    (is (search "window.__requestHeaders.append(\"accept\", \"text/html\");" body))
+    (is (search "requestExecutor(\"abc\", 'pageshow');" body))))
+
 (deftest host-resolver-rules
   (let ((*host-resolver-rules*
           (clairn/net/http::parse-host-resolver-rules
