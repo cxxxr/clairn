@@ -43,7 +43,8 @@
   (:import-from :clairn/script/window #:*navigation-client-id* #:*navigation-controller*
                 #:decode-script #:defnative #:fetch-through-service-worker #:load-module
                 #:make-client-id #:make-window
-                #:navigation-request-init #:run-destroy-hooks #:service-worker-client-gone
+                #:navigation-request-init #:reset-initial-controller #:run-destroy-hooks
+                #:service-worker-client-gone #:service-workers-registered-p
                 #:service-worker-for-navigation #:set-initial-controller #:terminate-worker)
   (:import-from :clairn/script/net #:octets-object)
   (:import-from :clairn/script/loader #:run-module-script #:service-worker-response-now
@@ -817,7 +818,7 @@ https: URL), or NIL."
               (let ((origin (window-origin window)))
                 (some (lambda (reg) (equal (registration-origin reg) origin))
                       *service-worker-registrations*)))
-      (push window *service-worker-clients*))
+      (pushnew window *service-worker-clients*))
     (when worker
       (setf (wdata :controller window) worker)
       (pushnew window (worker-controlled worker)))
@@ -826,6 +827,25 @@ https: URL), or NIL."
     (when (and *navigation-client-id* (not (eq *navigation-controller* :none)))
       (setf (wdata :client-id window) *navigation-client-id*
             *navigation-client-id* nil))))
+
+(defun reset-initial-controller (window parent)
+  "WINDOW, the Window of the initial about:blank of a frame, is that of a
+new document now (REUSE-FRAME-WINDOW): it is a client of service workers
+as a new window would be, with the controller and the id of the
+navigation."
+  (let ((old (wdata :controller window)))
+    (when old
+      (setf (worker-controlled old) (remove window (worker-controlled old)))))
+  (setf (wdata :controller window) nil
+        (wdata :client-id window) nil)
+  (set-initial-controller window parent))
+
+(defun service-workers-registered-p ()
+  "Whether some origin has a service worker registration: then each
+redirect of a navigation is a request of its own, which the service
+worker of its URL may answer."
+  (ensure-service-workers-loaded)
+  (and *service-worker-registrations* t))
 
 (defun note-service-worker-client (&optional (window *window*))
   "WINDOW (a page, not a worker) uses navigator.serviceWorker: it may become
