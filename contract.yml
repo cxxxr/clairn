@@ -1,0 +1,170 @@
+version: 2
+
+# 設計方針(rooms-dev/code-contractor の contract.yml に倣う):
+# - ERROR は「実害があり、機械で検出できないもの」だけ
+# - 書き方の決まりは warning に留める
+# - scripts/lint で決定的に検査できるようになったルールはここから消す
+#   (clairn/util の名前の再定義、コアからアプリや Stele への参照、コアの CL の大小変換、
+#   ストリームからの文字の読み込みは scripts/lint が見る)
+
+trigger:
+  paths:
+    - "**/*.lisp"
+    - "**/*.asd"
+    - "src/script/prelude.js"
+    - "docs/**"
+    - "contract.yml"
+
+validation:
+  limits:
+    max_total_changed_lines: 2000
+    exclude_paths:
+      - "src/script/prelude-source.lisp"
+      - "src/script/indexeddb-source.lisp"
+      - "src/platform/gpu-shaders.lisp"
+      - "**/*-data.lisp"
+      - "src/encoding/tables.lisp"
+      - "src/html/entities.lisp"
+      - "third_party/**"
+    severity: warning
+
+  ai:
+    system_prompt: |
+      You are a senior Common Lisp engineer reviewing changes to Clairn, a web
+      browser written from scratch in Common Lisp. The same code runs on SBCL,
+      on clysm (a Common Lisp to WebAssembly compiler) and on clysm's native
+      build. The core (src/) implements only the behaviour of web specifications;
+      the browser application is app/, and Stele (stele/) uses the core as the
+      rendering engine of desktop applications.
+
+      Judgment discipline (applies to EVERY rule below):
+      - Only judge lines ADDED or MODIFIED in this diff. Unchanged code is out of scope.
+      - Report a violation only when you can point to the exact line and state the concrete harm.
+      - If a rule lists exceptions, verify none of them applies before reporting.
+      - When uncertain, do NOT report. A false positive costs more than a miss.
+    confidence_threshold: 70
+    rules:
+      # ═══ ERROR: 正しさに関わるルール ═══
+
+      - name: portable_core
+        paths:
+          include:
+            - "src/**/*.lisp"
+          exclude:
+            - "src/platform/**"
+        prompt: |
+          コア(src/、src/platform/ を除く)が ANSI Common Lisp だけで書かれているか。
+          処理系やホストに依存するもの(sb-*、cffi、uiop、スレッド、ソケット、ファイルの読み書き)は src/platform/ に置く。
+
+          ❌ (sb-ext:posix-getenv "HOME")      ; コアの中
+          ✅ src/platform/ に関数を置き、コアはそれを呼ぶ
+
+          例外: なくても動くものの #+sbcl(デバッグの出力、ハッシュ表の :synchronized)。
+
+      - name: fixnum_31_bits
+        prompt: |
+          clysm の fixnum は 31 ビット。2^29 を超えうる値を fixnum と宣言していないか。
+          ハッシュ、32 ビットの色、ファイルの位置、ミリ秒の時刻、ash や * の結果が典型。
+
+          ❌ (declare (fixnum hash)) (setf hash (logxor (ash hash 5) c))
+          ✅ (declare (type (unsigned-byte 32) hash)) と (ldb (byte 32 0) ...)
+
+      - name: shallow_recursion
+        prompt: |
+          入力の長さや木の深さに比例して深くなる再帰がないか(DOM や箱の木の走査、パーサ、ネストした値)。
+          Wasm のスタックは浅く、実際のサイトの深い木で落ちる。
+
+          ❌ (labels ((walk (node) (dolist (c (children node)) (walk c)))) ...)
+          ✅ (do-descendants (node root) ...) か、明示のスタックを使うループ
+
+          例外: 深さに上限がある再帰(CSS のセレクタの入れ子、文法の段数で決まる再帰下降)。
+
+      - name: ascii_case_insensitive
+        paths:
+          include:
+            - "src/**/*.lisp"
+        prompt: |
+          HTML の要素名と属性名、CSS のキーワード、URL のスキーム、HTTP のヘッダの名前を、
+          Unicode の大小を無視する関数で比べていないか。仕様は ASCII の大小だけを同じとみなす。
+
+          ❌ (string-equal name "script")  (char-equal c #\k)  (equalp header "content-type")
+          ✅ (string= (ascii-downcase name) "script")
+
+          例外: 行末に "; unicode-case" と書いたもの(仕様が Unicode の大小を求めるところ)。
+
+      - name: core_boundary
+        paths:
+          include:
+            - "src/**/*.lisp"
+        prompt: |
+          コアがコアの外のことを直接していないか。
+          - 新しいウィンドウ、ダウンロードの保存先、ページが取らなかったキーは src/browser/embedder.lisp の embedder のクロージャを通す。
+          - スクリプト(src/script/)がブラウザに聞くこと(レイアウト、ネットワーク)は host 構造体のクロージャを通す。
+          - コアは環境変数やユーザーのディレクトリを読まない(保存先はアプリが決めて渡す)。
+
+      - name: generated_files
+        paths:
+          include:
+            - "**/*"
+        prompt: |
+          生成したファイルが手で直されていないか。生成したファイルと、その元が一緒に変わっているか。
+          - src/script/prelude.js を変えたら src/script/prelude-source.lisp も変わっている(scripts/gen-script-prelude)。
+          - prelude-source.lisp、indexeddb-source.lisp、gpu-shaders.lisp、*-data.lisp、tables.lisp、entities.lisp だけが
+            変わっていて、生成する scripts/gen-* や元のファイルが変わっていなければ、手で直したもの。
+
+      - name: cl_symbol_names
+        prompt: |
+          CL のシンボルと同じ名前の関数を定義していないか。SBCL のパッケージロックに当たる。
+          deftest はテストの名前で関数を定義する。
+
+          ❌ (deftest labels ...)  (flet ((phase (x) ...)) ...)
+          ✅ (deftest label-elements ...)  (flet ((current-phase (x) ...)) ...)
+
+      # ═══ WARNING: 決まりの確かめ ═══
+
+      - name: no_new_dependencies
+        severity: warning
+        prompt: |
+          依存ライブラリを増やしていないか。.asd の :depends-on に Clairn の外のシステムが増えた、
+          define-foreign-library が増えた、third_party/ にものが増えた、のどれか。
+
+      - name: app_features_need_instruction
+        severity: warning
+        paths:
+          include:
+            - "app/**"
+        prompt: |
+          アプリ(app/)に新しい機能(タブ、ツールバー、ショートカット、コマンド)が足されていないか。
+          アプリの機能は人の指示がなければ足さない。指示によるものかを確かめるよう指摘する。
+
+      - name: tests_for_changes
+        severity: warning
+        paths:
+          include:
+            - "src/**/*.lisp"
+            - "app/**/*.lisp"
+            - "stele/**/*.lisp"
+        prompt: |
+          振る舞いを変えたのに、tests/ に対応するテスト(deftest)の追加や変更がないか。
+          レイアウトや描画を変えたら、tests/layout/ に小さい再現のページがあるか。
+          差分のすべてのテストのファイルを見てから判断する。
+
+          例外: 名前の変更、コメント、振る舞いを変えない整理、速さだけの変更。
+
+      - name: english_comments
+        severity: warning
+        paths:
+          include:
+            - "**/*.lisp"
+        prompt: |
+          新しく書いたコメントと docstring が英語か(コミットメッセージと docs/ は日本語)。
+
+      - name: no_code_mirroring_docs
+        severity: warning
+        paths:
+          include:
+            - "docs/**"
+        prompt: |
+          docs/ にコードと一対一の記述を足していないか。関数や構造体の一覧、行番号つきの説明、
+          終わった作業の段階や進み具合の記録。説明はコメントか docstring に書き、
+          docs/ には決まり、コードからは読めない決めた理由、使う人向けの手順、測った数字だけを書く。
