@@ -197,7 +197,7 @@ the fallback (when a GPU device can be made)."
   (let ((recording (clairn.platform:make-canvas width height)))
     (clairn.platform:canvas-start-recording recording)
     (funcall draw recording)
-    (clairn.platform::build-recording clairn.platform::*gpu*
+    (clairn/platform/gpu::build-recording clairn/platform/gpu::*gpu*
                                       (clairn.platform:canvas-stop-recording recording)
                                       width height)))
 
@@ -210,8 +210,8 @@ the fallback (when a GPU device can be made)."
                     (clairn.platform:canvas-fill-rounded-rect c 10 10 100 40 '(9 9 9 9) 0 0 0)))
     ;; then one of a plain rectangle where they were: its fields are its own
     (let* ((fb (gpu-frame-of (lambda (c) (clairn.platform:canvas-fill-rect c 10 10 100 40 0 0 0))))
-           (floats (clairn.platform::fb-floats fb)))
-      (is-equal 1 (clairn.platform::fb-quad-count fb))
+           (floats (clairn/platform/gpu::fb-floats fb)))
+      (is-equal 1 (clairn/platform/gpu::fb-quad-count fb))
       (is-equal '(10.0 10.0 110.0 50.0) (loop for i below 4 collect (aref floats i)))
       (is-equal '(60.0 30.0 50.0 20.0) (loop for i from 12 below 16 collect (aref floats i)))
       (is (every #'zerop (subseq floats 16 33))))))
@@ -236,7 +236,7 @@ the fallback (when a GPU device can be made)."
 (deftest gpu-keeps-the-textures-of-groups
   (when (clairn.platform:gpu-available-p)
     (gpu-plain-frames 12)
-    (let ((count (clairn.platform::gpu-group-texture-count)))
+    (let ((count (clairn/platform/gpu::gpu-group-texture-count)))
       (is-equal 0 count)
       ;; frames of a group of the same size, drawn on the same texture
       ;; (cleared each time: what it drew last is not seen)
@@ -246,10 +246,10 @@ the fallback (when a GPU device can be made)."
           (is (< small (* 0.001 240 160)))
           (is-equal 0 big)
           (is-equal 0 fallbacks))
-        (is-equal 1 (clairn.platform::gpu-group-texture-count)))
+        (is-equal 1 (clairn/platform/gpu::gpu-group-texture-count)))
       ;; released when no group of the size was drawn for a while
       (gpu-plain-frames 12)
-      (is-equal 0 (clairn.platform::gpu-group-texture-count)))))
+      (is-equal 0 (clairn/platform/gpu::gpu-group-texture-count)))))
 
 (deftest gpu-uploads-several-textures-in-a-frame
   ;; glyphs new to the atlas, an image and the stops of gradients: put in
@@ -282,7 +282,7 @@ the fallback (when a GPU device can be made)."
     (let ((recording (clairn.platform:make-canvas 240 100)))
       (clairn.platform:canvas-start-recording recording)
       (draw recording)
-      (let ((ops (map 'list #'cdr (clairn.platform::recording-ops
+      (let ((ops (map 'list #'cdr (clairn/platform/gpu::recording-ops
                                    (clairn.platform:canvas-stop-recording recording)))))
         (is (find 'clairn.platform:canvas-fill-polygon ops :key #'first))
         (is (find 'clairn.platform:canvas-fill-rect ops :key #'first))))

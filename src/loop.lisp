@@ -7,14 +7,16 @@
 ;;;; RUN-READY.  The window calls RUN-READY on each (:tick) event; without a
 ;;;; window RUN-UNTIL-IDLE drives the loop.
 
-(defpackage :clairn.loop
+(defpackage :clairn/loop
+  (:nicknames :clairn.loop)
   (:use :cl :clairn.util)
+  (:import-from :clairn/platform)
   (:export #:event-loop #:make-event-loop #:*loop* #:set-timer #:clear-timer
            #:start-async #:post-task #:run-ready #:run-until-idle #:run-for #:loop-busy-p
            #:next-delay #:loop-in-flight #:loop-after-task #:event-loop-frozen
            #:add-background-loop #:remove-background-loop))
 
-(in-package :clairn.loop)
+(in-package :clairn/loop)
 
 (defstruct (timer (:constructor make-timer (id due function interval &optional weak)))
   id due function interval

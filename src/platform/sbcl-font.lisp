@@ -1,7 +1,25 @@
 ;;;; Fonts on SBCL: fontconfig chooses the files (through fc-match),
 ;;;; FreeType measures and rasterizes the glyphs.
 
-(in-package :clairn.platform)
+(defpackage :clairn/platform/sbcl-font
+  (:use :cl :clairn.util)
+  (:import-from :clairn/platform/common #:char-width #:default-font-family #:file-exists-p #:font
+                                        #:font-ascent #:font-cap-height #:font-data #:font-descent
+                                        #:font-families #:font-line-gap #:font-size
+                                        #:font-space-width #:font-stretch-score
+                                        #:font-underline-offset #:font-underline-thickness
+                                        #:font-x-height #:getenv #:make-font #:open-font
+                                        #:program-file #:register-web-font #:run-shell-command
+                                        #:text-area-width #:text-control-width #:text-extent
+                                        #:text-width)
+  #+sbcl (:import-from :clairn/platform/sbcl)
+  #+clysm-native (:import-from :clairn/platform/native)
+  (:import-from :cffi)
+  (:export #:glyph #:glyph-color #:glyph-coverage #:glyph-left #:glyph-rows #:glyph-top
+           #:glyph-width #:render-glyph #:shape-text #:shaped #:shaped-advance #:shaped-glyph
+           #:shaped-sized #:shaped-x-offset #:shaped-y-offset #:sized-face-scale #:stroked-glyph))
+
+(in-package :clairn/platform/sbcl-font)
 
 (cffi:define-foreign-library libfreetype
   (:darwin (:or "/opt/homebrew/lib/libfreetype.6.dylib" "/usr/local/lib/libfreetype.6.dylib" "libfreetype.6.dylib"))

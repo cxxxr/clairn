@@ -1,7 +1,39 @@
 ;;;; Drawing on SBCL: a software canvas (a pixel buffer), image decoding
 ;;;; with SDL3_image, and PNG output with zlib.
 
-(in-package :clairn.platform)
+(defpackage :clairn/platform/sbcl-canvas
+  (:use :cl :clairn.util)
+  (:import-from :clairn/platform/common #:canvas #:canvas-clear #:canvas-coverage
+                                        #:canvas-draw-image #:canvas-draw-text
+                                        #:canvas-draw-transformed #:canvas-fill-gradient
+                                        #:canvas-fill-gradient-tiles #:canvas-fill-mask
+                                        #:canvas-fill-polygon #:canvas-fill-rect
+                                        #:canvas-fill-rounded-rect #:canvas-height
+                                        #:canvas-keeps-pixels-p #:canvas-pixels #:canvas-pop-clip
+                                        #:canvas-pop-layer #:canvas-push-clip #:canvas-push-layer
+                                        #:canvas-save-png #:canvas-stroke-text #:canvas-width
+                                        #:decode-image #:decode-image-now #:decode-svg #:font
+                                        #:image #:image-data #:image-decoder-available-p
+                                        #:image-height #:image-rgba-octets #:image-width
+                                        #:lazy-decoded-image #:make-canvas #:make-image
+                                        #:make-image-from-rgba #:record-op #:record-pop-layer
+                                        #:record-push-layer #:recording #:recording-clear
+                                        #:recording-groups #:recording-ops #:svg-clip-supported-p
+                                        #:svg-filter-supported-p #:svg-image-supported-p
+                                        #:svg-marker-supported-p #:svg-text-supported-p
+                                        #:svg-use-supported-p)
+  (:import-from :clairn/platform/svg-colors #:svg-with-hex-colors)
+  (:import-from :clairn/platform/sbcl-font #:glyph #:glyph-color #:glyph-coverage #:glyph-left
+                                           #:glyph-rows #:glyph-top #:glyph-width #:render-glyph
+                                           #:shape-text #:shaped #:shaped-advance #:shaped-glyph
+                                           #:shaped-sized #:shaped-x-offset #:shaped-y-offset
+                                           #:sized-face-scale #:stroked-glyph)
+  (:import-from :cffi)
+  (:export #:canvas-clip-x0 #:canvas-clip-x1 #:canvas-clip-y0 #:canvas-clip-y1 #:canvas-clips
+           #:canvas-recording #:clamp-radii #:ensure-sdl-image #:gradient-axis #:libsdl3
+           #:sdl-surface-to-image))
+
+(in-package :clairn/platform/sbcl-canvas)
 
 (defstruct (canvas (:constructor %make-canvas))
   (width 0 :type fixnum)

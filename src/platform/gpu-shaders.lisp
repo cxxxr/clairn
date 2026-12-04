@@ -1,7 +1,11 @@
 ;;;; The shaders of the GPU drawing (gpu.lisp), compiled from gpu/quad.vert
 ;;;; and gpu/quad.frag by scripts/gen-gpu-shaders: do not edit.
 
-(in-package :clairn.platform)
+(defpackage :clairn/platform/gpu-shaders
+  (:use :cl :clairn.util)
+  (:export #:*fragment-msl* #:*fragment-spirv* #:*vertex-msl* #:*vertex-spirv*))
+
+(in-package :clairn/platform/gpu-shaders)
 
 (defun hex-octets (strings)
   "The octets written in hexadecimal in the list STRINGS."

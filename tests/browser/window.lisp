@@ -2389,7 +2389,7 @@ String(n)"))))
 (deftest a-run-of-flags-breaks-between-pairs
   ;; regional indicators pair into flags: a line may break after every
   ;; second one (and after a lone one at the end), not inside a flag
-  (when (clairn.platform::emoji-char
+  (when (clairn/platform/sbcl-font::emoji-char
          (clairn.platform::open-font '("sans-serif") 16d0 400 nil) #x1F1EF)
     (let ((browser (open-test-browser
                     (concatenate

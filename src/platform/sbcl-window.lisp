@@ -1,6 +1,32 @@
 ;;;; The window on SBCL: SDL3.  The canvas is copied to the window's surface.
 
-(in-package :clairn.platform)
+; mallet:suppress unused-imported-symbols -- os-window-p: the predicate of (defstruct os-window)
+(defpackage :clairn/platform/sbcl-window
+  (:use :cl :clairn.util)
+  (:import-from :clairn/platform/common #:*posted* #:*wake-window* #:canvas #:canvas-height
+                                        #:canvas-pixels #:canvas-save-png #:canvas-start-recording
+                                        #:canvas-stop-recording #:canvas-width
+                                        #:clear-text-composition #:clipboard-text #:close-window
+                                        #:collect-garbage-when-idle #:current-window
+                                        #:decode-image-now #:file-exists-p #:focused-os-window
+                                        #:getenv #:gpu-present-recording #:gpu-release-window
+                                        #:gpu-render-to-canvas #:gpu-window-p #:image #:image-data
+                                        #:image-height #:image-width #:main-window #:make-canvas
+                                        #:make-gpu #:open-window #:os-window #:os-window-p #:post
+                                        #:post-window-event #:raise-window #:recording #:run-window
+                                        #:schedule-tick #:set-application-metadata
+                                        #:set-clipboard-text #:set-text-input-area
+                                        #:set-window-class #:set-window-fullscreen #:set-window-icon
+                                        #:set-window-minimum-size #:set-window-position
+                                        #:set-window-size #:set-window-title #:show-file-dialog
+                                        #:show-message-box #:wait-window-event #:window-fullscreen-p
+                                        #:window-open-p #:window-position)
+  (:import-from :clairn/platform/sbcl-canvas #:ensure-sdl-image #:libsdl3 #:sdl-surface-to-image)
+  #+sbcl (:import-from :clairn/platform/sbcl)
+  #+clysm-native (:import-from :clairn/platform/native)
+  (:import-from :cffi))
+
+(in-package :clairn/platform/sbcl-window)
 
 ;;; Several windows: RUN-WINDOW opens the main one and runs the loop of the
 ;;; events; while it runs, OPEN-WINDOW opens others (and popups of a window,

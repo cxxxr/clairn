@@ -1,6 +1,19 @@
 ;;;; The clysm host: Node.js (or Electron) through the JS package.
 
-(in-package :clairn.platform)
+(defpackage :clairn/platform/clysm
+  (:use :cl :clairn.util)
+  (:import-from :clairn/platform/common #:*posted* #:*wake-window* #:background-result
+                                        #:collect-garbage-when-idle #:command-line-arguments
+                                        #:current-time-ms #:ensure-directory #:exchange #:exit
+                                        #:file-exists-p #:getenv #:move-file #:network-error #:pmap
+                                        #:post #:program-file #:random-octets #:read-file-octets
+                                        #:remove-file #:run-async #:run-in-background #:run-main
+                                        #:take-posted #:wait-for-posted #:with-global-lock
+                                        #:write-file-octets)
+  (:import-from :clairn/stages)
+  (:export #:host #:node-module))
+
+(in-package :clairn/platform/clysm)
 
 (defun host ()
   "The object of electron/index.html when Clairn runs in the Electron

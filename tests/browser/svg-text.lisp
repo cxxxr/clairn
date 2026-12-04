@@ -55,7 +55,7 @@
   ;; images failed without telling why
   (let ((octets (clairn.util:string-to-utf8 +badge+)))
     (is (clairn.platform:image-decoder-available-p))
-    (let ((clairn.platform::*sdl-image-loaded* :no))
+    (let ((clairn/platform/sbcl-canvas::*sdl-image-loaded* :no))
       (is (not (clairn.platform:image-decoder-available-p)))
       (is (null (clairn.platform:decode-image octets)))
       (is (null (clairn.platform:decode-svg octets 100 20))))))

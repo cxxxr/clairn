@@ -13,39 +13,21 @@
 ;;; ever; register-system-packages names the system of their packages.
 
 (register-system-packages "clairn/util" '(:clairn.util))
-(register-system-packages "clairn/core" '(:clairn.platform :clairn.dom :clairn.stages))
+(register-system-packages "clairn/platform" '(:clairn.platform))
+(register-system-packages "clairn/dom" '(:clairn.dom))
+(register-system-packages "clairn/stages" '(:clairn.stages))
+(register-system-packages "clairn/loop" '(:clairn.loop))
+(register-system-packages "clairn/test" '(:clairn.test))
 (register-system-packages "clairn/css" '(:clairn.css))
 
+;;; The platform layer (package-inferred: src/platform.lisp, whose host files
+;;; follow the features), the DOM, the event loop, the stages and the test
+;;; harness.  The systems that use them still name this one.
 (defsystem "clairn/core"
   :description "The platform layer, the DOM and the event loop"
-  :depends-on ((:feature (:or :sbcl :clysm-native) "cl+ssl")
-               (:feature (:or :sbcl :clysm-native) "cffi")
-               (:feature :sbcl "sb-bsd-sockets")
-               "clairn/util"
-               "clairn/url"
-               "clairn/json"
-               "clairn/encoding"
-               "clairn/bidi"
-               "clairn/compress")
-  :pathname "src/"
-  :serial t
-  :components ((:file "stages")
-               (:file "test")
-               (:module "platform"
-                :serial t
-                :components ((:file "package")
-                             (:file "svg-colors")
-                             (:file "sbcl" :if-feature :sbcl)
-                             (:file "native" :if-feature :clysm-native)
-                             (:file "sbcl-font" :if-feature (:or :sbcl :clysm-native))
-                             (:file "sbcl-canvas" :if-feature (:or :sbcl :clysm-native))
-                             (:file "sbcl-window" :if-feature (:or :sbcl :clysm-native))
-                             (:file "gpu-shaders" :if-feature (:or :sbcl :clysm-native))
-                             (:file "gpu" :if-feature (:or :sbcl :clysm-native))
-                             (:file "clysm" :if-feature (:and :clysm (:not :clysm-native)))
-                             (:file "clysm-canvas" :if-feature (:and :clysm (:not :clysm-native)))))
-               (:file "dom")
-               (:file "loop")))
+  :depends-on ("clairn/util" "clairn/url" "clairn/json" "clairn/encoding" "clairn/bidi"
+               "clairn/compress" "clairn/stages" "clairn/test" "clairn/platform" "clairn/dom"
+               "clairn/loop"))
 
 (defsystem "clairn/core-tests"
   :depends-on ("clairn/core" "clairn/net" "clairn/wpt")

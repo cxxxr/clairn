@@ -3,7 +3,7 @@
 
 (defpackage :clairn.tests.svg-colors
   (:use :cl :clairn.test)
-  (:import-from :clairn.platform #:svg-with-hex-colors))
+  (:import-from :clairn/platform/svg-colors #:svg-with-hex-colors))
 
 (in-package :clairn.tests.svg-colors)
 

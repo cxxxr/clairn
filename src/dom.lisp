@@ -5,7 +5,8 @@
 ;;;; Names of elements and attributes are interned strings: two equal names
 ;;;; are EQ (see INTERN-NAME), which makes matching cheap.
 
-(defpackage :clairn.dom
+(defpackage :clairn/dom
+  (:nicknames :clairn.dom)
   (:use :cl :clairn.util)
   (:export
    ;; nodes
@@ -53,7 +54,7 @@
    #:inner-html #:outer-html #:serialize-node #:dump-tree
    #:escape-html-text #:void-element-name-p))
 
-(in-package :clairn.dom)
+(in-package :clairn/dom)
 
 ;;; ---- interned names
 
