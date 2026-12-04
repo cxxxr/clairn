@@ -19,14 +19,15 @@
                 #:js-list #:report-js-condition #:target #:unwrap #:with-window)
   (:import-from :clairn/script/events #:dispatch-event #:event #:event-canceled #:event-dispatching
                 #:event-target-data #:event-trusted)
-  (:import-from :clairn/script/node #:resolve-url)
+  (:import-from :clairn/script/node #:invalidate #:resolve-url)
   (:import-from :clairn/script/element #:scroll-viewport)
   (:import-from :clairn/script/context #:current-url-string #:navigate-to
                 #:navigation-origin-changed #:window-origin #:window-origin-key)
   (:import-from :clairn/script/origin #:current-url)
   (:import-from :clairn/script/window #:*navigation-api-state* #:defnative #:navigation-commit
                 #:navigation-fire #:navigation-init #:navigation-pending-state #:navigation-reload
-                #:navigation-traverse-away #:navigation-url-update #:scroll-to-fragment
+                #:fire-beforeunload #:scroll-position
+                #:navigation-traverse-away #:navigation-url-update #:scroll-to-fragment #:window-unloading-p
                 #:set-current-url #:url-rewritable-p #:window-nav-entry)
   (:import-from :clairn/script/interaction #:navigation-focus-reset #:navigation-traverse
                 #:navigation-traverse-commit)
@@ -35,7 +36,9 @@
                 #:value-to-boolean)
   (:import-from :clairn/platform)
   (:import-from :clairn/url)
-  (:export #:make-nav-history #:navigation-prune-forward #:navigation-restored #:window-nav-history))
+  (:import-from :clairn/css)
+  (:export #:make-nav-history #:navigation-prune-forward #:navigation-restored
+           #:navigation-scroll-restorer #:window-nav-history))
 (in-package :clairn/script/navigation)
 
 (defstruct nav-entry
@@ -102,7 +105,11 @@ its navigable (a new one when NIL): KIND (:push, :replace, :reload,
          (vector-push-extend (setf entry (new-entry nil)) v)
          (setf (nav-history-index history) (1- (length v))))
         (:replace
-         (setf entry (new-entry (if (nav-entry-initial old) nil (nav-entry-key old)))
+         ;; (a document of another origin does not get the key of the entry)
+         (setf entry (new-entry (if (or (nav-entry-initial old)
+                                        (not (equal (nav-entry-origin old) origin)))
+                                    nil
+                                    (nav-entry-key old)))
                (aref v (nav-history-index history)) entry))
         ((:reload :traverse)
          (setf entry (if (eq kind :reload) old target)
@@ -208,9 +215,10 @@ the current one of its origin), and where the current one is in them."
 (defun navigation-fire (window kind url &key same-document hash-change target
                                            (cancelable t) (classic-state :null)
                                            (form-data :null) (download :null)
-                                           (source :null) user-initiated)
+                                           (source :null) user-initiated keep-state)
   "Fire the navigate event of WINDOW for a navigation KIND to URL (a
-string); TARGET: the NAV-ENTRY of a traversal.  :CONTINUE (the navigation
+string); TARGET: the NAV-ENTRY of a traversal.  KEEP-STATE: the new entry
+gets the navigation API state of the current one (a fragment).  :CONTINUE (the navigation
 goes on), :INTERCEPT (the scripts took it over: for :push, :replace and
 :reload, done or to be done when its precommit handlers fulfill), :DEFER (a
 traversal that the scripts took over with precommit handlers: it is done
@@ -219,7 +227,8 @@ again once they fulfill, navTraverseCommit) or :CANCEL."
       :continue
       (with-window (window)
         (let* ((current (window-nav-entry window))
-               (state-entry (case kind (:traverse target) (:reload current)))
+               (state-entry (cond ((eq kind :traverse) target)
+                                  ((or (eq kind :reload) keep-state) current)))
                (index (if target
                           (multiple-value-bind (entries) (navigation-visible-entries window)
                             (or (position target entries) -1))
@@ -270,10 +279,12 @@ unless navigation.navigate() gave one."
       (let ((v (nav-history-entries history))
             (index (nav-history-index history)))
         (flet ((new-entry (key)
+                 ;; (the initial about:blank stays so: its fragments)
                  (make-nav-entry :url (window-url-string window) :key (or key (nav-uuid))
                                  :id (nav-uuid) :state state
                                  :document (nav-document-token window)
-                                 :origin (window-origin-key window))))
+                                 :origin (window-origin-key window)
+                                 :initial (nav-entry-initial old))))
           (case kind
             (:push
              (setf disposed (coerce (subseq v (1+ index)) 'list)
@@ -318,11 +329,24 @@ canceled."
               (eq target (shiftf (wdata :nav-traverse-again window) nil)))
          t)
         (t
-         (not (member (navigation-fire window :traverse (nav-entry-url target)
-                                       :same-document t :target target
-                                       :hash-change (traverse-hash-change-p window target)
-                                       :cancelable (null (wdata :parent-window window)))
-                      '(:cancel :defer))))))
+         (let ((result (navigation-fire window :traverse (nav-entry-url target)
+                                        :same-document t :target target
+                                        :hash-change (traverse-hash-change-p window target)
+                                        :cancelable (null (wdata :parent-window window)))))
+           ;; (intercepted: the scroll is restored by the Navigation API,
+           ;; NAVIGATION-SCROLL-RESTORER)
+           (when (eq result :intercept)
+             (setf (wdata :nav-traverse-intercepted window) t))
+           (not (member result '(:cancel :defer)))))))
+
+(defun navigation-scroll-restorer (window restore)
+  "A traversal of WINDOW within its document starts: RESTORE (a function, or
+NIL) restores the scroll position of its entry, if the scripts intercept
+it, when the Navigation API processes the scroll (HTML, restore scroll
+position data: not when the document was scrolled since now)."
+  (setf (wdata :nav-scroll-restorer window)
+        (and restore
+             (cons restore (with-window (window) (multiple-value-list (scroll-position)))))))
 
 (defun traverse-hash-change-p (window target)
   (let ((old (current-url window))
@@ -376,6 +400,7 @@ the navigate event (it cannot be canceled nor intercepted)."
   (with-window (window)
     (let ((url (current-url-string)))
       (when (eq (navigation-fire window :reload url) :continue)
+        (fire-beforeunload window)
         (navigation-pending-state window)
         (funcall (host-navigate (window-host window)) url :replace t :reload t)))))
 
@@ -384,6 +409,8 @@ the navigate event (it cannot be canceled nor intercepted)."
 (defun nav-active-p () (not (window-closed *window*)))
 
 (defnative "navActive" () (jbool (nav-active-p)))
+
+(defnative "navUnloading" () (jbool (window-unloading-p *window*)))
 
 (defnative "navEntries" ()
   (let ((window *window*))
@@ -397,7 +424,10 @@ the navigate event (it cannot be canceled nor intercepted)."
          (entry (nav-by-id window id)))
     (if (or (null entry) (window-closed window))
         :null
-        (js-list (list (js-string (nav-entry-url entry))
+        (js-list (list (if (and (not (eq (nav-entry-document entry) (nav-document-token window)))
+                                (getf (cdr (nav-entry-document entry)) :censored))
+                           :null
+                           (js-string (nav-entry-url entry)))
                        (js-string (nav-entry-key entry))
                        (js-string (nav-entry-id entry))
                        (or (position entry (navigation-visible-entries window)) -1)
@@ -442,7 +472,9 @@ the navigate event (it cannot be canceled nor intercepted)."
 (defnative "navNavigate" ((url :str) (history :str) has-state state)
   ;; navigation.navigate(): HISTORY "auto" pushes, unless the URL is that
   ;; of the document
-  (let ((*navigation-api-state* (if (value-to-boolean has-state) (list state) :none))
+  ;; (HTML: without a state, the new entry's is undefined, not that of the
+  ;; current one)
+  (let ((*navigation-api-state* (list (if (value-to-boolean has-state) state :undefined)))
         (replace (or (string= history "replace")
                      (and (string= history "auto") (string= url (current-url-string))))))
     (navigate-to url :replace replace)
@@ -525,11 +557,17 @@ the navigate event (it cannot be canceled nor intercepted)."
 
 (defnative "navScroll" ((type :str) (url :str))
   ;; the scroll after an intercepted navigation (HTML, process scroll
-  ;; behavior): to the fragment, or the top; a reload or traversal stays
-  (when (member type '("push" "replace") :test #'string=)
-    (let ((parsed (clairn/url:parse-url url)))
-      (when parsed
-        (if (clairn/url:url-fragment parsed)
-            (scroll-to-fragment (clairn/url:url-fragment parsed))
-            (scroll-viewport 0 0 :auto)))))
+  ;; behavior): a traversal restores the scroll position of its entry;
+  ;; the others go to the fragment, or the top
+  (if (string= type "traverse")
+      (let ((restorer (shiftf (wdata :nav-scroll-restorer *window*) nil)))
+        (when (and restorer (equal (cdr restorer) (multiple-value-list (scroll-position))))
+          (funcall (car restorer))))
+      ;; (no fragment, or none that is there: the top, and no :target)
+      (let* ((parsed (clairn/url:parse-url url))
+             (fragment (and parsed (clairn/url:url-fragment parsed))))
+        (unless (and fragment (scroll-to-fragment fragment))
+          (dolist (e (clairn/css:set-target-element (window-document *window*) nil))
+            (invalidate :state e))
+          (scroll-viewport 0 0 :auto))))
   :undefined)

@@ -190,3 +190,20 @@ shape が約 0.4 MB、var が約 0.3 MB。iframe を一度に 100 個以上作�
 実行するときに使い回す方法(例えば `(compile-script source)` が返すものを `(run-compiled x realm)` で
 何度でも実行できる)。インラインキャッシュや大域変数の場所が realm を指しているなら、
 それは realm ごとの表に分けてほしい。
+
+## 13. 投げられていない Error の、作られた位置を知りたい
+
+Navigation API の navigateerror(`ErrorEvent`)は、intercept() の handler が拒否した値の位置を
+`filename`、`lineno`、`colno` に入れる。拒否の値はふつう `new Error(...)` で作られただけで投げられて
+いないので、`exception-location`(9.)では位置が分からず、0 と "" になる(`src/script/events.lisp` の
+`exception-position`)。Chrome は Error が作られた場所(`new` の式の位置、1 から数える)とスクリプトの
+URL を出す。WPT `navigation-api/navigate-event/intercept-reject.html` と
+`intercept-multiple-times-reject.html` がこれで落ちる。
+
+ほしいもの: Error オブジェクトから、それが作られたときの行、列、ソースの名前を取れる API
+(`stack` の最初のフレームに位置が入るのでもよい)。
+
+```js
+const err = new TypeError("a message");   // 2 行目
+Promise.reject(err);                      // 期待: err から 2 行目、列 13 とこのスクリプトの URL が分かること
+```

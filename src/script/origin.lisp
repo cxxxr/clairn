@@ -28,11 +28,11 @@
                 #:context-agent-cluster-keys #:context-opener #:origin-domain-document
                 #:popup-sandbox-flags #:sandboxed-p #:user-activation-p #:window-context
                 #:window-origin #:window-origin-key)
-  (:import-from :clairn/dom #:document #:element #:element-local-name #:element-namespace
-                #:get-attribute #:intern-name #:node-plist)
+  (:import-from :clairn/dom #:document #:document-url #:element #:element-local-name #:element-namespace
+                #:find-elements #:get-attribute #:intern-name #:node-plist)
   (:import-from :clairn/net)
   (:import-from :clairn/url)
-  (:export #:apply-document-policies #:frame-creation-sandbox-flags #:frame-sandbox-attribute-flags
+  (:export #:apply-document-policies #:csp-sandbox-flags #:document-referrer-policy #:frame-creation-sandbox-flags #:frame-sandbox-attribute-flags
            #:origin-keyed-p)
   ;; Forward declarations: this file uses these first; their definitions are in
   ;; window.lisp (which import them from here).
@@ -179,7 +179,10 @@ srcdoc), that of the maker, since the two share one origin."
          (plist (node-plist document))
          (creator (getf plist :creator-document))
          (key (window-origin-key window)))
-    (if (and creator (stringp key) (equal key (getf plist :creator-key)))
+    (if (and creator (stringp key) (equal key (getf plist :creator-key))
+             (let ((url (document-url document)))
+               (or (null url) (stringp url)
+                   (string= (clairn/url:url-scheme url) "about"))))
         creator
         document)))
 
@@ -335,4 +338,34 @@ opaque origin is).  REQUESTS-OAC: the response asked for it."
 lowercase names; NIL for about:blank, srcdoc and the like): the sandbox
 of its Content-Security-Policy, and the agent cluster of its origin."
   (add-sandbox-flags window (csp-sandbox-flags headers))
+  (let ((policy (cdr (assoc "referrer-policy" headers :test #'string=))))
+    (when policy
+      (setf (getf (node-plist (window-document window)) :referrer-policy-header) policy)))
   (obtain-agent-cluster window (origin-agent-cluster-requested-p headers)))
+
+(defparameter +referrer-policies+
+  '("no-referrer" "no-referrer-when-downgrade" "same-origin" "origin" "strict-origin"
+    "origin-when-cross-origin" "strict-origin-when-cross-origin" "unsafe-url"))
+
+(defun document-referrer-policy (document)
+  "The referrer policy of DOCUMENT (Referrer Policy): that of its last
+<meta name=referrer> with a policy, else of the Referrer-Policy header of
+its response (its last policy), else \"\"."
+  (or (let ((policy nil))
+        (dolist (e (find-elements document
+                                  (lambda (e) (and (eq (element-local-name e)
+                                                       (load-time-value (intern-name "meta")))
+                                                   (equal (ascii-downcase (or (get-attribute e "name") ""))
+                                                          "referrer"))))
+                   policy)
+          (let ((value (ascii-downcase (strip-ascii-whitespace (or (get-attribute e "content") "")))))
+            (when (member value +referrer-policies+ :test #'string=)
+              (setf policy value)))))
+      (let ((header (getf (node-plist document) :referrer-policy-header)))
+        (and header
+             (let ((policy nil))
+               (dolist (token (split-string header #\,) policy)
+                 (let ((value (ascii-downcase (strip-ascii-whitespace token))))
+                   (when (member value +referrer-policies+ :test #'string=)
+                     (setf policy value)))))))
+      ""))

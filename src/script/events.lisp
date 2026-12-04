@@ -50,6 +50,9 @@
   (time 0)
   (js nil)
   (path '())
+  ;; (HTML, the legacy target override flag: an event of the window that
+  ;; scripts see with the document as its target, as load and unload)
+  (legacy-target nil)
   (fields '()))              ; alist: name -> JavaScript value
 
 (defvar *event-fields* (make-hash-table :test 'equal)
@@ -101,10 +104,13 @@
                   (event-fields event))))))
     (setf (event-js event) (instance-for new-target iface event))))
 
-(defun make-js-event (iface type &key bubbles cancelable composed (trusted t) fields)
-  "A new event made by the browser.  FIELDS: a plist of name and JavaScript value."
+(defun make-js-event (iface type &key bubbles cancelable composed (trusted t) fields
+                                      legacy-target)
+  "A new event made by the browser.  FIELDS: a plist of name and JavaScript
+value.  LEGACY-TARGET: the target that scripts see (a document)."
   (let ((event (%make-event :type (intern-name type) :iface iface :bubbles bubbles
                             :cancelable cancelable :composed composed :trusted trusted
+                            :legacy-target legacy-target
                             :time (event-timestamp)
                             :fields (loop for (name value) on fields by #'cddr
                                           collect (cons name value)))))
@@ -188,7 +194,7 @@ host, when TARGET is inside a shadow tree that AGAINST is not in)."
       target))
 
 (defun visible-target (event)
-  (let ((target (event-target event)))
+  (let ((target (or (event-legacy-target event) (event-target event))))
     (if (event-dispatching event)
         (retarget target (event-current-target event))
         (retarget target nil))))
@@ -807,10 +813,12 @@ of the DOM interface of TARGET, as Lisp (LISP-VALUE)."
           (funcall (third *activation-hooks*) activation event)))
     (not (event-canceled event))))
 
-(defun fire-event (target type &key (iface "Event") bubbles cancelable composed fields)
+(defun fire-event (target type &key (iface "Event") bubbles cancelable composed fields
+                                   legacy-target)
   "Make a trusted event and dispatch it at TARGET (data).  True unless canceled."
   (dispatch-event target (make-js-event iface type :bubbles bubbles :cancelable cancelable
-                                                    :composed composed :fields fields)))
+                                                    :composed composed :fields fields
+                                                    :legacy-target legacy-target)))
 
 (defun syntax-error-line (value)
   "The line of a SyntaxError VALUE, whose message ends with \"(line N)\", or NIL."

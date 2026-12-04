@@ -880,21 +880,34 @@ of the page that navigates)."
              (when (/= (top-entry-index browser from) (top-entry-index browser index))
                (let ((parsed (clairn/url:parse-url (first entry))))
                  (when parsed (setf (page-url page) parsed)))
-               (unless (clairn/script:notify-popstate (page-window page) (first entry) (third entry)
-                                                      (entry-nav entry))
-                 ;; the navigate event canceled it: the page stays
-                 (setf (browser-index browser) from
-                       (page-url page) old-url)
-                 (return-from browser-go nil))
-               (note-url-changed browser)
-               ;; scroll restoration "auto": as Chrome, an entry with a fragment
-               ;; whose target is there goes to the target; otherwise to where the
-               ;; entry was scrolled when it was left
-               (unless (clairn/script:manual-scroll-restoration-p (page-window page))
-                 (let ((fragment (clairn/url:url-fragment (page-url page))))
-                   (if (and fragment (fragment-target browser fragment))
-                       (scroll-to-fragment browser fragment)
-                       (set-scroll browser (second entry) (or (fifth entry) 0d0))))))
+               ;; (if the scripts take it over (the Navigation API), the
+               ;; scroll position of the entry is restored when they say)
+               (let ((x (second entry)) (y (or (fifth entry) 0d0)))
+                 (clairn/script:navigation-scroll-restorer
+                  (page-window page)
+                  (lambda ()
+                    (when (eq (browser-page browser) page)
+                      (set-scroll browser x y)))))
+               (let ((result (clairn/script:notify-popstate (page-window page) (first entry)
+                                                            (third entry) (entry-nav entry))))
+                 (unless result
+                   ;; the navigate event canceled it: the page stays
+                   (setf (browser-index browser) from
+                         (page-url page) old-url)
+                   (return-from browser-go nil))
+                 (note-url-changed browser)
+                 (unless (eq result :intercepted)
+                   (clairn/script:navigation-scroll-restorer (page-window page) nil))
+                 (cond
+                   ((eq result :intercepted))
+                   ;; scroll restoration "auto": as Chrome, an entry with a fragment
+                   ;; whose target is there goes to the target; otherwise to where the
+                   ;; entry was scrolled when it was left
+                   ((not (clairn/script:manual-scroll-restoration-p (page-window page)))
+                    (let ((fragment (clairn/url:url-fragment (page-url page))))
+                      (if (and fragment (fragment-target browser fragment))
+                          (scroll-to-fragment browser fragment)
+                          (set-scroll browser (second entry) (or (fifth entry) 0d0))))))))
              (traverse-frames browser page from index))
            t)
           ((and (fourth entry) (member (fourth entry) (browser-cached browser)))
