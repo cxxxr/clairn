@@ -43,7 +43,7 @@
   (:import-from :clairn/script/window #:*navigation-client-id* #:*navigation-controller*
                 #:decode-script #:defnative #:fetch-through-service-worker #:load-module
                 #:make-client-id #:make-window
-                #:navigation-request-init #:service-worker-client-gone
+                #:navigation-request-init #:run-destroy-hooks #:service-worker-client-gone
                 #:service-worker-for-navigation #:set-initial-controller #:terminate-worker)
   (:import-from :clairn/script/net #:octets-object)
   (:import-from :clairn/script/loader #:run-module-script #:service-worker-response-now
@@ -139,6 +139,7 @@
     (let ((window (worker-window worker)))
       (when window
         (setf (window-closed window) t)
+        (run-destroy-hooks window)
         (dolist (w (wdata :workers window))
           (terminate-worker w))))))
 
@@ -355,7 +356,9 @@ loop does not share it)."
   (let ((worker (wdata :worker)))
     (when worker
       (setf (worker-pending worker) '())
-      (setf (window-closed *window*) t)))
+      (setf (window-closed *window*) t)
+      ;; (its connections of IndexedDB close: no task of it runs again)
+      (run-destroy-hooks *window*)))
   :undefined)
 
 ;;; ---- service workers

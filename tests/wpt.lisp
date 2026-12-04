@@ -88,6 +88,20 @@
               (mapcar (lambda (name) (cdr (assoc name headers :test #'string=)))
                       '("x-request-method" "x-request-content-length"
                         "x-request-content-type" "content-type"))))
+  ;; xhr/resources/content.py: the body (or content=) with the charset of
+  ;; response_charset_label=, and the method and query of the request
+  (multiple-value-bind (status headers body)
+      (handler-response "xhr/resources/content.py"
+                        "http://web-platform.test:8000/xhr/resources/content.py?response_charset_label=utf-8"
+                        :method "POST" :body "abc")
+    (is (eql 200 status))
+    (is-equal "abc" body)
+    (is-equal '("text/plain;charset=utf-8" "POST" "response_charset_label=utf-8" "NO")
+              (mapcar (lambda (name) (cdr (assoc name headers :test #'string=)))
+                      '("content-type" "x-request-method" "x-request-query"
+                        "x-request-content-type"))))
+  (is-equal "x" (nth-value 2 (handler-response "xhr/resources/content.py"
+                                               "http://web-platform.test:8000/xhr/resources/content.py?content=x")))
   (is (null (handler-response "a/unknown.py" "http://web-platform.test:8000/a/unknown.py")))
   ;; (the stash of fetch/api/resources: a value is taken once)
   (let ((base "http://web-platform.test:8000/fetch/api/resources/"))

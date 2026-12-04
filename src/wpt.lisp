@@ -392,6 +392,26 @@ with its method, Content-Length and Content-Type in X-Request-* headers."
                     (cons "content-type" "text/plain"))
               body))))
 
+(defun xhr-content (url headers &key (method "GET") body &allow-other-keys)
+  "xhr/resources/content.py: the content= of the query, or the body of the
+request, as text/plain (with the charset of response_charset_label=), with
+the method, the query, Content-Length and Content-Type in X-Request-*
+headers."
+  (let* ((query (url-query url))
+         (get (query-parameters query))
+         (charset (cdr (assoc "response_charset_label" get :test #'string=)))
+         (content (cdr (assoc "content" get :test #'string=))))
+    (flet ((header (name)
+             (or (cdr (assoc name headers :test #'ascii-equal)) "NO")))
+      (values 200
+              (list (cons "content-type"
+                          (if charset (concatenate 'string "text/plain;charset=" charset) "text/plain"))
+                    (cons "x-request-method" method)
+                    (cons "x-request-query" (if (plusp (length query)) query "NO"))
+                    (cons "x-request-content-length" (header "Content-Length"))
+                    (cons "x-request-content-type" (header "Content-Type")))
+              (or content body "")))))
+
 ;;; ---- the stash (wptserve's request.server.stash): what one request of
 ;;; a test leaves for another, by a token
 
@@ -1334,6 +1354,7 @@ loads first, ?startOn= the event that starts it, ?status=)."
         (cons "fetch/api/resources/echo-content.py" #'echo-content)
         (cons "fetch/api/resources/preflight.py" #'fetch-preflight)
         (cons "xhr/resources/redirect.py" #'xhr-redirect)
+        (cons "xhr/resources/content.py" #'xhr-content)
         (cons "fetch/api/resources/redirect.py" #'fetch-redirect)
         (cons "fetch/api/resources/clean-stash.py" #'clean-stash)
         (cons "fetch/api/resources/inspect-headers.py" #'inspect-headers)

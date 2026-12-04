@@ -434,3 +434,14 @@ self.addEventListener('fetch', e => {
       (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))
     (setf clairn/script/worker::*service-worker-clients* '()
           *fetch-service-worker-script* script)))
+
+(deftest worker-close-closes-its-indexeddb-connections
+  ;; a worker that closes (or is terminated) closes its connections of
+  ;; IndexedDB and aborts their transactions: an upgrade it started is not
+  ;; kept, and the page opens the database from version 0 (WPT
+  ;; worker-termination-aborts-upgrade, transaction-inflight-worker-terminate)
+  (js-all *worker-page*
+    "log = []; listen(mk(\"setTimeout(() => { const r = indexedDB.open('w-closed', 1); r.onupgradeneeded = () => r.result.createObjectStore('lost'); postMessage('ran'); close(); }, 0)\")); 'x'" "x"
+    "log.join()" "ran"
+    "var r = indexedDB.open('w-closed', 1); r.onupgradeneeded = e => log.push('upgrade ' + e.oldVersion + ' ' + r.result.objectStoreNames.length); r.onsuccess = () => { log.push('open'); r.result.close() }; 'x'" "x"
+    "log.join()" "ran,upgrade 0 0,open"))

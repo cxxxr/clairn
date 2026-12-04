@@ -5641,8 +5641,8 @@
         for (const name of names) {
           const d = Object.getOwnPropertyDescriptor(G, name);
           if (d && d.get === getters.get(name)) {
-            if (name === "indexedDB") Object.defineProperty(G, name, { value: module[name], writable: true, configurable: true, enumerable: true });
-            else def(name, module[name]);
+            // (indexedDB, a readonly attribute, keeps its getter)
+            if (name !== "indexedDB") def(name, module[name]);
           }
         }
       }
@@ -5653,7 +5653,16 @@
       if (name !== "indexedDB" && name !== "IDBVersionChangeEvent" && Object.prototype.hasOwnProperty.call(G, name)) continue;
       const get = () => load()[name];
       getters.set(name, get);
-      if (name !== "IDBVersionChangeEvent") defGetter(name, get);
+      if (name === "indexedDB")
+        Object.defineProperty(G, name, Object.assign(
+          Object.getOwnPropertyDescriptor({ get indexedDB() {
+            // (WebIDL: on anything but a window, the getter throws)
+            if (this != null && this !== G && Object.prototype.toString.call(this) !== "[object Window]")
+              throw new TypeError("Illegal invocation");
+            return load().indexedDB;
+          } }, "indexedDB"),
+          { configurable: true, enumerable: true }));
+      else if (name !== "IDBVersionChangeEvent") defGetter(name, get);
     }
   }
 

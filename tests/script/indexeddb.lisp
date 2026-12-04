@@ -254,3 +254,39 @@ open('t-realm', 1, (db) => db.createObjectStore('s')).then(async (db) => {
   done([r instanceof IDBRequest, got, n, Object.getPrototypeOf(r) !== fw.IDBRequest.prototype].join(' '));
   db.close();
 }).catch(fail);"))))
+
+(deftest idb-interfaces-have-the-webidl-shape
+  ;; WebIDL (WPT IndexedDB/idlharness): the members are enumerable, the
+  ;; constructors have length 0 (IDBVersionChangeEvent 1), an operation
+  ;; counts its required arguments, the members and the on* properties
+  ;; throw on the prototype, indexedDB is a getter of the window
+  (let ((w (make-test-window "<p>")))
+    (is-equal "true,true,true,0,1,1,0,1,0"
+              (js w "const d = (o, k) => Object.getOwnPropertyDescriptor(o, k);
+[d(IDBRequest.prototype, 'result').enumerable, d(IDBFactory.prototype, 'open').enumerable, d(IDBKeyRange, 'only').enumerable,
+ IDBRequest.length, IDBVersionChangeEvent.length, indexedDB.open.length, IDBObjectStore.prototype.getAll.length,
+ IDBObjectStore.prototype.put.length, IDBCursor.prototype.continue.length].join()"))
+    (is-equal "TypeError,TypeError,TypeError,function"
+              (js w "const t = (f) => { try { f(); return 'no' } catch (e) { return e.name } };
+[t(() => IDBRequest.prototype.onsuccess), t(() => IDBTransaction.prototype.oncomplete), t(() => indexedDB.deleteDatabase.call(null, 'x')),
+ typeof Object.getOwnPropertyDescriptor(window, 'indexedDB').get].join()"))
+    (is-equal "TypeError"
+              (idb-script w "indexedDB.databases.call({}).then(() => done('no'), (e) => done(e.name));"))))
+
+(deftest idb-databases-resolves-in-a-task
+  ;; IndexedDB: databases() resolves from a task, after the microtasks
+  ;; (WPT idbfactory-origin-isolation awaits it in the head, then uses the body)
+  (let ((w (make-test-window "<p>")))
+    (is-equal "micro,task"
+              (idb-script w "const log = []; indexedDB.databases().then(() => { log.push('task'); done(log); }); Promise.resolve().then(() => log.push('micro'));"))))
+
+(deftest idb-transactions-of-a-frame-become-inactive
+  ;; the cleanup of a microtask checkpoint deactivates the transactions that
+  ;; a frame made, whose microtasks the page runs (WPT idb-partitioned-coverage)
+  (let ((w (make-test-window "<!doctype html><body><iframe id=f></iframe>")))
+    (is-equal "TransactionInactiveError"
+              (idb-script w "const fw = document.getElementById('f').contentWindow;
+const r = fw.indexedDB.open('t-frame-inactive', 1);
+r.onupgradeneeded = () => r.result.createObjectStore('s');
+r.onsuccess = () => { const s = r.result.transaction('s').objectStore('s');
+  setTimeout(() => { try { s.openKeyCursor(); done('active') } catch (e) { done(e.name) } r.result.close(); }, 0); };"))))
