@@ -24,11 +24,13 @@
   (:export #:*edge-basis* #:*imposed-height* #:*in-vertical-layout* #:*nested-roots*
            #:*orthogonal-inline-size*
            #:absolutely-positioned-p #:block-justification #:border-box-p #:box-aspect-ratio
+           #:cjk-char-p
            #:box-gutter #:clamp-height #:content-box-width #:content-size #:distribute-auto-margins
            #:element-scrollbar-gutter #:gutter-width #:has-inline-content-p #:height-limits
            #:horizontal-edges #:layout-unit #:nested-root-p #:orthogonal-root-p #:pair-kerning #:px
            #:ratio-content-width #:ratio-width #:resolve-edges #:scrollbar-gutter
-           #:specified-height #:vertical-edges #:vertical-rl-style-p #:vertical-style-p))
+           #:specified-height #:vertical-edges #:vertical-rl-style-p #:vertical-style-p
+           #:vertical-text-width))
 (in-package :clairn/layout/sizing)
 
 (declaim (inline layout-unit))
@@ -305,6 +307,35 @@ nothing on its own box)."
 (defun absolutely-positioned-p (box)
   (and (box-style box)
        (member (sref (box-style box) +position+) '(:absolute :fixed))))
+
+(declaim (inline cjk-char-p))
+(defun cjk-char-p (code)
+  "Characters between which lines may break (ideographs, kana, fullwidth forms)."
+  (declare (fixnum code))
+  (and (>= code #x2E80)
+       (or (<= #x2E80 code #x9FFF)       ; radicals, kana, CJK symbols, ideographs
+           (<= #xA960 code #xA97F)
+           (<= #xAC00 code #xD7FF)       ; hangul
+           (<= #xF900 code #xFAFF)
+           (<= #xFE30 code #xFE4F)
+           (<= #xFF00 code #xFFEF)
+           (<= #x1F000 code #x1FAFF)     ; emoji
+           (<= #x20000 code #x3FFFF))))
+
+(defun vertical-text-width (font text start end)
+  "The length down a vertical line of the characters START to END of
+TEXT in FONT: as Chrome, the wide characters (which stand upright) are not
+kerned with their neighbours, the font's kerning being horizontal."
+  (let ((width 0d0) (i start))
+    (loop while (< i end)
+          do (let ((j (if (cjk-char-p (char-code (char text i)))
+                          (1+ i)
+                          (or (position-if (lambda (c) (cjk-char-p (char-code c))) text
+                                           :start i :end end)
+                              end))))
+               (incf width (clairn/platform:text-width font text i j))
+               (setf i j)))
+    width))
 
 (defun pair-kerning (font previous next)
   "How much FONT moves the character NEXT towards PREVIOUS when they are

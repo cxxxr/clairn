@@ -4,7 +4,8 @@
 
 (defpackage :clairn-tests/browser/writing-mode
   (:use :cl :clairn/test)
-  (:import-from :clairn-tests/browser/window #:browser-js #:open-test-browser))
+  (:import-from :clairn-tests/browser/window #:+view-top+ #:browser-js #:open-test-browser
+                #:window-pixel))
 
 (in-package :clairn-tests/browser/writing-mode)
 
@@ -75,3 +76,69 @@ p { margin: 0; block-size: 100px }
     (is-equal "100 600 -100" (browser-js browser "[(t.scrollLeft=100, t.scrollLeft), t.scrollWidth, ta.getBoundingClientRect().left].join(' ')"))
     (is-equal "100 150" (browser-js browser "tb.style.blockSize='150px', [t.scrollLeft, tc.getBoundingClientRect().left].join(' ')"))
     (is-equal "-450 0 100" (browser-js browser "s.scrollLeft=0, e.scrollIntoView(), [s.scrollLeft, scrollX, e.getBoundingClientRect().left].join(' ')"))))
+
+#-(and clysm (not clysm-native))
+(defparameter *vertical-text-page*
+  "<!DOCTYPE html><html lang=ja><meta charset=utf-8><style>
+body { margin: 0; font: 16px/20px sans-serif } div { margin: 0; outline: none }
+#rl { writing-mode: vertical-rl; height: 80px } #lr { writing-mode: vertical-lr; height: 80px }
+</style><div id=rl>あいうえおかきくけこ</div><div id=lr>さしすせそたちつてと</div>
+<div id=en style='writing-mode: vertical-rl; height: 200px'>Latin text here</div>
+<div id=kana style='writing-mode: vertical-lr'><span id=k>さしすせそ</span></div>
+<script>
+function rects(id, from, to) { const r = document.createRange(), t = document.getElementById(id).firstChild; r.setStart(t, from); r.setEnd(t, to); return [...r.getClientRects()].map(x => [x.left, x.top, x.width, x.height].map(Math.round).join(',')).join(' ') }
+function bounds(id, from, to) { const r = document.createRange(), t = document.getElementById(id).firstChild; r.setStart(t, from); r.setEnd(t, to); const b = r.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round).join(',') }
+function at(x, y) { const c = document.caretPositionFromPoint(x, y), r = document.caretRangeFromPoint(x, y); return c.offsetNode.parentNode.id + c.offset + '/' + r.startContainer.parentNode.id + r.startOffset }
+</script>"
+  "Two lines of five characters in vertical-rl (from x 40 to the left) and
+in vertical-lr (from x 0 to the right), Latin text turned in a column and
+a line of kana as long as it is.")
+
+#-(and clysm (not clysm-native))
+(deftest vertical-text-rects-go-down-the-columns
+  ;; the rectangles of a range in vertical lines go down the columns, as
+  ;; wide as the text (24px, the line is 20px), one for each line; the
+  ;; caret is across the column, of no height (values of Chrome)
+  (let ((browser (open-test-browser *vertical-text-page*)))
+    (is-equal "18,32,24,48 -2,0,24,32" (browser-js browser "rects('rl', 2, 7)"))
+    (is-equal "-2,0,44,80" (browser-js browser "bounds('rl', 2, 7)"))
+    (is-equal "-2,112,24,48 18,80,24,32" (browser-js browser "rects('lr', 2, 7)"))
+    ;; (the wide characters are not kerned down a column: し is 16px)
+    (is-equal "-2,96,24,16 -2,144,24,16" (browser-js browser "rects('lr', 1, 2) + ' ' + rects('lr', 4, 5)"))
+    ;; (nor in the length of the line)
+    (is-equal "80 80" (browser-js browser "[k.getBoundingClientRect().height, kana.getBoundingClientRect().height].map(h => Math.round(h * 10) / 10).join(' ')"))
+    ;; Latin text, turned: as on a horizontal line
+    (is-equal "-2,177,24,30" (browser-js browser "rects('en', 2, 7)"))
+    (is-equal "18,0,24,0 18,48,24,0 -2,128,24,0 -2,188,24,0"
+              (browser-js browser "[rects('rl', 0, 0), rects('rl', 3, 3), rects('lr', 3, 3), rects('en', 4, 4)].join(' ')"))))
+
+#-(and clysm (not clysm-native))
+(deftest vertical-text-is-hit-down-the-columns
+  ;; caretPositionFromPoint and caretRangeFromPoint measure the place in a
+  ;; vertical line by the y; the line by the x (values of Chrome)
+  (let ((browser (open-test-browser *vertical-text-page*)))
+    (is-equal "rl0/rl0 rl2/rl2 rl3/rl3 rl6/rl6 rl7/rl7 rl5/rl5"
+              (browser-js browser "[at(30, 5), at(30, 25), at(30, 41), at(10, 10), at(10, 30), at(39, 79)].join(' ')"))
+    (is-equal "lr1/lr1 lr6/lr6 lr8/lr8 en1/en1 en3/en3 en15/en15"
+              (browser-js browser "[at(5, 90), at(25, 90), at(25, 130), at(10, 170), at(10, 185), at(10, 300)].join(' ')"))))
+
+#-(and clysm (not clysm-native))
+(deftest dragging-down-a-vertical-line-selects-its-text
+  ;; a drag down a column selects its characters, highlighted down the
+  ;; column; the caret of a vertical contenteditable is a line 1px high
+  ;; across the column
+  (let ((browser (open-test-browser *vertical-text-page*)))
+    (clairn/browser:browser-event browser (list :mouse-down 30 (+ 5 +view-top+) 1))
+    (clairn/browser:browser-event browser (list :mouse-move 30 (+ 41 +view-top+)))
+    (clairn/browser:browser-event browser (list :mouse-up 30 (+ 41 +view-top+) 1))
+    (is-equal "あいう 0 3" (browser-js browser "[getSelection(), getSelection().anchorOffset, getSelection().focusOffset].join(' ')"))
+    ;; the highlight: in the column (on its side, out of the glyphs) to
+    ;; the end of う, not below
+    (is (/= #xFFFFFF (window-pixel browser 19 40)))
+    (is-equal #xFFFFFF (window-pixel browser 19 56)))
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><html lang=ja><meta charset=utf-8><body style='margin:0;font:16px/20px sans-serif'><div id=e contenteditable style='writing-mode:vertical-rl;height:80px;outline:none;caret-color:red'>あいうえお</div>")))
+    (browser-js browser "e.focus(); getSelection().collapse(e.firstChild, 2)")
+    (clairn/browser::browser-run-loop browser)
+    (is-equal #xFF0000 (window-pixel browser 2 32))
+    (is (/= #xFF0000 (window-pixel browser 2 40)))))
