@@ -1,7 +1,47 @@
 ;;;; Intrinsic sizes (min-content and max-content widths) and replaced
 ;;;; elements.
 
-(in-package :clairn.layout)
+(defpackage :clairn/layout/intrinsic
+  (:use :cl :clairn.util)
+  (:import-from :clairn/layout/box #:*intrinsic-depth* #:box #:box-children #:box-height #:box-image
+                #:box-kind #:box-margin-left #:box-margin-right #:box-max-content #:box-min-content
+                #:box-node #:box-plist #:box-pseudo #:box-style #:box-width #:box-x
+                #:font-line-height #:sref #:style-font)
+  (:import-from :clairn/layout/tree #:contained-axes #:control-natural-size #:html-element-named
+                #:out-of-flow-p #:size-contained-p)
+  (:import-from :clairn/layout/sizing #:border-box-p #:box-aspect-ratio #:clamp-height
+                #:content-box-width #:content-size #:distribute-auto-margins
+                #:element-scrollbar-gutter #:gutter-width #:has-inline-content-p #:horizontal-edges
+                #:nested-root-p #:orthogonal-root-p #:ratio-width #:resolve-edges #:vertical-edges)
+  (:import-from :clairn/css #:+aspect-ratio+ #:+border-left-width+ #:+border-right-width+
+                #:+contain-intrinsic-height+ #:+contain-intrinsic-width+ #:+container-type+
+                #:+float+ #:+height+ #:+margin-left+ #:+margin-right+ #:+max-width+ #:+min-width+
+                #:+padding-left+ #:+padding-right+ #:+position+ #:+width+ #:aspect-ratio-number
+                #:pct-p #:token-number-p #:tokenize)
+  (:import-from :clairn.dom #:element-namespace #:element-p #:get-attribute #:node-plist)
+  (:import-from :clairn.platform)
+  (:import-from :clairn/native-element)
+  (:export #:*flex-intrinsic-widths* #:*grid-intrinsic-widths* #:*inline-intrinsic-widths*
+           #:*layout-ruby* #:*nested-horizontal-intrinsic-widths* #:*orthogonal-intrinsic-widths*
+           #:*table-intrinsic-widths* #:block-intrinsic-after-child-change #:clamp-width
+           #:contained-content-size #:edge-sum #:ensure-intrinsic #:horizontal-margins
+           #:horizontal-padding-border #:intrinsic-keyword-width #:layout-replaced-block
+           #:max-content-width #:min-content-width #:outer-intrinsic-width #:replaced-ratio
+           #:text-field-width #:width-content-size))
+(in-package :clairn/layout/intrinsic)
+
+;;; ---- the functions of files loaded later that this file calls: those
+;;; files call the functions here, so they set these variables when loaded
+;;; (docs/packages.md)
+
+(defvar *flex-intrinsic-widths* nil "FLEX-INTRINSIC-WIDTHS of flex.lisp.")
+(defvar *grid-intrinsic-widths* nil "GRID-INTRINSIC-WIDTHS of grid.lisp.")
+(defvar *inline-intrinsic-widths* nil "INLINE-INTRINSIC-WIDTHS of inline.lisp.")
+(defvar *layout-ruby* nil "LAYOUT-RUBY of inline.lisp.")
+(defvar *table-intrinsic-widths* nil "TABLE-INTRINSIC-WIDTHS of table.lisp.")
+(defvar *nested-horizontal-intrinsic-widths* nil
+  "NESTED-HORIZONTAL-INTRINSIC-WIDTHS of vertical.lisp.")
+(defvar *orthogonal-intrinsic-widths* nil "ORTHOGONAL-INTRINSIC-WIDTHS of vertical.lisp.")
 
 (defun fixed-length (value)
   "The px of a computed length that is not a percentage; else NIL."
@@ -116,24 +156,6 @@ shrink from being the widest), else NIL."
                 (box-max-content box) (max min max))
           t)))))
 
-(defun contained-axes (style)
-  "The physical axes (:width, :height) in which the size containment of
-the container-type of STYLE applies: both for size, the inline axis for
-inline-size (the height in a vertical writing mode)."
-  (container-known-axes (sref style +container-type+) (sref style +writing-mode+)))
-
-(defun size-contained-p (box &optional block)
-  "True when the size of BOX in the inline direction (the height with
-BLOCK) does not depend on its content: its container-type is size, or
-inline-size on that axis.  (A replaced box has no natural size instead:
-REPLACED-NATURAL-SIZE.  As Chrome, a text field keeps its size, and a select
-its height, and its width under inline-size.)"
-  (let ((style (box-style box)))
-    (and style
-         (not (member (box-kind box) '(:inline :text :br :replaced :inline-replaced)))
-         (or (getf (box-plist box) :cv-skipped)
-             (container-size-contained-p box style block)))))
-
 (defun contained-content-size (box block)
   "The width (the height with BLOCK) of the content box of the
 size-contained BOX: that of its contain-intrinsic-width (height); for auto,
@@ -151,40 +173,6 @@ of its element), else the length."
                    (t 0d0))))
           (t 0d0))))
 
-(defun container-size-contained-p (box style block)
-  (and (not (eq (sref style +container-type+) :normal))
-       (not (getf (box-plist box) :field-size))
-       ;; (a range or a file input: CONTROL-NATURAL-SIZE)
-       (not (control-natural-size box))
-       (member (if block :height :width) (contained-axes style))
-       (not (and (html-element-named (box-node box) "select")
-                 (or block (not (eq (container-size-type (sref style +container-type+))
-                                    :size)))))
-       t))
-
-(defun control-natural-size (box)
-  "The natural width and height of the content box of BOX when it is a
-range or a file input (as Chrome, they are not set by the style sheet: an
-automatic size is this one, and under size containment the size in the block
-axis is 0 and the other is kept; a range in a vertical writing mode is
-vertical), else NIL."
-  (let ((node (box-node box)))
-    (when (and (null (box-pseudo box)) (html-element-named node "input"))
-      (let* ((type (control-input-type node))
-             (style (box-style box))
-             (vertical (and (string= type "range")
-                            (vertical-writing-mode-p (sref style +writing-mode+))))
-             ;; (size containment: 0 in the block axis)
-             (contained (eq (container-size-type (sref style +container-type+)) :size)))
-        (multiple-value-bind (w h)
-            (cond ((string= type "range") (if vertical (values 16d0 129d0) (values 129d0 16d0)))
-                  ((string= type "file") (values 253d0 25d0))
-                  (t nil))
-          (cond ((null w) nil)
-                ((not contained) (values w h))
-                (vertical (values 0d0 h))
-                (t (values w 0d0))))))))
-
 (defun compute-intrinsic-widths (box)
   "Min-content and max-content widths of the content box of BOX."
   (let ((natural (control-natural-size box)))
@@ -201,17 +189,17 @@ vertical), else NIL."
     (when w
       (return-from compute-intrinsic-widths (values w w))))
   (when (orthogonal-root-p box)
-    (return-from compute-intrinsic-widths (orthogonal-intrinsic-widths box)))
+    (return-from compute-intrinsic-widths (funcall *orthogonal-intrinsic-widths* box)))
   (when (nested-root-p box)
-    (return-from compute-intrinsic-widths (nested-horizontal-intrinsic-widths box)))
+    (return-from compute-intrinsic-widths (funcall *nested-horizontal-intrinsic-widths* box)))
   (case (box-kind box)
     ((:replaced :inline-replaced)
      (let ((w (replaced-intrinsic-width box)))
        (values (if (pct-p (sref (box-style box) +max-width+)) 0d0 w) w)))
-    ((:table :inline-table) (table-intrinsic-widths box))
-    ((:flex :inline-flex) (flex-intrinsic-widths box))
-    ((:grid :inline-grid) (grid-intrinsic-widths box))
-    (:ruby (layout-ruby box 0d0) (values (box-width box) (box-width box)))
+    ((:table :inline-table) (funcall *table-intrinsic-widths* box))
+    ((:flex :inline-flex) (funcall *flex-intrinsic-widths* box))
+    ((:grid :inline-grid) (funcall *grid-intrinsic-widths* box))
+    (:ruby (funcall *layout-ruby* box 0d0) (values (box-width box) (box-width box)))
     (t
      (cond ((getf (box-plist box) :field-size)
             ;; a text field: its intrinsic width (it can shrink when its
@@ -223,7 +211,7 @@ vertical), else NIL."
                           w)
                       w)))
            ((null (box-children box)) (values 0d0 0d0))
-           ((has-inline-content-p box) (inline-intrinsic-widths box))
+           ((has-inline-content-p box) (funcall *inline-intrinsic-widths* box))
            (t (values (block-children-intrinsic box :min)
                       (block-children-intrinsic box :max)))))))
 
@@ -431,3 +419,37 @@ aspect-ratio (auto <ratio>)."
                                    (eq (sref style +margin-right+) :auto))
           (setf (box-x box) (box-margin-left box))))))
   box)
+
+(defun width-content-size (value basis extra style)
+  "CONTENT-SIZE for a width: a content-box width includes the gutters of
+scrollbar-gutter."
+  (content-size value basis extra style (gutter-width style)))
+
+(defun clamp-width (box width cb-width)
+  "WIDTH (content box) clamped by min-width and max-width of BOX."
+  (let* ((style (box-style box))
+         (extra (horizontal-edges box))
+         (max (let ((v (sref style +max-width+)))
+                (cond ((eq v :none) nil)
+                      ((keywordp v) (intrinsic-keyword-width box v cb-width))
+                      (t (width-content-size v cb-width extra style)))))
+         (min (let ((v (sref style +min-width+)))
+                (cond ((eq v :auto) 0d0)
+                      ((keywordp v) (or (intrinsic-keyword-width box v cb-width) 0d0))
+                      (t (or (width-content-size v cb-width extra style) 0d0))))))
+    (when (and max (> width max)) (setf width max))
+    (when (< width min) (setf width min))
+    width))
+
+(defun intrinsic-keyword-width (box keyword cb-width)
+  "Content width for min-content, max-content, fit-content and stretch."
+  (case keyword
+    (:min-content (min-content-width box))
+    (:max-content (max-content-width box))
+    (:fit-content
+     (let ((available (- cb-width (horizontal-edges box) (box-margin-left box)
+                         (box-margin-right box))))
+       (max (min-content-width box) (min available (max-content-width box)))))
+    (:stretch (max 0d0 (- cb-width (horizontal-edges box) (box-margin-left box)
+                          (box-margin-right box))))
+    (t nil)))

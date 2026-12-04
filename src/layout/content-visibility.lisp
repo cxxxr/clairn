@@ -17,7 +17,28 @@
 ;;;; laid out with its contents is still laid out with them (:cv-kept):
 ;;;; Chrome keeps its layout.
 
-(in-package :clairn.layout)
+(defpackage :clairn/layout/content-visibility
+  (:use :cl :clairn.util)
+  (:import-from :clairn/layout/box #:box #:box-border-bottom #:box-border-left #:box-border-right
+                #:box-border-top #:box-children #:box-container #:box-content-height
+                #:box-content-width #:box-height #:box-node #:box-parent #:box-plist
+                #:box-scroll-offset #:box-style #:box-width #:box-x #:box-y #:containing-block-mode
+                #:position-mode #:sref)
+  (:import-from :clairn/layout/tree #:*cv-forced* #:build-element #:cv-auto-elements #:make-box)
+  (:import-from :clairn/layout/stacking #:box-clips-p)
+  (:import-from :clairn/layout/dump #:inside-fixed-p)
+  (:import-from :clairn/layout/block #:*positioned* #:*settle-content-visibility*
+                #:apply-relative-positions #:forget-box-elements #:layout-block-level
+                #:layout-document-whole #:layout-positioned #:make-float-context #:relayout-parts
+                #:repeat #:restore-box-elements #:with-part-layout-context)
+  (:import-from :clairn/layout/flex #:layout-item)
+  (:import-from :clairn/css #:+contain-intrinsic-height+ #:+contain-intrinsic-width+
+                #:+content-visibility+ #:+state-focus+ #:+state-focus-within+)
+  (:import-from :clairn.dom #:connected-p #:element-box #:element-p #:element-state #:element-style
+                #:node-document #:node-parent #:node-plist #:shadow-root-host #:top-layer)
+  (:export #:*cv-selection-test* #:call-with-cv-forced-layout #:judge-content-visibility
+           #:settle-content-visibility #:skipped-cv-ancestors #:take-cv-events))
+(in-package :clairn/layout/content-visibility)
 
 (defvar *cv-selection-test* nil
   "A function of a document: NIL, or a function of an element that is true
@@ -184,6 +205,7 @@ state (JUDGE-CONTENT-VISIBILITY)."
                                                 engine :width (car size)
                                                        :height (cdr size)))))))
     (values viewport events)))
+(setf *settle-content-visibility* #'settle-content-visibility)
 
 (defun take-cv-events (document)
   "The changes of state of the elements with content-visibility: auto of

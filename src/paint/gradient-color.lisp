@@ -5,7 +5,10 @@
 ;;;; sRGB without premultiplying, so a segment that is mixed otherwise is
 ;;;; cut into short ones (EXPAND-GRADIENT-STOPS).
 
-(in-package :clairn.paint)
+(defpackage :clairn/paint/gradient-color
+  (:use :cl :clairn.util)
+  (:export #:expand-gradient-stops))
+(in-package :clairn/paint/gradient-color)
 
 ;;; ---- color spaces
 

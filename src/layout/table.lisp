@@ -8,7 +8,37 @@
 ;;;; relative to the table's border box, a row to its row group, a cell to
 ;;;; its row.
 
-(in-package :clairn.layout)
+(defpackage :clairn/layout/table
+  (:use :cl :clairn.util)
+  (:import-from :clairn/layout/box #:box #:box-baseline #:box-border-bottom #:box-border-left
+                #:box-border-right #:box-border-top #:box-children #:box-content-width
+                #:box-content-x #:box-content-y #:box-height #:box-kind #:box-margin-bottom
+                #:box-margin-left #:box-margin-right #:box-margin-top #:box-node
+                #:box-padding-bottom #:box-padding-left #:box-padding-right #:box-padding-top
+                #:box-parent #:box-plist #:box-pseudo #:box-scroll-height #:box-style #:box-width
+                #:box-x #:box-y #:line-x #:line-y #:sref)
+  (:import-from :clairn/layout/tree #:*quirks* #:out-of-flow-p)
+  (:import-from :clairn/layout/sizing #:border-box-p #:clamp-height #:content-size
+                #:distribute-auto-margins #:element-scrollbar-gutter #:horizontal-edges #:px
+                #:resolve-edges #:specified-height #:vertical-edges)
+  (:import-from :clairn/layout/intrinsic #:*table-intrinsic-widths* #:clamp-width #:edge-sum
+                #:horizontal-padding-border #:max-content-width #:min-content-width
+                #:outer-intrinsic-width)
+  (:import-from :clairn/layout/block #:*layout-table-box* #:clear-edges #:fc-left #:fc-right
+                #:finish-independent-block #:first-line-of #:float-edges #:floats-bottom
+                #:layout-block #:layout-block-contents #:layout-independent #:make-float-context
+                #:next-float-bottom #:place-outside-marker #:shift-cell-contents)
+  (:import-from :clairn/layout/inline #:segment)
+  (:import-from :clairn/css #:+border-bottom-color+ #:+border-bottom-style+ #:+border-bottom-width+
+                #:+border-collapse+ #:+border-left-color+ #:+border-left-style+
+                #:+border-left-width+ #:+border-right-color+ #:+border-right-style+
+                #:+border-right-width+ #:+border-spacing+ #:+border-top-color+ #:+border-top-style+
+                #:+border-top-width+ #:+caption-side+ #:+direction+ #:+display+ #:+height+
+                #:+margin-left+ #:+margin-right+ #:+max-width+ #:+min-width+ #:+padding-left+
+                #:+padding-right+ #:+table-layout+ #:+vertical-align+ #:+width+ #:pct #:pct-p
+                #:pct-value #:used-color)
+  (:import-from :clairn.dom #:element-p #:get-attribute))
+(in-package :clairn/layout/table)
 
 ;;; ---- laying a box out as a block (used by layout modes not written yet)
 
@@ -32,105 +62,6 @@
 
 ;;; ---- anonymous table objects (CSS 2.1, 17.2.1)
 
-(declaim (inline table-part-p))
-(defun table-part-p (box)
-  (member (box-kind box) '(:table-row-group :table-row :table-cell :table-caption
-                           :table-column :table-column-group)))
-
-(defun collapsible-space-box-p (box)
-  (and (eq (box-kind box) :text)
-       (whitespace-only-p (or (box-text box) ""))))
-
-(defun make-anonymous-table-part (kind parent)
-  (let ((box (make-box kind nil (anonymous-style (box-style parent)))))
-    (setf (box-parent box) parent)
-    box))
-
-(defun adopt-children (box children)
-  (dolist (c children) (setf (box-parent c) box))
-  (setf (box-children box) children)
-  box)
-
-(defun wrap-table-runs (children proper-p wrap)
-  "CHILDREN with each run of boxes that are not PROPER-P replaced by the
-box that WRAP makes of the run."
-  (if (every proper-p children)
-      children
-      (let ((result '()) (run '()))
-        (flet ((flush ()
-                 (when run
-                   (push (funcall wrap (nreverse run)) result)
-                   (setf run '()))))
-          (dolist (child children)
-            (if (funcall proper-p child)
-                (progn (flush) (push child result))
-                (push child run)))
-          (flush))
-        (nreverse result))))
-
-(defun fix-table-children (box children)
-  "CHILDREN (in order) of BOX with the anonymous table boxes added that
-CSS asks for: rows around cells, cells around other content, a table
-around table parts that are not in a table.  Called when the box tree is
-built, before the inline runs of BOX are wrapped."
-  (case (box-kind box)
-    ((:table :inline-table)
-     (wrap-table-runs
-      (remove-if #'collapsible-space-box-p children)
-      (lambda (c) (member (box-kind c) '(:table-row-group :table-caption :table-column
-                                         :table-column-group)))
-      (lambda (run)
-        (let ((group (make-anonymous-table-part :table-row-group box)))
-          (adopt-children group (fix-table-children group run))))))
-    (:table-row-group
-     (wrap-table-runs
-      (remove-if #'collapsible-space-box-p children)
-      (lambda (c) (eq (box-kind c) :table-row))
-      (lambda (run)
-        (let ((row (make-anonymous-table-part :table-row box)))
-          (adopt-children row (fix-table-children row run))))))
-    (:table-row
-     (wrap-table-runs
-      (remove-if #'collapsible-space-box-p children)
-      (lambda (c) (eq (box-kind c) :table-cell))
-      (lambda (run)
-        (let ((cell (make-anonymous-table-part :table-cell box)))
-          (dolist (c run) (setf (box-parent c) cell))
-          (adopt-children cell (wrap-inline-runs cell (fix-table-children cell run)))))))
-    ((:table-column-group :table-column) children)
-    (t
-     (let ((children (wrap-stray-table-parts box children)))
-       (if (member (box-kind box) '(:block :inline-block :table-cell :table-caption))
-           (split-inlines-around-blocks box children)
-           children)))))
-
-(defun wrap-stray-table-parts (box children)
-     (if (notany #'table-part-p children)
-         children
-         ;; runs of table parts (and the white space between them) go into
-         ;; an anonymous table
-         (let ((result '()) (run '()) (spaces '())
-               (kind (if (eq (box-kind box) :inline) :inline-table :table)))
-           (flet ((flush ()
-                    (when run
-                      (let ((table (make-anonymous-table-part kind box)))
-                        (adopt-children table (fix-table-children table (nreverse run)))
-                        (push table result))
-                      (setf run '()))
-                    (dolist (s (nreverse spaces)) (push s result))
-                    (setf spaces '())))
-             (dolist (child children)
-               (cond ((table-part-p child)
-                      (if run
-                          (setf spaces '())
-                          (flush))
-                      (push child run))
-                     ((and run (collapsible-space-box-p child))
-                      (push child spaces))
-                     (t (flush) (push child result))))
-             (flush))
-           (nreverse result))))
-
 ;;; ---- block-level boxes inside inline boxes
 ;;;
 ;;; An inline box that contains a block-level box is broken around it (CSS
@@ -138,79 +69,6 @@ built, before the inline runs of BOX are wrapped."
 ;;; the pieces of the inline box.  The box of the element is the first
 ;;; piece; its plist has the other pieces and the blocks as :CONTINUATIONS
 ;;; (BOX-ABSOLUTE-RECT uses them).
-
-(defun in-flow-block-level-p (box)
-  (and (not (inline-level-p box)) (not (out-of-flow-p box))
-       (not (eq (box-kind box) :marker))))
-
-(defun inline-contains-block-p (box)
-  (dolist (c (box-children box) nil)
-    (when (if (eq (box-kind c) :inline)
-              (inline-contains-block-p c)
-              (in-flow-block-level-p c))
-      (return t))))
-
-(defun inline-piece-empty-p (box children)
-  "True when a piece of the inline BOX with CHILDREN makes no line: only
-collapsible white space and no margin, border or padding."
-  (and (every (lambda (c) (and (collapsible-space-box-p c)
-                               (collapsible-white-space-p (box-style c))))
-              children)
-       (let ((style (box-style box)))
-         (flet ((zero (index)
-                  (let ((v (sref style index))) (and (realp v) (zerop v)))))
-           (and (zero +margin-left+) (zero +margin-right+)
-                (zero +padding-left+) (zero +padding-right+)
-                (zero +border-left-width+) (zero +border-right-width+))))))
-
-(defun split-inline-around-blocks (box)
-  "The pieces of the inline BOX, which contains block-level boxes, in
-order: inline boxes (the first is BOX itself) and the blocks."
-  (let ((result '()) (run '()) (first t) (pieces '()) (blocks '()))
-    (flet ((flush ()
-             (let ((children (nreverse run)))
-               (setf run '())
-               (unless (inline-piece-empty-p box children)
-                 (let ((piece (if first
-                                  box
-                                  (let ((copy (copy-box box)))
-                                    (setf (box-fragments copy) '()
-                                          (box-plist copy) nil)
-                                    copy))))
-                   (setf first nil)
-                   (adopt-children piece children)
-                   (push piece pieces)
-                   (push piece result))))))
-      (dolist (c (box-children box))
-        (cond ((and (eq (box-kind c) :inline) (inline-contains-block-p c))
-               (dolist (item (split-inline-around-blocks c))
-                 (cond ((eq (box-kind item) :inline) (push item run))
-                       (t (flush) (push item blocks) (push item result)))))
-              ((in-flow-block-level-p c)
-               (flush) (push c blocks) (push c result))
-              (t (push c run))))
-      (flush))
-    (when first
-      ;; no piece is left of it: the box is not in the tree
-      (setf (box-children box) '()))
-    (setf (getf (box-plist box) :continuations)
-          (append (remove box (nreverse pieces)) (nreverse blocks)))
-    (nreverse result)))
-
-(defun split-inlines-around-blocks (box children)
-  "CHILDREN of the block container BOX with the inline boxes that contain
-block-level boxes broken around them."
-  (flet ((split-p (c) (and (eq (box-kind c) :inline) (inline-contains-block-p c))))
-    (if (notany #'split-p children)
-        children
-        (let ((result '()))
-          (dolist (c children)
-            (if (split-p c)
-                (dolist (item (split-inline-around-blocks c))
-                  (setf (box-parent item) box)
-                  (push item result))
-                (push c result)))
-          (nreverse result)))))
 
 ;;; ---- the grid
 
@@ -961,6 +819,7 @@ then percentage widths of the columns make the maximum larger."
       ;; the callers add the padding and border of the style
       (values (max 0d0 (- (max (+ min edges) captions) style-edges))
               (max 0d0 (- (max (+ max edges) captions) style-edges))))))
+(setf *table-intrinsic-widths* #'table-intrinsic-widths)
 
 (defun table-used-width (g box available cb-width)
   "The width of the border box of the table BOX, whose edges are set,
@@ -1033,6 +892,7 @@ the available width."
       (setf (box-x box) (+ (box-margin-left box) float-shift))
       (layout-table-grid g box cb-height))
     shift))
+(setf *layout-table-box* #'layout-table-box)
 
 (defun cell-vertical-align (box)
   (let ((v (sref (box-style box) +vertical-align+)))
@@ -1065,28 +925,6 @@ percentages of its padding refer to."
                   (car first-line)
                   (+ (box-content-y box) content-height)))))
     cell))
-
-(defun shift-cell-contents (box dy)
-  "Move everything inside the cell BOX down by DY."
-  (unless (zerop dy)
-    (dolist (line (box-lines box))
-      (incf (line-y line) dy)
-      (incf (line-baseline line) dy)
-      (dolist (f (line-fragments line))
-        (incf (frag-y f) dy)
-        (incf (frag-baseline f) dy)))
-    (labels ((walk (b)
-               (dolist (c (box-children b))
-                 (case (box-kind c)
-                   ((:text :br))
-                   (:inline (walk c))
-                   (t
-                    (incf (box-y c) dy)
-                    (when (getf (box-plist c) :static-y)
-                      (incf (getf (box-plist c) :static-y) dy)))))))
-      (walk box))
-    (when (box-baseline box)
-      (incf (box-baseline box) dy))))
 
 (defun grow-rows (heights start end extra weights-p &optional last-when-empty)
   "Add EXTRA px to the rows START..END of HEIGHTS, to those for which

@@ -9,40 +9,35 @@
 ;;;;
 ;;;; Lengths are double-floats in CSS px.
 
-(defpackage :clairn.layout
-  (:use :cl :clairn.util :clairn.css :clairn.bidi)
-  (:import-from :clairn.dom #:element-p #:text-p #:node-parent #:element-style
-                #:element-local-name #:get-attribute #:element-box)
-  (:export
-   #:box #:box-p #:box-kind #:box-node #:box-style #:box-parent #:box-children
-   #:box-x #:box-y #:box-width #:box-height
-   #:box-margin-top #:box-margin-right #:box-margin-bottom #:box-margin-left
-   #:box-border-top #:box-border-right #:box-border-bottom #:box-border-left
-   #:box-padding-top #:box-padding-right #:box-padding-bottom #:box-padding-left #:box-gutter
-   #:box-lines #:box-text #:box-fragments #:box-baseline #:box-plist #:box-font
-   #:box-content-width #:box-content-height #:box-container #:box-pseudo
-   #:box-scroll-width #:box-scroll-height #:box-image #:box-floats #:box-positioned
-   #:line #:line-y #:line-height #:line-baseline #:line-fragments #:line-x #:line-width
-   #:frag #:frag-kind #:frag-box #:frag-x #:frag-y #:frag-width #:frag-height
-   #:frag-baseline #:frag-start #:frag-end #:frag-first-p #:frag-last-p #:frag-text #:frag-trim
-   #:frag-font #:frag-level
-   #:layout-document #:relayout-parts #:*box-styles-generation* #:box-hit-extent #:*frame-hit-test* #:*svg-element-rect* #:apply-sticky-positions #:restyle-boxes #:box-paint-transform #:box-paint-homography #:box-page-homography #:h3-apply #:h3-inverse #:h3-mul #:box-backface-hidden-p #:box-transform-matrix #:box-transform-property-values #:build-box-tree #:box-absolute-position #:box-absolute-rect #:containing-block-chain
-   #:element-rect #:element-layout-rect #:inside-fixed-p #:viewport-fixed-p #:viewport-overflow-x #:viewport-min-scroll-x #:fixed-containing-block-p #:containing-block-of-positioned #:hit-test #:dump-boxes #:box-clips-p #:box-clip-rect #:box-positioned-p #:do-boxes #:style-font
-   #:*viewport-width* #:*viewport-height* #:*image-source* #:inline-level-p
-   #:*minimum-font-size*
-   #:box-content-x #:box-content-y #:text-box-string
-   #:box-scroll-offset #:box-scroll-extent #:scroll-box-by #:box-scroll-limits #:box-min-scroll-x #:scroll-container-at
-   #:box-scrollable-p #:element-scroll-margins #:element-scroll-paddings #:stacking-context-p #:layered-box-p #:flex-or-grid-item-p #:fragment-layer #:box-paint-children #:stacking-layers #:layer-placement #:layer-box #:*layer-piece* #:piece-of-box-p
-   #:layer-3d-chain #:point-in-polygon-p
-   #:text-position-at #:text-selection-rects #:control-text-index #:*char-under-point*
-   #:control-selection-rects #:control-caret-rect #:control-vertical-index #:text-node-rects #:element-rects
-   #:control-row-edge-index #:editable-caret-rect #:editable-vertical-place #:editable-row-edge-place
-   #:control-input-type #:control-checked-p #:control-value-string #:listbox-rows
-   #:option-chosen-p
-   #:settle-content-visibility #:judge-content-visibility #:call-with-cv-forced-layout
-   #:skipped-cv-ancestors #:*cv-selection-test* #:cv-auto-elements #:take-cv-events))
-
-(in-package :clairn.layout)
+(defpackage :clairn/layout/box
+  (:use :cl :clairn.util)
+  (:import-from :clairn/css #:+contain+ #:+content-visibility+ #:+filter+ #:+font-family+
+                #:+font-feature-settings+ #:+font-optical-sizing+ #:+font-size+
+                #:+font-size-adjust+ #:+font-stretch+ #:+font-style+ #:+font-variation-settings+
+                #:+font-weight+ #:+line-height+ #:+perspective+ #:+position+ #:+transform-style+
+                #:+will-change+ #:font-stretch-percent #:ident-is #:ident-name #:ident-p
+                #:split-on-comma #:strip-ws #:token-number-p #:transformed-style-p)
+  (:import-from :clairn.dom #:element-local-name #:element-p #:node-plist #:text-p)
+  (:import-from :clairn.platform)
+  (:export #:%make-box #:*box-styles-generation* #:*intrinsic-depth* #:*layer-piece*
+           #:*minimum-font-size* #:*viewport-height* #:*viewport-left* #:*viewport-width* #:box
+           #:box-absolute-position #:box-absolute-rect #:box-baseline #:box-border-bottom
+           #:box-border-left #:box-border-right #:box-border-top #:box-children #:box-container
+           #:box-content-height #:box-content-width #:box-content-x #:box-content-y #:box-floats
+           #:box-font #:box-fragments #:box-height #:box-image #:box-kind #:box-lines
+           #:box-margin-bottom #:box-margin-left #:box-margin-right #:box-margin-top
+           #:box-max-content #:box-min-content #:box-node #:box-p #:box-padding-bottom
+           #:box-padding-left #:box-padding-right #:box-padding-top #:box-parent #:box-plist
+           #:box-positioned #:box-pseudo #:box-scroll-height #:box-scroll-offset #:box-scroll-width
+           #:box-style #:box-text #:box-width #:box-x #:box-y #:containing-block-chain
+           #:containing-block-mode #:copy-box #:copy-frag #:copy-line #:cv-contained-p #:do-boxes
+           #:fixed-containing-block #:fixed-containing-block-p #:font-line-height #:frag
+           #:frag-baseline #:frag-box #:frag-end #:frag-first-p #:frag-font #:frag-height
+           #:frag-kind #:frag-last-p #:frag-level #:frag-start #:frag-text #:frag-trim #:frag-width
+           #:frag-x #:frag-y #:inline-level-p #:line #:line-baseline #:line-fragments #:line-height
+           #:line-width #:line-x #:line-y #:make-frag #:make-line #:position-mode #:sref
+           #:style-font))
+(in-package :clairn/layout/box)
 
 (defvar *intrinsic-depth* 0
   "How many intrinsic widths are being computed (those of their children
@@ -369,3 +364,42 @@ lowercase letters of synthesized small capitals)."
           ((consp lh) (* (cdr lh) (sref style +font-size+)))
           ((realp lh) (coerce lh 'double-float))
           (t (* 1.2d0 (sref style +font-size+))))))
+
+(defun raw-keywords (value)
+  "The identifiers of a property kept as it is (p-raw), as lowercase strings."
+  (and (consp value) (eq (car value) :raw)
+       (loop for v in (cdr value)
+             when (ident-p v) collect (ascii-downcase (ident-name v)))))
+
+(defun fixed-containing-block-p (box)
+  "True when BOX is the containing block of the boxes inside it with
+position: fixed (and absolute): it has a transform, a filter (but not
+the root element), a perspective, contain: paint (layout, strict,
+content), or will-change for one of them."
+  (let ((style (box-style box)))
+    (and style (box-node box) (box-parent box)
+         (not (member (box-kind box) '(:inline :text :br :marker :viewport)))
+         (or (transformed-style-p style)
+             (realp (sref style +perspective+))
+             (eq (sref style +transform-style+) :preserve-3d)
+             (let ((filter (sref style +filter+)))
+               (and (consp filter) (box-parent (box-parent box))
+                    (not (equal (raw-keywords filter) '("none")))))
+             (intersection (raw-keywords (sref style +contain+))
+                           '("paint" "layout" "strict" "content") :test #'string=)
+             (cv-contained-p style)
+             (intersection (raw-keywords (sref style +will-change+))
+                           '("transform" "translate" "filter" "perspective")
+                           :test #'string=)))))
+
+(defun fixed-containing-block (box)
+  "The nearest ancestor of the fixed BOX that is its containing block, or
+NIL when that is the viewport."
+  (do ((b (box-parent box) (box-parent b)))
+      ((null b) nil)
+    (when (fixed-containing-block-p b) (return b))))
+
+(defun cv-contained-p (style)
+  "True when the content-visibility of STYLE gives layout and paint
+containment."
+  (not (eq (sref style +content-visibility+) :visible)))

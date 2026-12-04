@@ -12,7 +12,42 @@
 ;;;; (A box of another writing mode inside such a subtree is laid out in the
 ;;;; mode of the subtree.)
 
-(in-package :clairn.layout)
+(defpackage :clairn/layout/vertical
+  (:use :cl :clairn.util)
+  (:import-from :clairn/layout/box #:*viewport-height* #:*viewport-width* #:box #:box-baseline
+                #:box-border-bottom #:box-border-left #:box-border-right #:box-border-top
+                #:box-children #:box-container #:box-fragments #:box-height #:box-kind #:box-lines
+                #:box-margin-bottom #:box-margin-left #:box-margin-right #:box-margin-top
+                #:box-max-content #:box-min-content #:box-node #:box-padding-bottom
+                #:box-padding-left #:box-padding-right #:box-padding-top #:box-parent #:box-plist
+                #:box-pseudo #:box-scroll-height #:box-scroll-width #:box-style #:box-width #:box-x
+                #:box-y #:frag #:frag-baseline #:frag-height #:frag-width #:frag-x #:frag-y #:line
+                #:line-baseline #:line-fragments #:line-height #:line-width #:line-x #:line-y
+                #:sref)
+  (:import-from :clairn/layout/tree #:html-element-named)
+  (:import-from :clairn/layout/sizing #:*in-vertical-layout* #:*nested-roots*
+                #:*orthogonal-inline-size* #:horizontal-edges #:resolve-edges #:specified-height
+                #:vertical-rl-style-p #:vertical-style-p)
+  (:import-from :clairn/layout/intrinsic #:*nested-horizontal-intrinsic-widths*
+                #:*orthogonal-intrinsic-widths* #:clamp-width #:width-content-size)
+  (:import-from :clairn/layout/block #:*layout-nested-horizontal* #:*layout-vertical-block*
+                #:*layout-vertical-independent* #:*positioned* #:*vertical-root*
+                #:containing-block-of-positioned #:fc-left #:fc-right #:fit-beside-floats
+                #:ic-valid #:layout-block #:layout-independent #:layout-positioned
+                #:shrink-to-fit-width)
+  (:import-from :clairn/layout/flex #:*layout-orthogonal-item* #:do-layout-item)
+  (:import-from :clairn/css #:+border-bottom-color+ #:+border-bottom-style+ #:+border-bottom-width+
+                #:+border-left-color+ #:+border-left-style+ #:+border-left-width+
+                #:+border-right-color+ #:+border-right-style+ #:+border-right-width+
+                #:+border-top-color+ #:+border-top-style+ #:+border-top-width+ #:+bottom+
+                #:+height+ #:+left+ #:+margin-bottom+ #:+margin-left+ #:+margin-right+
+                #:+margin-top+ #:+max-height+ #:+max-width+ #:+min-height+ #:+min-width+
+                #:+overflow-x+ #:+overflow-y+ #:+padding-bottom+ #:+padding-left+ #:+padding-right+
+                #:+padding-top+ #:+right+ #:+scroll-margin-bottom+ #:+scroll-margin-left+
+                #:+scroll-margin-right+ #:+scroll-margin-top+ #:+scroll-padding-bottom+
+                #:+scroll-padding-left+ #:+scroll-padding-right+ #:+scroll-padding-top+
+                #:+text-combine-upright+ #:+text-orientation+ #:+top+ #:+width+ #:+writing-mode+))
+(in-package :clairn/layout/vertical)
 
 (defparameter *physical-quads*
   (list (list +margin-top+ +margin-right+ +margin-bottom+ +margin-left+)
@@ -34,23 +69,6 @@
   (list (cons +width+ +height+) (cons +min-width+ +min-height+)
         (cons +max-width+ +max-height+) (cons +overflow-x+ +overflow-y+))
   "The properties of the two axes: horizontal, vertical.")
-
-(defun vertical-style-p (style)
-  (and style (vertical-writing-mode-p (sref style +writing-mode+))))
-
-(defun vertical-rl-style-p (style)
-  (member (sref style +writing-mode+) '(:vertical-rl :sideways-rl)))
-
-(defun orthogonal-root-p (box)
-  "True when BOX is laid out as a vertical subtree (VERTICAL.LISP): a block
-container in a vertical writing mode whose container is horizontal."
-  (and (not *in-vertical-layout*)
-       (member (box-kind box) '(:block :inline-block :list-item :flex :inline-flex
-                                 :grid :inline-grid :table :inline-table))
-       (vertical-style-p (box-style box))
-       (let ((node (box-node box)))
-         (not (and node (null (box-pseudo box))
-                   (html-element-named node "input" "select" "textarea" "button"))))))
 
 (defun logical-style (style rl)
   "STYLE with the values of its physical sides on their logical ones."
@@ -77,19 +95,9 @@ container in a vertical writing mode whose container is horizontal."
       (setf (svref s +text-combine-upright+) :vertical-all))
     s))
 
-(defvar *nested-roots* nil
-  "While a vertical subtree is laid out on logical coordinates: a hash
-table of the boxes in it whose writing mode is horizontal (nested
-orthogonal flows), laid out on their physical coordinates.")
-
 (defvar *subtree-rl* nil
   "While a vertical subtree is laid out on logical coordinates: true when
 it is vertical-rl.")
-
-(defun nested-root-p (box)
-  "True when BOX is a box in a horizontal writing mode in the vertical
-subtree laid out on logical coordinates."
-  (and *nested-roots* (gethash box *nested-roots*) t))
 
 (defun horizontal-in-vertical-p (box)
   (and (member (box-kind box) '(:block :inline-block :list-item :flex :inline-flex
@@ -291,6 +299,7 @@ size) is that of its content when auto.  Returns the shift beside floats."
                 (+ (box-margin-left box)
                    (or (getf (box-plist box) :float-shift) 0d0))))
       shift)))
+(setf *layout-vertical-block* #'layout-vertical-block)
 
 (defun layout-vertical-independent (box cb-width cb-height available-width)
   "LAYOUT-INDEPENDENT for a box in a vertical writing mode in a horizontal
@@ -300,13 +309,9 @@ container."
    box cb-width cb-height
    (lambda (logical-width logical-height)
      (layout-independent box logical-width logical-height))))
+(setf *layout-vertical-independent* #'layout-vertical-independent)
 
 ;;; ---- in the sizing of a horizontal container
-
-(defvar *orthogonal-inline-size* nil
-  "The space for the inline size (the height) of a box in a vertical
-writing mode whose intrinsic widths are asked: the definite height of its
-container, or NIL for the height of the viewport.")
 
 (defun orthogonal-intrinsic-widths (box)
   "The min-content and max-content widths of the content box of BOX, a box
@@ -324,6 +329,7 @@ to keep."
     (setf (box-x box) x (box-y box) y)
     (let ((w (max 0d0 (- (box-width box) (horizontal-edges box)))))
       (values w w))))
+(setf *orthogonal-intrinsic-widths* #'orthogonal-intrinsic-widths)
 
 (defun layout-orthogonal-item (box width height cb-width cb-height)
   "DO-LAYOUT-ITEM for a flex or grid item BOX in a vertical writing mode:
@@ -349,6 +355,7 @@ the viewport)."
                     (+ (clamp-width box w logical-width) edges)))))
        (do-layout-item box inline width logical-width logical-height nil))))
   box)
+(setf *layout-orthogonal-item* #'layout-orthogonal-item)
 
 ;;; ---- a horizontal writing mode in a vertical subtree
 
@@ -413,6 +420,7 @@ physical ones)."
            (box-scroll-height box) (box-scroll-width box))
     (logical-edges box rl)
     box))
+(setf *layout-nested-horizontal* #'layout-nested-horizontal)
 
 (defun restore-nested-physical (box)
   "Give BOX (LAYOUT-NESTED-HORIZONTAL) back its physical size and edges."
@@ -438,3 +446,4 @@ its physical height."
      (and c (box-style c) (specified-height c nil))))
   (let ((w (max 0d0 (- (box-width box) (horizontal-edges box)))))
     (values w w)))
+(setf *nested-horizontal-intrinsic-widths* #'nested-horizontal-intrinsic-widths)

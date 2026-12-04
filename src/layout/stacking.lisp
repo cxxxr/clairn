@@ -10,7 +10,27 @@
 ;;;; item is painted as a whole, as if it made a stacking context, but the
 ;;;; layers inside it belong to the enclosing stacking context.
 
-(in-package :clairn.layout)
+(defpackage :clairn/layout/stacking
+  (:use :cl :clairn.util)
+  (:import-from :clairn/layout/box #:*box-styles-generation* #:*layer-piece* #:box
+                #:box-border-bottom #:box-border-left #:box-border-right #:box-border-top
+                #:box-children #:box-container #:box-height #:box-kind #:box-lines #:box-node
+                #:box-parent #:box-plist #:box-scroll-offset #:box-style #:box-width #:box-x
+                #:box-y #:containing-block-mode #:cv-contained-p #:frag #:frag-box #:frag-height
+                #:frag-kind #:frag-width #:frag-x #:frag-y #:inline-level-p #:line #:line-fragments
+                #:line-height #:line-width #:line-x #:line-y #:position-mode #:sref)
+  (:import-from :clairn/layout/tree #:*cv-stacking*)
+  (:import-from :clairn/layout/transform #:box-accumulated-3d #:box-backface-hidden-p
+                #:box-in-3d-context-p #:box-preserves-3d-p #:m4-apply #:raw-none-p)
+  (:import-from :clairn/css #:+background-color+ #:+background-image+ #:+clip-path+ #:+contain+
+                #:+filter+ #:+float+ #:+isolation+ #:+mask-image+ #:+mix-blend-mode+ #:+opacity+
+                #:+order+ #:+overflow-x+ #:+overflow-y+ #:+position+ #:+transform-style+
+                #:+will-change+ #:+z-index+ #:color #:color-a #:color-p #:transformed-style-p
+                #:used-color #:value-keyword)
+  (:export #:box-clips-p #:box-hit-extent #:box-paint-children #:flex-or-grid-item-p #:fragment-layer
+           #:layer-3d-chain #:layer-box #:layer-placement #:layered-box-p #:piece-of-box-p
+           #:point-in-polygon-p #:stacking-context-p #:stacking-layers))
+(in-package :clairn/layout/stacking)
 
 (defun flex-or-grid-item-p (box)
   (let ((parent (box-parent box)))
@@ -46,12 +66,6 @@ order, but for a flex or grid container order-modified document order
                (let ((k (handler-case (value-keyword v) (error () nil))))
                  (and k (member k names))))
              (cdr value))))
-
-(defun raw-none-p (value)
-  "True when VALUE (a :raw property) is none."
-  (or (member value '(:none nil))
-      (and (consp value) (eq (car value) :raw) (= (length value) 2)
-           (eq (handler-case (value-keyword (second value)) (error () nil)) :none))))
 
 (defun stacking-context-p (box)
   "True when BOX makes a stacking context (the viewport is the root one)."
@@ -628,3 +642,10 @@ children that are not layers.  Computed once for a laid out box."
               (note-children box)))
           (setf (getf (box-plist box) :hit-extent) (vector x0 y0 x1 y1))
           (values x0 y0 x1 y1)))))
+
+(defun box-clips-p (box)
+  (let ((style (box-style box)))
+    (and style (not (eq (box-kind box) :viewport))
+         (or (not (eq (sref style +overflow-x+) :visible))
+             (not (eq (sref style +overflow-y+) :visible)))
+         (not (getf (box-plist box) :no-clip)))))

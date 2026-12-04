@@ -2,20 +2,48 @@
 ;;;; and what flex and grid containers share: laying out an item at a
 ;;;; given size, with a cache so that nested containers stay cheap.
 
-(in-package :clairn.layout)
+(defpackage :clairn/layout/flex
+  (:use :cl :clairn.util)
+  (:import-from :clairn/layout/box #:box #:box-baseline #:box-children #:box-content-width
+                #:box-content-x #:box-content-y #:box-height #:box-kind #:box-lines
+                #:box-margin-bottom #:box-margin-left #:box-margin-right #:box-margin-top
+                #:box-node #:box-plist #:box-pseudo #:box-scroll-height #:box-style #:box-width
+                #:box-x #:box-y #:line #:sref)
+  (:import-from :clairn/layout/tree #:html-element-named #:size-contained-p)
+  (:import-from :clairn/layout/sizing #:*imposed-height* #:*orthogonal-inline-size*
+                #:absolutely-positioned-p #:border-box-p #:clamp-height #:content-box-width
+                #:content-size #:horizontal-edges #:layout-unit #:orthogonal-root-p #:ratio-width
+                #:resolve-edges #:specified-height #:vertical-edges)
+  (:import-from :clairn/layout/intrinsic #:*flex-intrinsic-widths* #:*orthogonal-intrinsic-widths*
+                #:clamp-width #:contained-content-size #:horizontal-margins
+                #:horizontal-padding-border #:intrinsic-keyword-width #:layout-replaced-block
+                #:max-content-width #:min-content-width #:outer-intrinsic-width #:replaced-ratio
+                #:width-content-size)
+  (:import-from :clairn/layout/block #:*layout-flex-box* #:*layout-grid-box* #:*layout-item*
+                #:*layout-table-box* #:*measure-item* #:avoid-floats #:box-first-baseline
+                #:finish-independent-block #:ic-auto-height #:ic-cbh #:ic-cbw #:ic-dependent
+                #:ic-height #:ic-measures #:ic-pct-height #:ic-pct-padding #:ic-valid #:ic-width
+                #:item-cache #:layout-block-width #:make-item-cache #:note-positioned
+                #:ratio-final-height #:ratio-height #:scroll-container-p #:shrink-to-fit-width)
+  (:import-from :clairn/css #:+align-content+ #:+align-items+ #:+align-self+ #:+aspect-ratio+
+                #:+column-gap+ #:+direction+ #:+flex-basis+ #:+flex-direction+ #:+flex-grow+
+                #:+flex-shrink+ #:+flex-wrap+ #:+height+ #:+justify-content+ #:+margin-bottom+
+                #:+margin-left+ #:+margin-right+ #:+margin-top+ #:+max-height+ #:+max-width+
+                #:+min-height+ #:+min-width+ #:+order+ #:+overflow-y+ #:+padding-bottom+
+                #:+padding-left+ #:+padding-right+ #:+padding-top+ #:+row-gap+ #:+width+
+                #:aspect-ratio-number #:resolve-lp)
+  (:export #:*layout-orthogonal-item* #:auto-margin-p #:clamp-range #:distribute-space
+           #:do-layout-item #:gap-px #:layout-container-box #:layout-item #:measure-item
+           #:percentish-p #:replaced-box-p #:same-size-p))
+(in-package :clairn/layout/flex)
+
+;;; ---- the functions of files loaded later that this file calls: those
+;;; files call the functions here, so they set these variables when loaded
+;;; (docs/packages.md)
+
+(defvar *layout-orthogonal-item* nil "LAYOUT-ORTHOGONAL-ITEM of vertical.lisp.")
 
 ;;; ---- items of flex and grid containers
-
-(defstruct (item-cache (:conc-name ic-))
-  ;; the layout that the box holds now
-  (valid nil)
-  (width 0d0) (height nil) (cbw nil) (cbh nil)
-  (auto-height 0d0)          ; the height of the border box that layout gave
-  (measures '())             ; ((width height cbw cbh) . border-box height)
-  ;; what the layout of the box depends on
-  (dependent nil)            ; its contents use its definite height
-  (pct-padding nil)          ; percentages of the containing block's width
-  (pct-height nil))          ; percentages of the containing block's height
 
 (declaim (inline percentish-p))
 (defun percentish-p (value)
@@ -68,16 +96,13 @@ percentage height."
 (defun replaced-box-p (box)
   (member (box-kind box) '(:replaced :inline-replaced)))
 
-(defun scroll-container-p (style)
-  (not (member (sref style +overflow-x+) '(:visible :clip))))
-
 (defun do-layout-item (box width height cb-width cb-height auto-height)
   "Lay out BOX with a border box WIDTH wide.  HEIGHT: NIL (the box's own
 height), :AUTO (as if its height were auto) or the height of the border
 box.  AUTO-HEIGHT: the height of the box is automatic."
   (when (orthogonal-root-p box)
     (return-from do-layout-item
-      (layout-orthogonal-item box width height cb-width cb-height)))
+      (funcall *layout-orthogonal-item* box width height cb-width cb-height)))
   (let ((style (box-style box)))
     (flet ((imposed (h)
              (cond ((null h) nil)
@@ -99,7 +124,7 @@ box.  AUTO-HEIGHT: the height of the box is automatic."
         ((:table :inline-table)
          (resolve-edges box cb-width)
          (let ((*imposed-height* (imposed height)))
-           (layout-table-box box (+ width (box-margin-left box) (box-margin-right box))
+           (funcall *layout-table-box* box (+ width (box-margin-left box) (box-margin-right box))
                              cb-height nil 0d0 0d0)))
         (t
          (resolve-edges box cb-width)
@@ -110,7 +135,7 @@ box.  AUTO-HEIGHT: the height of the box is automatic."
                         ((:flex :inline-flex)
                          (layout-flex-box box cb-width cb-height nil 0d0 0d0 nil width))
                         ((:grid :inline-grid)
-                         (layout-grid-box box cb-width cb-height nil 0d0 0d0 nil width))
+                         (funcall *layout-grid-box* box cb-width cb-height nil 0d0 0d0 nil width))
                         (t
                          (setf (box-width box) width)
                          (finish-independent-block box (box-content-width box) cb-height))))))
@@ -175,6 +200,7 @@ holds this layout.  Returns the height of the border box."
                                  height   ; nothing inside depends on the height
                                  (ic-auto-height ic)))
       (box-height box))))
+(setf *layout-item* #'layout-item)
 
 (defun measure-item (box width height cb-width cb-height)
   "The height of the border box of BOX when it is WIDTH wide; HEIGHT is NIL
@@ -193,22 +219,7 @@ known, so the box may hold another layout afterwards."
                             (same-size-p (third key) cbw) (same-size-p (fourth key) cbh))
                    (return (cdr entry))))))
             (t (layout-item box width height cb-width cb-height))))))
-
-(defun box-first-baseline (box)
-  "The offset of the first baseline of BOX from the top of its border box,
-or NIL when it has none."
-  (case (box-kind box)
-    ((:flex :inline-flex :grid :inline-grid :table :inline-table) (box-baseline box))
-    ((:replaced :inline-replaced) nil)
-    (t (cond ((box-lines box) (line-baseline (first (box-lines box))))
-             (t (dolist (child (box-children box) nil)
-                  (when (in-flow-block-p child)
-                    (let ((inner (box-first-baseline child)))
-                      (when inner (return (+ (box-y child) inner)))))))))))
-
-(defun absolutely-positioned-p (box)
-  (and (box-style box)
-       (member (sref (box-style box) +position+) '(:absolute :fixed))))
+(setf *measure-item* #'measure-item)
 
 (defun note-positioned-child (box child horizontal vertical x y width height)
   "Note the absolutely positioned CHILD of the flex or grid container BOX.
@@ -219,25 +230,6 @@ coordinates; HEIGHT may be NIL."
   (note-positioned child x y)
   (setf (getf (box-plist child) :static-alignment)
         (list horizontal vertical width height)))
-
-(defun static-alignment-offset (box horizontal)
-  "How far the static position of the absolutely positioned BOX, now laid
-out, moves for the alignment of its flex or grid container."
-  (let ((alignment (getf (box-plist box) :static-alignment)))
-    (if (null alignment)
-        0d0
-        (destructuring-bind (h v width height) alignment
-          (let ((mode (if horizontal h v))
-                (space (if horizontal width height))
-                (outer (if horizontal
-                           (+ (box-width box) (box-margin-left box) (box-margin-right box))
-                           (+ (box-height box) (box-margin-top box) (box-margin-bottom box)))))
-            (if (null space)
-                0d0
-                (case mode
-                  (:center (/ (- space outer) 2))
-                  (:end (- space outer))
-                  (t 0d0))))))))
 
 (defun flex-static-alignment (box child)
   "The horizontal and vertical alignment of the static position of the
@@ -425,7 +417,7 @@ container."
          ;; size in the height of the container
          (orthogonal (and (orthogonal-root-p box)
                           (let ((*orthogonal-inline-size* definite-height))
-                            (orthogonal-intrinsic-widths box))))
+                            (funcall *orthogonal-intrinsic-widths* box))))
          (base (or (and (not (keywordp v)) (width-content-size v content-width pb style))
                    (and (member v '(:min-content :max-content :fit-content :stretch))
                         (intrinsic-keyword-width box v content-width))
@@ -864,6 +856,7 @@ inline-flex, an absolutely positioned box).  BORDER-WIDTH: the width of
 the border box is given (the box is stretched by its container)."
   (layout-container-box box cb-width cb-height fctx bfc-x bfc-y shrink border-width
                         #'layout-flex-contents))
+(setf *layout-flex-box* #'layout-flex-box)
 
 (defun flex-item-contribution (child which row)
   "The min-content or max-content contribution (WHICH: :min or :max) of
@@ -922,3 +915,4 @@ cannot shrink is no narrower."
       (incf max (* gap (1- n)))
       (unless multi (incf min (* gap (1- n)))))
     (values min max)))
+(setf *flex-intrinsic-widths* #'flex-intrinsic-widths)

@@ -1,6 +1,45 @@
 ;;;; Building the box tree from the styled DOM.
 
-(in-package :clairn.layout)
+(defpackage :clairn/layout/tree
+  (:use :cl :clairn.util)
+  (:import-from :clairn/layout/box #:%make-box #:box #:box-children #:box-fragments #:box-image
+                #:box-kind #:box-max-content #:box-min-content #:box-node #:box-parent #:box-plist
+                #:box-pseudo #:box-style #:box-text #:copy-box #:inline-level-p #:sref #:style-font)
+  (:import-from :clairn/css #:+aspect-ratio+ #:+border-bottom-color+ #:+border-bottom-style+
+                #:+border-bottom-width+ #:+border-left-color+ #:+border-left-style+
+                #:+border-left-width+ #:+border-right-color+ #:+border-right-style+
+                #:+border-right-width+ #:+border-top-color+ #:+border-top-style+
+                #:+border-top-width+ #:+box-sizing+ #:+contain-intrinsic-height+
+                #:+contain-intrinsic-width+ #:+container-type+ #:+content+ #:+content-visibility+
+                #:+counter-increment+ #:+counter-reset+ #:+direction+ #:+display+ #:+float+
+                #:+font-size+ #:+height+ #:+list-style-image+ #:+list-style-position+
+                #:+list-style-type+ #:+margin-left+ #:+margin-right+ #:+overflow-x+ #:+overflow-y+
+                #:+padding-bottom+ #:+padding-left+ #:+padding-right+ #:+padding-top+ #:+position+
+                #:+state-focus+ #:+white-space+ #:+width+ #:+writing-mode+ #:container-known-axes
+                #:container-size-type #:css-url-p #:css-url-resolution #:css-url-string
+                #:engine-anonymous-styles #:engine-scripting #:initial-style #:make-color
+                #:pseudo-may-have-content-p #:pseudo-style #:vertical-writing-mode-p)
+  (:import-from :clairn.dom #:child-elements #:children #:do-descendants #:document-element
+                #:document-fragment-host #:document-fragment-p #:element-box #:element-local-name
+                #:element-namespace #:element-p #:element-state #:element-style
+                #:element-template-content #:get-attribute #:has-attribute #:name-member
+                #:node-document #:node-parent #:node-plist #:node-root #:text-content #:text-data
+                #:text-p #:top-layer)
+  (:import-from :clairn.platform)
+  (:import-from :clairn/css/cascade)
+  (:import-from :clairn/native-element)
+  (:export #:*anonymous-styles* #:*counters-used* #:*cv-forced* #:*cv-stacking* #:*engine*
+           #:*focused-field* #:*image-source* #:*list-ordinals* #:*quirks* #:*quote-depth*
+           #:*quotes-used* #:*top-layer* #:anonymous-style #:anonymous-style-cache #:build-box-tree
+           #:build-element #:collapsible-white-space-p #:contained-axes #:control-checked-p
+           #:control-input-type #:control-natural-size #:control-value-string #:cv-auto-elements
+           #:date-input-type #:html-element-named #:listbox-rows #:make-box #:option-chosen-p
+           #:out-of-flow-p #:script-control-value #:size-contained-p #:whitespace-only-p))
+(in-package :clairn/layout/tree)
+
+(defvar *quirks* nil "True when the document being laid out is in quirks mode.")
+
+(declaim (inline table-part-p))
 
 (defvar *engine* nil "The style engine of the document being laid out.")
 
@@ -671,11 +710,6 @@ FORCED-ELEMENT-RECT).")
   "NIL to ask whether a box makes a stacking context for another reason
 than its content-visibility.")
 
-(defun cv-contained-p (style)
-  "True when the content-visibility of STYLE gives layout and paint
-containment."
-  (not (eq (sref style +content-visibility+) :visible)))
-
 (defun cv-auto-elements (document &optional create)
   "The table of the elements of DOCUMENT that were seen with
 content-visibility: auto, or NIL."
@@ -1077,3 +1111,226 @@ then its own box.  Both are marked :top-layer (they are painted last)."
       (do ((c (box-children viewport) (cdr c)))
           ((eq c before))
         (setf (getf (box-plist (car c)) :top-layer) t)))))
+
+(defun contained-axes (style)
+  "The physical axes (:width, :height) in which the size containment of
+the container-type of STYLE applies: both for size, the inline axis for
+inline-size (the height in a vertical writing mode)."
+  (container-known-axes (sref style +container-type+) (sref style +writing-mode+)))
+
+(defun size-contained-p (box &optional block)
+  "True when the size of BOX in the inline direction (the height with
+BLOCK) does not depend on its content: its container-type is size, or
+inline-size on that axis.  (A replaced box has no natural size instead:
+REPLACED-NATURAL-SIZE.  As Chrome, a text field keeps its size, and a select
+its height, and its width under inline-size.)"
+  (let ((style (box-style box)))
+    (and style
+         (not (member (box-kind box) '(:inline :text :br :replaced :inline-replaced)))
+         (or (getf (box-plist box) :cv-skipped)
+             (container-size-contained-p box style block)))))
+
+(defun container-size-contained-p (box style block)
+  (and (not (eq (sref style +container-type+) :normal))
+       (not (getf (box-plist box) :field-size))
+       ;; (a range or a file input: CONTROL-NATURAL-SIZE)
+       (not (control-natural-size box))
+       (member (if block :height :width) (contained-axes style))
+       (not (and (html-element-named (box-node box) "select")
+                 (or block (not (eq (container-size-type (sref style +container-type+))
+                                    :size)))))
+       t))
+
+(defun control-natural-size (box)
+  "The natural width and height of the content box of BOX when it is a
+range or a file input (as Chrome, they are not set by the style sheet: an
+automatic size is this one, and under size containment the size in the block
+axis is 0 and the other is kept; a range in a vertical writing mode is
+vertical), else NIL."
+  (let ((node (box-node box)))
+    (when (and (null (box-pseudo box)) (html-element-named node "input"))
+      (let* ((type (control-input-type node))
+             (style (box-style box))
+             (vertical (and (string= type "range")
+                            (vertical-writing-mode-p (sref style +writing-mode+))))
+             ;; (size containment: 0 in the block axis)
+             (contained (eq (container-size-type (sref style +container-type+)) :size)))
+        (multiple-value-bind (w h)
+            (cond ((string= type "range") (if vertical (values 16d0 129d0) (values 129d0 16d0)))
+                  ((string= type "file") (values 253d0 25d0))
+                  (t nil))
+          (cond ((null w) nil)
+                ((not contained) (values w h))
+                (vertical (values 0d0 h))
+                (t (values w 0d0))))))))
+
+(defun table-part-p (box)
+  (member (box-kind box) '(:table-row-group :table-row :table-cell :table-caption
+                           :table-column :table-column-group)))
+
+(defun collapsible-space-box-p (box)
+  (and (eq (box-kind box) :text)
+       (whitespace-only-p (or (box-text box) ""))))
+
+(defun make-anonymous-table-part (kind parent)
+  (let ((box (make-box kind nil (anonymous-style (box-style parent)))))
+    (setf (box-parent box) parent)
+    box))
+
+(defun adopt-children (box children)
+  (dolist (c children) (setf (box-parent c) box))
+  (setf (box-children box) children)
+  box)
+
+(defun wrap-table-runs (children proper-p wrap)
+  "CHILDREN with each run of boxes that are not PROPER-P replaced by the
+box that WRAP makes of the run."
+  (if (every proper-p children)
+      children
+      (let ((result '()) (run '()))
+        (flet ((flush ()
+                 (when run
+                   (push (funcall wrap (nreverse run)) result)
+                   (setf run '()))))
+          (dolist (child children)
+            (if (funcall proper-p child)
+                (progn (flush) (push child result))
+                (push child run)))
+          (flush))
+        (nreverse result))))
+
+(defun fix-table-children (box children)
+  "CHILDREN (in order) of BOX with the anonymous table boxes added that
+CSS asks for: rows around cells, cells around other content, a table
+around table parts that are not in a table.  Called when the box tree is
+built, before the inline runs of BOX are wrapped."
+  (case (box-kind box)
+    ((:table :inline-table)
+     (wrap-table-runs
+      (remove-if #'collapsible-space-box-p children)
+      (lambda (c) (member (box-kind c) '(:table-row-group :table-caption :table-column
+                                         :table-column-group)))
+      (lambda (run)
+        (let ((group (make-anonymous-table-part :table-row-group box)))
+          (adopt-children group (fix-table-children group run))))))
+    (:table-row-group
+     (wrap-table-runs
+      (remove-if #'collapsible-space-box-p children)
+      (lambda (c) (eq (box-kind c) :table-row))
+      (lambda (run)
+        (let ((row (make-anonymous-table-part :table-row box)))
+          (adopt-children row (fix-table-children row run))))))
+    (:table-row
+     (wrap-table-runs
+      (remove-if #'collapsible-space-box-p children)
+      (lambda (c) (eq (box-kind c) :table-cell))
+      (lambda (run)
+        (let ((cell (make-anonymous-table-part :table-cell box)))
+          (dolist (c run) (setf (box-parent c) cell))
+          (adopt-children cell (wrap-inline-runs cell (fix-table-children cell run)))))))
+    ((:table-column-group :table-column) children)
+    (t
+     (let ((children (wrap-stray-table-parts box children)))
+       (if (member (box-kind box) '(:block :inline-block :table-cell :table-caption))
+           (split-inlines-around-blocks box children)
+           children)))))
+
+(defun wrap-stray-table-parts (box children)
+     (if (notany #'table-part-p children)
+         children
+         ;; runs of table parts (and the white space between them) go into
+         ;; an anonymous table
+         (let ((result '()) (run '()) (spaces '())
+               (kind (if (eq (box-kind box) :inline) :inline-table :table)))
+           (flet ((flush ()
+                    (when run
+                      (let ((table (make-anonymous-table-part kind box)))
+                        (adopt-children table (fix-table-children table (nreverse run)))
+                        (push table result))
+                      (setf run '()))
+                    (dolist (s (nreverse spaces)) (push s result))
+                    (setf spaces '())))
+             (dolist (child children)
+               (cond ((table-part-p child)
+                      (if run
+                          (setf spaces '())
+                          (flush))
+                      (push child run))
+                     ((and run (collapsible-space-box-p child))
+                      (push child spaces))
+                     (t (flush) (push child result))))
+             (flush))
+           (nreverse result))))
+
+(defun in-flow-block-level-p (box)
+  (and (not (inline-level-p box)) (not (out-of-flow-p box))
+       (not (eq (box-kind box) :marker))))
+
+(defun inline-contains-block-p (box)
+  (dolist (c (box-children box) nil)
+    (when (if (eq (box-kind c) :inline)
+              (inline-contains-block-p c)
+              (in-flow-block-level-p c))
+      (return t))))
+
+(defun inline-piece-empty-p (box children)
+  "True when a piece of the inline BOX with CHILDREN makes no line: only
+collapsible white space and no margin, border or padding."
+  (and (every (lambda (c) (and (collapsible-space-box-p c)
+                               (collapsible-white-space-p (box-style c))))
+              children)
+       (let ((style (box-style box)))
+         (flet ((zero (index)
+                  (let ((v (sref style index))) (and (realp v) (zerop v)))))
+           (and (zero +margin-left+) (zero +margin-right+)
+                (zero +padding-left+) (zero +padding-right+)
+                (zero +border-left-width+) (zero +border-right-width+))))))
+
+(defun split-inline-around-blocks (box)
+  "The pieces of the inline BOX, which contains block-level boxes, in
+order: inline boxes (the first is BOX itself) and the blocks."
+  (let ((result '()) (run '()) (first t) (pieces '()) (blocks '()))
+    (flet ((flush ()
+             (let ((children (nreverse run)))
+               (setf run '())
+               (unless (inline-piece-empty-p box children)
+                 (let ((piece (if first
+                                  box
+                                  (let ((copy (copy-box box)))
+                                    (setf (box-fragments copy) '()
+                                          (box-plist copy) nil)
+                                    copy))))
+                   (setf first nil)
+                   (adopt-children piece children)
+                   (push piece pieces)
+                   (push piece result))))))
+      (dolist (c (box-children box))
+        (cond ((and (eq (box-kind c) :inline) (inline-contains-block-p c))
+               (dolist (item (split-inline-around-blocks c))
+                 (cond ((eq (box-kind item) :inline) (push item run))
+                       (t (flush) (push item blocks) (push item result)))))
+              ((in-flow-block-level-p c)
+               (flush) (push c blocks) (push c result))
+              (t (push c run))))
+      (flush))
+    (when first
+      ;; no piece is left of it: the box is not in the tree
+      (setf (box-children box) '()))
+    (setf (getf (box-plist box) :continuations)
+          (append (remove box (nreverse pieces)) (nreverse blocks)))
+    (nreverse result)))
+
+(defun split-inlines-around-blocks (box children)
+  "CHILDREN of the block container BOX with the inline boxes that contain
+block-level boxes broken around them."
+  (flet ((split-p (c) (and (eq (box-kind c) :inline) (inline-contains-block-p c))))
+    (if (notany #'split-p children)
+        children
+        (let ((result '()))
+          (dolist (c children)
+            (if (split-p c)
+                (dolist (item (split-inline-around-blocks c))
+                  (setf (box-parent item) box)
+                  (push item result))
+                (push c result)))
+          (nreverse result)))))

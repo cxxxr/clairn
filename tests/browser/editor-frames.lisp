@@ -101,12 +101,12 @@ and laying out all of it again."
 (deftest editor-list-ordinals
   (let ((browser (editor-browser *editor-sheet* (editor-html 3))))
     (flet ((ordinals (selector)
-             (mapcar #'clairn.layout::list-item-ordinal
+             (mapcar #'clairn/layout/tree::list-item-ordinal
                      (clairn.dom:child-elements (first-match browser selector)))))
       (is-equal '(5 20 21) (ordinals ".numbers"))
       (is-equal '(3 2 1) (ordinals ".down"))
       ;; (the same numbers with the table of a layout)
-      (let ((clairn.layout::*list-ordinals* (make-hash-table :test 'eq)))
+      (let ((clairn/layout/tree::*list-ordinals* (make-hash-table :test 'eq)))
         (is-equal '(5 20 21) (ordinals ".numbers"))
         (is-equal '(3 2 1) (ordinals ".down"))))))
 
@@ -144,7 +144,7 @@ and laying out all of it again."
                  before)))
         (let* ((viewport (clairn.browser:page-boxes (browser-page browser)))
                (cached (clairn.browser::scrollable-boxes viewport)))
-          (is (null (set-exclusive-or cached (clairn.layout::subtree-scrollers viewport))))
+          (is (null (set-exclusive-or cached (clairn/layout/block::subtree-scrollers viewport))))
           (is (= 2 (length cached)))))
       (clairn.dom:remove-node holder)
       (browser-settle browser)
@@ -290,7 +290,7 @@ line</pre>last")
 (deftest palette-lines-from-templates-are-those-of-a-full-layout
   ;; (*VERIFY-INLINE-TEMPLATES*: each line copied from a template is
   ;; compared with the full layout of its text, an error when they differ)
-  (let ((clairn.layout::*verify-inline-templates* t)
+  (let ((clairn/layout/block::*verify-inline-templates* t)
         (texts (append (loop for i below 200 collect (format nil "command ~D" i))
                        (list "<b>bold</b> part" "a b c" "")
                        (loop for i below 50 collect (format nil "~R" i)))))
@@ -525,13 +525,13 @@ line</pre>last")
          (copied (page-snapshot browser))
          (page (browser-page browser)))
     (is (not (null (clairn.layout:element-rect (first-match browser "li")))))
-    (let ((clairn.layout::*repeat-blocks* nil))
+    (let ((clairn/layout/block::*repeat-blocks* nil))
       (clairn.browser::note-layout-dirty page)
       (browser-settle browser)
       (is (equalp copied (page-snapshot browser))))
     ;; and under *VERIFY-INLINE-TEMPLATES* (each copy compared with the
     ;; full layout of its block: an error when they differ)
-    (let ((clairn.layout::*verify-inline-templates* t))
+    (let ((clairn/layout/block::*verify-inline-templates* t))
       (clairn.browser::note-layout-dirty page)
       (browser-settle browser)
       (is (equalp copied (page-snapshot browser))))))
@@ -542,10 +542,10 @@ line</pre>last")
   (let ((browser (editor-browser *repeat-sheet*
                                 (format nil "<ul>~{<li>command ~D</li>~}</ul>"
                                         (loop for i below 100 collect i))))
-        (before clairn.layout::*repeated-blocks*))
+        (before clairn/layout/block::*repeated-blocks*))
     (clairn.browser::note-layout-dirty (browser-page browser))
     (browser-settle browser)
-    (is (>= (- clairn.layout::*repeated-blocks* before) 90))))
+    (is (>= (- clairn/layout/block::*repeated-blocks* before) 90))))
 
 ;;; RENDER-ITEMS skips what is outside the clips open: what it draws is
 ;;; what the canvas keeps of drawing everything.
@@ -585,10 +585,10 @@ line</pre>last")
       (browser-settle browser)
       (let ((culled (clairn.platform:make-canvas 400 400))
             (whole (clairn.platform:make-canvas 400 400))
-            (before clairn.paint::*culled-items*))
+            (before clairn/paint/paint::*culled-items*))
         (clairn.browser:browser-draw browser culled)
-        (is (> clairn.paint::*culled-items* before))
-        (let ((clairn.paint::*cull-clipped* nil))
+        (is (> clairn/paint/paint::*culled-items* before))
+        (let ((clairn/paint/paint::*cull-clipped* nil))
           (clairn.browser:browser-draw browser whole))
         (is (equalp (clairn.platform:canvas-pixels culled)
                     (clairn.platform:canvas-pixels whole)))))))
@@ -600,13 +600,13 @@ line</pre>last")
 (deftest plain-text-widths-are-those-of-their-font
   (let ((small (clairn.platform:open-font '(:sans-serif) 12 400 nil))
         (large (clairn.platform:open-font '(:sans-serif) 30 400 nil))
-        (clairn.layout::*plain-text-widths* nil))
+        (clairn/layout/block::*plain-text-widths* nil))
     (dolist (font (list small large small))
       (dolist (text '("open file" "close buffer 3" "open file"))
-        (is (= (clairn.layout::plain-text-width font text)
-               (clairn.layout::compute-plain-text-width font text)))))
-    (is (/= (clairn.layout::plain-text-width small "open file")
-            (clairn.layout::plain-text-width large "open file")))))
+        (is (= (clairn/layout/block::plain-text-width font text)
+               (clairn/layout/block::compute-plain-text-width font text)))))
+    (is (/= (clairn/layout/block::plain-text-width small "open file")
+            (clairn/layout/block::plain-text-width large "open file")))))
 
 ;;; BUILD-ELEMENT asks the elements with boxes of their own (br, img, form
 ;;; controls...) what they are; the others, of HTML, are built plainly.
@@ -616,7 +616,7 @@ line</pre>last")
                    "<div><li>a</li><br><img alt=x><input><textarea></textarea><select></select>
                     <svg><rect/></svg><span>b</span><canvas></canvas><video></video></div>")))
     (flet ((plain (name)
-             (clairn.layout::plain-build-element-p
+             (clairn/layout/tree::plain-build-element-p
               (first (clairn.css:query-selector-all document name)))))
       (dolist (name '("div" "li" "span"))
         (is (plain name)))
