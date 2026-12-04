@@ -1106,7 +1106,7 @@ window makes it); else NIL."
 (define-reflections "HTMLIFrameElement"
   ("src" "src" :url) ("srcdoc") ("name") ("width") ("height") ("allow") ("loading")
   ("allowFullscreen" "allowfullscreen" :bool) ("referrerPolicy") ("frameBorder" "frameborder")
-  ("scrolling") ("align"))
+  ("scrolling") ("align") ("csp"))
 
 ;;; ---- scripts, links, styles, templates
 

@@ -842,6 +842,16 @@ test window for the URL and pushes it on the list in the cons OPENED."
     ;; (a change of the attribute counts from the next navigation)
     "b.sandbox = 'allow-scripts'; String(b.contentDocument !== null)" "true"))
 
+(deftest iframe-csp-attribute-sandboxes-the-frame
+  ;; (CSP Embedded Enforcement, as Chrome) a sandbox directive in the csp
+  ;; attribute of an iframe sandboxes its document as the sandbox
+  ;; attribute does (#298)
+  (js-all "<!doctype html><body><script>var got = []; onmessage = e => got.push(e.data)</script>
+<iframe id=a csp=\"sandbox allow-scripts\" srcdoc=\"<script>parent.postMessage('a ' + self.origin, '*')</script>\"></iframe>
+<iframe id=b csp=\"sandbox allow-scripts allow-same-origin\" srcdoc=\"<script>parent.postMessage('b ' + self.origin, '*')</script>\"></iframe></body>"
+    "got.sort().join('|')" "a null|b https://example.com"
+    "a.csp" "sandbox allow-scripts"))
+
 (deftest sandboxing-directives-are-parsed
   (let ((flags (clairn/script/origin::parse-sandboxing-directive "  ALLOW-SCRIPTS allow-forms bogus")))
     (is (member :origin flags))

@@ -12,7 +12,7 @@
   (:import-from :clairn/browser/loader #:*page-context* #:*verify-reused-paint*
                 #:clear-resource-cache #:download-response #:download-response-filename
                 #:download-response-response #:element-image-items #:layout-page #:load-images
-                #:load-page #:note-scroll-anchor #:note-scroll-timelines #:page-boxes #:page-data
+                #:load-page #:no-content-response #:note-scroll-anchor #:note-scroll-timelines #:page-boxes #:page-data
                 #:page-display-list #:page-document #:page-engine #:page-flush #:page-height
                 #:page-hooks #:page-loop #:page-paint-dirty #:page-response #:page-scripting
                 #:page-scroll-x #:page-scroll-y #:page-style-dirty #:page-url #:page-width
@@ -736,13 +736,24 @@ of the page that navigates)."
                                                        (browser-script-context browser))))
                               ;; (the scripts of the page see its zoom while it loads)
                               (use-zoom browser (page-zoom browser url))
-                              (apply #'load-page url :width (view-width browser)
-                                                     :height (view-height browser)
-                                                     :scripting (browser-scripting browser)
-                                                     request))
+                              (unwind-protect
+                                   (apply #'load-page url :width (view-width browser)
+                                                          :height (view-height browser)
+                                                          :scripting (browser-scripting browser)
+                                                          request)
+                                ;; (the page is shown, or not loaded: the
+                                ;; context shows BROWSER-PAGE)
+                                (when (browser-context browser)
+                                  (setf (clairn.script:context-loading (browser-context browser))
+                                        nil))))
                           (download-response (c)
                             (use-zoom browser old-zoom)
                             (return-from browser-load (browser-download browser c)))
+                          ;; (a 204 or 205: the page that was shown stays, as
+                          ;; the initial about:blank of a new window)
+                          (no-content-response ()
+                            (use-zoom browser old-zoom)
+                            (return-from browser-load nil))
                           (error (e)
                             (use-zoom browser old-zoom)
                             (error e)))))

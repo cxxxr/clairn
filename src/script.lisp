@@ -34,7 +34,8 @@
   (:import-from :clairn/script/style #:document-adopted-stylesheets #:element-stylesheet
                 #:finish-document-load)
   (:import-from :clairn/script/context #:*block-popups* #:attach-context #:browsing-context
-                #:browsing-context-p #:context-by-script #:context-closed #:context-name
+                #:browsing-context-p #:context-by-script #:context-closed #:context-loading
+                #:context-name
                 #:context-opener #:element-target #:link-open-flags #:make-browsing-context)
   (:import-from :clairn/script/origin #:apply-document-policies)
   (:import-from :clairn/script/window #:*load-frames* #:*navigation-client-id*
@@ -86,7 +87,8 @@
            #:*navigation-load* #:*window* #:add-lisp-listener #:apply-document-policies
            #:attach-context #:blur-focused #:browsing-context #:browsing-context-p
            #:char-offset-units #:choose-select-option #:close-select #:composing-p
-           #:composition-spans #:context-by-script #:context-closed #:context-name #:context-opener
+           #:composition-spans #:context-by-script #:context-closed #:context-loading
+           #:context-name #:context-opener
            #:control-checked-p #:control-value #:destroy-window #:dispatch-animation-events
            #:dispatch-key-event #:dispatch-mouse-event #:dispatch-simple-event
            #:document-adopted-stylesheets #:dom-call #:dom-property #:editable-caret

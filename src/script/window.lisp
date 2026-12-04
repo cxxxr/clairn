@@ -24,6 +24,7 @@
   (:import-from :clairn/script/events #:define-event-handlers #:event-js #:event-target-data
                 #:fire-event #:get-handler #:now-ms #:set-handler)
   (:import-from :clairn/script/node #:build-html-document #:destroy-window #:document-base
+                #:document-close #:document-open #:document-write
                 #:forget-frame-window-proxy #:frame-source-changed #:frame-stopped-delaying-load
                 #:in-main-document-p #:invalidate #:lazy-loading-p #:location-navigate #:node-owner
                 #:object-data-changed #:release-lazy-frame #:resolve-url #:sync-frame-properties
@@ -1466,6 +1467,18 @@ after the script whatever it gives."
       (queue-task
        (lambda ()
          (let ((result (with-window (window) (run-javascript-url url-string))))
+           ;; a top-level window: the string is its new document, with
+           ;; the URL, the origin and the sandboxing flags of the one it
+           ;; had (HTML; as Chrome, the window stays, as for the initial
+           ;; about:blank of a popup)
+           (when (and (null element) (typep result 'js-string)
+                      (not (window-closed window)))
+             (let ((document (window-document window)))
+               (with-window (window)
+                 (document-open document)
+                 (when (window-parser window)
+                   (document-write document (list (lisp-string result)) nil)
+                   (document-close document)))))
            (when (and element parent)
              (with-window (parent)
                (cond ((or (window-closed window) (window-closed parent)

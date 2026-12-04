@@ -104,12 +104,16 @@ give, or NIL.  (The first sandbox directive of each policy counts.)"
   (and window (member flag (document-sandbox-flags (window-document window))) t))
 
 (defun frame-sandbox-attribute-flags (element)
-  "The iframe sandboxing flag set of ELEMENT: that of its sandbox attribute
-\(an iframe without one, a frame or an object have none)."
-  (let ((value (and (eq (element-namespace element) :html)
-                    (eq (element-local-name element) (load-time-value (intern-name "iframe")))
-                    (get-attribute element "sandbox"))))
-    (and value (parse-sandboxing-directive value))))
+  "The iframe sandboxing flag set of ELEMENT: that of its sandbox attribute,
+with the sandbox directive of its csp attribute (CSP Embedded Enforcement,
+as Chrome: the policy that the frame's documents must follow).  An iframe
+without them, a frame or an object have none."
+  (when (and (eq (element-namespace element) :html)
+             (eq (element-local-name element) (load-time-value (intern-name "iframe"))))
+    (let ((value (get-attribute element "sandbox"))
+          (csp (get-attribute element "csp")))
+      (union (and value (parse-sandboxing-directive value))
+             (and csp (csp-sandbox-flags (list (cons "content-security-policy" csp))))))))
 
 (defun frame-creation-sandbox-flags (element parent)
   "HTML: determine the creation sandboxing flags of the frame ELEMENT in
