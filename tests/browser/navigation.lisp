@@ -121,3 +121,18 @@ addEventListener('popstate', () => log.push('popstate'));
     (browser-js browser "navigation.updateCurrentEntry({state: 7}); 1")
     (is-equal "change null p.html" (navigation-log browser))
     (is-equal "7 null" (browser-js browser "navigation.currentEntry.getState() + ' ' + history.state"))))
+
+#-(and clysm (not clysm-native))
+(deftest navigation-api-precommit-handler-and-redirect
+  ;; intercept() with precommitHandler: the commit waits for it; redirect()
+  ;; changes where the navigation goes; a traversal waits too, and a
+  ;; rejected one stays where it was
+  (with-navigation-browser (browser `(("https://a.test/p.html" "text/html" ,*navigation-log-script*)))
+    (browser-js browser "navigation.onnavigate = e => { if (e.navigationType !== 'traverse') e.intercept({precommitHandler: c => { log.push('pre ' + name(location.href)); c.redirect('#r', {state: 3}); }}); }; navigation.navigate('#i').committed.then(e => log.push('committed ' + name(e.url) + ' ' + e.getState())); 1")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "navigate push p.html#i true, pre p.html, change push p.html, handler, committed p.html#r 3, success"
+              (navigation-log browser))
+    (browser-js browser "navigation.onnavigate = e => e.intercept({precommitHandler: () => Promise.reject(new Error('x'))}); navigation.back().finished.catch(e => log.push('rejected ' + e.message)); 1")
+    (clairn.browser::browser-run-loop browser)
+    (is-equal "navigate traverse p.html true, error Error, rejected x" (navigation-log browser))
+    (is-equal "1 p.html#r" (browser-js browser "[navigation.currentEntry.index, name(location.href)].join(' ')"))))

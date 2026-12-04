@@ -68,6 +68,7 @@
   (:export #:blur-focused #:caret-step #:choose-select-option #:close-select #:dispatch-key-event
            #:dispatch-mouse-event #:dispatch-simple-event #:file-paths #:fire-input-event
            #:focus-element #:focus-start #:keyboard-input #:manual-scroll-restoration-p
+           #:navigation-focus-reset
            #:notify-layout-done #:notify-resize #:notify-scroll #:open-select #:replace-selection
            #:run-animation-frames #:save-form-state #:select-option-labels #:set-caret
            #:set-hover-target #:take-hover-stale #:text-control-p #:user-choose-files #:user-click
@@ -810,6 +811,8 @@ user last focused something with the pointer (and pressed no key since)."
             (logior (element-state element) clairn.css:+state-focus-visible+))
       (invalidate :state element :focus))
     (unless (eq old element)
+      ;; (the Navigation API asks whether the focus moved during a navigation)
+      (setf (wdata :focus-changes window) (1+ (or (wdata :focus-changes window) 0)))
       ;; (what is composed with an input method stays, as Chrome)
       (when (wdata :composition window)
         (finish-composition window))
@@ -911,6 +914,25 @@ focused when it can be; otherwise nothing is, and Tab goes on from it."
           (t
            (focus-element-1 nil)
            (set-focus-start element)))))
+
+;; (HTML, potentially reset the focus: after a navigation that the scripts
+;; of the Navigation API intercepted)
+(defun navigation-focus-reset (window)
+  "Move the focus of WINDOW to the autofocus delegate of its document, or
+its body, or its document element (the viewport when that cannot be
+focused); Tab goes on from there."
+  (with-window (window)
+    (let* ((document (window-document window))
+           (root (document-element document))
+           (target (or (and root
+                            (find-element root (lambda (e) (and (has-attribute e "autofocus")
+                                                                 (focusable-p e)))))
+                       (document-body document)
+                       root)))
+      (if (and target (focusable-p target) (focus-rendered-p target))
+          (focus-element-1 target)
+          (focus-element-1 nil))
+      (when target (set-focus-start target)))))
 
 (defun focus-if-focusable (element &optional (scroll t))
   "element.focus(): nothing happens when ELEMENT cannot be focused."

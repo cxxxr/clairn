@@ -828,7 +828,12 @@ of the page that navigates)."
                        unless (eq k :replace) append (list k v))))
     (let ((history (browser-history browser))
           (entry (list (browser-url browser) 0d0 nil (browser-page browser) 0d0 nil)))
-      (setf (entry-nav entry) (page-nav (browser-page browser)))
+      ;; (the entry that the document got as it loaded: those of the
+      ;; pushState of its scripts follow, ADOPT-LOAD-HISTORY)
+      (setf (entry-nav entry) (let ((page (browser-page browser)))
+                                (or (and page (page-window page)
+                                         (clairn.script:window-nav-entry (page-window page) t))
+                                    (page-nav page))))
       (cond ((and replace (<= 0 (browser-index browser) (1- (length history))))
              (setf (aref history (browser-index browser)) entry))
             (t

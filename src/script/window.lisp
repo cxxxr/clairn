@@ -1455,6 +1455,10 @@ after the script whatever it gives."
          (generation (and element (getf (node-plist element) :frame-generation 0))))
     (when (and element parent)
       (with-window (parent) (frame-delays-load element)))
+    ;; (HTML navigate: the ongoing navigation of the Navigation API is
+    ;; aborted now, before the task that runs the URL)
+    (when (wdata :nav-history window)
+      (with-window (window) (call-helper "navStop")))
     (with-window (window)
       (queue-task
        (lambda ()
