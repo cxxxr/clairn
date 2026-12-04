@@ -11,7 +11,7 @@
                 #:host-scroll-position #:host-title-changed #:host-user-agent #:host-viewport-size
                 #:host-window-created #:make-host #:wdata #:window #:window-closed #:window-current-script #:window-data
                 #:window-depth #:window-document #:window-errors #:window-focus #:window-helpers #:window-host
-                #:window-js #:window-loop #:window-p #:window-parser #:window-ready-state
+                #:window-js #:window-loop #:window-parser #:window-ready-state
                 #:window-realm #:window-start-time #:window-url #:window-version)
   (:import-from :clairn/script/binding #:%args #:%this #:*accessing-window* #:*calling-window*
                 #:*entry-window* #:*ifaces* #:*script-entries* #:add-member #:arg #:arm-watchdog
@@ -558,15 +558,22 @@ browsing context does nothing.)"
     (check-brand this d "Location")
     d))
 
+;; (HTML: every member throws in a document that is not fully active)
 (definterface "History" (:type window)
-  (:get "length" :num (w) (funcall (host-history-length (window-host w))))
-  (:get "state" :any (w) (or (wdata :history-state w) :null))
-  (:get "scrollRestoration" :str (w) (or (wdata :scroll-restoration w) "auto"))
-  (:set "scrollRestoration" (w (v :str)) (setf (wdata :scroll-restoration w) v))
+  (:get "length" :num (w)
+    (check-fully-active w)
+    (funcall (host-history-length (window-host w))))
+  (:get "state" :any (w) (check-fully-active w) (or (wdata :history-state w) :null))
+  (:get "scrollRestoration" :str (w)
+    (check-fully-active w)
+    (or (wdata :scroll-restoration w) "auto"))
+  (:set "scrollRestoration" (w (v :str))
+    (check-fully-active w)
+    (setf (wdata :scroll-restoration w) v))
   (:method "pushState" :void (w state &optional unused url) (history-set-state w state url nil))
   (:method "replaceState" :void (w state &optional unused url) (history-set-state w state url t))
-  (:method "back" :void (w) (funcall (host-history-go (window-host w)) -1))
-  (:method "forward" :void (w) (funcall (host-history-go (window-host w)) 1))
+  (:method "back" :void (w) (check-fully-active w) (funcall (host-history-go (window-host w)) -1))
+  (:method "forward" :void (w) (check-fully-active w) (funcall (host-history-go (window-host w)) 1))
   (:method "go" :void (w &optional (delta :int))
     (check-fully-active w)
     (cond ((not (navigation-allowed-p w)))
@@ -599,7 +606,8 @@ fully active) throws."
   (check-fully-active window)
   (let ((state (let ((clairn/js:*structured-clone-for-storage* t))
                  (call-function (property (window-js window) "structuredClone") :undefined state)))
-        (new (if (nullish url) (current-url-string) (resolve-url (str url)))))
+        ;; (HTML: the empty string, as null, keeps the document's URL)
+        (new (if (or (nullish url) (equal (str url) "")) (current-url-string) (resolve-url (str url)))))
     (unless new (dom-throw "SecurityError" "The URL is not valid"))
     (unless (url-rewritable-p (current-url-string) new)
       (dom-throw "SecurityError"

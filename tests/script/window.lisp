@@ -451,8 +451,20 @@ f.src = \"data:text/html,<script>parent.postMessage([String(frameElement), (() =
   (js-all "<!doctype html><body></body>"
     "['https://other.example/', 'http://example.com/', 'https://example.com:8443/', '/other?q#f'].map(u => { try { history.pushState(1, '', u); return location.pathname } catch (e) { return e.name } }).join()"
     "SecurityError,SecurityError,SecurityError,/other"
-    "var f = document.createElement('iframe'); document.body.appendChild(f); var h = f.contentWindow.history; f.remove(); ['pushState', 'replaceState'].map(m => { try { h[m](1, ''); return 'ok' } catch (e) { return e.name } }).join()"
-    "SecurityError,SecurityError"))
+    "var f = document.createElement('iframe'); document.body.appendChild(f); var h = f.contentWindow.history; f.remove(); ['pushState', 'replaceState', 'back', 'forward'].map(m => { try { h[m](1, ''); return 'ok' } catch (e) { return e.name } }).join()"
+    "SecurityError,SecurityError,SecurityError,SecurityError"
+    ;; the attributes too (WPT history_properties_only_fully_active)
+    "['length', 'state', 'scrollRestoration'].map(p => { try { h[p]; return 'ok' } catch (e) { return e.name } }).join()"
+    "SecurityError,SecurityError,SecurityError"))
+
+(deftest push-state-with-the-empty-url-keeps-the-url
+  ;; HTML (WPT pushstate-replacestate-empty-string): the empty string, as
+  ;; null, keeps the document's URL, its fragment too, whatever the base
+  (js-all "<!doctype html><base href='/the-base'><body></body>"
+    "history.pushState(1, '', ''); location.href"
+    "https://example.com/dir/page.html?q=1#frag"
+    "history.replaceState(2, '', ''); location.href + ' ' + history.state"
+    "https://example.com/dir/page.html?q=1#frag 2"))
 
 (deftest location-protocol-setter-checks-the-scheme
   ;; as Chrome (WPT location-protocol-setter): a value that does not begin
