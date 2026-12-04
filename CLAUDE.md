@@ -21,7 +21,7 @@ scripts/native-build && scripts/clairn-native open URL  # ネイティブ版
 - **clysm と SBCL の両方で動くこと。** 中核のコードは ANSI Common Lisp だけで書く。処理系やホストに依存するものは `src/platform/` に置く。
 - 1 つのファイルが 1 つのパッケージを定義する(決まりは `docs/packages.md`)。
 - 依存ライブラリは増やさない。
-- コードの規約は `contract.yml`。レビューするときも、変更したコードに当たるルールを読む。
+- コードの規約は `contract.yml`。`scripts/review`(Code Contractor の `contractor-cli validate --ai`)で変更を確かめる。
 - コミットの前に `scripts/test-sbcl` と `scripts/lint` を通す。区切りごとに main にコミットして push する。コミットメッセージは日本語。
 
 ## コアとアプリ

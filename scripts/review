@@ -1,0 +1,17 @@
+#!/bin/sh
+# Validate changes against contract.yml with Code Contractor's CLI
+# (contractor-cli, github.com/rooms-dev/code-contractor). Every rule of
+# contract.yml is an AI rule, so this runs them with --ai: the Codex CLI with
+# its login (or CODE_CONTRACTOR_CODEX_PROFILE, OPENAI_API_KEY).
+#   scripts/review                     the working tree (git diff HEAD)
+#   scripts/review --base origin/main  the whole branch
+# Prints the result as JSON. Exit 0: passed, 1: violations, 2: error.
+here=$(cd "$(dirname "$0")" && pwd)
+cd "$(dirname "$here")" || exit 2
+if ! command -v contractor-cli >/dev/null 2>&1; then
+  echo "review: contractor-cli is not on PATH; build it with" >&2
+  echo "  gh repo clone rooms-dev/code-contractor && (cd code-contractor && make build-cli)" >&2
+  echo "and put code-contractor/bin/contractor-cli on PATH (Go 1.23 or later)" >&2
+  exit 2
+fi
+exec contractor-cli validate --ai "$@"
