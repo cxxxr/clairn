@@ -47,7 +47,7 @@
                 #:+padding-right+ #:+padding-top+ #:+position+ #:+right+ #:+rotate+ #:+scale+
                 #:+text-indent+ #:+top+ #:+transform+ #:+transform-origin+ #:+translate+ #:+width+
                 #:+writing-mode+ #:animated-pseudo-elements #:paint-only-change-p #:pending
-                #:pseudo-style #:resolve-lp #:transformed-style-p)
+                #:pseudo-style #:resolve-lp #:same-style-p #:transformed-style-p)
   (:import-from :clairn/dom #:connected-p #:document-mode #:document-p #:element-box
                 #:element-local-name #:element-namespace #:element-p #:element-style
                 #:get-attribute #:name-member #:node-document #:node-first-child
@@ -2062,16 +2062,22 @@ box (laid out), remove those of the others, and return true.  Else NIL
 (defun positioned-children-change-possible-p (element)
   "True when absolutely positioned children of ELEMENT may have come (they
 have no box) or gone (boxes of ELEMENT's are of elements that are no
-longer its children), and no other child did."
+longer its children), and no other child did nor changed its style.
+\(ELEMENT is noted for the styles of its children too, see RELAYOUT-PARTS:
+a child that stays, its style changed, is laid out with the part around.)"
   (let ((some nil))
     (do ((child (clairn/dom:node-first-child element) (clairn/dom:node-next-sibling child)))
         ((null child))
-      (when (and (element-p child) (null (element-box child)))
-        (let ((style (element-style child)))
-          (when (and style (not (eq (sref style +display+) :none)))
-            (unless (member (sref style +position+) '(:absolute :fixed))
-              (return-from positioned-children-change-possible-p nil))
-            (setf some t)))))
+      (when (element-p child)
+        (let ((style (element-style child))
+              (box (element-box child)))
+          (cond ((null box)
+                 (when (and style (not (eq (sref style +display+) :none)))
+                   (unless (member (sref style +position+) '(:absolute :fixed))
+                     (return-from positioned-children-change-possible-p nil))
+                   (setf some t)))
+                ((not (same-style-p (box-style box) style))
+                 (return-from positioned-children-change-possible-p nil))))))
     (dolist (b (box-children (element-box element)) some)
       (let ((node (box-node b)))
         (when (and (element-p node) (null (box-pseudo b)) (not (eq node element))

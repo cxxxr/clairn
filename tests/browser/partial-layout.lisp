@@ -384,6 +384,31 @@ of the page (nothing left out as out of view: CLAIRN/PAINT::*INK-ROOM*)."
         (is (null (clairn/css:query-selector-all document ".back")))))))
 
 #-(and clysm (not clysm-native))
+(deftest partial-layout-of-positioned-children-and-a-changed-sibling
+  ;; an absolutely positioned child that comes (or goes) with the style
+  ;; of its sibling changed at the same time: the sibling is laid out
+  ;; again too (it kept its old box, #309)
+  (let* ((browser (partial-browser
+                   ".r { position: relative; height: 300px } .b { position: absolute; top: 10px; height: 100px }"
+                   "<div class=r><div class=b id=a style=\"left: 10px; width: 400px\"></div></div>"))
+         (document (browser-document browser))
+         (r (nth-element browser ".r" 0))
+         (a (nth-element browser "#a" 0))
+         (b (clairn/dom:make-element document "div")))
+    (clairn/dom:set-attribute b "class" "b")
+    (clairn/dom:set-attribute b "style" "left: 450px; width: 100px")
+    (clairn/dom:set-attribute a "style" "left: 10px; width: 150px")
+    (clairn/dom:append-child r b)
+    (browser-settle browser)
+    (is-equal 150 (round (third (multiple-value-list (clairn/layout:element-rect a)))))
+    (is (laid-out-as-whole-p browser))
+    (clairn/dom:remove-child r b)
+    (clairn/dom:set-attribute a "style" "left: 10px; width: 400px")
+    (browser-settle browser)
+    (is-equal 400 (round (third (multiple-value-list (clairn/layout:element-rect a)))))
+    (is (laid-out-as-whole-p browser))))
+
+#-(and clysm (not clysm-native))
 (deftest unchanged-lines-paint-what-they-painted
   (let* ((browser (partial-browser *scroll-sheet* (lines-html 40)))
          (page (browser-page browser)))

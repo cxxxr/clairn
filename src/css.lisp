@@ -123,7 +123,7 @@
                 #:supports-condition-p)
   (:import-from :clairn/css/vars #:registered-property-p #:registered-name
                 #:build-registered-property #:style-custom-property #:style-custom-property-text
-                #:style-custom-property-source-text)
+                #:style-custom-property-source-text #:same-style-p)
   (:import-from :clairn/css/container #:container-query #:container-query-p #:container-query-name
                 #:container-query-condition #:container-query-axes
                 #:container-query-scroll-state-p #:container-size-type
@@ -312,7 +312,7 @@
            #:animation-computed-timing #:animation-relevant-p #:restyle-containers
            #:compute-element-style #:pseudo-style #:pseudo-may-show-images-p
            #:pseudo-may-have-content-p #:*style-changes*
-           #:paint-only-change-p
+           #:paint-only-change-p #:same-style-p
            #:animated-pseudo-elements #:style-document #:style-subtree #:element-computed-style
            #:make-script-animation #:set-animation-frames #:set-animation-timing
            #:animation-keyframes-for-script #:animation-current-values #:element-animations
