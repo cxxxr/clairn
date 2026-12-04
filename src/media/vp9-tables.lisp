@@ -1,5 +1,6 @@
 ;;;; The tables of VP9, taken from libvpx (BSD license, Copyright (c) 2010
-;;;; The WebM project authors) by a script.  Do not edit by hand.
+;;;; The WebM project authors) by scripts/gen-vp9-tables.py.  Do not edit by
+;;;; hand.
 
 (defpackage :clairn/media/vp9-tables
   (:use :cl)

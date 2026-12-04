@@ -4,9 +4,10 @@
 ;;;; interpolation of inter prediction.  They work on planes of octets with
 ;;;; a stride, and must give the same pixels as libvpx to the bit.
 ;;;;
-;;;; The one-dimensional transforms were translated from vpx_dsp/inv_txfm.c
-;;;; by a script; every value they store is wrapped to 16 bits, as the
-;;;; format requires of a valid stream.
+;;;; The one-dimensional transforms were translated once from
+;;;; vpx_dsp/inv_txfm.c by a script and are kept by hand since; every value
+;;;; they store is wrapped to 16 bits, as the format requires of a valid
+;;;; stream.
 
 (defpackage :clairn/media/vp9-dsp
   (:use :cl :clairn/util)
@@ -35,7 +36,7 @@
   (declare (type fixnum v))
   (cond ((< v 0) 0) ((> v 255) 255) (t v)))
 
-;;; ---- one-dimensional inverse transforms (generated)
+;;; ---- one-dimensional inverse transforms
 
 ;; idct4_c (scratch 4)
 (defun idct4 (in io out oo tmp)
