@@ -61,7 +61,9 @@ element another resource to try."
              (height (clairn/media:media-height media))
              (video (and (clairn/media:media-video-codec media) t)))
          (setf (getf (node-plist element) :media) media
-               (getf (node-plist element) :media-time) 0d0)
+               (getf (node-plist element) :media-time) 0d0
+               ;; (the controls show it)
+               (getf (node-plist element) :media-duration) (clairn/media:media-duration media))
          (remf (node-plist element) :video-frame)
          (when (and video width height)
            (setf (getf (node-plist element) :video-size) (cons width height))
@@ -78,6 +80,7 @@ element another resource to try."
     (when element
       (let ((had-size (getf (node-plist element) :video-size)))
         (remf (node-plist element) :media)
+        (remf (node-plist element) :media-duration)
         (remf (node-plist element) :video-size)
         (remf (node-plist element) :media-time)
         (remf (node-plist element) :video-frame)

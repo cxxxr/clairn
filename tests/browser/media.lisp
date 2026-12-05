@@ -43,15 +43,38 @@
     (is (< (logand (page-pixel browser 160 236) #xFF) 40))))
 
 #-(and clysm (not clysm-native))
+(deftest video-controls-show-whether-the-data-are-read
+  ;; as Chrome: the controls of a video whose data are not read are on
+  ;; dark gray, their icons dim; once read, the icons are white and the
+  ;; time is the position and the duration, when there is room for it
+  (let* ((webm (media-data-url "2x2-green.webm" "video/webm"))
+         (browser (open-test-browser
+                   (format nil "<body style='margin:0'><div><video src=nosuch.webm width=320 height=100 controls></video></div>
+<div><video src='~A' width=320 height=100 controls></video></div>
+<div><video src='~A' width=270 height=100 controls></video></div>" webm webm))))
+    (clairn/browser::browser-run-loop browser)
+    (flet ((level (x y) (logand (page-pixel browser x y) #xFF)))
+      ;; not read: dark gray at the top, a dim play button
+      (is (<= 40 (level 160 2) 56))
+      (is (< 60 (level 24 51) 130))
+      ;; read: a white play button; "0:00 / 0:00" reaches past x 80
+      (is (> (level 24 (+ 100 51)) 230))
+      (is (loop for x from 82 to 110 thereis
+                (loop for y from (+ 100 44) to (+ 100 58) thereis (> (level x y) 200))))
+      ;; too narrow for the duration: "0:00" only
+      (is (not (loop for x from 82 to 110 thereis
+                     (loop for y from (+ 200 44) to (+ 200 58) thereis (> (level x y) 200))))))))
+
+#-(and clysm (not clysm-native))
 (deftest video-without-poster-and-audio-controls
-  ;; a video with a source but no poster is black (its frames are not
-  ;; decoded); audio with controls is Chrome's gray pill, without them
-  ;; it is not shown
+  ;; a video whose data are not read (here x.mp4 is not found) and that
+  ;; has no controls shows nothing (as Chrome); audio with controls is
+  ;; Chrome's gray pill, without them it is not shown
   (let ((browser (open-test-browser
                   "<body style='margin:0'><div><video src=x.mp4 width=200 height=100></video></div>
 <div><video width=200 height=100></video></div>
 <div><audio id=a controls src=x.mp3></audio></div><div><audio id=b src=x.mp3></audio></div>")))
-    (is-equal #x000000 (page-pixel browser 100 50))
+    (is-equal #xFFFFFF (page-pixel browser 100 50))
     (is-equal #xFFFFFF (page-pixel browser 100 150))
     (is-equal "300x54"
               (browser-js browser "var r = a.getBoundingClientRect(); r.width + 'x' + r.height"))
@@ -206,7 +229,8 @@ av1-inter-170x126.ivf, which av1-170x126.webm holds, as the decoder makes it."
   (let ((browser (open-test-browser
                   "<body style='margin:0'><div><video src=x.mp4 width=320 height=240 controls></video></div>
 <div><video src=x.mp4 width=180 height=100 controls></video></div>")))
-    (flet ((lit-p (x y) (> (logand (page-pixel browser x y) #xFF) 100)))
+    ;; (dim: the data of x.mp4 are not read)
+    (flet ((lit-p (x y) (> (logand (page-pixel browser x y) #xFF) 60)))
       ;; volume: the speaker left of 200, the waves right of it
       (is (lit-p 196 192))
       (is (lit-p 206 192))
