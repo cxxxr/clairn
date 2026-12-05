@@ -84,3 +84,40 @@ tries.join()"))
 'audio/mpeg', 'audio/ogg', 'audio/ogg; codecs=\"opus\"', 'audio/wav', 'audio/x-new', 'video/ogg', 'audio/mp4; codecs=\"mp4a.40.2\"', 'audio/flac', 'application/ogg'].map((t) => v.canPlayType(t) || '-').join()"))
     (is-equal "function 4 constructor,end,length,start auto none x NaN"
               (js w "[typeof MediaError, MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED, String(Object.getOwnPropertyNames(TimeRanges.prototype).sort()), new Audio().preload, (() => { const a = new Audio(); a.preload = 'NONE'; return a.preload })(), new Audio('x').getAttribute('src'), document.createElement('video').duration].join(' ')"))))
+
+;;; ---- the sound
+
+(defun data-url (type file)
+  "FILE of tests/data/media/ as a data URL of TYPE."
+  (let ((octets (clairn/platform:read-file-octets
+                 (concatenate 'string "tests/data/media/" file)))
+        (chars "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"))
+    (with-output-to-string (out)
+      (format out "data:~A;base64," type)
+      (loop for i from 0 below (length octets) by 3
+            do (let* ((n (min 3 (- (length octets) i)))
+                      (bits (loop for k below 3
+                                  sum (ash (if (< k n) (aref octets (+ i k)) 0) (* 8 (- 2 k))))))
+                 (dotimes (k 4)
+                   (write-char (if (<= k n) (char chars (ldb (byte 6 (* 6 (- 3 k))) bits)) #\=)
+                               out)))))))
+
+(defun play-end-of-sound-5 ()
+  "Play the end of sound_5.oga (5.0 s of Vorbis); its events and state."
+  (let ((w (media-test-window)))
+    (js w (format nil "var v = watch(document.createElement('audio')); v.src = '~A'; 'x'"
+                  (data-url "audio/ogg" "sound_5.oga")))
+    (js w "log = []; v.volume = 0.5; v.currentTime = 4.8; v.play(); 'x'")
+    ;; (the clock waits for the output to start playing: the timeupdate
+    ;; events of the wait count as one)
+    (list (js w "log.filter((t, i) => t !== 'timeupdate' || log[i - 1] !== t).join()")
+          (js w "[v.currentTime === v.duration, v.paused, v.ended].join(' ')"))))
+
+(deftest media-element-plays-its-sound
+  ;; with sound (when there is an audio device) or without, the end comes
+  ;; at the end, with the same events
+  (dolist (sound '(nil t))
+    (let ((clairn/script/media:*play-sound* sound))
+      (is-equal '("volumechange,seeking,play,waiting,timeupdate,seeked,canplay,playing,canplaythrough,timeupdate,pause,ended"
+                  "true true true")
+                (play-end-of-sound-5)))))

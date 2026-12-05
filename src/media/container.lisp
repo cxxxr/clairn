@@ -5,7 +5,8 @@
   (:use :cl :clairn/util)
   (:export #:media #:make-media #:media-p #:media-duration #:media-width #:media-height
            #:media-video-codec #:media-audio-codec #:media-frames #:media-codec-private
-           #:media-data #:media-decoder
+           #:media-data #:media-decoder #:media-audio-private #:media-audio-frames
+           #:media-audio-data
            #:frame #:make-frame #:frame-time #:frame-offset #:frame-size #:frame-key
            #:frame-index-at #:read-be #:read-ieee-float #:media-error))
 (in-package :clairn/media/container)
@@ -20,7 +21,16 @@
   (video-codec nil)     ; :vp8 :vp9 :av1 :avc, another string, or NIL (no video)
   (audio-codec nil)     ; :opus :vorbis :aac :mp3 another string, or NIL (no audio)
   (frames #())          ; the video frames in decoding order (FRAME)
-  (codec-private nil)   ; the codec's set-up data (avcC), octets or NIL
+  (codec-private nil)   ; the video codec's set-up data (avcC), octets or NIL
+  ;; the audio track: the set-up data of its codec (octets or NIL: for
+  ;; Vorbis the three headers in Xiph lacing as Matroska's CodecPrivate, for
+  ;; Opus the OpusHead, for AAC the AudioSpecificConfig), its packets in
+  ;; decoding order (FRAME, the KEY of each true) and the octets their
+  ;; offsets are in (NIL: DATA; an Ogg file's packets are copied out of its
+  ;; pages)
+  (audio-private nil)
+  (audio-frames #())
+  (audio-data nil)
   (data nil)            ; the octets of the file
   (decoder nil))        ; the state of the video decoder, made when a frame is wanted
 
