@@ -30,7 +30,10 @@ cannot (no SDL3, no audio device).")
     (setf *audio-state*
           (handler-case
               (progn
-                (cffi:use-foreign-library libsdl3)
+                ;; (not again when it is loaded: CFFI closes it first, and
+                ;; SDL unloaded under its running threads crashes them)
+                (unless (cffi:foreign-library-loaded-p 'libsdl3)
+                  (cffi:use-foreign-library libsdl3))
                 (if (or (/= 0 (logand (cffi:foreign-funcall "SDL_WasInit" :uint32 +sdl-init-audio+
                                                                           :uint32)
                                       +sdl-init-audio+))

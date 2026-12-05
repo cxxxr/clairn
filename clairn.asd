@@ -28,7 +28,8 @@
   :depends-on ("clairn/core" "clairn/net" "clairn/wpt"
                "clairn-tests/url" "clairn-tests/encoding" "clairn-tests/http"
                "clairn-tests/compress" "clairn-tests/bidi" "clairn-tests/svg-colors"
-               "clairn-tests/platform-keys" "clairn-tests/platform-frame" "clairn-tests/stages"
+               "clairn-tests/platform-keys" "clairn-tests/platform-frame"
+               "clairn-tests/platform-libraries" "clairn-tests/stages"
                "clairn-tests/background"
                "clairn-tests/octets" "clairn-tests/wpt"))
 
