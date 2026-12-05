@@ -1,8 +1,9 @@
 ;;;; The tables of H.264 (ITU-T H.264): the CABAC contexts and states, the
 ;;;; codes of CAVLC, the deblocking thresholds, the default scaling lists,
-;;;; the coded_block_pattern mappings and the scans.  Extracted from FFmpeg's
-;;;; sources (which carry the tables of the standard) by a script, which also
-;;;; checked their sizes.  Do not edit by hand.
+;;;; the coded_block_pattern mappings and the scans, as the standard gives
+;;;; them (the values were taken from FFmpeg's copies of the tables, each row
+;;;; padded with zeros to the size of the table).  Kept by hand: no script
+;;;; makes this file.
 
 (defpackage :clairn/media/h264-tables
   (:use :cl)
