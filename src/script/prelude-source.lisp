@@ -5652,22 +5652,24 @@ if (/underline/.test(v(\"text-decoration-line\") || v(\"text-decoration\"))) s.u
 return s;
 };
 const run = (s, text, ruby) => runs.push([text, s.color, s.background, s.bold, s.italic, s.underline, ruby]);
-const walk = (node, up) => {
+const stack = [[root, { color: \"rgb(255, 255, 255)\", background: \"rgba(0, 0, 0, 0.8)\", bold: 0, italic: 0, underline: 0 }]];
+while (stack.length) {
+const [node, up] = stack.pop();
+if (node.nodeType === 3) { run(up, node.data, \"\"); continue; }
+if (node.nodeType !== 1) continue;
 const s = styled(node, up);
-for (const c of Array.from(node.childNodes)) {
-if (c.nodeType === 3) run(s, c.data, \"\");
-else if (c.nodeType !== 1) continue;
-else if (c.localName === \"ruby\") {
+if (node !== root && node.localName === \"ruby\") {
 let base = \"\", note = \"\";
-for (const k of Array.from(c.childNodes)) {
+for (const k of Array.from(node.childNodes)) {
 if (k.nodeType === 1 && k.localName === \"rt\") note += k.textContent;
 else base += k.textContent;
 }
-run(styled(c, s), base, note);
-} else walk(c, s);
+run(s, base, note);
+continue;
 }
-};
-walk(root, { color: \"rgb(255, 255, 255)\", background: \"rgba(0, 0, 0, 0.8)\", bold: 0, italic: 0, underline: 0 });
+const kids = Array.from(node.childNodes);
+for (let i = kids.length - 1; i >= 0; i--) stack.push([kids[i], s]);
+}
 return runs;
 };
 const cueRendering = (media) => {
