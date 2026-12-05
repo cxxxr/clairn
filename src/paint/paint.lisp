@@ -1539,11 +1539,15 @@ bullet is 1px in it)."
       (let ((frame (funcall *video-image* (box-node box))))
         (when frame (setf image frame))))
     (when (and (visible-p style) (null image) (> cw 0) (> ch 0)
-               (html-named (control-element box) "video")
-               (media-source-p (box-node box)))
-      ;; a video whose frames are not decoded (and that has no poster):
-      ;; black, where the frames would be
-      (emit :rect cx cy cw ch +black+))
+               (html-named (control-element box) "video"))
+      (cond ((media-loaded-p (box-node box))
+             ;; a video whose frames are not decoded (and that has no
+             ;; poster): black, where the frames would be
+             (emit :rect cx cy cw ch +black+))
+            ;; (as Chrome: no media, its controls show on dark gray; without
+            ;; them, nothing shows)
+            ((clairn/dom:get-attribute (box-node box) "controls")
+             (emit :rect cx cy cw ch (gray 48)))))
     (when (visible-p style)
       (cond
         ((and (null image) *frame-items* (> cw 0) (> ch 0)
@@ -1596,10 +1600,23 @@ bullet is 1px in it)."
                    (clairn/dom:get-attribute element "controls")
                    (> cw 0) (> ch 0))
           (emit :clip cx cy cw ch)
-          (paint-media-controls (html-named element "audio") cx cy cw ch)
+          (paint-media-controls element (html-named element "audio") cx cy cw ch)
           (emit :unclip))))))
 
 ;;; ---- the controls of <video> and <audio>
+
+(defun media-loaded-p (element)
+  "True when the data of the media ELEMENT are read (clairn/script/media
+keeps them in its plist)."
+  (and (getf (clairn/dom:node-plist element) :media) t))
+
+(defun media-time-string (seconds)
+  "SECONDS as the controls show a time: m:ss, or h:mm:ss from an hour."
+  (multiple-value-bind (minutes s) (floor (max 0 (floor seconds)) 60)
+    (multiple-value-bind (h m) (floor minutes 60)
+      (if (plusp h)
+          (format nil "~D:~2,'0D:~2,'0D" h m s)
+          (format nil "~D:~2,'0D" m s)))))
 
 (defun media-source-p (element)
   "True when the media ELEMENT has a source (a src attribute or a <source> child)."
@@ -1672,12 +1689,14 @@ pixel tall."
 ;; that do not fit go into the menu); the widths are Chrome's for its
 ;; 13 px font.
 
-(defun paint-media-controls (audio x y w h)
-  "Chrome's controls of a media element that is not playing, in the
+(defun paint-media-controls (element audio x y w h)
+  "Chrome's controls of the media ELEMENT when it is not playing, in the
 content box X, Y, W, H: for AUDIO a gray pill, for a video a bar over
 the bottom of the frame (play, the time, volume, fullscreen, the menu,
-and under them the timeline)."
-  (let ((font (clairn/platform:open-font '(:sans-serif) 13d0 400 nil)))
+and under them the timeline).  The icons of a video are white once its
+data are read, else dim; its time is then the position and the duration."
+  (let ((font (clairn/platform:open-font '(:sans-serif) 13d0 400 nil))
+        (loaded (media-loaded-p element)))
     (flet ((time-text (string tx center-y color)
              (let ((ascent (clairn/platform:font-ascent font))
                    (descent (clairn/platform:font-descent font))
@@ -1708,7 +1727,7 @@ and under them the timeline)."
             (menu-dots (+ x w -26) center ink))
           (let ((shade (min h 108d0))
                 (center (- (+ y h) 49))
-                (dim (make-color 255 255 255 0.5d0))
+                (dim (if loaded +white+ (make-color 255 255 255 0.3d0)))
                 (fullscreen (>= w 200))
                 (volume (>= w 172)))
             ;; the frame darkens toward the bottom, under the controls
@@ -1720,8 +1739,19 @@ and under them the timeline)."
                    +black+ '(:auto . :auto) '(0d0 . 0d0) '(:no-repeat . :no-repeat) w shade))
             (when (>= w 124)
               (play-triangle (+ x 20) center 12d0 dim))
-            (when (>= w 248)
-              (time-text "0:00" (+ x 48) center +white+))
+            ;; (the time needs 248 px with "0:00"; with the duration, as
+            ;; much more as that is wider)
+            (let* ((plist (clairn/dom:node-plist element))
+                   (now (media-time-string (or (getf plist :media-time) 0)))
+                   (duration (getf plist :media-duration))
+                   (full (and loaded (realp duration) (>= duration 0)
+                              (format nil "~A / ~A" now (media-time-string duration)))))
+              (cond ((and full
+                          (>= w (+ 248 (- (clairn/platform:text-width font full)
+                                          (clairn/platform:text-width font "0:00")))))
+                     (time-text full (+ x 48) center +white+))
+                    ((>= w 248)
+                     (time-text now (+ x 48) center +white+))))
             ;; the buttons from the right: menu, fullscreen, volume, 48 px each
             (when fullscreen
               (media-icon #'fullscreen-icon-spans (+ x w -72) (1+ center) dim))
@@ -1729,8 +1759,8 @@ and under them the timeline)."
               (media-icon #'volume-icon-spans (+ x w (if fullscreen -120 -72)) (1+ center) dim))
             (menu-dots (+ x w -24) center dim)
             (when (> w 32)
-              (pill (+ x 16) (- (+ y h) 25) (- w 32) 3d0
-                    (make-color 255 255 255 0.3d0))))))))
+              (pill (+ x 16) (- (+ y h) 24) (- w 32) 4d0
+                    (make-color 255 255 255 (if loaded 0.68d0 0.3d0)))))))))
 
 ;;; ---- the traversal
 
