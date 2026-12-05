@@ -384,15 +384,18 @@ and end edges (margin + border + padding)."
   "The first character of the text after the text BOX in its line, in the
 text boxes after it (also inside inline boxes); NIL when another box
 (an atomic inline, a line break) or nothing comes first."
-  (labels ((first-char (b)
-             ;; a character, :stop, or NIL when B has nothing
-             (case (box-kind b)
-               (:text (let ((text (box-text b)))
-                        (and text (plusp (length text)) (char text 0))))
-               (:inline (dolist (c (box-children b) nil)
-                          (let ((r (first-char c)))
-                            (when r (return r)))))
-               (t :stop))))
+  (flet ((first-char (top)
+           ;; a character, :stop, or NIL when TOP has nothing (an explicit
+           ;; stack: inline boxes may nest deeply)
+           (let ((stack (list top)))
+             (loop while stack
+                   do (let ((b (pop stack)))
+                        (case (box-kind b)
+                          (:text (let ((text (box-text b)))
+                                   (when (and text (plusp (length text)))
+                                     (return (char text 0)))))
+                          (:inline (setf stack (append (box-children b) stack)))
+                          (t (return :stop))))))))
     (do ((b box (box-parent b)))
         ((or (null b) (null (box-parent b))
              (not (member (box-kind b) '(:text :inline))))
