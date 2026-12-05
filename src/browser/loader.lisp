@@ -1064,7 +1064,10 @@ of a service worker sees)."
          (clairn/script:*navigation-controller* controller)
          ;; (the id of the client that the page will be: the
          ;; resultingClientId of the fetch event)
-         (clairn/script:*navigation-client-id* (and controller (clairn/script:make-client-id)))
+         (clairn/script:*navigation-client-id*
+           (and controller
+                (clairn/script:navigation-client-id
+                 *page-context* (if (stringp url) url (clairn/url:url-string url)))))
          (response (or
                     ;; (the fetch event of the service worker whose scope the
                     ;; URL is under; it controls the page)

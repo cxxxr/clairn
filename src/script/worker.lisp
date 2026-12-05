@@ -58,7 +58,8 @@
   (:import-from :clairn/net)
   (:import-from :clairn/platform)
   (:import-from :clairn/url)
-  (:export #:service-worker-navigation-response #:service-worker-subresource-response)
+  (:export #:inherit-opener-controller #:navigation-client-id
+           #:service-worker-navigation-response #:service-worker-subresource-response)
   ;; Forward declarations: this file uses these first; their definitions are in
   ;; interaction.lisp (which import them from here).
   (:export #:window-parent-window))
@@ -1145,6 +1146,34 @@ navigation."
   (setf (wdata :controller window) nil
         (wdata :client-id window) nil)
   (set-initial-controller window parent))
+
+(defun inherit-opener-controller (window)
+  "WINDOW, the initial about:blank of a context that a script opened (once
+it has the origin of its opener: ATTACH-CONTEXT), has the controller of its
+opener when it is of that origin (Service Workers: the creator's active
+service worker)."
+  (let* ((context (window-context window))
+         (opener (and context (context-opener context)))
+         (worker (and opener (not (window-closed opener)) (wdata :controller opener))))
+    (when (and worker (null (wdata :controller window))
+               (equal (window-origin window) (window-origin opener)))
+      (setf (wdata :controller window) worker)
+      (pushnew window (worker-controlled worker))
+      (pushnew window *service-worker-clients*))))
+
+(defun navigation-client-id (context url-string)
+  "The id of the client that the document of a navigation of the top-level
+browsing CONTEXT to URL-STRING will be: as Chrome (and as frames:
+FRAME-NAVIGATION-CLIENT-ID), that of its initial about:blank when it goes
+to a URL of its origin, the document taking the place of the about:blank;
+else a new one."
+  (let ((window (and context (context-window context)))
+        (url (clairn/url:parse-url url-string)))
+    (if (and window url (not (window-closed window))
+             (getf (node-plist (window-document window)) :initial-about-blank)
+             (equal (window-origin window) (clairn/url:url-origin url)))
+        (window-client-id window)
+        (make-client-id))))
 
 (defun service-workers-registered-p ()
   "Whether some origin has a service worker registration: then each

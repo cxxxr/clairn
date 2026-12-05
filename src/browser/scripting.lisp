@@ -2408,7 +2408,10 @@ XML: the response is an XML document shown as itself (LOAD-PAGE)."
         (let ((context *page-context*))
           (when context
             (setf *page-context* nil)
-            (clairn/script:attach-context window context)))
+            (clairn/script:attach-context window context)
+            ;; (the initial about:blank of a popup: the controller of its opener)
+            (when *initial-about-blank*
+              (clairn/script:inherit-opener-controller window))))
         ;; (the sandbox of its Content-Security-Policy, its agent cluster)
         (clairn/script:apply-document-policies window (clairn/net:response-headers response))
         (when *document-referrer*

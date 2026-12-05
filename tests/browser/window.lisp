@@ -4611,6 +4611,46 @@ self.addEventListener('message', e => clients.matchAll({includeUncontrolled: tru
               clairn/script/worker::*service-workers-loaded-from* (second saved))))))
 
 #-clysm
+(deftest popup-initial-about-blank-has-the-controller-of-its-opener
+  ;; Service Workers: the initial about:blank of a popup of the origin of
+  ;; its opener has the opener's controller (clients.matchAll() sees it
+  ;; while the popup's document loads); as Chrome, the document of a URL
+  ;; of that origin takes its place, with its client id
+  (with-fake-sites (log '(("https://a.test/o.html" "text/html"
+                           "<script>navigator.serviceWorker.register('sw.js')</script>")
+                          ("https://a.test/sw.js" "text/javascript"
+                           "self.addEventListener('install', e => skipWaiting());
+self.addEventListener('activate', e => e.waitUntil(clients.claim()));
+self.addEventListener('fetch', e => {
+  if (e.request.url.endsWith('/p.html'))
+    e.respondWith(clients.matchAll().then(l => { const c = l.find(c => c.url === 'about:blank'); return new Response(c ? c.id : 'none', {headers: {'content-type': 'text/html'}}); }));
+});
+self.addEventListener('message', e => clients.matchAll().then(l => e.source.postMessage(l.filter(c => c.url.endsWith('/p.html')).map(c => c.id).join())));")))
+    (let ((saved (list clairn/script/worker::*service-worker-registrations*
+                       clairn/script/worker::*service-workers-loaded-from*)))
+      (setf clairn/script/worker::*service-worker-registrations* '()
+            clairn/script/worker::*service-workers-loaded-from* nil)
+      (unwind-protect
+           (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600
+                                                       :scripting t
+                                                       :embedder (clairn/browser:make-headless-embedder)))
+                 (clairn/script:*block-popups* nil))
+             (clairn/browser:browser-navigate browser "https://a.test/o.html")
+             (clairn/browser::browser-run-loop browser)
+             (clairn/browser:browser-wait browser 200)
+             (browser-js browser "var L = []; var w = window.open('p.html'); 'x'")
+             (clairn/browser::browser-run-loop browser)
+             (clairn/browser:browser-wait browser 200)
+             (browser-js browser "navigator.serviceWorker.onmessage = e => L.push(e.data === w.document.body.textContent, w.document.body.textContent !== 'none'); navigator.serviceWorker.controller.postMessage('x'); 'x'")
+             (clairn/browser::browser-run-loop browser)
+             (clairn/browser:browser-wait browser 200)
+             (is-equal "true,true" (browser-js browser "L.join()")))
+        (dolist (reg clairn/script/worker::*service-worker-registrations*)
+          (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))
+        (setf clairn/script/worker::*service-worker-registrations* (first saved)
+              clairn/script/worker::*service-workers-loaded-from* (second saved))))))
+
+#-clysm
 (deftest service-worker-navigates-no-frame-to-mixed-content
   ;; Service Workers: WindowClient.navigate() of a frame of an https: page
   ;; to an http: URL is Mixed Content and rejects with a TypeError; the
