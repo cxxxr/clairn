@@ -1098,8 +1098,9 @@ error).  INIT: as for DISPATCH-FETCH-EVENT."
            :destination destination :init init
            :client-id (if (string= mode "navigate") "" (window-client-id window))
            :resulting-client-id resulting-client-id
-           :referrer (let ((url (document-url (window-document window))))
-                       (if (or (null url) (stringp url)) "" (clairn/url:url-string url))))
+           :referrer (or (cdr (assoc "referrer" init :test #'string=))
+                         (let ((url (document-url (window-document window))))
+                           (if (or (null url) (stringp url)) "" (clairn/url:url-string url)))))
           (from-network)))))
 
 ;; (a request that the main flow waits for: the worker's loop runs here

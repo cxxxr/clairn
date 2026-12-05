@@ -2175,7 +2175,16 @@ this.credentials = init.credentials || (from ? from.credentials : \"same-origin\
 this.mode = init.mode || (from ? from.mode : \"cors\");
 this.cache = init.cache || (from ? from.cache : \"default\");
 this.redirect = init.redirect || (from ? from.redirect : \"follow\");
-this.referrer = \"about:client\";
+this.referrer = from ? from.referrer : \"about:client\";
+if (init.referrer !== undefined) {
+const r = String(init.referrer);
+if (r === \"\") this.referrer = \"\";
+else {
+const parsed = $host.resolveURL(r);
+if (parsed === null) throw new TypeError(\"Failed to construct 'Request': Referrer '\" + r + \"' is not a valid URL.\");
+this.referrer = parsed === \"about:client\" || new URL(parsed).origin !== G.origin ? \"about:client\" : parsed;
+}
+}
 this.referrerPolicy = init.referrerPolicy !== undefined ? String(init.referrerPolicy) : from ? from.referrerPolicy : \"\";
 this.integrity = init.integrity !== undefined ? String(init.integrity) : from ? from.integrity : \"\";
 this.keepalive = init.keepalive !== undefined ? !!init.keepalive : from ? from.keepalive : false;
@@ -2416,6 +2425,28 @@ return e ? [200, \"OK\", [[\"content-type\", e[0]], [\"content-length\", String(
 const sameOriginURL = (url) => {
 try { return new G.URL(url).origin === G.location.origin; } catch (e) { return true; }
 };
+const requestReferrer = (request) => {
+let source = request.referrer;
+if (source === \"\") return \"\";
+if (source === \"about:client\") source = G.location.href;
+let from, to;
+try { from = new URL(source); to = new URL(request.url); } catch (e) { return \"\"; }
+if (from.protocol !== \"http:\" && from.protocol !== \"https:\") return \"\";
+from.username = \"\"; from.password = \"\"; from.hash = \"\";
+const full = from.href.split(\"#\")[0], origin = from.origin + \"/\";
+const same = from.origin === to.origin;
+const downgrade = from.protocol === \"https:\" && to.protocol === \"http:\";
+switch (request.referrerPolicy || \"strict-origin-when-cross-origin\") {
+case \"no-referrer\": return \"\";
+case \"unsafe-url\": return full;
+case \"origin\": return origin;
+case \"same-origin\": return same ? full : \"\";
+case \"origin-when-cross-origin\": return same ? full : origin;
+case \"strict-origin\": return downgrade ? \"\" : origin;
+case \"no-referrer-when-downgrade\": return downgrade ? \"\" : full;
+default: return same ? full : downgrade ? \"\" : origin;
+}
+};
 def(\"fetch\", function fetch(input, init) {
 return new Promise((resolve, reject) => {
 let request;
@@ -2451,7 +2482,8 @@ if (request.url.startsWith(\"blob:\")) { $host.queueTask(() => done(blobResult(r
 const fields = [[\"mode\", request.mode], [\"destination\", request.destination], [\"cache\", request.cache],
 [\"credentials\", request.credentials], [\"redirect\", request.redirect],
 [\"integrity\", request.integrity], [\"keepalive\", String(request.keepalive)],
-[\"referrerPolicy\", request.referrerPolicy]];
+[\"referrerPolicy\", request.referrerPolicy || \"strict-origin-when-cross-origin\"],
+[\"referrer\", requestReferrer(request)]];
 if (request._stream) readAllBytes(request._stream).then((bytes) => $host.fetch(request.url, request.method, request.headers._list, bytes, false, done, fields), reject);
 else $host.fetch(request.url, request.method, request.headers._list, request._bytes, false, done, fields);
 });
@@ -3008,13 +3040,14 @@ try {
 request = new Request(url, { method, headers, body: body === null || method === \"GET\" || method === \"HEAD\" ? undefined : body });
 } catch (e) { respond(undefined); return; }
 request.mode = mode; request.destination = destination;
-if (referrer) request.referrer = referrer;
+request.referrer = referrer;
 if (mode === \"navigate\") request.redirect = \"manual\";
 for (const [k, v] of init || []) {
 if (k === \"keepalive\" || k === \"isReloadNavigation\" || k === \"isHistoryNavigation\") request[k] = v === \"true\";
 else request[k] = v;
 }
-const event = new FetchEvent(\"fetch\", { request, clientId, resultingClientId, cancelable: true });
+if (!request.referrerPolicy) request.referrerPolicy = \"strict-origin-when-cross-origin\";
+const event = new FetchEvent(\"fetch\",{ request, clientId, resultingClientId, cancelable: true });
 extend(event, () => {
 const responded = event._responded;
 if (!responded) {
