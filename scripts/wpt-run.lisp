@@ -441,8 +441,8 @@ and (status name message) for each subtest; or (:error message)."
                    :embedder (clairn/browser:make-headless-embedder)))
          (window nil)
          ;; (as wptrunner: a window of /testharness_runner.html of the
-         ;; origin, which had the focus before the test's window; the
-         ;; service workers see it in clients.matchAll())
+         ;; origin, which opened the test's window and had the focus before
+         ;; it; the service workers see it in clients.matchAll())
          (runner (and (string-prefix-p "service-workers/" file)
                       (clairn/browser:make-browser
                        :width 800 :height 600 :scripting t
@@ -470,7 +470,13 @@ and (status name message) for each subtest; or (:error message)."
              (got-focus (clairn/browser/window::browser-window runner)))
            (clairn/browser:browser-navigate browser url)
            (setf window (clairn/browser/window::browser-window browser))
-           (when runner (got-focus window))
+           ;; (as wptrunner, the runner opened the test's window)
+           (when runner
+             (let ((context (clairn/browser/window::browser-context browser))
+                   (opener (clairn/browser/window::browser-window runner)))
+               (when (and context opener)
+                 (setf (clairn/script:context-opener context) opener)))
+             (got-focus window))
            (unless window
              (return-from run-file
                (list :error (format nil "not loaded~@[ (~A)~]"

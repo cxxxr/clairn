@@ -36,7 +36,7 @@
   (:import-from :clairn/script/element #:queue-task #:top-window)
   (:import-from :clairn/script/events #:now-ms)
   (:import-from :clairn/script/context #:add-sandbox-flags #:connected-frames #:context-closed
-                #:context-focus-fn #:context-window #:frame-current-window
+                #:context-focus-fn #:context-opener #:context-window #:frame-current-window
                 #:navigate-window #:open-in-new-context #:top-context #:window-context
                 #:window-origin)
   (:import-from :clairn/script/origin #:current-url)
@@ -1457,7 +1457,12 @@ integrity attribute).  Waits for the response."
           (cond ((null url) "about:blank")
                 ((stringp url) url)
                 (t (clairn/url:url-string url))))
-        (if (window-parent-window window) "nested" "top-level")
+        ;; (a page that a script opened, with an opener, is auxiliary)
+        (cond ((window-parent-window window) "nested")
+              ((let ((context (window-context window)))
+                 (and context (context-opener context)))
+               "auxiliary")
+              (t "top-level"))
         ;; (as document.hasFocus())
         (window-inside-p (focused-window window) window)
         "visible"

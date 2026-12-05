@@ -220,11 +220,23 @@ use only some of it)."
           (t (window-js-for opener *window*)))))
 
 (setf *agent-windows*
-      ;; (the opener: a page opened by a script shares its event loop)
+      ;; (a page opened by a script shares its event loop with its opener:
+      ;; the opener, and the pages that the windows of WINDOW's page opened)
       (lambda (window)
         (let* ((context (top-context window))
-               (opener (and context (context-opener context))))
-          (and opener (not (window-closed opener)) (list opener)))))
+               (opener (and context (context-opener context)))
+               (opened '()))
+          (let ((todo (list (top-window window))))
+            (loop while todo
+                  do (let ((w (pop todo)))
+                       (setf (wdata :opened-contexts w)
+                             (remove-if #'context-closed (wdata :opened-contexts w)))
+                       (dolist (c (wdata :opened-contexts w))
+                         (let ((cw (context-window c)))
+                           (when cw (push cw opened))))
+                       (dolist (f (wdata :frames w)) (push f todo)))))
+          (append (and opener (not (window-closed opener)) (list opener))
+                  (nreverse opened)))))
 
 (defun carry-initial-listeners (window context)
   "As Chrome, the Window of the initial about:blank of a context that a
@@ -365,10 +377,14 @@ a link in it.  The new context, or NIL when there is no browser (or the
 application opened none)."
   (let ((context (top-context window)))
     (when context
-      (apply (context-open-fn context) url
-             :name (or name "") :opener (unless noopener window) :background background
-             :referrer (unless noreferrer (current-url-string))
-             (and method (list :method method :body body :content-type content-type))))))
+      (let ((new (apply (context-open-fn context) url
+                        :name (or name "") :opener (unless noopener window) :background background
+                        :referrer (unless noreferrer (current-url-string))
+                        (and method (list :method method :body body :content-type content-type)))))
+        ;; (the contexts it opened share its event loop: *AGENT-WINDOWS*)
+        (when (and new (not noopener))
+          (push new (wdata :opened-contexts window)))
+        new))))
 
 (defun navigate-target (window target url &rest keys
                         &key noopener noreferrer user-new-context method body content-type)
