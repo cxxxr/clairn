@@ -5593,11 +5593,13 @@ error = error || new DOMException(\"Navigation was aborted\", \"AbortError\");
 ongoingEvent = null;
 const controller = ongoingController;
 ongoingController = null;
+const tracker = ongoingTracker;
+ongoingTracker = null;
 if (isDispatching(event)) $host.navCancel(event);
 controller.abort(error);
 finishEvent(event, false);
 fireNavError(nav, error, ours);
-if (ongoingTracker) rejectFinished(ongoingTracker, error);
+if (tracker) rejectFinished(tracker, error);
 if (transition) { transition._finishedDeferred.reject(error); transition = null; }
 };
 const abortCrossDocument = (nav) => {
@@ -5748,11 +5750,6 @@ defGetter(\"navigation\", theNav);
 helpers.navFire = (type, url, key, id, index, sameDocument, cancelable, canIntercept, userInitiated,
 hashChange, formData, download, source, classicState, stateId) => {
 const nav = theNav();
-const loading = crossDocument !== null;
-for (let i = 0; i < 100 && (ongoingEvent || crossDocument); i++) {
-abortOngoing(nav);
-abortCrossDocument(nav);
-}
 let tracker = null;
 if (type === \"traverse\") {
 tracker = traverseTrackers.get(key) || null;
@@ -5760,6 +5757,11 @@ if (tracker) traverseTrackers.delete(key);
 } else {
 tracker = upcoming;
 upcoming = null;
+}
+const loading = crossDocument !== null;
+for (let i = 0; i < 100 && (ongoingEvent || crossDocument); i++) {
+abortOngoing(nav);
+abortCrossDocument(nav);
 }
 ongoingTracker = tracker;
 let getState;

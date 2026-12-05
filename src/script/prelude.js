@@ -5967,11 +5967,14 @@
       ongoingEvent = null;
       const controller = ongoingController;
       ongoingController = null;
+      // (taken now: a listener of abort may start another navigation)
+      const tracker = ongoingTracker;
+      ongoingTracker = null;
       if (isDispatching(event)) $host.navCancel(event);
       controller.abort(error);
       finishEvent(event, false);
       fireNavError(nav, error, ours);
-      if (ongoingTracker) rejectFinished(ongoingTracker, error);
+      if (tracker) rejectFinished(tracker, error);
       if (transition) { transition._finishedDeferred.reject(error); transition = null; }
     };
     // the navigation to another document after its navigate event is
@@ -6134,11 +6137,8 @@
       const nav = theNav();
       // (HTML, the inner navigate event firing algorithm; a listener of
       // navigateerror may start another, which is aborted in turn)
-      const loading = crossDocument !== null;
-      for (let i = 0; i < 100 && (ongoingEvent || crossDocument); i++) {
-        abortOngoing(nav);
-        abortCrossDocument(nav);
-      }
+      // (the tracker of the method that asked for it is taken first: a
+      // listener of the abort below may call another method)
       let tracker = null;
       if (type === "traverse") {
         tracker = traverseTrackers.get(key) || null;
@@ -6146,6 +6146,11 @@
       } else {
         tracker = upcoming;
         upcoming = null;
+      }
+      const loading = crossDocument !== null;
+      for (let i = 0; i < 100 && (ongoingEvent || crossDocument); i++) {
+        abortOngoing(nav);
+        abortCrossDocument(nav);
       }
       ongoingTracker = tracker;
       let getState;

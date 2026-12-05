@@ -394,6 +394,10 @@ link or form that navigates: *NAVIGATION-SOURCE*."
                           :keep-state (eq *navigation-api-state* :none)
                           event-keys)
                    :continue)
+           ;; (a listener may have navigated meanwhile: the URL now is the
+           ;; old one of hashchange)
+           (setf old (current-url-string)
+                 same (string= old resolved))
            (cond (same (navigation-commit window :replace nil t))
                  (t
                   (set-current-url resolved)
@@ -405,7 +409,7 @@ link or form that navigates: *NAVIGATION-SOURCE*."
                   (navigation-commit window kind
                                      (lambda ()
                                        (funcall (host-history-push (window-host window))
-                                                resolved replace :null))
+                                                resolved (eq kind :replace) :null))
                                      t)
                   (fire-event window "popstate" :iface "PopStateEvent"
                                      :fields (list "state" :null))))
