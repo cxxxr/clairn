@@ -2217,6 +2217,8 @@
       this._list = [];
       if (init instanceof Headers) this._list = init._list.map((p) => [p[0], p[1]]);
       else if (Array.isArray(init)) for (const p of init) this.append(p[0], p[1]);
+      // (an iterable is a sequence of pairs: the Headers of another window too)
+      else if (init && typeof init === "object" && typeof init[Symbol.iterator] === "function") for (const p of init) this.append(p[0], p[1]);
       else if (init && typeof init === "object") for (const k of Object.keys(init)) this.append(k, init[k]);
     }
     append(name, value) { this._list.push([String(name).toLowerCase(), String(value).trim()]); }

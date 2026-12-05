@@ -565,9 +565,10 @@ self.addEventListener('message', e => e.source.postMessage(e.source.id));")
       (setf value (js window source)))))
 
 (defvar *sw-files* '()
-  "The files of FILES-WINDOW's network: (path type text [headers [final]]),
-TEXT a string or a function of no arguments that gives it, HEADERS more
-headers, FINAL the URL that a redirect ended at.")
+  "The files of FILES-WINDOW's network: (path type text [headers [final
+[status]]]), TEXT a string or a function of no arguments that gives it,
+HEADERS more headers, FINAL the URL that a redirect ended at, STATUS that
+of the response (200).")
 
 (defun files-window (&key controlled (url "https://example.com/a/page.html"))
   "A window of URL whose network serves *SW-FILES* (others are 404);
@@ -580,7 +581,7 @@ CONTROLLED: its navigation went through the service worker of its scope."
                          (let* ((path (clairn/url:url-path-string (clairn/url:parse-url url)))
                                 (file (find path *sw-files* :key #'first :test #'string=))
                                 (text (if file (third file) "none")))
-                           (values (if file 200 404) ""
+                           (values (if file (or (sixth file) 200) 404) ""
                                    (cons (cons "content-type" (if file (second file) "text/plain"))
                                          (fourth file))
                                    (map '(vector (unsigned-byte 8)) #'char-code
@@ -747,13 +748,15 @@ got.push(proto === WorkerGlobalScope.prototype, self.hasOwnProperty('skipWaiting
                   (run "log.join()"))))))
 
 (deftest service-worker-script-behind-a-redirect
-  ;; as Chrome: a script that a redirect gave is a SecurityError
-  (setf *sw-files* '(("/a/moved.js" "text/javascript" "" nil "https://example.com/a/sw.js")))
+  ;; as Chrome: a script that a redirect gave is a SecurityError, also when
+  ;; the redirect's target is not found
+  (setf *sw-files* '(("/a/moved.js" "text/javascript" "" nil "https://example.com/a/sw.js")
+                     ("/a/lost.js" "text/plain" "" nil "https://example.com/none.js" 404)))
   (with-service-workers ()
-    (is-equal "SecurityError"
+    (is-equal "SecurityError SecurityError"
               (js-all-last (files-window)
-                           "var log = []; navigator.serviceWorker.register('moved.js').catch(e => log.push(e.name)); 'x'"
-                           "log.join()"))))
+                           "var log = []; navigator.serviceWorker.register('moved.js').catch(e => log.push(e.name)).then(() => navigator.serviceWorker.register('lost.js', {scope: 'l/'})).catch(e => log.push(e.name)); 'x'"
+                           "log.join(' ')"))))
 
 (deftest service-worker-network-fallback-of-a-request-body
   ;; as Chrome: a ReadableStream body is a stream in the fetch event too; a

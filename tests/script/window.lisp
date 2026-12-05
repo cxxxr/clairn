@@ -90,6 +90,8 @@
     "var p = new URLSearchParams({a: '1', b: 'あ'}); p.set('a', '2'); p.delete('zz'); [...p].join('|') + p.toString()" "a,2|b,あa=2&b=%E3%81%82"
     "new TextDecoder().decode(new TextEncoder().encode('日本語'))" "日本語"
     "var h = new Headers({'Content-Type': 'text/plain'}); h.append('X-A', '1'); h.get('content-type') + h.has('x-a') + [...h.keys()].join()" "text/plaintruecontent-type,x-a"
+    ;; an iterable init is a sequence of pairs (a Headers of another window is one)
+    "[...new Headers(new Map([['X-B', '2']]))].join()" "x-b,2"
     "new Blob(['ab', 'c']).size + new File(['x'], 'n.txt', {type: 'text/plain'}).name" "3n.txt"))
 
 (deftest url-pattern

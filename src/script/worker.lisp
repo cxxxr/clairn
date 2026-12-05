@@ -693,11 +693,12 @@ kind and the status of the failure."
                 (when done (funcall done kind status))))
          (cond
            ((registration-removed reg))
-           ((not (and status (< status 400) body))
-            (fail "loaderror" status))
-           ;; (the script's request has redirect mode "error")
+           ;; (the script's request has redirect mode "error": a redirect
+           ;; fails whatever its target answers)
            ((and final (string/= final url))
             (fail "redirect" nil))
+           ((not (and status (< status 400) body))
+            (fail "loaderror" status))
            ((not (javascript-mime-type-p
                   (cdr (assoc "content-type" headers
                               :test (lambda (name key) (string= name (ascii-downcase key)))))))
