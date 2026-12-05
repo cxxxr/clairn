@@ -2333,9 +2333,10 @@ between the samples across the edge (8.7.2.3, 8.7.2.4)."
         (- (pic-frame-num pic) (ash 1 (sps-log2-max-frame-num (dec-sps dec))))
         (pic-frame-num pic))))
 
-(defun short-refs (dec) (remove-if-not (lambda (p) (eq (pic-ref p) :short)) (dec-dpb dec)))
+;; (fresh lists: REMOVE-IF-NOT may share the DPB's conses, which SORT would break)
+(defun short-refs (dec) (copy-list (remove-if-not (lambda (p) (eq (pic-ref p) :short)) (dec-dpb dec))))
 (defun long-refs (dec)
-  (sort (remove-if-not (lambda (p) (eq (pic-ref p) :long)) (dec-dpb dec)) #'< :key #'pic-long-idx))
+  (sort (copy-list (remove-if-not (lambda (p) (eq (pic-ref p) :long)) (dec-dpb dec))) #'< :key #'pic-long-idx))
 
 (defun init-lists (dec sh)
   "The initial reference picture lists of the slice SH (8.2.4.2)."
