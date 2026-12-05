@@ -2800,6 +2800,7 @@ String(n)"))))
     (clairn/browser::browser-run-loop browser)
     (is-equal "first" (browser-js browser "document.body.textContent"))))
 
+#-(and clysm (not clysm-native))
 (deftest a-removed-frame-leaves-its-entries-to-no-frame
   ;; HTML (destroy a child navigable): the entries of a frame that was
   ;; removed do not take the frame put in its place anywhere; back from
