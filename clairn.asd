@@ -65,7 +65,8 @@
 
 (defsystem "clairn/media-tests"
   :depends-on ("clairn/media" "clairn/core"
-               "clairn-tests/media/demux" "clairn-tests/media/opus-silk" "clairn-tests/media/vp8" "clairn-tests/media/vp9"
+               "clairn-tests/media/demux" "clairn-tests/media/opus-silk" "clairn-tests/media/opus"
+               "clairn-tests/media/vp8" "clairn-tests/media/vp9"
                "clairn-tests/media/av1"
                "clairn-tests/media/av1-intra"
                "clairn-tests/media/av1-transform"

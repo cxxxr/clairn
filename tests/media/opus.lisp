@@ -1,0 +1,98 @@
+;;;; The Opus decoder against Chrome.  Each tests/data/media/opus-*.bin file
+;;;; holds the OpusHead and the packets that Chrome's AudioEncoder made, and
+;;;; what Chrome's AudioDecoder made of them (floats times 32768, rounded to
+;;;; 16 bits, the pre-skip already dropped).  The layout is described in
+;;;; tests/media/opus-silk.lisp.
+;;;;
+;;;; SILK is in integers, so it matches to the bit.  CELT is in floats, which
+;;;; libopus may sum in another order (SIMD), so it is compared with a bound
+;;;; on the largest difference and on the signal-to-noise ratio.
+
+(defpackage :clairn-tests/media/opus
+  (:use :cl :clairn/util :clairn/test)
+  (:import-from :clairn/platform #:read-file-octets)
+  (:import-from :clairn/media/opus
+                #:make-opus-decoder #:opus-decode-packet #:opus-packet-samples))
+(in-package :clairn-tests/media/opus)
+
+(defun u16 (octets i)
+  (logior (aref octets i) (ash (aref octets (1+ i)) 8)))
+
+(defun s16 (octets i)
+  (let ((v (u16 octets i))) (if (>= v 32768) (- v 65536) v)))
+
+(defun decode-file (name)
+  "The PCM the decoder makes of the file NAME and the reference PCM, each a
+vector of a vector of samples (in units of 1/32768) per channel."
+  (let* ((o (read-file-octets (concatenate 'string "tests/data/media/" name)))
+         (head-length (u16 o 0))
+         (decoder (make-opus-decoder (subseq o 2 (+ 2 head-length))))
+         (pos (+ 2 head-length))
+         (count (u16 o pos))
+         (pcm nil))
+    (incf pos 2)
+    (dotimes (k count)
+      (let ((len (u16 o pos)))
+        (multiple-value-bind (channels n) (opus-decode-packet decoder o (+ pos 2) (+ pos 2 len))
+          (unless pcm
+            (setf pcm (map 'vector (lambda (c) (declare (ignore c)) (make-array 0 :adjustable t :fill-pointer 0))
+                           channels)))
+          (loop for c across channels for v across pcm
+                do (dotimes (i n) (vector-push-extend (* 32768 (aref c i)) v))))
+        (incf pos (+ 2 len))))
+    (let* ((channels (aref o pos))
+           (n (logior (u16 o (1+ pos)) (ash (u16 o (+ pos 3)) 16)))
+           (start (+ pos 5))
+           (reference (coerce (loop for c below channels
+                                    collect (let ((v (make-array n)))
+                                              (dotimes (i n v)
+                                                (setf (aref v i) (s16 o (+ start (* 2 (+ i (* c n)))))))))
+                              'vector)))
+      (values pcm reference))))
+
+(defun compare-file (name)
+  "The largest difference from Chrome (in units of 1/32768) and the
+signal-to-noise ratio in dB."
+  (multiple-value-bind (pcm reference) (decode-file name)
+    (let ((worst 0) (signal 0d0) (noise 0d0))
+      (is (= (length pcm) (length reference)))
+      (loop for got across pcm for ref across reference
+            do (is (>= (length got) (length ref)))
+               (dotimes (i (min (length got) (length ref)))
+                 (let* ((r (aref ref i))
+                        (g (max -32768 (min 32767 (round (aref got i)))))
+                        (d (abs (- g r))))
+                   (setf worst (max worst d))
+                   (incf signal (* r r))
+                   (incf noise (* d d)))))
+      (values worst (if (= noise 0) 999d0 (* 10 (log (/ signal noise) 10d0)))))))
+
+(defmacro define-opus-test (name file max-difference min-snr)
+  `(deftest ,name
+     (multiple-value-bind (difference snr) (compare-file ,file)
+       (format t "~&~A: max difference ~D, SNR ~,1F dB~%" ,file difference snr)
+       (is (<= difference ,max-difference))
+       (is (>= snr ,min-snr)))))
+
+(define-opus-test opus-silk-nb "opus-silk-nb.bin" 1 90)
+(define-opus-test opus-silk-nb-60ms "opus-silk-nb-60ms.bin" 1 90)
+(define-opus-test opus-silk-wb-stereo-output "opus-silk-wb-60ms-2ch.bin" 1 90)
+(define-opus-test opus-celt-fb "opus-celt-fb.bin" 2 90)
+(define-opus-test opus-celt-fb-stereo "opus-celt-fb-stereo.bin" 2 90)
+(define-opus-test opus-celt-10ms-stereo "opus-celt-10ms-stereo.bin" 2 90)
+(define-opus-test opus-celt-2.5ms "opus-celt-2.5ms.bin" 2 90)
+(define-opus-test opus-celt-nb-5ms "opus-celt-nb-5ms.bin" 2 90)
+(define-opus-test opus-celt-40ms "opus-celt-40ms.bin" 2 90)
+(define-opus-test opus-hybrid-fb "opus-hybrid-fb.bin" 2 90)
+(define-opus-test opus-hybrid-fb-stereo "opus-hybrid-fb-stereo.bin" 2 90)
+(define-opus-test opus-hybrid-swb-60ms "opus-hybrid-swb-60ms.bin" 2 90)
+(define-opus-test opus-hybrid-fb-40ms-stereo "opus-hybrid-fb-40ms-stereo.bin" 2 90)
+
+(deftest opus-packet-framing
+  ;; Code 3 with padding and frames of different sizes; the samples come from
+  ;; the TOC and the frame count alone.
+  (is (= 960 (opus-packet-samples #(#x08 1 2 3))))
+  (is (= 1920 (opus-packet-samples #(#x09 1 2))))
+  (is (= 1920 (opus-packet-samples #(#x0A 1 1 2 3))))
+  (is (= 2880 (opus-packet-samples #(#x0B #xC3 2 1 2 0 0 0 0 0 0))))
+  (is (= 360 (opus-packet-samples #(#x83 3 1 2 3)))))

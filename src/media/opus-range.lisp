@@ -11,7 +11,7 @@
   (:export #:make-range-decoder #:rd-octets #:rd-error
            #:ec-decode #:ec-decode-bin #:ec-dec-update #:ec-dec-bit-logp #:ec-dec-icdf
            #:ec-dec-uint #:ec-dec-bits #:ec-tell #:ec-tell-frac #:rd-storage
-           #:ec-ilog))
+           #:ec-ilog #:rd-nbits-total #:rd-rng))
 (in-package :clairn/media/opus-range)
 
 (defconstant +code-top+ (ash 1 31))
