@@ -36,7 +36,7 @@
   (:import-from :clairn/script/window)
   (:import-from :clairn/stages)
   (:import-from :clairn/url)
-  (:export #:*frame-restore* #:*load-history-position* #:*restore-form-state* #:animation-tick-due-p
+  (:export #:*frame-restore* #:*initial-about-blank* #:*load-history-position* #:*restore-form-state* #:animation-tick-due-p
            #:attach-scriptless-window #:frame-page #:load-page-settled
            #:note-content-visibility-change #:note-layout-dirty #:note-time #:page-dirty-p
            #:page-element-rect #:page-errors #:page-eval #:page-invalidate #:page-timings
@@ -1664,6 +1664,11 @@ size over its density (of a srcset candidate)."
   "While a page loads from its history entry: the state of its form
 controls kept there (clairn/script:save-form-state), to be given back.")
 
+(defvar *initial-about-blank* nil
+  "True while the initial about:blank document of a browsing context that a
+page opened loads (BROWSER-NAVIGATE-OPENED): the Navigation API leaves it
+out, and a navigation from it replaces it.")
+
 (defvar *frame-restore* nil
   "While a page loads from its history entry: ((path url state key) ...),
 the entries of its frames (CLAIRN/SCRIPT:FRAME-PATH) to go to.")
@@ -2308,6 +2313,8 @@ XML: the response is an XML document shown as itself (LOAD-PAGE)."
              (window (clairn/script:make-window document :host (make-page-host page)
                                                          :loop loop :url final)))
         (setf (page-window page) window)
+        (when *initial-about-blank*
+          (setf (getf (clairn/dom:node-plist document) :initial-about-blank) t))
         ;; its entry of the Navigation API (the browser keeps the entries:
         ;; *NAVIGATION-LOAD*)
         (destructuring-bind (&optional history kind target)

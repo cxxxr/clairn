@@ -14,8 +14,8 @@
   (:import-from :clairn/script/host #:*window* #:host-history-length #:wdata
                 #:window #:window-closed #:window-document #:window-host #:window-js #:window-p
                 #:window-url)
-  (:import-from :clairn/script/binding #:*accessing-window* #:*calling-window* #:arg #:call-helper
-                #:dom-throw #:proxy-window #:target #:with-window)
+  (:import-from :clairn/script/binding #:*accessing-window* #:*agent-windows* #:*calling-window*
+                #:arg #:call-helper #:dom-throw #:proxy-window #:target #:with-window)
   (:import-from :clairn/script/events #:now-ms)
   (:import-from :clairn/script/node #:document-base #:forget-frame-window-proxy #:node-owner
                 #:resolve-url #:window-js-for)
@@ -217,6 +217,13 @@ use only some of it)."
                (window-js-for opener *window*)))
           ((window-closed opener) :null)
           (t (window-js-for opener *window*)))))
+
+(setf *agent-windows*
+      ;; (the opener: a page opened by a script shares its event loop)
+      (lambda (window)
+        (let* ((context (top-context window))
+               (opener (and context (context-opener context))))
+          (and opener (not (window-closed opener)) (list opener)))))
 
 (defun attach-context (window context)
   "WINDOW is shown in the browsing context CONTEXT: its name, its opener.  Called before

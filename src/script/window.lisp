@@ -1724,6 +1724,18 @@ FINAL has none (a reload of page.html#foo stays at #foo)."
           ((and fragment (not (find #\# final))) (concat final "#" fragment))
           (t final))))
 
+(defun show-frame-about-blank (element parent url initial)
+  "The iframe ELEMENT of the window PARENT shows a new about:blank document
+(at URL, or about:blank when NIL; INITIAL: its initial about:blank)."
+  (let ((document (build-html-document nil)))
+    (setf (document-url document) (if url (clairn/url:copy-url url) (clairn/url:parse-url "about:blank"))
+          (getf (node-plist document) :fallback-base) (document-base (window-document parent))
+          (getf (node-plist document) :creator-origin) (window-origin parent)
+          (getf (node-plist document) :creator-key) (window-origin-key parent)
+          (getf (node-plist document) :creator-document) (origin-domain-document parent))
+    (when initial (setf (getf (node-plist document) :initial-about-blank) t))
+    (setf (window-ready-state (make-frame-window element document)) "complete")))
+
 (defun load-frame-url (element url-string &optional initial history request)
   "Navigate the iframe ELEMENT of the current window to URL-STRING.
 INITIAL: the iframe was just inserted; then about:blank fires the load
@@ -1745,19 +1757,23 @@ a plist, :method, :body and :content-type of a form submission, :reload
                 ((eq history :push) :push)
                 (t :replace)))
     (cond
+      ((and (getf request :reload) url
+            (string= (clairn/url:url-scheme url) "about")
+            (string= (clairn/url:url-path-string url) "blank"))
+       ;; (a reload of about:blank: as Chrome, the document goes on until
+       ;; a task, not at once; WPT reload-initial-about-blank)
+       (queue-task
+        (lambda ()
+          (when (and (not (window-closed parent))
+                     (= generation (getf (node-plist element) :frame-generation 0)))
+            (show-frame-about-blank element parent url nil)
+            (fire-frame-load element)))))
       ((or (null url) (string= url-string "")
            ;; (HTML: matches about:blank, also with a query or a fragment,
            ;; which the document keeps: about:blank?foo)
            (and (string= (clairn/url:url-scheme url) "about")
                 (string= (clairn/url:url-path-string url) "blank")))
-       (let ((document (build-html-document nil)))
-         (setf (document-url document) (if url (clairn/url:copy-url url) (clairn/url:parse-url "about:blank"))
-               (getf (node-plist document) :fallback-base) (document-base (window-document parent))
-               (getf (node-plist document) :creator-origin) (window-origin parent)
-               (getf (node-plist document) :creator-key) (window-origin-key parent)
-               (getf (node-plist document) :creator-document) (origin-domain-document parent))
-         (when initial (setf (getf (node-plist document) :initial-about-blank) t))
-         (setf (window-ready-state (make-frame-window element document)) "complete"))
+       (show-frame-about-blank element parent url initial)
        (if initial
            (fire-frame-load element)
            (queue-task (lambda () (fire-frame-load element)))))
