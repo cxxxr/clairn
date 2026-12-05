@@ -748,7 +748,8 @@ a page the first time for ?key=, then a redirect to ?location=."
 (defun fetch-access-control (url headers &key (method "GET") body &allow-other-keys)
   "service-workers/service-worker/resources/fetch-access-control.py: the
 Access-Control-Allow-* of ?ACAOrigin=, ?ACAHeaders=, ?ACAMethods=,
-?ACACredentials= and ?ACEHeaders=; a PNG for ?PNGIMAGE, 401 for ?AuthFail
+?ACACredentials= and ?ACEHeaders=; a PNG for ?PNGIMAGE, a video for ?VIDEO
+(?mp4: MP4, else WebM), 401 for ?AuthFail
 (and ?Auth without Basic credentials), else a script that calls report()
 with the request (method, headers, GET, POST, body, username, password,
 cookie)."
@@ -766,6 +767,12 @@ cookie)."
         ((param get "PNGIMAGE")
          (add "content-type" "image/png")
          (values 200 out (base64-decode +png-image+)))
+        ;; (not the range requests of ?PartialContent)
+        ((and (param get "VIDEO") (not (param get "PartialContent")))
+         (let ((mp4 (param get "mp4")))
+           (add "content-type" (if mp4 "video/mp4" "video/webm"))
+           (values 200 out (read-test-file-octets
+                            (if mp4 "media/movie_5.mp4" "media/movie_5.webm")))))
         (t
          (let ((post (and (search "application/x-www-form-urlencoded"
                                   (or (header-value headers "Content-Type") ""))
@@ -1445,6 +1452,12 @@ checkout needs it).")
 
 (defun read-test-file (path)
   (or (and *read-file* (funcall *read-file* path)) ""))
+
+(defvar *read-file-octets* nil
+  "As *READ-FILE*, the file's octets.")
+
+(defun read-test-file-octets (path)
+  (or (and *read-file-octets* (funcall *read-file-octets* path)) (make-octets 0)))
 
 (defvar *stamp-count* 0)
 

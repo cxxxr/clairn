@@ -4610,7 +4610,7 @@ s.resume = null;
 $host.fetch(url, \"GET\", [], null, false, (r) => {
 if (g !== s.gen) return;
 const ok = r && (r[0] === 0 || (r[0] >= 200 && r[0] < 300));
-done(ok ? $host.mediaParse(e, r[3]) : null);
+done(ok ? $host.mediaParse(e, r[3], r[5] === \"opaque\") : null);
 }, mediaRequestFields(e));
 });
 if (e.getAttribute(\"preload\") !== null && e.getAttribute(\"preload\").toLowerCase() === \"none\" &&

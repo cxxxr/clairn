@@ -13,6 +13,7 @@
   (:import-from :clairn/script/element #:queue-task)
   (:import-from :clairn/script/html #:define-reflections #:html-named-p)
   (:import-from :clairn/script/style #:image-state)
+  (:import-from :clairn/script/media #:element-video-image)
   (:import-from :clairn/dom #:element #:element-namespace #:element-p #:get-attribute #:node
                 #:node-p #:node-plist #:text)
   (:import-from :clairn/js #:callable-p #:host-object-data #:host-object-p #:js-array-p
@@ -97,6 +98,19 @@ not an image that its response tainted, nor a canvas that is not."
   (when (and (element-p element) (getf (node-plist element) :canvas-tainted))
     (dom-throw "SecurityError" "The canvas has been tainted by cross-origin data")))
 
+(defun platform-image-pixels (node image)
+  "The premultiplied pixels of the platform IMAGE that NODE shows, width and
+height (cached on NODE), or NIL."
+  (when image
+    (let ((cached (getf (node-plist node) :canvas-pixels)))
+      (unless (eq (car cached) image)
+        (let ((rgba (clairn/platform:image-rgba-octets image)))
+          (setf cached (cons image (and rgba (clairn/canvas:image-premultiplied rgba))))
+          (setf (getf (node-plist node) :canvas-pixels) cached)))
+      (and (cdr cached)
+           (values (cdr cached) (clairn/platform:image-width image)
+                   (clairn/platform:image-height image))))))
+
 (defun image-source-pixels (value)
   "The premultiplied pixels of the image source VALUE: octets, width and
 height; NIL when it has nothing to draw yet.  Throws for what is not an
@@ -113,18 +127,12 @@ image source."
                  (clairn/canvas:bitmap-height bitmap))))
       ((and node (element-p node) (html-named-p node "img"))
        (when (eq (image-state node) :loaded)
-         (let* ((url (getf (node-plist node) :current-src))
-                (image (and url (funcall (host-image-for-url (window-host *window*)) url))))
-           (when image
-             (let ((cached (getf (node-plist node) :canvas-pixels)))
-               (unless (eq (car cached) image)
-                 (let ((rgba (clairn/platform:image-rgba-octets image)))
-                   (setf cached (cons image (and rgba (clairn/canvas:image-premultiplied rgba))))
-                   (setf (getf (node-plist node) :canvas-pixels) cached)))
-               (and (cdr cached)
-                    (values (cdr cached) (clairn/platform:image-width image)
-                            (clairn/platform:image-height image))))))))
-      ((and node (element-p node) (html-named-p node "video")) nil)
+         (let ((url (getf (node-plist node) :current-src)))
+           (platform-image-pixels
+            node (and url (funcall (host-image-for-url (window-host *window*)) url))))))
+      ;; (HTML: the frame of the current playback position)
+      ((and node (element-p node) (html-named-p node "video"))
+       (platform-image-pixels node (element-video-image node :current-frame t)))
       ((and node (element-p node) (eq (element-namespace node) :svg)) nil)
       (t (js-type-error "The image argument is not an image source")))))
 

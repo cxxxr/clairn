@@ -49,7 +49,9 @@ element another resource to try."
               (media-element-p (node-parent node)))
          (media-hook "mediaSourceInserted" (node-parent node)))))
 
-(defnative "mediaParse" (node bytes)
+(defnative "mediaParse" (node bytes &optional (tainted :bool))
+  ;; TAINTED: the response was opaque (HTML: the media data are not
+  ;; CORS-same-origin, and taint the canvases a frame is drawn on).
   ;; -> [duration (-1: not known, an endless stream), video width, video
   ;;     height, has video, has audio], or null when the data are not media
   ;;     that Clairn reads
@@ -67,6 +69,7 @@ element another resource to try."
                ;; (the controls show it)
                (getf (node-plist element) :media-duration) (clairn/media:media-duration media))
          (remf (node-plist element) :video-frame)
+         (setf (getf (node-plist element) :image-tainted) tainted)
          (when (and video width height)
            (setf (getf (node-plist element) :video-size) (cons width height))
            (media-changed element :image))
@@ -326,14 +329,16 @@ from the key frame before it (or on from the frame decoded last)."
                         nil))
             (decode-video-frames media start index))))))
 
-(defun element-video-image (element)
+(defun element-video-image (element &key current-frame)
   "For the painter: the platform image of the frame the <video> ELEMENT
 shows (at its current position), or NIL (the poster frame shows, or the
-frames are not decoded)."
+frames are not decoded).  CURRENT-FRAME: that of the current position even
+while the poster shows (drawImage)."
   (let* ((plist (node-plist element))
          (media (getf plist :media)))
     (when (and media (member (clairn/media:media-video-codec media) '(:vp8 :vp9 :av1 :avc))
-               (or (not (getf plist :show-poster t))
+               (or current-frame
+                   (not (getf plist :show-poster t))
                    (null (get-attribute element "poster"))))
       (let ((index (clairn/media:frame-index-at media (getf plist :media-time 0d0)))
             (cached (getf plist :video-frame)))
