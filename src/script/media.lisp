@@ -31,14 +31,17 @@
          (or (eq name (load-time-value (intern-name "video")))
              (eq name (load-time-value (intern-name "audio")))))))
 
-(defun media-hook (name element)
+(defun media-hook (name element &optional other)
   "Tell the media element ELEMENT what the DOM did to it (the helper NAME of
-the prelude); nothing while no script runs in the window."
+the prelude, with the node OTHER too when given); nothing while no script
+runs in the window."
   (let ((helpers (and *window* (window-helpers *window*))))
     (when (and helpers (not (eq helpers :undefined)))
       (let ((function (property helpers name)))
         (when (callable-p function)
-          (call-reporting function :undefined (wrap element)))))))
+          (if other
+              (call-reporting function :undefined (wrap element) (wrap other))
+              (call-reporting function :undefined (wrap element))))))))
 
 (defun media-connected (node)
   "NODE was inserted into the document: a media element with a src

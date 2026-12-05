@@ -985,6 +985,39 @@ timedelta(seconds=SECONDS))."
   (cons "set-cookie" (format nil "~A=~A; Path=/; Expires=~A" name value
                              (cookie-date (+ (get-universal-time) seconds)))))
 
+(defun track-cors-tester (url headers &key (method "GET") &allow-other-keys)
+  "html/semantics/embedded-content/media-elements/track/track-element/cors/
+support/cors-tester.py: a WebVTT file (or a redirect to ?redirect=) that
+logs the Origin header and the cookie ?id= of each request in the stash of
+?id=; ?read gives the log, ?cleanup empties it, ?delete-cookie deletes the
+cookie."
+  (let* ((get (query-parameters (url-query url)))
+         (id (param get "id"))
+         (out '()))
+    (cond
+      ((string/= method "GET") (values 400 '() "Method was not GET"))
+      ((not id) (values 400 '() "No id"))
+      ((param get "read")
+       (let ((data (stash-take id)))
+         (if data
+             (values 200 '(("content-type" . "text/plain")) data)
+             (values 404 '() "Tried to read data not yet set"))))
+      ((param get "cleanup") (stash-take id) (values 200 '() "OK"))
+      ((param get "delete-cookie")
+       (values 200 (list '("content-type" . "text/plain") (set-cookie-header id "" -86400)) "OK"))
+      (t
+       (when (param get "origin")
+         (setf out (list (cons "access-control-allow-origin" (param get "origin"))
+                         '("access-control-allow-credentials" . "true"))))
+       (let ((line (format nil "cors = ~A | cookie = ~A"
+                            (or (header-value headers "Origin") "no")
+                            (or (cookie-value headers id) "no")))
+              (data (stash-take id)))
+         (stash-put id (if data (format nil "~A~%~A" data line) line)))
+       (if (param get "redirect")
+           (values 302 (append out (list (cons "location" (param get "redirect")))) "")
+           (values 200 out (format nil "WEBVTT~%~%00:00:00.000 --> 00:00:10.000~%Test")))))))
+
 (defun xhr-basic-allow (url headers &key &allow-other-keys)
   "xhr/resources/access-control-basic-allow.py: allows the origin of the
 request, with credentials."
@@ -2147,6 +2180,8 @@ list of URLs of ?location= (a JSON array), the next ones kept in the stash
         (cons "fetch/api/resources/stored-credentials/dump-authorization-header.py"
               #'dump-authorization-header)
         (cons "fetch/api/resources/clean-stash.py" #'clean-stash)
+        (cons "html/semantics/embedded-content/media-elements/track/track-element/cors/support/cors-tester.py"
+              #'track-cors-tester)
         (cons "fetch/api/resources/inspect-headers.py" #'inspect-headers)
         (cons "fetch/api/resources/method.py" #'fetch-method)
         (cons "fetch/api/resources/redirect-empty-location.py" #'redirect-empty-location)

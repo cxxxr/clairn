@@ -736,7 +736,7 @@ the selection in its line (a collapsible space at the start is kept)."
 
 (defparameter *global-event-handlers*
   '("abort" "auxclick" "beforeinput" "beforetoggle" "blur" "cancel" "canplay"
-    "canplaythrough" "change" "click" "close" "contextmenu" "copy" "cut" "dblclick" "drag"
+    "canplaythrough" "change" "click" "close" "contextmenu" "copy" "cuechange" "cut" "dblclick" "drag"
     "dragend" "dragenter" "dragleave" "dragover" "dragstart" "drop" "durationchange"
     "ended" "error" "focus" "focusin" "focusout" "formdata" "input" "invalid" "keydown"
     "keypress" "keyup" "load" "loadeddata" "loadedmetadata" "loadstart" "mousedown"
