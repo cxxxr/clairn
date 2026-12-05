@@ -210,6 +210,13 @@ window of its program (it has the main window's style sheets then)."
   `(let ((stele/ui:*backend* (application-backend ,application)))
      ,@body))
 
+(defun draw-later-p (event)
+  "True when the page changed by EVENT need not be drawn now: more events
+wait (keys repeated faster than a large window is drawn), and the last of
+them draws it once.  Not a resize: the window shows the new size at once."
+  (and (not (member (first event) '(:resize :close-requested)))
+       (clairn/platform:events-pending-p)))
+
 (defun application-flush (application)
   "Bring the display of the framework, then the page, up to date.  True
 when the page changed."
@@ -432,7 +439,10 @@ closed.  The APPLICATION."
          (height (or (and main (integerp (stele/ui:interface-best-height main))
                           (stele/ui:interface-best-height main))
                      height))
-         (class-set nil))
+         (class-set nil)
+         ;; true when an event changed the page and its drawing was left to
+         ;; a later event (DRAW-LATER-P)
+         (undrawn nil))
     ;; the class of the window: the program's name for the desktop (not
     ;; "sbcl"), which its .desktop file names (StartupWMClass)
     (clairn/platform:set-application-metadata :id (application-id)
@@ -463,20 +473,31 @@ closed.  The APPLICATION."
           (unless class-set
             (setf class-set t)
             (clairn/platform:set-window-class (application-id)))
-          (let ((changed (if (eq (first event) :close-requested)
-                             ;; the close button of the window: the application
-                             ;; may ask first (UI:INTERFACE-CONFIRM-DESTROY-FUNCTION...)
-                             (with-application (application)
-                               (stele/ui:with-error-dialog (stele/ui:quit-application :confirm t))
-                               (when (application-flush application)
-                                 (application-draw application canvas)
-                                 t))
-                             (application-event application event canvas))))
+          (let* ((later (draw-later-p event))
+                 (changed (if (eq (first event) :close-requested)
+                              ;; the close button of the window: the application
+                              ;; may ask first (UI:INTERFACE-CONFIRM-DESTROY-FUNCTION...)
+                              (with-application (application)
+                                (stele/ui:with-error-dialog (stele/ui:quit-application :confirm t))
+                                (when (application-flush application)
+                                  (application-draw application canvas)
+                                  t))
+                              (application-event application event (unless later canvas)))))
             (let ((new-title (backend-take-title (application-backend application))))
               (when new-title (clairn/platform:set-window-title new-title)))
-            (if (backend-ended (application-backend application))
-                :quit
-                (and changed t))))))
+            (cond ((backend-ended (application-backend application)) :quit)
+                  (later
+                   (when changed
+                     (setf undrawn t)
+                     ;; (a tick draws it if no event of this window comes)
+                     (clairn/platform:schedule-tick 0))
+                   nil)
+                  ((and undrawn (not changed))
+                   (setf undrawn nil)
+                   (application-draw application canvas)
+                   t)
+                  (t (setf undrawn nil)
+                     (and changed t)))))))
      :title title :width width :height height :confirm-close t)
     ;; (what polled was for this window: another one, opened by the same
     ;; program from a REPL (stele/dev:run), starts without it)
