@@ -46,6 +46,12 @@
   (pos 0 :type fixnum)                  ; in bits
   (end 0 :type fixnum))
 
+(defun bits-of (data)
+  "A reader of the bits of DATA, which must be short enough for their
+positions to be fixnums on clysm (31 bits)."
+  (when (> (length data) (ash 1 24)) (aac-fail "the data are too long"))
+  (make-bits data 0 (* 8 (length data))))
+
 (declaim (inline read-bit))
 (defun read-bit (b)
   (let ((pos (bits-pos b)))
@@ -177,7 +183,7 @@ NODES, a positive value is the next node and a negative one -(index+1)."
 (defun parse-audio-specific-config (octets)
   "The AUDIO-CONFIG of the AudioSpecificConfig OCTETS (as in an MP4's esds)."
   (let* ((data (coerce octets 'octets))
-         (b (make-bits data 0 (* 8 (length data))))
+         (b (bits-of data))
          (config (make-audio-config))
          (type (read-object-type b)))
     (multiple-value-bind (index rate) (read-sample-rate b)
@@ -617,7 +623,7 @@ of samples."
   ;; a copy of the packet, so that the positions in bits stay small (clysm's
   ;; fixnums have 31 bits; a packet far into a file would not fit)
   (let* ((data (coerce (subseq octets start end) 'octets))
-         (b (make-bits data 0 (* 8 (length data))))
+         (b (bits-of data))
          (index (audio-config-sample-index (aac-decoder-config decoder)))
          (channels (aac-decoder-channels decoder))
          (outputs (make-array channels))
