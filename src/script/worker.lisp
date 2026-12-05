@@ -36,7 +36,7 @@
   (:import-from :clairn/script/element #:queue-task #:top-window)
   (:import-from :clairn/script/events #:now-ms)
   (:import-from :clairn/script/context #:add-sandbox-flags #:connected-frames #:context-closed
-                #:context-focus-fn #:context-window #:frame-current-window
+                #:context-focus-fn #:context-opener #:context-window #:frame-current-window
                 #:navigate-window #:open-in-new-context #:top-context #:window-context
                 #:window-origin)
   (:import-from :clairn/script/origin #:current-url)
@@ -58,7 +58,8 @@
   (:import-from :clairn/net)
   (:import-from :clairn/platform)
   (:import-from :clairn/url)
-  (:export #:service-worker-navigation-response #:service-worker-subresource-response)
+  (:export #:inherit-opener-controller #:navigation-client-id
+           #:service-worker-navigation-response #:service-worker-subresource-response)
   ;; Forward declarations: this file uses these first; their definitions are in
   ;; interaction.lisp (which import them from here).
   (:export #:window-parent-window))
@@ -693,11 +694,12 @@ kind and the status of the failure."
                 (when done (funcall done kind status))))
          (cond
            ((registration-removed reg))
-           ((not (and status (< status 400) body))
-            (fail "loaderror" status))
-           ;; (the script's request has redirect mode "error")
+           ;; (the script's request has redirect mode "error": a redirect
+           ;; fails whatever its target answers)
            ((and final (string/= final url))
             (fail "redirect" nil))
+           ((not (and status (< status 400) body))
+            (fail "loaderror" status))
            ((not (javascript-mime-type-p
                   (cdr (assoc "content-type" headers
                               :test (lambda (name key) (string= name (ascii-downcase key)))))))
@@ -1145,6 +1147,34 @@ navigation."
         (wdata :client-id window) nil)
   (set-initial-controller window parent))
 
+(defun inherit-opener-controller (window)
+  "WINDOW, the initial about:blank of a context that a script opened (once
+it has the origin of its opener: ATTACH-CONTEXT), has the controller of its
+opener when it is of that origin (Service Workers: the creator's active
+service worker)."
+  (let* ((context (window-context window))
+         (opener (and context (context-opener context)))
+         (worker (and opener (not (window-closed opener)) (wdata :controller opener))))
+    (when (and worker (null (wdata :controller window))
+               (equal (window-origin window) (window-origin opener)))
+      (setf (wdata :controller window) worker)
+      (pushnew window (worker-controlled worker))
+      (pushnew window *service-worker-clients*))))
+
+(defun navigation-client-id (context url-string)
+  "The id of the client that the document of a navigation of the top-level
+browsing CONTEXT to URL-STRING will be: as Chrome (and as frames:
+FRAME-NAVIGATION-CLIENT-ID), that of its initial about:blank when it goes
+to a URL of its origin, the document taking the place of the about:blank;
+else a new one."
+  (let ((window (and context (context-window context)))
+        (url (clairn/url:parse-url url-string)))
+    (if (and window url (not (window-closed window))
+             (getf (node-plist (window-document window)) :initial-about-blank)
+             (equal (window-origin window) (clairn/url:url-origin url)))
+        (window-client-id window)
+        (make-client-id))))
+
 (defun service-workers-registered-p ()
   "Whether some origin has a service worker registration: then each
 redirect of a navigation is a request of its own, which the service
@@ -1456,7 +1486,12 @@ integrity attribute).  Waits for the response."
           (cond ((null url) "about:blank")
                 ((stringp url) url)
                 (t (clairn/url:url-string url))))
-        (if (window-parent-window window) "nested" "top-level")
+        ;; (a page that a script opened, with an opener, is auxiliary)
+        (cond ((window-parent-window window) "nested")
+              ((let ((context (window-context window)))
+                 (and context (context-opener context)))
+               "auxiliary")
+              (t "top-level"))
         ;; (as document.hasFocus())
         (window-inside-p (focused-window window) window)
         "visible"
@@ -1589,6 +1624,10 @@ a while (a notificationclick)."
           ((not (eq (wdata :controller window) worker))
            (js-string "This service worker is not the client's active service worker."))
           ((not (http-url-p url)) (js-string (format nil "Cannot navigate to URL: ~A" url)))
+          ;; (Mixed Content: a frame of a secure page goes to no http: URL)
+          ((and (wdata :frame-element window) (string-prefix-p "http:" url)
+                (string-prefix-p "https:" (window-url-string (top-window window))))
+           (js-string (format nil "Mixed Content: cannot navigate the frame to ~A" url)))
           (t
            (let* ((element (wdata :frame-element window))
                   (context (and (null element) (window-context window)))

@@ -2104,6 +2104,7 @@ constructor(init) {
 this._list = [];
 if (init instanceof Headers) this._list = init._list.map((p) => [p[0], p[1]]);
 else if (Array.isArray(init)) for (const p of init) this.append(p[0], p[1]);
+else if (init && typeof init === \"object\" && typeof init[Symbol.iterator] === \"function\") for (const p of init) this.append(p[0], p[1]);
 else if (init && typeof init === \"object\") for (const k of Object.keys(init)) this.append(k, init[k]);
 }
 append(name, value) { this._list.push([String(name).toLowerCase(), String(value).trim()]); }
@@ -3263,8 +3264,15 @@ this.stopImmediatePropagation();
 }
 }
 def(\"FetchEvent\", FetchEvent);
+const responseArray = (r) => {
+if ((r.type === \"opaque\" || r.type === \"opaqueredirect\") && r._internal) {
+const o = r._internal;
+return Promise.resolve([o[0], o[1], o[2], o[3] || new Uint8Array(0), o[4], r.type]);
+}
+return r.arrayBuffer().then((buffer) => [r.status, r.statusText, r.headers._list, new Uint8Array(buffer), r.url, r.type]);
+};
 helpers.serviceWorkerFetch = (id, url, method, headers, body, mode, destination, clientId, resultingClientId, referrer, init) => {
-const respond = (r) => $host.serviceWorkerRespond(id, r);
+let respond = (r) => $host.serviceWorkerRespond(id, r);
 let request;
 try {
 const streamed = (init || []).some((p) => p[0] === \"_streamBody\");
@@ -3282,15 +3290,34 @@ else request[k] = v;
 if (!request.referrerPolicy) request.referrerPolicy = \"strict-origin-when-cross-origin\";
 const rule = routes.find((r) => routeMatches(r.condition, request));
 if (rule && rule.source === \"network\") { respond(undefined); return; }
+if (rule && rule.source === \"race-network-and-fetch-handler\") {
+const send = respond;
+let answered = false, handler, network;
+const answer = (r) => { if (!answered) { answered = true; send(r); } };
+const decide = () => {
+if (answered) return;
+if (network && network.ok) return answer(network.array);
+if (handler === undefined) return;
+if (Array.isArray(handler)) return answer(handler);
+if (network === undefined) return;
+answer(network ? network.array : handler);
+};
+respond = (r) => {
+if (Array.isArray(r)) G.setTimeout(() => { handler = r; decide(); }, 0);
+else { handler = r; decide(); }
+};
+let raced = null;
+try { raced = request.clone(); } catch (e) { raced = null; }
+if (raced) {
+G.fetch(raced).then((r) => responseArray(r).then((array) => { network = { ok: r.ok, array }; decide(); }))
+.catch(() => { network = null; decide(); });
+} else network = null;
+}
 if (rule && isObj(rule.source)) {
 const options = rule.source.cacheName === undefined ? undefined : { cacheName: rule.source.cacheName };
 G.caches.match(request, options).then((r) => {
 if (!r) return respond(undefined);
-if ((r.type === \"opaque\" || r.type === \"opaqueredirect\") && r._internal) {
-const o = r._internal;
-return respond([o[0], o[1], o[2], o[3] || new Uint8Array(0), o[4], r.type]);
-}
-return r.arrayBuffer().then((buffer) => respond([r.status, r.statusText, r.headers._list, new Uint8Array(buffer), r.url, r.type]));
+return responseArray(r).then(respond);
 }).catch(() => respond(undefined));
 return;
 }
@@ -3333,15 +3360,9 @@ let absolute = true;
 try { new URL(location); } catch (e) { absolute = false; }
 if (location !== null && !absolute) return fail(new TypeError(\"The redirect cannot be followed.\"));
 }
-if ((r.type === \"opaque\" || r.type === \"opaqueredirect\") && r._internal) {
-const o = r._internal;
+return responseArray(r).then((array) => {
 event._settleHandled[0]();
-respond([o[0], o[1], o[2], o[3] || new Uint8Array(0), o[4], r.type]);
-return;
-}
-return r.arrayBuffer().then((buffer) => {
-event._settleHandled[0]();
-respond([r.status, r.statusText, r.headers._list, new Uint8Array(buffer), r.url, r.type]);
+respond(array);
 }, fail);
 }, fail);
 }).catch(noop);

@@ -59,7 +59,8 @@
   (:import-from :clairn/script/urlpattern-source)
   (:import-from :clairn/script/prelude-source)
   (:import-from :clairn/script/loader #:execute-script-text #:restore-form-state)
-  (:import-from :clairn/script/worker #:service-worker-navigation-response
+  (:import-from :clairn/script/worker #:inherit-opener-controller #:navigation-client-id
+                #:service-worker-navigation-response
                 #:service-worker-subresource-response #:window-parent-window)
   (:import-from :clairn/script/cache)
   (:import-from :clairn/script/interaction #:blur-focused #:choose-select-option #:close-select
@@ -120,6 +121,7 @@
            #:run-animation-frames #:run-javascript-url #:save-form-state #:select-option-labels
            #:select-selected-option #:selection-intersection-test #:selection-intersects-p
            #:selection-node-span #:selection-string #:selection-text-spans
+           #:inherit-opener-controller #:navigation-client-id
            #:service-worker-for-navigation #:service-worker-navigation-response
            #:service-worker-subresource-response #:set-dom-property #:set-hover-target
            #:smooth-behavior-p #:smooth-scroll-to #:take-hover-stale #:take-selection-dirty
