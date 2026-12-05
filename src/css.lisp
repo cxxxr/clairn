@@ -127,7 +127,8 @@
   (:import-from :clairn/css/container #:container-query #:container-query-p #:container-query-name
                 #:container-query-condition #:container-query-axes
                 #:container-query-scroll-state-p #:container-size-type
-                #:container-scroll-state-type-p #:vertical-writing-mode-p #:scrolls-from-the-right-p #:physical-axis
+                #:container-scroll-state-type-p #:vertical-writing-mode-p #:scrolls-from-the-right-p
+                #:scrolls-from-the-bottom-p #:physical-axis
                 #:container-known-axes #:container-supports-query-p #:parse-container-prelude
                 #:container-condition-matches-p)
   (:import-from :clairn/css/ua #:*ua-stylesheet-source* #:*noscript-source*
@@ -144,7 +145,7 @@
                 #:*minimum-logical-font-size* #:color-scheme-dark-p #:update-container-sizes
                 #:update-container-scroll-states #:style-display #:style-none-p #:used-color
                 #:timeline-offset-px #:computed-value-string #:property-value-string
-                #:author-declarations)
+                #:author-declarations #:principal-writing-mode)
   (:import-from :clairn/css/animation #:+forever+ #:apply-easing #:easing-from-string
                 #:note-logical-pairs #:keyframes-rule-name #:keyframe-key-percentages
                 #:keyframe-rule-percentages #:keyframe-rule-key-text #:set-keyframe-rule-key
@@ -281,7 +282,8 @@
            #:style-custom-property-text #:style-custom-property-source-text #:container-query
            #:container-query-p #:container-query-name #:container-query-condition
            #:container-query-axes #:container-query-scroll-state-p #:container-size-type
-           #:container-scroll-state-type-p #:vertical-writing-mode-p #:scrolls-from-the-right-p #:physical-axis
+           #:container-scroll-state-type-p #:vertical-writing-mode-p #:scrolls-from-the-right-p
+           #:scrolls-from-the-bottom-p #:physical-axis
            #:container-known-axes #:container-supports-query-p #:parse-container-prelude
            #:container-condition-matches-p #:*ua-stylesheet-source* #:*noscript-source*
            #:*json-document-source* #:json-mime-type-p #:*quirks-stylesheet-source*
@@ -295,7 +297,8 @@
            #:font-face-rules #:keyframes-rules #:initial-style #:*minimum-logical-font-size*
            #:color-scheme-dark-p #:update-container-sizes #:update-container-scroll-states
            #:style-display #:style-none-p #:used-color #:timeline-offset-px
-           #:computed-value-string #:property-value-string #:author-declarations #:+forever+
+           #:computed-value-string #:property-value-string #:author-declarations
+           #:principal-writing-mode #:+forever+
            #:apply-easing #:easing-from-string #:note-logical-pairs #:keyframes-rule-name
            #:keyframe-key-percentages #:keyframe-rule-percentages #:keyframe-rule-key-text
            #:set-keyframe-rule-key #:keyframes-rule-p #:keyframe-rule-p #:keyframe-rules

@@ -5,7 +5,7 @@
 
 (defpackage :clairn-tests/browser/writing-mode
   (:use :cl :clairn/test)
-  (:import-from :clairn-tests/browser/window #:+view-top+ #:browser-js #:open-test-browser
+  (:import-from :clairn-tests/browser/window #:+view-top+ #:browser-js #:open-test-browser #:press-key
                 #:window-pixel)
   (:import-from :clairn/paint/paint)
   (:import-from :clairn/platform))
@@ -178,6 +178,26 @@ and a scroll container of six.")
     (is-equal "0" (browser-js browser "String(scrollX)"))))
 
 #-(and clysm (not clysm-native))
+(deftest body-direction-is-that-of-the-page
+  ;; the root is laid out in the writing mode and direction of body (the
+  ;; principal writing mode), and the page with it, as Chrome
+  (let ((browser (open-test-browser
+                  ;; (*RTL-PAGE* with dir=rtl on body instead of html)
+                  (let* ((page (subseq *rtl-page* (length "<!DOCTYPE html><html dir=rtl>")))
+                         (body (+ (search "<body>" page) (length "<body"))))
+                    (concatenate 'string "<!DOCTYPE html><html>" (subseq page 0 body)
+                                 " dir=rtl" (subseq page body))))))
+    (is-equal "ltr 0 1200 700 -400"
+              (browser-js browser "[getComputedStyle(document.documentElement).direction, scrollX, document.documentElement.scrollWidth, a.getBoundingClientRect().left, l.getBoundingClientRect().left].join(' ')"))
+    (is-equal "-150 -400 -200 -300"
+              (browser-js browser "[(scrollTo(-150,0), scrollX), (scrollTo(0,0), l.scrollIntoView({inline:'start'}), scrollX), (scrollTo(0,0), j.scrollIntoView({inline:'end'}), scrollX), (scrollTo(0,0), k.scrollIntoView({inline:'nearest'}), scrollX)].join(' ')")))
+  ;; body's writing mode: the root (300px wide) is put at the right
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><html style='width:300px'><body style='margin:0;writing-mode:vertical-rl'><div style='width:2000px;height:10px'></div>")))
+    (is-equal "horizontal-tb 500 300 564 -1200 2000 -500"
+              (browser-js browser "(() => { const h = document.documentElement.getBoundingClientRect(), b = document.body.getBoundingClientRect(); return [getComputedStyle(document.documentElement).writingMode, h.left, h.width, h.height, b.left, document.scrollingElement.scrollWidth, (scrollTo(-500,0), scrollX)].join(' ') })()"))))
+
+#-(and clysm (not clysm-native))
 (deftest rtl-scroll-containers-scroll-from-the-right
   ;; an rtl scroll container is scrolled from its right edge (scrollLeft 0)
   ;; to the left (negative), as Chrome
@@ -185,6 +205,24 @@ and a scroll container of six.")
     (is-equal "0 600 300 700 200" (browser-js browser "[s.scrollLeft, s.scrollWidth, s.clientWidth, sa.getBoundingClientRect().left, sf.getBoundingClientRect().left].join(' ')"))
     (is-equal "-100 800 -300 0" (browser-js browser "[(s.scrollLeft=-100, s.scrollLeft), sa.getBoundingClientRect().left, (s.scrollLeft=-10000, s.scrollLeft), (s.scrollLeft=50, s.scrollLeft)].join(' ')"))
     (is-equal "-300 700 -100" (browser-js browser "se.scrollIntoView({inline:'start'}), [s.scrollLeft, se.getBoundingClientRect().left, scrollX].join(' ')"))))
+
+#-(and clysm (not clysm-native))
+(deftest vertical-rtl-scroll-containers-scroll-from-the-bottom
+  ;; a vertical rtl scroll container is scrolled from its bottom edge
+  ;; (scrollTop 0, where its inline axis starts) up (negative), as Chrome
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><body style='margin:0'><div id=s style='writing-mode:vertical-rl;direction:rtl;width:200px;height:200px;overflow:auto'><div id=t style='width:50px;height:1000px'></div></div>")))
+    (is-equal "0 1000 -800 -800 0 -400 -100 -150"
+              (browser-js browser "[s.scrollTop, s.scrollHeight, t.getBoundingClientRect().top, (t.scrollIntoView({inline:'end'}), s.scrollTop), (t.scrollIntoView({inline:'start'}), s.scrollTop), (t.scrollIntoView({inline:'center'}), s.scrollTop), (s.scrollTop=-100, s.scrollTop), (s.scrollBy(0,-50), s.scrollTop)].join(' ')"))
+    (is-equal "-800 0" (browser-js browser "[(s.scrollTop=-5000, s.scrollTop), (s.scrollTop=300, s.scrollTop)].join(' ')"))
+    ;; the user scrolls it up from its bottom edge, and back
+    (clairn/browser:browser-event browser (list :mouse-move 100 (+ +view-top+ 100)))
+    (clairn/browser:browser-event browser (list :wheel 0 -100))
+    (clairn/browser/window::finish-user-scrolls browser)
+    (is-equal "-100" (browser-js browser "String(s.scrollTop)"))
+    (clairn/browser:browser-event browser (list :wheel 0 300))
+    (clairn/browser/window::finish-user-scrolls browser)
+    (is-equal "0" (browser-js browser "String(s.scrollTop)"))))
 
 #-(and clysm (not clysm-native))
 (deftest text-combine-upright-sets-short-runs-of-numbers-in-1em
@@ -225,3 +263,99 @@ and a scroll container of six.")
     ;; without the font, the brackets are turned
     (is (not (clairn/paint/paint::upright-char-p #\「 :mixed)))
     (is (clairn/paint/paint::upright-char-p #\あ :mixed))))
+
+#-(and clysm (not clysm-native))
+(deftest collapsed-range-at-a-wrap-has-both-places
+  ;; a collapsed range where a line wraps between two characters has two
+  ;; rectangles, the end of the line and the start of the next one (also
+  ;; down a column); before a line break that is kept, the end of the
+  ;; line only, and after it the start of the next line only (as Chrome)
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><html lang=ja><body style='margin:0;font:16px/20px sans-serif'>
+<div id=j style='width:48px'>あいうえお</div>
+<div id=p style='width:48px;white-space:pre-wrap'>あい&#10;うえ</div>
+<div id=v style='writing-mode:vertical-rl;height:48px'>あいうえお</div>")))
+    (is-equal "48,0 0,20|32,40|0,60|18,130 -2,82"
+              (browser-js browser "[['j',3],['p',2],['p',3],['v',3]].map(([id,o])=>{const r=document.createRange(); r.setStart(document.getElementById(id).firstChild,o); r.collapse(true);
+return [...r.getClientRects()].map(q=>[q.left,q.top+2].map(Math.round).join(',')).join(' ')}).join('|')"))))
+
+#-(and clysm (not clysm-native))
+(deftest hit-testing-counts-letter-spacing
+  ;; the places of the characters (where a point hits, where a collapsed
+  ;; range is) count letter-spacing, down a vertical line (the turned
+  ;; characters and the upright ones) and along a horizontal one
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><html lang=ja><body style='margin:0;font:16px/20px sans-serif'>
+<div id=v style='writing-mode:vertical-rl;height:400px;letter-spacing:10px'>あいabcう</div>
+<div id=h style='letter-spacing:10px;position:absolute;left:200px;top:0'>あいabc</div>")))
+    (is-equal "26 52 71|226 252 271|1 2 3|1 2 3"
+              (browser-js browser "const pos = (id, o) => { const r = document.createRange(); r.setStart(document.getElementById(id).firstChild, o); r.collapse(true); return r.getClientRects()[0]; };
+const v = document.getElementById('v').getBoundingClientRect();
+[[1,2,3].map(o => Math.round(pos('v', o).top)).join(' '), [1,2,3].map(o => Math.round(pos('h', o).left)).join(' '),
+ [30,45,80].map(y => document.caretPositionFromPoint(v.left + v.width / 2, y).offset).join(' '),
+ [230,245,280].map(x => document.caretPositionFromPoint(x, 10).offset).join(' ')].join('|')"))))
+
+#-(and clysm (not clysm-native))
+(deftest arrow-keys-in-a-vertical-editing-host
+  ;; as Chrome, in a vertical-rl editing host (four characters a line):
+  ;; Up and Down go along the line, Left to the next line and Right to the
+  ;; line before (from the first one: to the start, from the last one: to
+  ;; the end), Home and End to the ends of the line
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><html lang=ja><body style='margin:0;font:16px/20px sans-serif'>
+<div id=e contenteditable style='writing-mode:vertical-rl;height:64px;width:200px'>あいうえおかきくけこさしすせそ</div>
+<script>function at(o){getSelection().collapse(e.firstChild,o)} function sel(){const s=getSelection(); return s.anchorOffset+(s.isCollapsed?'':'-'+s.focusOffset)}</script>")))
+    (browser-js browser "e.focus()")
+    (flet ((keys (from &rest keys)
+             (browser-js browser (format nil "at(~D)" from))
+             (format nil "~{~A~^ ~}"
+                     (loop for key in keys
+                           collect (progn (if (consp key)
+                                              (press-key browser (first key) :shift t)
+                                              (press-key browser key))
+                                          (browser-js browser "sel()"))))))
+      (is-equal "6 5 4" (keys 5 :down :up :up))
+      (is-equal "9 13 9 5" (keys 5 :left :left :right :right))
+      (is-equal "4 8" (keys 6 :home :end))
+      (is-equal "15" (keys 13 :left))
+      (is-equal "0" (keys 1 :right))
+      (is-equal "5-9" (keys 5 '(:left))))))
+
+#-(and clysm (not clysm-native))
+(deftest caret-of-an-empty-vertical-editing-host
+  ;; as Chrome: the caret of an empty vertical editing host lies across the
+  ;; middle of its first line, at the top, on the right in vertical-rl
+  ;; (content 25 to 125: the line from 105 to 125) and on the left in
+  ;; vertical-lr; it is 1px high
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><html lang=ja><body style='margin:0;font:16px/20px sans-serif'>
+<div id=f contenteditable style='writing-mode:vertical-rl;height:64px;width:100px;outline:none;margin:20px;padding:5px'></div>
+<div id=g contenteditable style='writing-mode:vertical-lr;height:64px;width:100px;outline:none;margin:20px;padding:5px;position:absolute;left:200px;top:0'></div>")))
+    (browser-js browser "f.focus()")
+    (is (/= #xFFFFFF (window-pixel browser 115 25)))
+    (is-equal #xFFFFFF (window-pixel browser 115 26))
+    (is-equal #xFFFFFF (window-pixel browser 30 25))
+    (browser-js browser "g.focus()")
+    (is (/= #xFFFFFF (window-pixel browser 235 25)))
+    (is-equal #xFFFFFF (window-pixel browser 235 26))))
+
+#-(and clysm (not clysm-native))
+(deftest composition-is-underlined-down-a-vertical-line
+  ;; as Chrome: the text being composed in a vertical line is underlined
+  ;; down the column, along the left edge of the text (the line from 80 to
+  ;; 120, the text 46px wide across it: from 77), in vertical-rl and
+  ;; vertical-lr (the line from 20 to 60: from 17)
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><html lang=ja><body style='margin:0;font:32px/40px sans-serif'>
+<div id=f contenteditable style='writing-mode:vertical-rl;height:300px;width:100px;outline:none;margin:20px;caret-color:transparent'>あ</div>
+<div id=g contenteditable style='writing-mode:vertical-lr;height:300px;width:100px;outline:none;margin:20px;caret-color:transparent;position:absolute;left:200px;top:0'>あ</div>")))
+    (flet ((compose (id)
+             (browser-js browser (format nil "~A.focus(); getSelection().collapse(~:*~A.firstChild, 1)" id))
+             (clairn/browser:browser-event browser (list :text-editing "かきく" 3 0))
+             (clairn/browser::browser-run-loop browser)))
+      (compose "f")
+      (is-equal '(#xFFFFFF 0 #xFFFFFF)
+                (loop for x from 76 to 78 collect (window-pixel browser x 100)))
+      (compose "g")
+      (is-equal '(#xFFFFFF 0 #xFFFFFF)
+                (loop for x from 216 to 218 collect (window-pixel browser x 100))))))

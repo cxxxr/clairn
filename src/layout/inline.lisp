@@ -380,6 +380,31 @@ and end edges (margin + border + padding)."
         (values right left)
         (values left right))))
 
+(defun following-char (box)
+  "The first character of the text after the text BOX in its line, in the
+text boxes after it (also inside inline boxes); NIL when another box
+(an atomic inline, a line break) or nothing comes first."
+  (flet ((first-char (top)
+           ;; a character, :stop, or NIL when TOP has nothing (an explicit
+           ;; stack: inline boxes may nest deeply)
+           (let ((stack (list top)))
+             (loop while stack
+                   do (let ((b (pop stack)))
+                        (case (box-kind b)
+                          (:text (let ((text (box-text b)))
+                                   (when (and text (plusp (length text)))
+                                     (return (char text 0)))))
+                          (:inline (setf stack (append (box-children b) stack)))
+                          (t (return :stop))))))))
+    (do ((b box (box-parent b)))
+        ((or (null b) (null (box-parent b))
+             (not (member (box-kind b) '(:text :inline))))
+         nil)
+      (dolist (sibling (cdr (member b (box-children (box-parent b)))))
+        (let ((r (first-char sibling)))
+          (when r
+            (return-from following-char (and (characterp r) r))))))))
+
 (defun collect-text (box)
   "Cut the text of the text BOX into parts and segments, collapsing
 white space as its white-space property says."
@@ -583,7 +608,11 @@ white space as its white-space property says."
                    ((= code 9) (emit-tab) (setf *last-char* nil *after-space* nil))
                    (t (emit-space t) (setf *last-char* nil *after-space* nil))))
             (t
-             (let* ((next (and (< (1+ i) n) (char raw (1+ i))))
+             (let* ((next (if (< (1+ i) n)
+                              (char raw (1+ i))
+                              ;; (a closing one before the text of the next
+                              ;; box, as Chrome)
+                              (and (find c *trim-close*) (following-char box))))
                     (trim (and (>= code #x3000) (not (eq spacing-trim :space-all))
                                (punctuation-trim font *last-char* c next)))
                     (class (and (not autospace-skip) (autospace-class code)))

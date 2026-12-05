@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<!-- A vertical box (an orthogonal flow) in a horizontal container: its
+     margins take the rest of the line as in the container (#316), the auto
+     ones, or the left one in an rtl container (the box is against the right
+     edge). -->
+<html lang="ja"><meta charset="utf-8">
+<body style="margin:0;font:16px/20px sans-serif">
+<div dir="rtl" style="width:600px">
+  <div style="writing-mode:vertical-rl;width:100px;height:80px;background:#ccc">あいう</div>
+  <div style="writing-mode:vertical-rl;height:80px;background:#ddd">あいうえお</div>
+  <div style="writing-mode:vertical-lr;width:100px;height:80px;margin-right:30px">あ</div>
+  <div style="writing-mode:vertical-rl;width:100px;height:80px;margin-left:auto;margin-right:auto">あ</div>
+  <div style="writing-mode:vertical-rl;width:100px;height:80px;margin-left:50px">あ</div>
+</div>
+<div style="width:600px">
+  <div style="writing-mode:vertical-rl;width:100px;height:80px;margin-left:auto">あ</div>
+  <div style="writing-mode:vertical-rl;height:80px">あいうえお</div>
+  <div style="float:left;width:100px;height:50px"></div>
+  <div style="writing-mode:vertical-rl;width:100px;height:80px;margin-left:auto;margin-right:auto">あ</div>
+</div>
+</body>
+</html>

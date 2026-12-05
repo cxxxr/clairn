@@ -78,6 +78,7 @@
            #:color-scheme-dark-p #:flat-tree-parent #:container-conditions-hold-p #:note-container
            #:update-container-sizes #:update-container-scroll-states #:style-display
            #:style-none-p #:used-color #:timeline-offset-px #:computed-value-string
+           #:principal-writing-mode
            #:property-value-string #:author-declarations))
 (in-package :clairn/css/cascade)
 
@@ -1756,6 +1757,26 @@ when the property is not known."
                   (or (style-custom-property-source-text style name)
                       (serialize-component-values value)))))
           (t nil))))
+
+;;; ---- the principal writing mode
+
+(defun html-named-p (node name)
+  (and (clairn/dom:element-p node)
+       (eq (clairn/dom:element-namespace node) :html)
+       (string= (clairn/dom:element-local-name node) name)))
+
+(defun principal-writing-mode (root)
+  "The writing-mode and direction that the root element ROOT (styled) is
+laid out in, and the page with it (CSS Writing Modes 3, the principal
+writing mode): those of the first body child of an HTML html element, else
+its own.  As Chrome, they are the used values of the root only: its
+computed ones (and what inherits them) stay."
+  (let* ((body (and (html-named-p root "html")
+                    (find-if (lambda (c) (html-named-p c "body"))
+                             (clairn/dom:child-elements root))))
+         (style (or (and body (clairn/dom:element-style body))
+                    (clairn/dom:element-style root))))
+    (values (svref style +writing-mode+) (svref style +direction+))))
 
 ;;; ---- the declarations of the author's rules (for SVG rasterizers)
 
