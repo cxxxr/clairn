@@ -263,3 +263,18 @@ and a scroll container of six.")
     ;; without the font, the brackets are turned
     (is (not (clairn/paint/paint::upright-char-p #\「 :mixed)))
     (is (clairn/paint/paint::upright-char-p #\あ :mixed))))
+
+#-(and clysm (not clysm-native))
+(deftest collapsed-range-at-a-wrap-has-both-places
+  ;; a collapsed range where a line wraps between two characters has two
+  ;; rectangles, the end of the line and the start of the next one (also
+  ;; down a column); before a line break that is kept, the end of the
+  ;; line only, and after it the start of the next line only (as Chrome)
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><html lang=ja><body style='margin:0;font:16px/20px sans-serif'>
+<div id=j style='width:48px'>あいうえお</div>
+<div id=p style='width:48px;white-space:pre-wrap'>あい&#10;うえ</div>
+<div id=v style='writing-mode:vertical-rl;height:48px'>あいうえお</div>")))
+    (is-equal "48,0 0,20|32,40|0,60|18,130 -2,82"
+              (browser-js browser "[['j',3],['p',2],['p',3],['v',3]].map(([id,o])=>{const r=document.createRange(); r.setStart(document.getElementById(id).firstChild,o); r.collapse(true);
+return [...r.getClientRects()].map(q=>[q.left,q.top+2].map(Math.round).join(',')).join(' ')}).join('|')"))))

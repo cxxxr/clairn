@@ -1785,31 +1785,56 @@ line wraps): the places of the caret at FROM and at TO, as Chrome gives."
 
 (defun text-node-caret-rects (node from scroll-x scroll-y)
   "The rectangles of no width (x y w h, page coordinates) where the caret
-is at the character FROM of the text NODE."
+is at the character FROM of the text NODE.  Where a line wraps between two
+characters (no white space or line break taken there), both places: the
+end of the line and the start of the next one, as Chrome gives."
   (let ((rects '()))
     (dolist (box (text-node-boxes node))
       (let* ((map (text-offset-map box))
-             (at (or (position-if (lambda (r) (>= r from)) map) (1- (length map)))))
+             (text (box-text box))
+             (at (or (position-if (lambda (r) (>= r from)) map) (1- (length map))))
+             (frags (remove-if-not (lambda (f) (and (eq (frag-kind f) :text)
+                                                    (<= (frag-start f) at (frag-end f))))
+                                   (box-fragments box)))
+             ;; the fragment that has the character AT (unless characters
+             ;; not kept, as a line break, come after FROM: the caret is
+             ;; before them), and the one that ends just before it (unless
+             ;; they come before FROM)
+             (inside (and (= (aref map at) from)
+                          (find-if (lambda (f) (< at (frag-end f))) frags)))
+             (before (and (plusp at) (= (aref map (1- at)) (1- from))
+                          (find-if (lambda (f) (and (< (frag-start f) at) (= at (frag-end f))))
+                                   frags)))
+             (places (cond ((and inside before) (list before inside))
+                           ((or inside before) (list (or inside before)))
+                           (frags (list (first frags)))
+                           ;; (in the white space not drawn at the end of
+                           ;; the text: at the end of its last fragment)
+                           (t (let ((last nil))
+                                (dolist (f (box-fragments box))
+                                  (when (and (eq (frag-kind f) :text) (<= (frag-end f) at)
+                                             (or (null last) (>= (frag-end f) (frag-end last))))
+                                    (setf last f)))
+                                (when last
+                                  (setf at (frag-end last))
+                                  (list last)))))))
         (multiple-value-bind (ox oy) (text-box-origin box scroll-x scroll-y)
-          (dolist (frag (box-fragments box))
-            (when (and (eq (frag-kind frag) :text)
-                       (<= (frag-start frag) at (frag-end frag)))
-              (if (vertical-text-p box)
-                  ;; (in a vertical line: across the column, of no height)
-                  (push (list (+ ox (frag-x frag))
-                              (+ oy (frag-y frag) (frag-char-offset box frag at))
-                              (frag-width frag) 0d0)
-                        rects)
-                  (push (list (+ ox (frag-x frag)
-                                 (if (< at (frag-end frag))
-                                     (frag-char-x frag (box-text box) at)
-                                     (if (frag-font frag)
-                                         (clairn/platform:text-width
-                                          (frag-font frag) (box-text box) (frag-start frag) at)
-                                         0d0)))
-                              (+ oy (frag-y frag)) 0d0 (frag-height frag))
-                        rects))
-              (return))))))
+          (dolist (frag places)
+            (if (vertical-text-p box)
+                ;; (in a vertical line: across the column, of no height)
+                (push (list (+ ox (frag-x frag))
+                            (+ oy (frag-y frag) (frag-char-offset box frag at))
+                            (frag-width frag) 0d0)
+                      rects)
+                (push (list (+ ox (frag-x frag)
+                               (if (< at (frag-end frag))
+                                   (frag-char-x frag text at)
+                                   (if (frag-font frag)
+                                       (clairn/platform:text-width
+                                        (frag-font frag) text (frag-start frag) at)
+                                       0d0)))
+                            (+ oy (frag-y frag)) 0d0 (frag-height frag))
+                      rects))))))
     (nreverse rects)))
 
 (defun element-rects (element &key (scroll-x 0d0) (scroll-y 0d0))
