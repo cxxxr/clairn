@@ -379,7 +379,9 @@ position data: not when the document was scrolled since now)."
   "The navigable of WINDOW goes to TARGET, an entry of another document:
 the navigate event (it cannot be canceled nor intercepted)."
   (when (and window target (not (window-closed window))
-             (not (eq target (window-nav-entry window))))
+             (not (eq target (window-nav-entry window)))
+             ;; (HTML: not to an entry of another origin)
+             (equal (nav-entry-origin target) (window-origin-key window)))
     (navigation-fire window :traverse (nav-entry-url target) :target target :cancelable nil)))
 
 (defun navigation-restored (window target)
