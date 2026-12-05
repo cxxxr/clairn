@@ -5575,10 +5575,31 @@ c.pending = true;
 $host.queueTask(() => {
 c.pending = false;
 if (!cueClock.showPoster(media)) cueClock.run(media, false);
-else cueRendering(media);
+cueRendering(media);
 });
 };
-const cueRendering = (media) => {};
+const cueRendering = (media) => {
+if (!(media instanceof G.HTMLVideoElement)) return;
+const out = [];
+for (const t of tracksOf(media)) {
+const d = trackData.get(t);
+if (d.mode !== \"showing\" || (t.kind !== \"subtitles\" && t.kind !== \"captions\")) continue;
+for (const cue of d.cues) {
+const x = cueData.get(cue);
+if (!x.active || !(cue instanceof VTTCue)) continue;
+const left = x.align === \"left\" || x.align === \"start\", right = x.align === \"right\" || x.align === \"end\";
+const pos = x.position !== \"auto\" ? x.position : left ? 0 : right ? 100 : 50;
+const pa = x.positionAlign !== \"auto\" ? x.positionAlign : left ? \"line-left\" : right ? \"line-right\" : \"center\";
+const max = pa === \"line-left\" ? 100 - pos : pa === \"line-right\" ? pos : pos <= 50 ? pos * 2 : (100 - pos) * 2;
+const size = Math.min(x.size, max);
+const start = pa === \"line-left\" ? pos : pa === \"line-right\" ? pos - size : pos - size / 2;
+out.push([cueFragment(x.text, media.ownerDocument).textContent, start, size,
+left ? 0 : right ? 2 : 1, x.line === \"auto\" ? (x.snapToLines ? 0 : 2) : x.snapToLines ? 1 : 2,
+x.line === \"auto\" ? 100 : x.line, alignments.lineAlign.indexOf(x.lineAlign)]);
+}
+}
+$host.mediaCues(media, out);
+};
 const TP = G.HTMLTrackElement.prototype;
 [\"NONE\", \"LOADING\", \"LOADED\", \"ERROR\"].forEach((k, i) => {
 Object.defineProperty(G.HTMLTrackElement, k, { value: i, enumerable: true });

@@ -236,6 +236,29 @@ t.oncuechange = () => cl.push('change ' + t.activeCues.length); 'x'")
     (js w "v.currentTime = 0.1; 'x'")
     (is-equal "1 0" (js w "var n = t.activeCues.length; v.src = ''; n + ' ' + t.activeCues.length"))))
 
+(deftest showing-cues-go-to-paint
+  ;; the active cues of a video's showing subtitles, as paint draws them:
+  ;; the text without its tags, the box, the alignment and the line
+  (let ((w (media-test-window)))
+    (js w "var v = document.createElement('video'); v.id = 'v'; v.muted = true; v.src = W;
+document.body.appendChild(v);
+var t = v.addTextTrack('subtitles'), m = v.addTextTrack('metadata');
+t.mode = 'showing'; m.mode = 'showing';
+var a = new VTTCue(0, 0.2, '<b>one</b> &amp; two'), b = new VTTCue(0, 0.2, 'b');
+b.line = -2; b.position = 30; b.size = 40; b.align = 'start';
+t.addCue(a); t.addCue(b); m.addCue(new VTTCue(0, 0.2, 'not shown'));
+v.currentTime = 0.1; 'x'")
+    (flet ((cues ()
+             (getf (clairn/dom:node-plist
+                    (clairn/dom:get-element-by-id (clairn/script:window-document w) "v"))
+                   :cues)))
+      (is-equal '(("one & two" 0d0 100d0 1d0 0d0 100d0 0d0)
+                  ("b" 30d0 40d0 0d0 1d0 -2d0 0d0))
+                (cues))
+      ;; hidden: nothing to show
+      (js w "t.mode = 'hidden'; 'x'")
+      (is-equal nil (cues)))))
+
 (deftest webvtt-regions-and-cue-markup
   ;; the REGION blocks of the header, a cue's region:, the cue text's DOM
   ;; (tags, classes, voices, entities, timestamps) and the cues of a <track>

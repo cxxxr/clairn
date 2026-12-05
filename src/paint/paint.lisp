@@ -1754,6 +1754,13 @@ bullet is 1px in it)."
                (emit :text cx cy cw ch alt 0 (length alt) font (sref style +color+)
                      (+ cy (clairn/platform:font-ascent font)))
                (emit :unclip))))))
+      (let ((cues (and (> cw 0) (> ch 0) (clairn/dom:element-p (box-node box))
+                       (null (box-pseudo box)) (html-named (box-node box) "video")
+                       (getf (clairn/dom:node-plist (box-node box)) :cues))))
+        (when cues
+          (emit :clip cx cy cw ch)
+          (paint-video-cues cues cx cy cw ch)
+          (emit :unclip)))
       (let ((element (control-element box)))
         (when (and (html-named element "video" "audio")
                    (clairn/dom:get-attribute element "controls")
@@ -1761,6 +1768,60 @@ bullet is 1px in it)."
           (emit :clip cx cy cw ch)
           (paint-media-controls element (html-named element "audio") cx cy cw ch)
           (emit :unclip))))))
+
+;;; ---- the cues of the text tracks over a video
+;;;
+;;; As WebVTT's rendering rules with Chrome's defaults: the text in a
+;;; sans-serif of 5% of the video's smaller side, white on black at 80%
+;;; under each line; a cue with line auto above the bottom (the later ones
+;;; above the earlier), with a line number that many lines from the top
+;;; (from the bottom when negative), with a percentage there as its line
+;;; alignment says; and moved back inside the video when it would leave it.
+
+(defun cue-rows (text font width)
+  "The lines of TEXT in FONT, its line breaks kept and its words wrapped
+at WIDTH."
+  (let ((rows '()))
+    (dolist (line (split-string text #\Newline) (nreverse rows))
+      (let ((row ""))
+        (dolist (word (split-string line #\Space))
+          (let ((next (if (string= row "") word (concatenate 'string row " " word))))
+            (if (and (string/= row "") (> (clairn/platform:text-width font next) width))
+                (progn (push row rows) (setf row word))
+                (setf row next))))
+        (push row rows)))))
+
+(defun paint-video-cues (cues x y w h)
+  "The CUES (as clairn/script/media keeps them) over the video's content
+box X, Y, W, H."
+  (let* ((font (clairn/platform:open-font '(:sans-serif) (max 1d0 (* 0.05d0 (min w h))) 400 nil))
+         (ascent (clairn/platform:font-ascent font))
+         (step (+ ascent (clairn/platform:font-descent font)))
+         (bottom h)
+         (back (make-color 0 0 0 0.8d0))
+         (ink (make-color 255 255 255 1d0)))
+    (dolist (cue cues)
+      (destructuring-bind (text left width align placement line line-align) cue
+        (let* ((bx (+ x (/ (* w left) 100)))
+               (bw (/ (* w width) 100))
+               (rows (cue-rows text font bw))
+               (bh (* step (length rows)))
+               (top (case (round placement)
+                      (0 (setf bottom (- bottom bh)))
+                      (1 (if (minusp line) (+ h (* line step)) (* line step)))
+                      (t (- (/ (* h line) 100)
+                            (case (round line-align) (0 0) (1 (/ bh 2)) (t bh)))))))
+          (setf top (max 0d0 (min top (- h bh))))
+          (loop for row in rows
+                for ry from (+ y top) by step
+                for tw = (clairn/platform:text-width font row)
+                for rx = (case (round align)
+                           (0 bx)
+                           (1 (+ bx (/ (- bw tw) 2)))
+                           (t (- (+ bx bw) tw)))
+                when (plusp (length row))
+                  do (emit :rect rx ry tw step back)
+                     (emit :text rx ry tw step row 0 (length row) font ink (+ ry ascent))))))))
 
 ;;; ---- the controls of <video> and <audio>
 
