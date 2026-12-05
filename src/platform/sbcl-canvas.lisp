@@ -312,9 +312,14 @@ broken, as an image that cannot be decoded."
   (when (null *sdl-image-loaded*)
     (setf *sdl-image-loaded*
           (handler-case
-              (progn (cffi:use-foreign-library libsdl3)
-                     (cffi:use-foreign-library libsdl3-image)
-                     :yes)
+              (progn
+                ;; (not again when it is loaded: CFFI closes a library before
+                ;; loading it, and SDL, unloaded while its threads run (the
+                ;; PipeWire thread of the audio), crashes them)
+                (unless (cffi:foreign-library-loaded-p 'libsdl3)
+                  (cffi:use-foreign-library libsdl3))
+                (cffi:use-foreign-library libsdl3-image)
+                :yes)
             (error (e)
               (format *error-output* "~&clairn: images and SVG are not decoded (install SDL3_image): ~A~%" e)
               :no))))
@@ -489,7 +494,9 @@ NIL when it cannot be decoded (see LAZY-DECODED-IMAGE)."
 
 (defun canvas-save-png (canvas path &optional (height (canvas-height canvas)))
   "Write the top HEIGHT rows of CANVAS to PATH as a PNG file."
-  (cffi:use-foreign-library libz)
+  ;; (once: loading it again closes it first)
+  (unless (cffi:foreign-library-loaded-p 'libz)
+    (cffi:use-foreign-library libz))
   (let* ((width (canvas-width canvas))
          (height (min height (canvas-height canvas)))
          (pixels (canvas-pixels canvas))
