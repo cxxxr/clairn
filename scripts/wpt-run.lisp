@@ -205,7 +205,9 @@ substituted."
               (type (list (cons "content-type" (content-type path)))))
          (flet ((text (string &optional (headers type))
                   (values 200 "OK" headers (string-to-utf8 string) url)))
-           (cond ((string= path "resources/testharnessreport.js")
+           (cond ((string= path "testharness_runner.html")
+                  (text "<!doctype html><title>testharness runner</title>"))
+                 ((string= path "resources/testharnessreport.js")
                   (text (if *no-output*
                             (concat "setup({output: false});" *report-script*)
                             *report-script*)))
@@ -399,6 +401,14 @@ script of its worker, as wptserve writes them: an alist path -> text."
                (load-script (concat "/" test)))
              (format out "done();~%"))))))
 
+(defun got-focus (window)
+  "WINDOW (a page) had the focus last: a client of the service workers of
+its origin, ordered so in clients.matchAll()."
+  (when window
+    (clairn/script/worker::note-service-worker-client window)
+    (setf (clairn/script/host::wdata :focus-order window)
+          (incf clairn/script/interaction::*focus-count*))))
+
 (defun run-file (path)
   "Run the test at PATH (relative to the root).  A list: the harness status
 and (status name message) for each subtest; or (:error message)."
@@ -429,7 +439,14 @@ and (status name message) for each subtest; or (:error message)."
          (browser (clairn/browser:make-browser
                    :width 800 :height 600 :scripting t
                    :embedder (clairn/browser:make-headless-embedder)))
-         (window nil))
+         (window nil)
+         ;; (as wptrunner: a window of /testharness_runner.html of the
+         ;; origin, which had the focus before the test's window; the
+         ;; service workers see it in clients.matchAll())
+         (runner (and (string-prefix-p "service-workers/" file)
+                      (clairn/browser:make-browser
+                       :width 800 :height 600 :scripting t
+                       :embedder (clairn/browser:make-headless-embedder)))))
     ;; (set, not bound: frames load in other threads)
     ;; (the cache of the session keeps the shared files of /resources/;
     ;; not testharnessreport.js, which differs with *NO-OUTPUT*, nor the
@@ -446,8 +463,14 @@ and (status name message) for each subtest; or (:error message)."
           *no-output* (and (or *long* (search "/resources/testdriver.js" html)) t))
     (unwind-protect
          (progn
+           (when runner
+             (clairn/browser:browser-navigate
+              runner (concat (subseq url 0 (1+ (position #\/ url :start (+ 3 (search "://" url)))))
+                             "testharness_runner.html"))
+             (got-focus (clairn/browser/window::browser-window runner)))
            (clairn/browser:browser-navigate browser url)
            (setf window (clairn/browser/window::browser-window browser))
+           (when runner (got-focus window))
            (unless window
              (return-from run-file
                (list :error (format nil "not loaded~@[ (~A)~]"
@@ -480,7 +503,8 @@ and (status name message) for each subtest; or (:error message)."
                                            (second parts) (or (third parts) ""))))
                                  (rest lines)))))))
       (dolist (b (clairn/browser/embedder::related-contexts browser))
-        (clairn/browser:browser-discard b)))))
+        (clairn/browser:browser-discard b))
+      (when runner (clairn/browser:browser-discard runner)))))
 
 (defun test-file-p (path)
   (and (not (search "/support/" path)) (not (search "/resources/" path))
