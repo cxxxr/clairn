@@ -422,3 +422,18 @@ in the tests below).")
       (is-equal "4 3 2 8 0" (keys "i" 3 :down :up :up :left :right))
       (is-equal "9 15 9 10 12 7" (keys "t" 2 :left :left :right :down :end :home))
       (is-equal "9 2 3" (keys "u" 2 :right :left :down)))))
+
+#-(and clysm (not clysm-native))
+(deftest caret-of-an-empty-horizontal-editing-host
+  ;; as Chrome: an empty editing host is a line high (40px here) and its
+  ;; caret, as high as the font (ascent and descent), is in the middle of
+  ;; the line; margins still collapse through the host (10px after it)
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><body style='margin:0;font:16px sans-serif'>
+<p style='margin:0 0 10px'>x</p><div id=f contenteditable style='outline:none;line-height:40px'></div><p id=n style='margin:10px 0 0'>y</p>")))
+    (is-equal "[40,50]" (browser-js browser "JSON.stringify([f.offsetHeight, n.offsetTop - f.offsetTop])"))
+    (browser-js browser "f.focus()")
+    (let* ((top (read-from-string (browser-js browser "f.offsetTop")))
+           (caret (loop for y from top below (+ top 40)
+                        when (/= #xFFFFFF (window-pixel browser 0 y)) collect (- y top))))
+      (is (and caret (<= 7 (first caret) 9) (<= 30 (car (last caret)) 32))))))

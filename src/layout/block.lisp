@@ -554,12 +554,40 @@ vertically: a one-line text field, a button, a drop-down list."
                       '("button" "submit" "reset")
                       :test #'string=)))))
 
+(defun editable-value-p (value)
+  "True when the contenteditable attribute VALUE makes an element editable."
+  (and value (member (ascii-downcase value) '("" "true" "plaintext-only") :test #'string=) t))
+
+(defun empty-editing-host-p (box content-height)
+  "True when BOX, CONTENT-HEIGHT high, is an editing host (its
+contenteditable makes it editable and its parent is not editable) with
+no content (no child box): as Chrome, it has the height of a line, for its caret."
+  (let ((node (box-node box)))
+    (and (null (box-pseudo box))
+         (zerop content-height)
+         ;; (nothing in it: a child box, even empty, has the line)
+         (every (lambda (c)
+                  (or (out-of-flow-p c)
+                      (and (eq (box-kind c) :text) (whitespace-only-p (or (box-text c) "")))))
+                (box-children box))
+         (element-p node)
+         (editable-value-p (get-attribute node "contenteditable"))
+         (not (loop for n = (clairn/dom:node-parent node) then (clairn/dom:node-parent n)
+                    while (element-p n)
+                    do (let ((value (get-attribute n "contenteditable")))
+                         (when value (return (editable-value-p value)))))))))
+
 (defun one-line-control-height (box content-height)
   "The automatic content height of BOX: for a one-line text field or a
 drop-down list, the line height of its first available font (as Chrome:
-glyphs of fallback fonts do not make the field taller), else
-CONTENT-HEIGHT."
+glyphs of fallback fonts do not make the field taller), for an empty
+editing host, a line height, else CONTENT-HEIGHT."
   (let ((node (box-node box)))
+    (remf (box-plist box) :empty-editing-host)
+    (when (empty-editing-host-p box content-height)
+      (let ((style (box-style box)))
+        (setf (getf (box-plist box) :empty-editing-host) t)
+        (return-from one-line-control-height (font-line-height style (style-font style)))))
     (when (control-natural-size box)
       (return-from one-line-control-height (nth-value 1 (control-natural-size box))))
     (when (and (null (box-pseudo box)) (date-input-type node))
@@ -808,6 +836,15 @@ Returns the height of the content."
                 (setf pending (margin-merge (margin-merge pending top)
                                             (margin-add (make-margin)
                                                         (box-margin-bottom child)))))
+               ((and (getf (box-plist child) :empty-editing-host) (not has-clearance))
+                ;; an empty editing host (a line high): as Chrome, the
+                ;; margins still collapse through it, as if it had no height
+                (setf model nil
+                      y (+ child-y (box-height child))
+                      pending (margin-merge (margin-merge pending top)
+                                            (margin-add (make-margin)
+                                                        (box-margin-bottom child)))
+                      at-top nil))
                (t
                 (setf y (+ child-y (box-height child))
                       pending (if (and (eq child last-in-flow) (quirky-margin-p child 2))

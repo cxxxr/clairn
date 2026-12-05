@@ -1688,7 +1688,10 @@ drawn."
                                     (/ (font-line-height style font) 2))
                                  (+ (box-content-x box) (/ (font-line-height style font) 2)))))
                  (list (+ x (- middle (/ size 2))) (+ y (box-content-y box)) size 1d0))
-               (list (+ x (box-content-x box)) (+ y (box-content-y box)) 1d0 size))))))))
+               ;; (in the middle of its line, as Chrome)
+               (list (+ x (box-content-x box))
+                     (+ y (box-content-y box) (/ (- (font-line-height style font) size) 2))
+                     1d0 size))))))))
 
 (defun piece-extent (piece)
   "The place of PIECE (as CARET-PIECES gives them) on the axes of its
