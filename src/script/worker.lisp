@@ -1463,12 +1463,15 @@ controls, or ALL of them."
   "The dedicated workers of WINDOW (and theirs, also those of blob: URLs),
 which it just claimed, are clients that the service WORKER controls now:
 as Chrome, their fetches go to it."
-  (dolist (w (wdata :workers window))
-    (let ((global (and (not (worker-shared w)) (not (service-worker-p w))
-                       (not (worker-terminated w)) (worker-window w))))
-      (when (and global (not (window-closed global)))
-        (setf (wdata :controller global) worker)
-        (claim-dedicated-workers global worker)))))
+  ;; (a stack, not recursion: the workers can nest deeply)
+  (let ((stack (list window)))
+    (loop while stack
+          do (dolist (w (wdata :workers (pop stack)))
+               (let ((global (and (not (worker-shared w)) (not (service-worker-p w))
+                                  (not (worker-terminated w)) (worker-window w))))
+                 (when (and global (not (window-closed global)))
+                   (setf (wdata :controller global) worker)
+                   (push global stack)))))))
 
 ;;; WindowClient.navigate(), focus() and clients.openWindow().  focus()
 ;;; and openWindow() need the service worker to be allowed to interact
