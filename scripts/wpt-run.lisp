@@ -310,7 +310,8 @@ and (status name message) for each subtest; or (:error message)."
          (clairn/script:*block-popups* nil)
          (clairn/browser/scripting::*script-log* nil)
          ;; <meta name=timeout content=long>: WPT gives such a test 6 times as long
-         (*long* (search "name=timeout content=long" html))
+         (*long* (or (search "name=timeout content=long" html)
+                     (search "name=\"timeout\" content=\"long\"" html)))
          (clairn/script/binding::*script-time-limit-ms* (if *long* 48000 8000))
          (browser (clairn/browser:make-browser
                    :width 800 :height 600 :scripting t

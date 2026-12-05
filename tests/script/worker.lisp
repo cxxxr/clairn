@@ -199,13 +199,14 @@ self.addEventListener('message', e => e.ports[0].postMessage(v + ' ' + seen.join
          (window (progn (setf *sw-version* "1") ; (not bound: the fetch may run in a thread)
                         (sw-test-window))))
     (flet ((run (source) (js window source)))
+      ;; (register() and update() resolve before the updatefound event of the new version)
       (is-equal "x" (run "var log = [], c = navigator.serviceWorker, reg; c.register('sw.js').then(r => { reg = r; r.onupdatefound = () => log.push('found ' + r.installing.state); }); c.ready.then(r => log.push('ready ' + r.active.state)); 'x'"))
-      (is-equal "ready activating|null null https://example.com/a/sw.js" (run "log.join() + '|' + reg.installing + ' ' + reg.waiting + ' ' + reg.active.scriptURL"))
+      (is-equal "found installing,ready activating|null null https://example.com/a/sw.js" (run "log.join() + '|' + reg.installing + ' ' + reg.waiting + ' ' + reg.active.scriptURL"))
       (is-equal "x" (run "log = []; var a1 = reg.active; reg.update().then(r => log.push('same ' + (r === reg) + ' ' + (reg.active === a1))); 'x'"))
       (is-equal "same true true" (run "log.join('|')"))
       (setf *sw-version* "2")
       (is-equal "x" (run "log = []; a1.onstatechange = () => log.push('old ' + a1.state); reg.update().then(() => { var w = reg.installing; log.push('updated ' + (w && w.state)); if (w) w.onstatechange = () => log.push('new ' + w.state); }); 'x'"))
-      (is-equal "found installing|updated installing|new installed|old redundant|new activating|new activated|true"
+      (is-equal "updated installing|found installing|new installed|old redundant|new activating|new activated|true"
                 (run "log.join('|') + '|' + (reg.active !== a1)"))
       (is-equal "x" (run "log = []; var mc = new MessageChannel(); mc.port1.onmessage = e => log.push(e.data); reg.active.postMessage('hi', [mc.port2]); 'x'"))
       (is-equal "2 install+activate" (run "log.join()")))

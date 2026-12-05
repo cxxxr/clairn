@@ -3369,12 +3369,16 @@
           return r;
         });
         for (const url of resolved) {
+          // (a service worker keeps the scripts it imported)
+          const kept = kind === "service" ? $host.serviceWorkerImportedScript(url) : null;
+          if (kept !== null) { $host.workerEvaluate(kept, url); continue; }
           const xhr = new XMLHttpRequest();
           xhr.open("GET", url, false);
           try { xhr.send(); } catch (e) { xhr._failed = true; }
           if (xhr._failed || xhr.status === 0 || xhr.status >= 400 || (/^https?:/.test(url) && !jsMimeType.test(String(xhr.getResponseHeader("content-type")).split(";")[0].trim())))
             throw new DOMException("Failed to execute 'importScripts': The script at '" + url + "' failed to load.", "NetworkError");
-          (0, eval)(xhr.responseText);
+          if (kind === "service") $host.serviceWorkerImported(url, xhr.responseText, String(xhr.getResponseHeader("cache-control") || ""));
+          $host.workerEvaluate(xhr.responseText, url);
         }
       },
     };
@@ -3426,13 +3430,15 @@
       this.installing = null; this.waiting = null; this.active = null;
       this.updateViaCache = "imports";
       this.navigationPreload = { enable: () => Promise.resolve(), disable: () => Promise.resolve(), setHeaderValue: () => Promise.resolve(), getState: () => Promise.resolve({ enabled: false, headerValue: "true" }) };
-      this._onState = (kind, a, b, c) => swStateChanged(this, kind, a, b, c);
+      this._onState = (kind, a, b, c, mode) => swStateChanged(this, kind, a, b, c, mode);
     }
     get scope() { return this._scope; }
     update() {
       return new Promise((resolve, reject) => {
         const newest = this.installing || this.waiting || this.active;
-        $host.serviceWorkerUpdate(this._scope, (kind, status) => {
+        $host.serviceWorkerUpdate(this._scope, (kind, status, installing) => {
+          // (a new version: resolved with it as installing, before its updatefound event)
+          if (kind === null && installing) return this._pending.push({ resolve, reject, url: "", at: swArrivals });
           if (kind === null) return resolve(this);
           const what = "Failed to update a ServiceWorker for scope ('" + this._scope + "') with script ('" + (newest ? newest._url : "Unknown") + "'): ";
           if (kind === "gone" && !newest) reject(new DOMException(what + "The registration does not exist.", "InvalidStateError"));
@@ -3475,15 +3481,31 @@
   // KIND "update": A, B, C are the installing, waiting and active versions
   // ([id, url, state] or null); "loaderror" (A the URL, B the status) and
   // "evalerror": a register() failed
-  const swStateChanged = (reg, kind, a, b, c) => {
+  // (while the events of a new version wait for the task after the one
+  // that resolves register(), the changes after it wait too)
+  // (a register() or update() is settled only by the changes that came
+  // after it: SW-ARRIVALS counts them)
+  let swArrivals = 0;
+  const swStateChanged = (reg, ...args) => {
+    const n = ++swArrivals;
+    if (reg._held) reg._held.push([n, ...args]);
+    else swApply(reg, n, ...args);
+  };
+  const swSettled = (reg, n) => {
+    const settled = reg._pending.filter((p) => p.at < n);
+    reg._pending = reg._pending.filter((p) => p.at >= n);
+    return settled;
+  };
+  const swApply = (reg, n, kind, a, b, c, mode) => {
     if (kind !== "update") {
-      const pending = reg._pending; reg._pending = [];
+      const pending = swSettled(reg, n);
       const what = "Failed to register a ServiceWorker for scope ('" + reg._scope + "') with script ('";
       for (const p of pending) p.reject(swError(what + p.url + "'): ", kind, b));
       if (!(reg.installing || reg.waiting || reg.active)) swRegistrations.delete(reg._scope);
       return;
     }
     const infos = [a, b, c];
+    if (mode !== undefined) reg.updateViaCache = mode;
     const old = [reg.installing, reg.waiting, reg.active];
     const now = infos.map(swObject);
     reg.installing = now[0]; reg.waiting = now[1]; reg.active = now[2];
@@ -3499,12 +3521,28 @@
     }
     const found = now[0] && now[0]._fresh;
     for (const sw of now) if (sw) sw._fresh = false;
+    const pending = now[0] || now[1] || now[2] ? swSettled(reg, n) : [];
+    if (found && pending.length) {
+      // (register() resolves first, then the updatefound event is fired)
+      reg._held = reg._held || [];
+      for (const p of pending) p.resolve(reg);
+      // (and each change after it in a task of its own)
+      const drain = () => {
+        if (reg._held.length === 0) { reg._held = null; return; }
+        swApply(reg, ...reg._held.shift());
+        if (reg._held) G.setTimeout(drain, 0);
+      };
+      G.setTimeout(() => {
+        fire(reg, "updatefound");
+        for (const sw of changed) fire(sw, "statechange");
+        G.setTimeout(drain, 0);
+      }, 0);
+      if (reg.active) swContainer._registrationActive(reg);
+      return;
+    }
     if (found) fire(reg, "updatefound");
     for (const sw of changed) fire(sw, "statechange");
-    if (now[0] || now[1] || now[2]) {
-      const pending = reg._pending; reg._pending = [];
-      for (const p of pending) p.resolve(reg);
-    }
+    for (const p of pending) p.resolve(reg);
     if (reg.active) swContainer._registrationActive(reg);
   };
   helpers.controllerChanged = () => fire(swContainer, "controllerchange");
@@ -3542,9 +3580,20 @@
         const max = new URL("./", script).pathname;
         if (!scopeURL.pathname.startsWith(max))
           return reject(new DOMException("Failed to register a ServiceWorker for scope ('" + scope + "') with script ('" + script + "'): The path of the provided scope ('" + scopeURL.pathname + "') is not under the max scope allowed ('" + max + "'). Adjust the scope, move the Service Worker script, or use the Service-Worker-Allowed HTTP header to allow the scope.", "SecurityError"));
+        const mode = opts.updateViaCache === undefined ? "imports" : String(opts.updateViaCache);
+        if (!["imports", "all", "none"].includes(mode)) return reject(new TypeError("Failed to read the 'updateViaCache' property from 'RegistrationOptions': The provided value '" + mode + "' is not a valid enum value of type ServiceWorkerUpdateViaCache."));
         const reg = swRegistration(scope);
-        reg._pending.push({ resolve, reject, url: script });
-        $host.serviceWorkerRegister(script, scope, reg._onState);
+        $host.serviceWorkerRegister(script, scope, reg._onState, mode, (kind, status, installing) => {
+          // (a new version: resolved with it as installing, before its updatefound event)
+          if (kind === null && installing) return reg._pending.push({ resolve, reject, url: script, at: swArrivals });
+          if (kind === null) {
+            const now = $host.serviceWorkerWatch(scope, reg._onState);
+            if (now) swStateChanged(reg, "update", now[0], now[1], now[2], now[3]);
+            return resolve(reg);
+          }
+          reject(swError("Failed to register a ServiceWorker for scope ('" + scope + "') with script ('" + script + "'): ", kind, status));
+          if (!(reg.installing || reg.waiting || reg.active)) swRegistrations.delete(scope);
+        });
       });
     }
     getRegistration(url) {
@@ -3558,7 +3607,7 @@
     _watch(scope) {
       const reg = swRegistration(scope);
       const now = $host.serviceWorkerWatch(scope, reg._onState);
-      if (now) swStateChanged(reg, "update", now[0], now[1], now[2]);
+      if (now) swStateChanged(reg, "update", now[0], now[1], now[2], now[3]);
       return reg;
     }
     startMessages() {}
