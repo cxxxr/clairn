@@ -78,7 +78,7 @@
   (press nil)                ; the press of a button that is held: a plist (see BROWSER-MOUSE-DOWN)
   (select-frame nil)         ; the page of the frame pressed last (its selection is drawn), or NIL
   (live-animations nil)      ; true in a window: animations move (else they are shown as they end)
-  (pending nil)              ; what scripts asked for: (:navigate url . keys) or (:go delta)
+  (pending nil)              ; what scripts asked for: (:navigate url . keys) or (:go delta ...)
   (scrolled nil)             ; true: a script scrolled the page since it was last drawn
   (user-scrolls '())         ; the smooth scrolls of the user going on (USER-SCROLL)
   (cached '())               ; the pages left that history entries keep (the back/forward cache)
@@ -310,12 +310,27 @@ position changed."
                             (clairn/platform:schedule-tick 0))
               ;; navigation.traverseTo(): to the entry NAV of the page or
               ;; of a frame (false when there is none)
-              :history-go-to (lambda (nav)
+              :history-go-to (lambda (nav &optional allowed)
                                (let ((index (nav-entry-index browser page nav)))
-                                 (when index
-                                   (funcall (getf (page-hooks page) :history-go)
-                                            (- index (browser-index browser)))
-                                   t)))
+                                 (cond ((null index) nil)
+                                       ((and allowed
+                                             (not (traversal-allowed-p browser index allowed)))
+                                        :forbidden)
+                                       ((traversal-pending-p browser)
+                                        ;; (behind the traversals queued: the
+                                        ;; entry nearest the one they reach)
+                                        (setf (browser-pending browser)
+                                              (append (browser-pending browser)
+                                                      (list (lambda ()
+                                                              (let ((index (nav-entry-index
+                                                                            browser page nav)))
+                                                                (and index
+                                                                     (- index (browser-index browser))))))))
+                                        t)
+                                       (t
+                                        (funcall (getf (page-hooks page) :history-go)
+                                                 (- index (browser-index browser)))
+                                        t))))
               ;; a frame of the page got a file to save
               :download (lambda (response suggested)
                           (request-download browser response suggested))
@@ -355,7 +370,11 @@ NAV-ENTRY NAV, nearest the current one; NIL when there is none."
             for entry = (aref history i)
             do (when (and (eq (fourth entry) page)
                           (if (seventh entry)
-                              (eq (sixth (seventh entry)) nav)
+                              ;; (an entry that a frame added: the page is
+                              ;; still at the entry before)
+                              (or (eq (sixth (seventh entry)) nav)
+                                  (eq (entry-nav (aref history (top-entry-index browser i)))
+                                      nav))
                               (eq (entry-nav entry) nav)))
                  (when (or (null best) (< (abs (- i index)) (abs (- best index))))
                    (setf best i))))
@@ -369,6 +388,30 @@ NAV-ENTRY NAV, nearest the current one; NIL when there is none."
                                 (frame-step-p step (first initial) (fifth initial)))
                        (return (setf best (1- i)))))))))
     best))
+
+(defun traversal-allowed-p (browser index allowed)
+  "True when ALLOWED (a function of an iframe element, or :top) accepts every
+navigable that going from the current entry to the entry INDEX changes:
+the frame of each entry between them, or the page for its own entries."
+  (let ((history (browser-history browser))
+        (current (browser-index browser)))
+    (loop for i from (1+ (min index current)) to (max index current)
+          for step = (seventh (aref history i))
+          always (funcall allowed (if step (first step) :top)))))
+
+(defun prune-frame-entries (browser page except)
+  "The entries after the current one are to go: the frames of PAGE whose
+entries they are, but the iframe EXCEPT (which pushes one), lose their
+entries after the current one (Navigation API: dispose)."
+  (let ((history (browser-history browser))
+        (elements '()))
+    (loop for i from (1+ (browser-index browser)) below (length history)
+          for step = (seventh (aref history i))
+          do (when (and step (eq (fourth (aref history i)) page) (first step)
+                        (not (eq (first step) except)))
+               (pushnew (first step) elements)))
+    (dolist (element (nreverse elements))
+      (clairn/script:navigation-frame-pruned element))))
 
 (defun history-push-state (browser page url replace state &optional (nav (page-nav page)))
   "pushState, replaceState or a new fragment: the URL changes, the document
@@ -387,6 +430,7 @@ stays.  NAV: the NAV-ENTRY of the entry."
                           (entry-nav entry) nav)))
           (t
            (remember-scroll browser)
+           (prune-frame-entries browser page nil)
            (setf (fill-pointer history) (1+ (browser-index browser)))
            (let ((entry (list url (browser-scroll-y browser) state page
                               (browser-scroll-x browser) nil)))
@@ -528,9 +572,11 @@ NAV-ENTRY (Navigation API)."
            (push (list element old-url old-state old-key path old-nav)
                  (getf (page-data page) :frame-initial)))
          (remember-scroll browser)
+         (prune-frame-entries browser page element)
          (setf (fill-pointer history) (1+ index))
          ;; (the entries of the page after it are gone)
-         (clairn/script:navigation-prune-forward (browser-navigation browser))
+         (clairn/script:navigation-prune-forward (browser-navigation browser)
+                                                 (page-window page))
          (let ((entry (list (first current) (second current) (third current) page
                             (fifth current) nil (list element url state key path new-nav))))
            (setf (entry-nav entry) (entry-nav current))
@@ -856,6 +902,12 @@ of the page that navigates)."
       (cond ((and replace (<= 0 (browser-index browser) (1- (length history))))
              (setf (aref history (browser-index browser)) entry))
             (t
+             ;; (the frames of the page left lose their entries after the
+             ;; current one: dispose when it comes back)
+             (let ((index (browser-index browser)))
+               (when (<= 0 index (1- (length history)))
+                 (let ((left (fourth (aref history index))))
+                   (when left (prune-frame-entries browser left nil)))))
              (setf (fill-pointer history) (1+ (browser-index browser)))
              (vector-push-extend entry history)
              (setf (browser-index browser) (1- (length history)))))
@@ -1250,7 +1302,12 @@ fragments of one document all go, the-history-interface/004)."
   (let ((page (browser-page browser)))
     (dolist (delta deltas)
       (unless (eq (browser-page browser) page) (return))
-      (browser-go browser delta))))
+      (if (functionp delta)
+          ;; (navigation.traverseTo(): its distance once the ones before
+          ;; are done; none when they reached its entry)
+          (let ((d (funcall delta)))
+            (when (and d (/= d 0)) (browser-go browser d)))
+          (browser-go browser delta)))))
 
 (defun browser-settle (browser)
   "After scripts ran: do what they asked for (a navigation) and bring the
@@ -1308,13 +1365,20 @@ one that a script opened loads)."
            (unless (some #'browser-pending (related-contexts browser)) (return)))
   browser)
 
+(defun traversal-pending-p (browser)
+  (eq (first (browser-pending browser)) :go))
+
 (defun context-run-loop (browser max-ms)
   "Without a window: run the scripts of the page of BROWSER, one browsing
 context, until they are idle (up to MAX-MS ms each time)."
   (loop repeat 5
         do (let ((page (browser-page browser)))
              (when (and page (page-loop page))
-               (run-page-loop page :max-ms max-ms))
+               ;; (a traversal that the scripts asked for is done as soon
+               ;; as their task ends, as a window does at its next tick:
+               ;; not after the timers that come later)
+               (run-page-loop page :max-ms max-ms
+                                   :until (lambda () (traversal-pending-p browser))))
              (browser-settle browser)
              (unless (browser-pending browser) (return)))))
 
@@ -1338,11 +1402,15 @@ to meanwhile has the rest of the time."
       (let ((page (browser-page browser))
             (left (- end (clairn/platform:current-time-ms))))
         (when (and page (page-loop page) (plusp left))
-          (clairn/loop:run-for (page-loop page) left)
+          ;; (a traversal that the scripts asked for is done as soon as
+          ;; their task ends, then the time goes on)
+          (clairn/loop:run-for (page-loop page) left :until (lambda () (traversal-pending-p browser)))
           (page-flush page))
-        (browser-settle browser)
-        (when (and (eq page (browser-page browser)) (null (browser-pending browser)))
-          (return))
+        (let ((traversal (traversal-pending-p browser)))
+          (browser-settle browser)
+          (when (and (not traversal)
+                     (eq page (browser-page browser)) (null (browser-pending browser)))
+            (return)))
         (when (<= (- end (clairn/platform:current-time-ms)) 0)
           (return))))
     ;; then as after any command: until the scripts are idle

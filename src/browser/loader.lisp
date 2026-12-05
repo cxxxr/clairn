@@ -115,7 +115,11 @@ for clairn/net:fetch (part of the key when of another site)."
                          nil))))
                (when (and response (< (clairn/net:response-status response) 400)
                           ;; (a blob: URL can be revoked)
-                          (string/= (clairn/url:url-scheme url) "blob"))
+                          (string/= (clairn/url:url-scheme url) "blob")
+                          ;; (HTTP caching: a response sent with
+                          ;; Cache-Control: no-store is not stored)
+                          (let ((control (clairn/net:response-header response "cache-control")))
+                            (not (and control (search "no-store" (ascii-downcase control))))))
                  (clairn/platform:with-global-lock
                    (setf (gethash key *resource-cache*) response)))
                response)))))

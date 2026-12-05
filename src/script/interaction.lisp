@@ -103,8 +103,19 @@
          (eq element (find-if (lambda (c) (html-named-p c "summary")) (child-elements parent)))
          parent)))
 
+(defun svg-link-p (element)
+  "True for an SVG a element (SVG: its href, or xlink:href, is a link)."
+  (and (element-p element) (eq (element-namespace element) :svg)
+       (string= (element-local-name element) "a")))
+
+(defun link-href (element)
+  "The URL that the link ELEMENT goes to, as written, or NIL."
+  (or (get-attribute element "href")
+      (and (svg-link-p element) (get-attribute element "xlink:href"))))
+
 (defun activation-target-p (element)
-  (cond ((html-named-p element "a" "area") (has-attribute element "href"))
+  (cond ((or (html-named-p element "a" "area") (svg-link-p element))
+         (and (link-href element) t))
         ((html-named-p element "button") (not (control-disabled-p element)))
         ((html-named-p element "input")
          ;; a dispatched click toggles a check box even when it is disabled
@@ -145,8 +156,8 @@ a modifier key or the middle button (LINK-CLICK-NEW-CONTEXT)."
   ;; (the link is followed from the window of its document: one in a frame,
   ;; also when a script of the parent clicks it; its URL is resolved there,
   ;; and the frame's document is the referrer)
-  (let ((href (get-attribute element "href"))
-        (download (get-attribute element "download"))
+  (let ((href (link-href element))
+        (download (and (not (svg-link-p element)) (get-attribute element "download")))
         (*window* (or (document-window (node-document element)) *window*)))
     (when href
       (if (and download (not user-new-context))
@@ -219,7 +230,7 @@ ELEMENT asks for with its modifier keys (LINK-CLICK-NEW-CONTEXT), or NIL."
 
 (defun activate-1 (element event)
   (cond
-    ((html-named-p element "a" "area")
+    ((or (html-named-p element "a" "area") (svg-link-p element))
      ;; modifier keys with the click: the link may open in another browsing
      ;; context (the application decides); this window stays where it is
      (follow-link element (link-click-modifiers element event)))
@@ -419,21 +430,35 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
          (flet ((send (url &rest request)
                   ;; in the form's target (context.lisp): this window, a
                   ;; frame, another browsing context or a new one
-                  (let ((target (element-target form submitter))
-                        ;; (the navigate event: the submitter or the form,
-                        ;; and for a POST the data)
-                        (*navigation-source*
-                          (list :source (or submitter form) :form t :user *user-activation*
-                                :form-data (if (and (string= method "post")
-                                                    (not (wdata :scripts-off window)))
-                                               (call-helper "formDataOf" (wrap form) (wrap submitter))
-                                               :null))))
-                    (if (target-self-p window target)
-                        (navigate-to url :request request)
-                        (multiple-value-bind (noopener noreferrer)
-                            (link-open-flags form target)
-                          (apply #'navigate-target window target url
-                                 :noopener noopener :noreferrer noreferrer request))))))
+                  (let* ((target (element-target form submitter))
+                         ;; (the navigate event: the submitter or the form,
+                         ;; and for a POST the data)
+                         (source
+                           (list :source (or submitter form) :form t :user *user-activation*
+                                 ;; (whether the document had completely
+                                 ;; loaded when it submitted itself)
+                                 :loaded (and (target-self-p window target)
+                                              (if (wdata :load-event-finished window) :yes :no))
+                                 :form-data (if (and (string= method "post")
+                                                     (not (wdata :scripts-off window)))
+                                                (call-helper "formDataOf" (wrap form) (wrap submitter))
+                                                :null)))
+                         (plan (list :planned)))
+                    ;; (HTML, plan to navigate: the navigation is done from
+                    ;; a task; a later submission of the form replaces it)
+                    (setf (getf (node-plist form) :planned-navigation) plan)
+                    (queue-task
+                     (lambda ()
+                       (when (eq (getf (node-plist form) :planned-navigation) plan)
+                         (remf (node-plist form) :planned-navigation)
+                         (let ((*navigation-source* source))
+                           (if (target-self-p window target)
+                               (navigate-to url :request request)
+                               (multiple-value-bind (noopener noreferrer)
+                                   (link-open-flags form target)
+                                 (apply #'navigate-target window target url
+                                        :noopener noopener :noreferrer noreferrer request))))))
+                     window))))
            (cond ((string= method "post")
                   (multiple-value-bind (body content-type) (encode-form-body entries enctype)
                     (send url-string :method "POST" :body body :content-type content-type)))

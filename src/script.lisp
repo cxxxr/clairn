@@ -74,7 +74,8 @@
                 #:user-drop-files #:user-drop-text #:user-element-drag-start #:user-focus-window
                 #:user-key #:user-mouse-down #:user-mouse-up #:user-point-in-control-selection-p
                 #:user-point-in-selection-p #:user-type-text #:user-wheel #:window-frame-element)
-  (:import-from :clairn/script/navigation #:make-nav-history #:navigation-prune-forward
+  (:import-from :clairn/script/navigation #:make-nav-history #:navigation-frame-pruned
+                #:navigation-prune-forward
                 #:navigation-restored #:navigation-scroll-restorer #:window-nav-history)
   (:import-from :clairn/script/editing #:editable-caret #:user-select-in-editing-host)
   (:import-from :clairn/script/composition #:composing-p #:composition-spans #:user-compose
@@ -107,7 +108,8 @@
            #:host-style-engine #:host-title-changed #:host-user-agent #:host-viewport-size
            #:host-window-created #:link-open-flags #:load-document-with-scripts
            #:make-browsing-context #:make-host #:make-nav-history #:make-window
-           #:manual-scroll-restoration-p #:navigation-init #:navigation-prune-forward
+           #:manual-scroll-restoration-p #:navigation-frame-pruned #:navigation-init
+           #:navigation-prune-forward
            #:navigation-restored #:navigation-scroll-restorer #:navigation-traverse
            #:navigation-traverse-away
            #:note-element-scroll #:notify-layout-done #:notify-popstate #:notify-resize

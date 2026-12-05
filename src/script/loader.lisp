@@ -14,18 +14,20 @@
   (:import-from :clairn/script/node #:document-base #:document-close #:document-open
                 #:document-window #:document-write #:in-main-document-p #:node-owner #:resolve-url
                 #:script-connected #:with-mutation-batch)
-  (:import-from :clairn/script/element #:fragment-from-markup #:queue-task)
+  (:import-from :clairn/script/element #:fragment-from-markup #:queue-task #:set-window-timer)
   (:import-from :clairn/script/html #:focus-element-1)
   (:import-from :clairn/script/style #:finish-document-load #:preload-module #:sheet-owner-p)
-  (:import-from :clairn/script/context #:current-url-string)
+  (:import-from :clairn/script/context #:current-url-string #:navigate-to)
+  (:import-from :clairn/script/origin #:sandboxed-p)
   (:import-from :clairn/script/origin #:current-url)
   (:import-from :clairn/script/window #:*prelude-function* #:decode-script
                 #:fetch-through-service-worker #:frame-loaded #:load-document-with-scripts
-                #:load-module #:resolve-module-specifier #:run-javascript-url)
+                #:load-module #:navigation-reload #:resolve-module-specifier #:run-javascript-url)
   (:import-from :clairn/script/traversal #:install-collection-protocols)
   (:import-from :clairn/script/prelude-source #:*prelude-source*)
   (:import-from :clairn/dom #:connected-p #:do-children #:do-descendants #:document #:document-body
-                #:document-encoding #:document-mode #:document-url #:element #:find-element
+                #:document-encoding #:document-mode #:document-url #:element #:element-named-p
+                #:find-element #:intern-name
                 #:get-attribute #:has-attribute #:insert-before #:node #:node-first-child
                 #:node-plist #:remove-child #:text #:text-content #:text-data #:text-p)
   (:import-from :clairn/js #:call-function #:evaluate #:evaluate-module #:js-object-p #:js-string
@@ -434,12 +436,81 @@ it; the report of its first error goes in the document)."
       ;; (with the document as their target: the legacy target override)
       (fire-event window "load" :legacy-target (window-document window))
       (call-helper "setTiming" (js-string "loadEventEnd"))
-      (fire-event window "pageshow" :iface "PageTransitionEvent"
-                                    :legacy-target (window-document window))
       ;; (a navigation of the frame from now on is not replaced:
       ;; FRAME-NAVIGATION-HISTORY)
       (setf (wdata :load-event-finished) t)
-      (frame-loaded window))))
+      ;; (as Chrome, the load event of the frame's element comes with that
+      ;; of the window, before pageshow)
+      (frame-loaded window)
+      (unless (window-closed window)
+        (fire-event window "pageshow" :iface "PageTransitionEvent"
+                                      :legacy-target (window-document window)))
+      (unless (window-closed window)
+        (schedule-meta-refresh window)))))
+
+;;; ---- <meta http-equiv=refresh>
+
+(defun parse-refresh (content)
+  "The seconds and the URL (NIL: that of the document) of the refresh
+CONTENT (HTML, the shared declarative refresh steps), or NIL."
+  (let ((i 0) (n (length content)))
+    (flet ((skip-space ()
+             (loop while (and (< i n) (member (char content i) '(#\Space #\Tab #\Newline #\Return #\Page)))
+                   do (incf i))))
+      (skip-space)
+      (let ((start i))
+        (loop while (and (< i n) (digit-char-p (char content i))) do (incf i))
+        (let ((seconds (if (> i start) (parse-integer content :start start :end i) nil)))
+          (when (and (null seconds) (not (and (< i n) (char= (char content i) #\.))))
+            (return-from parse-refresh nil))
+          (loop while (and (< i n) (or (digit-char-p (char content i)) (char= (char content i) #\.)))
+                do (incf i))
+          (let ((seconds (or seconds 0)))
+            (skip-space)
+            (when (>= i n) (return-from parse-refresh (values seconds nil)))
+            (unless (member (char content i) '(#\; #\,))
+              (return-from parse-refresh nil))
+            (incf i)
+            (skip-space)
+            (when (>= i n) (return-from parse-refresh (values seconds nil)))
+            ;; "url=" (optional)
+            (let ((save i))
+              (if (and (<= (+ i 3) n) (string= (ascii-downcase (subseq content i (+ i 3))) "url"))
+                  (progn (incf i 3)
+                         (skip-space)
+                         (if (and (< i n) (char= (char content i) #\=))
+                             (progn (incf i) (skip-space))
+                             (setf i save)))
+                  (setf i save)))
+            (let* ((q (and (< i n) (member (char content i) '(#\" #\')) (char content i)))
+                   (end (or (and q (position q content :start (1+ i))) n))
+                   (url (string-right-trim '(#\Space #\Tab #\Newline #\Return #\Page)
+                                           (subseq content (if q (1+ i) i) end))))
+              (values seconds url))))))))
+
+(defun schedule-meta-refresh (window)
+  "The document of WINDOW completely loaded: its first <meta http-equiv=refresh>
+that parses navigates it after its seconds (a refresh to the document's URL
+reloads it; another URL replaces the entry).  Not in a document sandboxed
+without automatic features."
+  (let* ((document (window-document window))
+         (meta (find-element document
+                             (lambda (e)
+                               (and (element-named-p e (load-time-value (intern-name "meta")))
+                                    (string= (ascii-downcase (or (get-attribute e "http-equiv") "")) "refresh")
+                                    (parse-refresh (or (get-attribute e "content") "")))))))
+    (when (and meta (not (sandboxed-p :automatic-features window)))
+      (multiple-value-bind (seconds url) (parse-refresh (get-attribute meta "content"))
+        (let ((url (if (and url (plusp (length url))) (resolve-url url document) (current-url-string))))
+          (when url
+            (set-window-timer
+             (lambda ()
+               (when (eq (window-document window) document)
+                 (if (string= url (current-url-string))
+                     (navigation-reload window)
+                     (navigate-to url :replace t))))
+             (* 1000 (min seconds 100000000))
+             nil window)))))))
 
 (defun scan-script-urls (html document)
   "The URLs of the <script src> of the text HTML (a cheap scan, for fetching ahead)."

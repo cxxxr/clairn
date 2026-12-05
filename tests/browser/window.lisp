@@ -3498,6 +3498,18 @@ cookie jar.  The variables are set, not bound: frames load in other threads."
          (clrhash clairn/browser/loader::*image-cache*)))))
 
 #-(and clysm (not clysm-native))
+(deftest no-store-responses-are-not-cached
+  ;; HTTP caching: a response with Cache-Control: no-store is asked from
+  ;; the network each time; the others come from the cache
+  (with-fake-sites (log `(("https://a.test/n.css" "text/css" "p {}" ("cache-control" . "No-Store"))
+                          ("https://a.test/c.css" "text/css" "p {}")))
+    (dotimes (i 2)
+      (clairn/browser:fetch-resource "https://a.test/n.css")
+      (clairn/browser:fetch-resource "https://a.test/c.css"))
+    (is-equal 2 (length (requests-for log "https://a.test/n.css")))
+    (is-equal 1 (length (requests-for log "https://a.test/c.css")))))
+
+#-(and clysm (not clysm-native))
 (deftest service-worker-answers-subresources
   ;; as Chrome: the style sheets (also @import) of a page that a service
   ;; worker controls go to its fetch event (destination style, mode no-cors

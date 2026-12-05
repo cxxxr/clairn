@@ -13,7 +13,7 @@
   (:import-from :clairn/wpt
                 #:*browser-host* #:wpt-host-p #:wpt-port-p #:sub-path-p
                 #:substitute-template #:parse-headers-file #:handler-response
-                #:pipe-headers #:pipe-status))
+                #:pipe-delay #:pipe-headers #:pipe-status))
 (in-package :clairn.wpt-run)
 
 (defvar *root* (let ((r (sb-ext:posix-getenv "WPT_ROOT")))
@@ -237,6 +237,10 @@ substituted."
                                   (values 500 "Internal Server Error" type
                                           (string-to-utf8 (princ-to-string e)) url)))
                               (let ((status (or (pipe-status query) 200)))
+                                ;; (trickle(d<seconds>): the response comes
+                                ;; late, at most 2 s here)
+                                (let ((delay (pipe-delay query)))
+                                  (when (plusp delay) (sleep (min delay 2))))
                                 (values status (if (< status 300) "OK" "Status") response-headers
                                         (if (= status 204)
                                             (make-array 0 :element-type '(unsigned-byte 8))

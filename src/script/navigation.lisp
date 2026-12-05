@@ -20,8 +20,9 @@
   (:import-from :clairn/script/events #:dispatch-event #:event #:event-canceled #:event-dispatching
                 #:event-target-data #:event-trusted)
   (:import-from :clairn/script/node #:invalidate #:resolve-url)
-  (:import-from :clairn/script/element #:scroll-viewport)
-  (:import-from :clairn/script/context #:current-url-string #:navigate-to
+  (:import-from :clairn/script/element #:queue-task #:scroll-viewport)
+  (:import-from :clairn/script/context #:allowed-to-navigate-p #:current-url-string #:navigate-to
+                #:sandboxed-p #:top-window
                 #:navigation-origin-changed #:window-origin #:window-origin-key)
   (:import-from :clairn/script/origin #:current-url)
   (:import-from :clairn/script/window #:*navigation-api-state* #:defnative #:navigation-commit
@@ -37,7 +38,7 @@
   (:import-from :clairn/platform)
   (:import-from :clairn/url)
   (:import-from :clairn/css)
-  (:export #:make-nav-history #:navigation-prune-forward #:navigation-restored
+  (:export #:make-nav-history #:navigation-frame-pruned #:navigation-prune-forward #:navigation-restored
            #:navigation-scroll-restorer #:window-nav-history))
 (in-package :clairn/script/navigation)
 
@@ -389,11 +390,34 @@ the navigate event (it cannot be canceled nor intercepted)."
                 (list (and old (equal (nav-entry-origin old) (window-origin-key window)) old)
                       target :traverse)))))))
 
-(defun navigation-prune-forward (history)
-  "The entries after the current one of HISTORY are gone (a frame added one)."
+(defun navigation-prune-forward (history &optional window)
+  "The entries after the current one of HISTORY are gone (a frame added one).
+WINDOW: the window that shows HISTORY, where dispose fires at the entries
+that it knows, from a task."
   (when (and history (<= 0 (nav-history-index history)))
-    (setf (fill-pointer (nav-history-entries history))
-          (min (length (nav-history-entries history)) (1+ (nav-history-index history))))))
+    (let* ((v (nav-history-entries history))
+           (end (min (length v) (1+ (nav-history-index history))))
+           (gone (coerce (subseq v end) 'list)))
+      (setf (fill-pointer v) end)
+      (when (and gone window (not (window-closed window)))
+        (queue-task
+         (lambda ()
+           (unless (window-closed window)
+             (let ((ids (loop for e in gone
+                              when (nav-by-id window (nav-entry-id e))
+                                collect (js-string (nav-entry-id e)))))
+               (when ids
+                 (with-window (window)
+                   (handler-case (call-helper "navDispose" (js-list ids))
+                     (js-condition (c) (report-js-condition c))))))))
+         window)))))
+
+(defun navigation-frame-pruned (element)
+  "The joint session history lost the entries after the current one of the
+navigable of the iframe ELEMENT (another navigable pushed one)."
+  (let ((window (getf (node-plist element) :content-window)))
+    (when (and window (not (window-closed window)))
+      (navigation-prune-forward (wdata :nav-history window) window))))
 
 (defun navigation-reload (window)
   "location.reload() and history.go(0) of WINDOW."
@@ -486,9 +510,9 @@ the navigate event (it cannot be canceled nor intercepted)."
     :undefined))
 
 (defnative "navTraverse" ((key :str))
-  ;; navigation.traverseTo(): to the nearest entry with KEY
-  (nav-traverse-to-key key)
-  :undefined)
+  ;; navigation.traverseTo(): to the nearest entry with KEY; "forbidden"
+  ;; when sandboxing does not allow it
+  (if (eq (nav-traverse-to-key key) :forbidden) (js-string "forbidden") :undefined))
 
 (defnative "navStopLoad" ()
   ;; window.stop(): the navigation to another document that the browser
@@ -516,9 +540,23 @@ the navigate event (it cannot be canceled nor intercepted)."
                        finally (return best))))
     (when target
       (when again (setf (wdata :nav-traverse-again window) (aref v target)))
-      (let ((go-to (host-history-go-to (window-host window))))
-        (unless (and go-to (funcall go-to (aref v target)))
-          (funcall (host-history-go (window-host window)) (- target i)))))))
+      (let* ((go-to (host-history-go-to (window-host window)))
+             (done (and go-to (funcall go-to (aref v target) (traversal-allowed window)))))
+        (cond ((eq done :forbidden) :forbidden)
+              (done t)
+              (t (funcall (host-history-go (window-host window)) (- target i)) t))))))
+
+(defun traversal-allowed (window)
+  "For a traversal that WINDOW asks for, NIL when its document is not
+sandboxed; else a function that tells whether WINDOW is allowed by
+sandboxing to navigate a navigable that the traversal changes (an iframe
+element, or :top) (HTML, perform a navigation API traversal)."
+  (when (sandboxed-p :navigation window)
+    (lambda (navigable)
+      (let ((target (if (eq navigable :top)
+                        (top-window window)
+                        (getf (node-plist navigable) :content-window))))
+        (or (null target) (allowed-to-navigate-p window target))))))
 
 (defnative "navUpdate" ((url :str) (type :str) classic has-state state)
   ;; the scripts intercepted a navigation: it is done within the document

@@ -5944,7 +5944,9 @@
       else t.finishedValue = true;
     };
     const rejectFinished = (t, error) => {
-      t.committed.reject(error);
+      // (one that committed while currententrychange is dispatched)
+      if (t.committing) { t.committing = false; t.committed.resolve(t.entry); }
+      else t.committed.reject(error);
       t.finished.reject(error);
       cleanUp(t);
     };
@@ -5981,7 +5983,10 @@
       const error = new DOMException("Navigation was aborted", "AbortError");
       pending.controller.abort(error);
       fireNavError(nav, error, true);
-      if (pending.tracker) rejectFinished(pending.tracker, error);
+      // (as Chrome, the promises of the method are rejected later, from a
+      // task: the navigation is stopped away from the document)
+      const tracker = pending.tracker;
+      if (tracker) $host.queueTask(() => rejectFinished(tracker, error));
     };
     const disabled = () => $host.navCurrent() === null;
 
@@ -6102,7 +6107,12 @@
       const tracker = makeTracker(info, undefined);
       tracker.key = key;
       traverseTrackers.set(key, tracker);
-      $host.navTraverse(key);
+      if ($host.navTraverse(key) === "forbidden") {
+        // (HTML: a navigable that the traversal changes is one that this
+        // document is not allowed by sandboxing to navigate)
+        traverseTrackers.delete(key);
+        rejectFinished(tracker, new DOMException("Failed to execute 'traverseTo' on 'Navigation': Navigation is not allowed", "SecurityError"));
+      }
       return trackerResult(tracker);
     };
     handlers(Navigation, ["navigate", "navigatesuccess", "navigateerror", "currententrychange"]);
@@ -6124,6 +6134,7 @@
       const nav = theNav();
       // (HTML, the inner navigate event firing algorithm; a listener of
       // navigateerror may start another, which is aborted in turn)
+      const loading = crossDocument !== null;
       for (let i = 0; i < 100 && (ongoingEvent || crossDocument); i++) {
         abortOngoing(nav);
         abortCrossDocument(nav);
@@ -6264,8 +6275,16 @@
           cleanUp(tracker);
           if (ongoingTracker === tracker) ongoingTracker = null;
         }
-        if (!intercepted && download === null) crossDocument = { controller, tracker };
+        // (a 204 or 205 response, or one to save as a file, ends it
+        // later without a document: nothing more happens then)
+        if (!intercepted) crossDocument = { controller, tracker };
+        // (HTML: a download that a link asked for ends the navigation, which
+        // was aborted)
+        if (!intercepted && download !== null) abortCrossDocument(nav);
       }
+      // (a navigation that the scripts took over stops the load of the
+      // one it aborted: that document does not come)
+      if (loading && intercepted) $host.navStopLoad();
       if (!sameDocumentEnd) { ongoingEvent = null; ongoingController = null; }
       return intercepted ? "intercept" : "continue";
     };
@@ -6288,18 +6307,49 @@
       if (upcoming) rejectFinished(upcoming, error);
       for (const t of [...traverseTrackers.values()]) rejectFinished(t, error);
     };
+    // dispose, once, at the entries with the ids DISPOSED that went
+    const disposedIds = new Set();
+    const disposeEntries = (disposed) => {
+      for (const id of disposed) {
+        const e = entryObjects.get(id);
+        if (e && !disposedIds.has(id)) {
+          disposedIds.add(id);
+          $host.navDispatch(e, new Event("dispose"));
+        }
+      }
+      // (a traversal whose entry went is aborted: before its navigate event)
+      if (disposed.length > 0 && traverseTrackers.size > 0) {
+        const keys = new Set(theNav().entries().map((e) => e.key));
+        for (const [key, t] of [...traverseTrackers]) {
+          if (!keys.has(key)) {
+            traverseTrackers.delete(key);
+            rejectFinished(t, new DOMException("Navigation was aborted", "AbortError"));
+          }
+        }
+      }
+    };
+    // entries that a navigation elsewhere removed (a frame's push)
+    helpers.navDispose = disposeEntries;
+    // the document came back from the back/forward cache: the entries that
+    // it knew and that went meanwhile
+    helpers.navDisposeGone = () => {
+      const live = new Set(theNav().entries().map((e) => e.id));
+      disposeEntries([...entryObjects.keys()].filter((id) => !live.has(id)));
+    };
     // the current entry changed within the document: the promise of the
     // method, currententrychange, then dispose for the entries that went
     helpers.navCommitted = (type, fromId, disposed) => {
       const nav = theNav();
       const current = nav.currentEntry;
-      if (ongoingTracker && current) committedTo(ongoingTracker, current);
+      // (as Chrome, the committed promise is resolved after
+      // currententrychange: its listeners do not see it settle before the
+      // handlers start)
+      const tracker = ongoingTracker;
       const from = entryFor(fromId);
+      if (tracker && current) { tracker.entry = current; tracker.committing = true; }
       if (from) $host.navDispatch(nav, new NavigationCurrentEntryChangeEvent("currententrychange", { navigationType: type, from }));
-      for (const id of disposed) {
-        const e = entryObjects.get(id);
-        if (e) $host.navDispatch(e, new Event("dispose"));
-      }
+      if (tracker && tracker.committing) { tracker.committing = false; committedTo(tracker, current); }
+      disposeEntries(disposed);
       if (ongoingEvent) {
         const st = eventStates.get(ongoingEvent);
         if (st && st.run) { const run = st.run; st.run = null; run(); }

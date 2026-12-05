@@ -13,6 +13,7 @@
   (:import-from :clairn/script)
   (:import-from :clairn/script/context)
   (:import-from :clairn/script/origin)
+  (:import-from :clairn/script/loader)
   (:import-from :clairn/script/window)
   (:import-from :clairn/url)
   (:import-from :clairn/util))
@@ -994,3 +995,16 @@ test window for the URL and pushes it on the list in the cons OPENED."
          (w (clairn/script:make-window document)))
     (clairn/script:apply-document-policies w '(("origin-agent-cluster" . "?1")))
     (is-equal "false" (js w "originAgentCluster"))))
+
+(deftest meta-refresh-content-is-parsed
+  ;; the seconds and the URL of <meta http-equiv=refresh content=...>
+  (flet ((parse (content)
+           (multiple-value-list (clairn/script/loader::parse-refresh content))))
+    (is-equal '(0 nil) (parse "0"))
+    (is-equal '(5 nil) (parse " 5.5 "))
+    (is-equal '(3 "a.html") (parse "3; url=a.html"))
+    (is-equal '(3 "a b.html") (parse "3, URL = 'a b.html' x"))
+    (is-equal '(1 "b.html") (parse "1;b.html"))
+    (is-equal '(0 "c.html") (parse ".5;url=c.html"))
+    (is-equal '(nil) (parse "x; url=a.html"))
+    (is-equal '(nil) (parse "3 a.html"))))

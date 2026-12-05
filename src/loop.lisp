@@ -170,13 +170,16 @@ STRONG: of the timers that are not weak."
       (plusp (in-flight loop))
       (some #'event-loop-tasks *background-loops*)))
 
-(defun run-until-idle (loop &key (max-ms 5000) (ignore-timers-after 1000))
+(defun run-until-idle (loop &key (max-ms 5000) (ignore-timers-after 1000) until)
   "Drive LOOP without a window until it has nothing left to do, for at
 most MAX-MS.  Timers due later than IGNORE-TIMERS-AFTER ms from now (and
-repeating ones, after that time), and weak ones, do not keep it running."
+repeating ones, after that time), and weak ones, do not keep it running.
+UNTIL: a function; once it returns true (after the tasks that were ready
+ran) the loop stops."
   (let ((start (now)))
     (loop
       (run-ready loop)
+      (when (and until (funcall until)) (return))
       (let ((elapsed (- (now) start))
              (delay (next-delay loop t))
              (waiting (plusp (in-flight loop))))
@@ -188,14 +191,16 @@ repeating ones, after that time), and weak ones, do not keep it running."
               (t (return)))))
     loop))
 
-(defun run-for (loop ms)
+(defun run-for (loop ms &key until)
   "Drive LOOP without a window for MS ms: what is ready runs, and the
 timers that become due within that time (however far ahead they are).
 Returns earlier when nothing more would happen in that time: no timer is
-due before its end and no asynchronous work is in flight."
+due before its end and no asynchronous work is in flight; or once the
+function UNTIL returns true."
   (let ((end (+ (now) ms)))
     (loop
       (run-ready loop)
+      (when (and until (funcall until)) (return))
       (let ((left (- end (now)))
             (delay (next-delay loop))
             (waiting (plusp (in-flight loop))))

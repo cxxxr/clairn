@@ -364,7 +364,10 @@ link or form that navigates: *NAVIGATION-SOURCE*."
          ;; (HTML: a form of a document that has not completely loaded
          ;; replaces the entry)
          (replace (or replace (and (getf from :form) (not (wdata :scripts-off window))
-                                   (not (wdata :load-event-finished window)))))
+                                   (case (getf from :loaded)
+                                     (:yes nil)
+                                     (:no t)
+                                     (t (not (wdata :load-event-finished window)))))))
          ;; (relative to the document of the script that asked: a parent
          ;; that navigates its frame names a URL of its own)
          (resolved (resolve-url string (window-document (or *entry-window* *calling-window* window))))
@@ -413,6 +416,12 @@ link or form that navigates: *NAVIGATION-SOURCE*."
                             :fields (list "oldURL" (js-string old)
                                           "newURL" (js-string resolved)))))))))
       (t
+       ;; (HTML navigate: history handling "auto" to the URL of the
+       ;; document, without a body, replaces; navigation.navigate() says
+       ;; itself)
+       (when (and (null request) (eq *navigation-api-state* :none)
+                  (string= resolved (current-url-string)))
+         (setf replace t))
        (when (eq (apply #'navigation-fire-for window
 (if replace :replace :push)
                         resolved event-keys)
@@ -1287,12 +1296,19 @@ of DOCUMENT (APPLY-DOCUMENT-POLICIES)."
           (lambda (url &rest keys &key download replace reload method body content-type
                    &allow-other-keys)
             (unless (window-closed parent)
-              (if download
+              (cond
+                ((null url)
+                 ;; (window.stop(), or a navigation that the scripts took
+                 ;; over: the document that the frame loads does not come)
+                 (incf (getf (node-plist element) :frame-generation 0))
+                 (with-window (parent) (frame-stopped-delaying-load element)))
+                (download
                   ;; (a link with the download attribute: as Chrome, the
                   ;; browser saves the file and the frame stays; the
                   ;; frame's document is the referrer)
                   (apply (host-navigate (window-host parent)) url
-                         :referrer (document-url document) keys)
+                         :referrer (document-url document) keys))
+                (t
                   (let ((posted (getf (node-plist element) :frame-request)))
                     (with-window (parent)
                       (load-frame-url
@@ -1305,7 +1321,7 @@ of DOCUMENT (APPLY-DOCUMENT-POLICIES)."
                                     :content-type (cdr (assoc "Content-Type" (fourth posted)
                                                               :test #'string=))
                                     :reload t))
-                             (reload (list :reload t)))))))))
+                             (reload (list :reload t))))))))))
           (host-history-push host) (lambda (url replace state)
                                      (let ((window (getf (node-plist element) :content-window)))
                                        (when (and window (eq (window-host window) host))
@@ -1313,10 +1329,10 @@ of DOCUMENT (APPLY-DOCUMENT-POLICIES)."
           (host-history-go host) (lambda (delta)
                                    (unless (window-closed parent)
                                      (funcall (host-history-go (window-host parent)) delta)))
-          (host-history-go-to host) (lambda (nav)
+          (host-history-go-to host) (lambda (nav &optional allowed)
                                       (let ((go-to (host-history-go-to (window-host parent))))
                                         (and go-to (not (window-closed parent))
-                                             (funcall go-to nav))))
+                                             (funcall go-to nav allowed))))
           (host-frame-history host) (lambda (&rest arguments)
                                       (unless (window-closed parent)
                                         (apply (host-frame-history (window-host parent))
@@ -1971,6 +1987,14 @@ document, with its state.  Nothing when the frame is gone."
          (parent (and window (wdata :parent-window window))))
     (when (and window parent (not (window-closed parent)) (not (window-closed window)))
       (cond ((eq key (getf (node-plist element) :frame-key))
+             ;; (a traversal to another document that is still loading
+             ;; goes nowhere: back() then forward())
+             (let ((traversal (getf (node-plist element) :frame-traversal)))
+               (when (and traversal (= (third traversal)
+                                       (getf (node-plist element) :frame-generation 0)))
+                 (remf (node-plist element) :frame-traversal)
+                 (incf (getf (node-plist element) :frame-generation 0))
+                 (with-window (parent) (frame-stopped-delaying-load element))))
              (let ((old (wdata :frame-entry window)))
                (setf (wdata :frame-entry window) (list url state nav))
                (unless (notify-popstate window url state nav)
@@ -2109,41 +2133,59 @@ persisted), then unload, on WINDOW, then on the windows of its frames."
                      (js-condition (c) (report-js-condition c))))
                  (setf windows (append (connected-frames w) windows)))))))
 
+(defun window-and-frames (window)
+  "WINDOW, then the windows of its frames and theirs, in tree order."
+  (let ((result '()) (windows (list window)))
+    (loop while windows
+          do (let ((w (pop windows)))
+               (unless (window-closed w)
+                 (push w result)
+                 (setf windows (append (connected-frames w) windows)))))
+    (nreverse result)))
+
 (defun freeze-window (window)
   "The page of WINDOW is left and kept in the back/forward cache.  As
-HTML: pagehide (persisted), then freeze on the document; then its tasks,
-timers and the work that finishes wait until THAW-WINDOW."
-  (note-referrer-policy-on-leave window)
-  (setf (wdata :unload-counter window) (1+ (or (wdata :unload-counter window) 0)))
-  (unwind-protect
-       (with-window (window)
-         (handler-case
-             (let ((*termination-nesting* (1+ *termination-nesting*)))
-               (fire-event window "pagehide" :iface "PageTransitionEvent"
-                                             :fields (list "persisted" t)
-                                             :legacy-target (window-document window))
-               (when (window-document window)
-                 (fire-event (window-document window) "freeze"))
-               (call-helper "navLeft")
-               (microtask-checkpoint window))
-           (js-condition (c) (report-js-condition c))))
-    (setf (wdata :unload-counter window) (1- (wdata :unload-counter window))))
+HTML: pagehide (persisted), then freeze on the document, on WINDOW, then
+on the windows of its frames; then its tasks, timers and the work that
+finishes wait until THAW-WINDOW."
+  (dolist (w (window-and-frames window))
+    (note-referrer-policy-on-leave w)
+    (setf (wdata :unload-counter w) (1+ (or (wdata :unload-counter w) 0)))
+    (unwind-protect
+         (with-window (w)
+           (handler-case
+               (let ((*termination-nesting* (1+ *termination-nesting*)))
+                 (fire-event w "pagehide" :iface "PageTransitionEvent"
+                                          :fields (list "persisted" t)
+                                          :legacy-target (window-document w))
+                 (when (window-document w)
+                   (fire-event (window-document w) "freeze"))
+                 (call-helper "navLeft")
+                 (microtask-checkpoint w))
+             (js-condition (c) (report-js-condition c))))
+      (setf (wdata :unload-counter w) (1- (wdata :unload-counter w)))))
   (setf (clairn/loop:event-loop-frozen (window-loop window)) t))
 
 (defun thaw-window (window)
   "The page of WINDOW comes back from the back/forward cache: resume on
-the document, then pageshow (persisted); then what waited runs."
+the document, then pageshow (persisted), on WINDOW, then on the windows of
+its frames; then what waited runs."
   (setf (clairn/loop:event-loop-frozen (window-loop window)) nil)
-  (with-window (window)
-    (handler-case
-        (progn
-          (when (window-document window)
-            (fire-event (window-document window) "resume"))
-          (fire-event window "pageshow" :iface "PageTransitionEvent"
-                                        :fields (list "persisted" t)
-                                        :legacy-target (window-document window))
-          (microtask-checkpoint window))
-      (js-condition (c) (report-js-condition c))))
+  (dolist (w (window-and-frames window))
+    (with-window (w)
+      (handler-case
+          (progn
+            (when (window-document w)
+              (fire-event (window-document w) "resume"))
+            (fire-event w "pageshow" :iface "PageTransitionEvent"
+                                     :fields (list "persisted" t)
+                                     :legacy-target (window-document w))
+            (microtask-checkpoint w)
+            ;; (Navigation API: the entries that went while it was away)
+            (when (wdata :nav-history w)
+              (call-helper "navDisposeGone")
+              (microtask-checkpoint w)))
+        (js-condition (c) (report-js-condition c)))))
   (clairn/platform:schedule-tick 0))
 
 (defun install-realm-hooks (window)
