@@ -370,7 +370,8 @@ link or form that navigates: *NAVIGATION-SOURCE*."
                                      (t (not (wdata :load-event-finished window)))))))
          ;; (relative to the document of the script that asked: a parent
          ;; that navigates its frame names a URL of its own)
-         (resolved (resolve-url string (window-document (or *entry-window* *calling-window* window))))
+         (source (or *entry-window* *calling-window* window))
+         (resolved (resolve-url string (window-document source)))
          (url (and resolved (clairn/url:parse-url resolved))))
     (cond
       ((null url) nil)
@@ -428,7 +429,11 @@ link or form that navigates: *NAVIGATION-SOURCE*."
                  :continue)
          (fire-beforeunload window)
          (navigation-pending-state window)
-         (apply (host-navigate (window-host window)) resolved :replace replace request))))))
+         ;; (HTML: the referrer is the URL of the document that navigates,
+         ;; as it is now: after its pushState)
+         (apply (host-navigate (window-host window)) resolved :replace replace
+                :referrer (document-url (window-document source))
+                request))))))
 
 (defun fire-beforeunload (window)
   "HTML, checking if unloading is canceled: beforeunload on WINDOW, then on
@@ -1294,6 +1299,7 @@ of DOCUMENT (APPLY-DOCUMENT-POLICIES)."
     ;; keeps (HOST-FRAME-HISTORY); it has no title of its own
     (setf (host-navigate host)
           (lambda (url &rest keys &key download replace reload method body content-type
+                                      referrer
                    &allow-other-keys)
             (unless (window-closed parent)
               (cond
@@ -1313,15 +1319,18 @@ of DOCUMENT (APPLY-DOCUMENT-POLICIES)."
                     (with-window (parent)
                       (load-frame-url
                        element url nil (if replace :replace :push)
-                       (cond (method (list :method method :body body
-                                           :content-type content-type))
-                             ;; (the reload of a form submission sends it again)
-                             ((and reload posted (string= (first posted) url))
-                              (list :method (second posted) :body (third posted)
-                                    :content-type (cdr (assoc "Content-Type" (fourth posted)
-                                                              :test #'string=))
-                                    :reload t))
-                             (reload (list :reload t))))))))))
+                       (append
+                        (cond (method (list :method method :body body
+                                            :content-type content-type))
+                              ;; (the reload of a form submission sends it again)
+                              ((and reload posted (string= (first posted) url))
+                               (list :method (second posted) :body (third posted)
+                                     :content-type (cdr (assoc "Content-Type" (fourth posted)
+                                                               :test #'string=))
+                                     :reload t))
+                              (reload (list :reload t)))
+                        ;; (the document that navigates is the referrer)
+                        (and referrer (list :referrer referrer))))))))))
           (host-history-push host) (lambda (url replace state)
                                      (let ((window (getf (node-plist element) :content-window)))
                                        (when (and window (eq (window-host window) host))
@@ -1582,7 +1591,10 @@ response (its Content-Security-Policy sandbox, Origin-Agent-Cluster)."
          (old-key (getf (node-plist element) :frame-key))
          (old-nav (and old (window-nav-entry old)))
          (document (make-document :url url :content-type (or content-type "text/html")))
+         (referrer (shiftf (getf (node-plist element) :frame-referrer) nil))
          (window (progn
+                   (when referrer
+                     (setf (getf (node-plist document) :referrer) referrer))
                    ;; (a JSON document is in no-quirks mode, as Chrome's; so is
                    ;; an iframe srcdoc document, whatever its doctype)
                    (when (or content-type
@@ -1785,6 +1797,9 @@ redirect mode of a navigation is manual): the service worker of its URL
 answers it, and the reserved client goes when the origin changes."
   (let ((url (handler-case (clairn/url:parse-url url-string) (error () nil)))
         (fetch (host-fetch (window-host parent)))
+        ;; (HTML: the document that started the navigation; the parent,
+        ;; whose src it is, unless a document asked: REQUEST's :referrer)
+        (referrer (or (getf request :referrer) (document-url (window-document parent))))
         (manual (service-workers-registered-p))
         (controller (service-worker-for-navigation url-string)))
     (fetch-through-service-worker
@@ -1794,7 +1809,7 @@ answers it, and the reserved client goes when the origin changes."
      ;; the top level, and forbidden without a Referer)
      (lambda () (funcall fetch url-string :cache (and (not manual) (string= method "GET"))
                                           :headers headers :method method :body body
-                                          :referrer (document-url (window-document parent))
+                                          :referrer referrer
                                           :destination :iframe
                                           :redirect (if manual :manual :follow)))
      (lambda (&optional status reason response-headers response-body final &rest more)
@@ -1835,6 +1850,9 @@ answers it, and the reserved client goes when the origin changes."
                     (:document
                      (let ((*navigation-controller* controller)
                            (*navigation-client-id* client-id))
+                       ;; (document.referrer: the Referer the request sent)
+                       (setf (getf (node-plist element) :frame-referrer)
+                             (clairn/net:request-referrer referrer (or final url-string)))
                        (load-frame-document
                         element html
                         (or (handler-case (clairn/url:parse-url

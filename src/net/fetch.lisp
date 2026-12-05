@@ -147,9 +147,10 @@ about: or blob: is of its creator's site."
 
 (defun potentially-trustworthy-url-p (url)
   (or (secure-scheme-url-p url)
-      (let ((host (url-host url)))
-        (or (string= host "localhost") (string-suffix-p ".localhost" host)
-            (string= host "127.0.0.1") (string= host "[::1]")))))
+      (let ((host (url-host url)))   ; (none for data: and the like)
+        (and host
+             (or (string= host "localhost") (string-suffix-p ".localhost" host)
+                 (string= host "127.0.0.1") (string= host "[::1]"))))))
 
 (defun default-cookie-path (url)
   (let* ((path (url-path-string url))

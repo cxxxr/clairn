@@ -653,8 +653,8 @@ var c = make('about:blank', 'c'); c.contentWindow.location.href = \"javascript:'
   (let* ((document (clairn/dom:make-document :url (clairn/url:parse-url "https://example.com/a/")))
          (requests '())
          (host (clairn/script:make-host
-                :navigate (lambda (url &key replace method body content-type)
-                            (declare (ignore replace))
+                :navigate (lambda (url &key replace method body content-type referrer)
+                            (declare (ignore replace referrer))
                             (push (list url method
                                         (and content-type
                                              (subseq content-type 0 (position #\; content-type)))
@@ -692,8 +692,8 @@ var c = make('about:blank', 'c'); c.contentWindow.location.href = \"javascript:'
   (let* ((document (clairn/dom:make-document :url (clairn/url:parse-url "https://example.com/a/")))
          (requests '())
          (host (clairn/script:make-host
-                :navigate (lambda (url &key replace method body content-type)
-                            (declare (ignore replace))
+                :navigate (lambda (url &key replace method body content-type referrer)
+                            (declare (ignore replace referrer))
                             (push (list url method
                                         (and content-type
                                              (subseq content-type 0 (position #\; content-type)))
