@@ -542,6 +542,29 @@
                   (request-referrer "file:///tmp/a.html" "https://example.com/y")))
   (is-equal "http://example.com/" (request-referrer "http://example.com/a" "https://example.com/b")))
 
+(deftest referer-under-each-policy
+  ;; to the same origin, to another, and from https to http
+  (flet ((referers (policy)
+           (list (request-referrer "https://example.com/a?q" "https://example.com/b" policy)
+                 (request-referrer "https://example.com/a?q" "https://other.org/b" policy)
+                 (request-referrer "https://example.com/a?q" "http://other.org/b" policy))))
+    (is-equal '(nil nil nil) (referers "no-referrer"))
+    (is-equal '("https://example.com/a?q" "https://example.com/a?q" "https://example.com/a?q")
+              (referers "unsafe-url"))
+    (is-equal '("https://example.com/" "https://example.com/" "https://example.com/")
+              (referers "origin"))
+    (is-equal '("https://example.com/a?q" nil nil) (referers "same-origin"))
+    (is-equal '("https://example.com/a?q" "https://example.com/" "https://example.com/")
+              (referers "origin-when-cross-origin"))
+    (is-equal '("https://example.com/" "https://example.com/" nil) (referers "strict-origin"))
+    (is-equal '("https://example.com/a?q" "https://example.com/a?q" nil)
+              (referers "no-referrer-when-downgrade")))
+  ;; a POST whose policy sends no Referer has the Origin null
+  (is-equal "null" (header-of "Origin" (request-headers "https://example.com/post"
+                                                        :method "POST"
+                                                        :referrer "https://example.com/page"
+                                                        :referrer-policy "no-referrer"))))
+
 (defun header-of (name headers)
   (cdr (assoc name headers :test #'string=)))
 
