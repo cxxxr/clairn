@@ -507,9 +507,19 @@ enumerable: true, configurable: true,
 def(\"URL\", URL);
 def(\"webkitURL\", URL);
 const encoder = new G.TextEncoder();
+const isKind = (o, C) => {
+if (o instanceof C) return true;
+if (o === null || (typeof o !== \"object\" && typeof o !== \"function\")) return false;
+for (let p = Object.getPrototypeOf(o); p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+const c = Object.getOwnPropertyDescriptor(p, \"constructor\");
+if (c && typeof c.value === \"function\" && c.value.name === C.name) return true;
+}
+return false;
+};
+const isArrayBuffer = (o) => o instanceof ArrayBuffer || Object.prototype.toString.call(o) === \"[object ArrayBuffer]\";
 const toBytes = (part) => {
-if (part instanceof Blob) return part._bytes;
-if (part instanceof ArrayBuffer) return new Uint8Array(part);
+if (isKind(part, Blob)) return part._bytes;
+if (isArrayBuffer(part)) return new Uint8Array(part);
 if (ArrayBuffer.isView(part)) return new Uint8Array(part.buffer, part.byteOffset, part.byteLength);
 return encoder.encode(String(part));
 };
@@ -2022,7 +2032,7 @@ const chunks = [];
 let inLoop = false, again = false;
 const req = {
 chunk: (c) => {
-if (!(c instanceof Uint8Array)) { reject(new TypeError(\"Received non-Uint8Array chunk\")); readerCancel(reader, undefined); return; }
+if (!(c instanceof Uint8Array || Object.prototype.toString.call(c) === \"[object Uint8Array]\")) { reject(new TypeError(\"Received non-Uint8Array chunk\")); readerCancel(reader, undefined); return; }
 chunks.push(c);
 if (inLoop) again = true; else loop();
 },
@@ -2113,8 +2123,8 @@ def(\"Headers\", Headers);
 const extractBody = (body) => {
 if (body === null || body === undefined) return [null, null];
 if (typeof body === \"string\") return [body, \"text/plain;charset=UTF-8\"];
-if (body instanceof URLSearchParams) return [body.toString(), \"application/x-www-form-urlencoded;charset=UTF-8\"];
-if (body instanceof FormData) {
+if (isKind(body, URLSearchParams)) return [body.toString(), \"application/x-www-form-urlencoded;charset=UTF-8\"];
+if (isKind(body, FormData)) {
 const boundary = \"----ClairnFormBoundary\" + Math.random().toString(36).slice(2);
 const parts = [];
 const crlf = (s) => s.replace(/\\r\\n|\\r|\\n/g, \"\\r\\n\");
@@ -2127,9 +2137,9 @@ else { parts.push(\"--\" + boundary + '\\r\\nContent-Disposition: form-data; nam
 parts.push(\"--\" + boundary + \"--\\r\\n\");
 return [new Blob(parts)._bytes, \"multipart/form-data; boundary=\" + boundary];
 }
-if (body instanceof Blob) return [body._bytes, body.type || null];
-if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return [toBytes(body), null];
-if (body instanceof ReadableStream) return [null, null];
+if (isKind(body, Blob)) return [body._bytes, body.type || null];
+if (isArrayBuffer(body) || ArrayBuffer.isView(body)) return [toBytes(body), null];
+if (isKind(body, ReadableStream)) return [null, null];
 return [String(body), \"text/plain;charset=UTF-8\"];
 };
 const bodyMixin = (C) => {
@@ -2174,7 +2184,15 @@ const from = input instanceof Request || (input !== null && typeof input === \"o
 this.url = from ? from.url : $host.resolveURL(String(input));
 if (this.url === null) throw new TypeError(\"Failed to parse URL from \" + input);
 if (!from && /^[a-z][a-z0-9+.-]*:\\/\\/[^\\/?#]*@/i.test(this.url)) throw new TypeError(\"Failed to construct 'Request': Request cannot be constructed from a URL that includes credentials: \" + input);
-this.method = String(init.method || (from ? from.method : \"GET\")).toUpperCase();
+if (init.method !== undefined) {
+const m = String(init.method), up = m.toUpperCase();
+if (!/^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$/.test(m)) throw new TypeError(\"Failed to construct 'Request': '\" + m + \"' is not a valid HTTP method.\");
+if (up === \"CONNECT\" || up === \"TRACE\" || up === \"TRACK\") throw new TypeError(\"Failed to construct 'Request': '\" + m + \"' HTTP method is unsupported.\");
+this.method = [\"DELETE\", \"GET\", \"HEAD\", \"OPTIONS\", \"POST\", \"PUT\"].includes(up) ? up : m;
+} else this.method = from ? from.method : \"GET\";
+if ((this.method === \"GET\" || this.method === \"HEAD\")
+&& ((init.body !== undefined && init.body !== null) || (from && (from._bytes != null || from._stream))))
+throw new TypeError(\"Failed to construct 'Request': Request with GET/HEAD method cannot have body.\");
 this.headers = new Headers(init.headers || (from ? from.headers : undefined));
 this.credentials = init.credentials || (from ? from.credentials : \"same-origin\");
 this.mode = init.mode || (from ? from.mode : \"cors\");
@@ -2204,7 +2222,7 @@ this._origin = kept ? from._origin : undefined;
 this._dest = kept ? from._dest : undefined;
 this._bytes = null; this._stream = null; this._used = false;
 if (init.body !== undefined && init.body !== null) {
-if (init.body instanceof ReadableStream) {
+if (isKind(init.body, ReadableStream)) {
 if (init.body.locked || init.body._disturbed) throw new TypeError(\"Failed to construct 'Request': The body stream is locked or disturbed\");
 this._stream = init.body;
 } else {
@@ -3043,7 +3061,7 @@ class WorkerGlobalScope extends EventTarget {
 constructor() { throw new TypeError(\"Illegal constructor\"); }
 }
 def(\"WorkerGlobalScope\", WorkerGlobalScope);
-delete navigator.serviceWorker;
+if (kind === \"service\") delete navigator.serviceWorker;
 if (kind === \"service\") {
 class ServiceWorkerGlobalScope extends WorkerGlobalScope {}
 handlers(ServiceWorkerGlobalScope, [\"install\", \"activate\", \"fetch\", \"push\", \"sync\", \"notificationclick\", \"notificationclose\"]);
@@ -3073,8 +3091,8 @@ get source() { return this._source; }
 get ports() { return this._ports; }
 }
 def(\"ExtendableMessageEvent\", ExtendableMessageEvent);
-helpers.serviceWorkerMessageEvent = (data, ports, info, origin) => {
-const event = new ExtendableMessageEvent(\"message\", { data, ports, origin, source: makeClient(info) });
+helpers.serviceWorkerMessageEvent = (data, ports, info, origin, fromWorker) => {
+const event = new ExtendableMessageEvent(\"message\", { data, ports, origin, source: fromWorker ? swObject(info) : makeClient(info) });
 $host.serviceWorkerBusy(1);
 const finished = () => $host.serviceWorkerBusy(-1);
 extend(event).then(finished, finished);
@@ -3177,11 +3195,17 @@ respond([r.status, r.statusText, r.headers._list, new Uint8Array(buffer), r.url,
 }, fail);
 }).catch(noop);
 };
-const registration = { scope, installing: null, waiting: null, active: null, updateViaCache: \"imports\",
-navigationPreload: new NavigationPreloadManager(preloadToken, scope),
-update: () => Promise.resolve(registration), unregister: () => Promise.resolve(false),
-showNotification: () => Promise.reject(new TypeError(\"No notification permission has been granted for this origin.\")),
-getNotifications: () => Promise.resolve([]), addEventListener: noop, removeEventListener: noop };
+const registration = swRegistration(scope);
+const selfInfo = $host.serviceWorkerSelf();
+const serviceWorker = selfInfo ? swObject([selfInfo[0], selfInfo[1], \"parsed\"]) : null;
+if (serviceWorker) serviceWorker._fresh = false;
+const swRank = [\"parsed\", \"installing\", \"installed\", \"activating\", \"activated\", \"redundant\"];
+const stale = (info) => info && swObjects.has(info[0]) && swRank.indexOf(swObjects.get(info[0])._state) > swRank.indexOf(info[2]);
+const now = $host.serviceWorkerWatch(scope, (kind, a, b, c, mode) => {
+if (kind === \"update\" && (stale(a) || stale(b) || stale(c))) return;
+registration._onState(kind, a, b, c, mode);
+});
+if (now) swStateChanged(registration, \"update\", now[0], now[1], now[2], now[3]);
 const clientToken = {};
 class Client {
 constructor(token) { if (token !== clientToken) illegal(); }
@@ -3266,10 +3290,21 @@ const clients = new Clients(clientToken);
 const skipWaiting = () => { $host.serviceWorkerSkipWaiting(); return Promise.resolve(); };
 for (const [name, value] of [[\"registration\", registration], [\"clients\", clients], [\"skipWaiting\", skipWaiting]])
 Object.defineProperty(G, name, { value, writable: true, configurable: true, enumerable: true });
-helpers.serviceWorkerInstall = () => {
+Object.defineProperty(ServiceWorkerGlobalScope.prototype, \"serviceWorker\", { get() { return serviceWorker; }, configurable: true, enumerable: true });
+const showVersions = (snap) => {
+if (!snap) return;
+if (serviceWorker && serviceWorker._state === \"parsed\") { serviceWorker._state = \"installing\"; serviceWorker._fresh = true; }
+const info = (sw) => sw ? [sw._id, sw._url, sw._state] : null;
+if (serviceWorker && serviceWorker._state === \"installing\" && snap[2] && snap[2][0] === serviceWorker._id)
+swStateChanged(registration, \"update\", null, [serviceWorker._id, serviceWorker._url, \"installed\"], info(registration.active), snap[3]);
+swStateChanged(registration, \"update\", ...snap);
+};
+helpers.serviceWorkerInstall = (snap) => {
+showVersions(snap);
 extend(new ExtendableEvent(\"install\")).then(() => $host.serviceWorkerInstalled(true), () => $host.serviceWorkerInstalled(false));
 };
-helpers.serviceWorkerActivate = () => {
+helpers.serviceWorkerActivate = (snap) => {
+showVersions(snap);
 extend(new ExtendableEvent(\"activate\")).then(() => $host.serviceWorkerActivated(), () => $host.serviceWorkerActivated());
 };
 } else if (shared) {

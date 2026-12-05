@@ -140,7 +140,9 @@ clicks as the user does; a frame is clicked at the element itself)."
         ((string-suffix-p ".wasm" path) "application/wasm")
         (t "text/html")))
 
-(defvar *generated* nil "path -> text, for the wrappers of .window.js and .any.js tests")
+(defvar *generated* '()
+  "An alist path -> text: the wrappers of the .window.js or .any.js test
+that runs (its page, and the script of its worker).")
 
 (defun read-text (file)
   (clairn/encoding:decode (clairn/platform:read-file-octets file) "UTF-8"))
@@ -209,8 +211,8 @@ substituted."
                             *report-script*)))
                  ((string= path "resources/testdriver-vendor.js")
                   (text *testdriver-vendor*))
-                 ((and *generated* (string= path (car *generated*)))
-                  (text (cdr *generated*)))
+                 ((assoc path *generated* :test #'string=)
+                  (text (cdr (assoc path *generated* :test #'string=))))
                  ((string-suffix-p ".py" path)
                   ;; a Python handler of wptserve, written in Lisp (src/wpt.lisp)
                   (multiple-value-bind (status response-headers body)
@@ -295,20 +297,107 @@ checkout (testharness.js and the like)."
       ""
       (clairn/script:window-eval-string window "typeof __wpt === 'string' ? __wpt : ''")))
 
+(defparameter +any-globals+
+  '(("window" . ".any.js")
+    ("dedicatedworker" . ".any.worker.html")
+    ("dedicatedworker-module" . ".any.worker-module.html")
+    ("sharedworker" . ".any.sharedworker.html")
+    ("sharedworker-module" . ".any.sharedworker-module.html")
+    ("serviceworker" . ".any.serviceworker.html")
+    ("serviceworker-module" . ".any.serviceworker-module.html"))
+  "The globals that a .any.js test runs in, with the suffix of the file that
+runs it there (as wptserve's x.any.worker.html; the window one keeps the
+name of the test).")
+
+(defun any-globals (source)
+  "The globals (of +ANY-GLOBALS+) that the .any.js test SOURCE asks to run
+in with // META: global=, as wptserve reads it: window and dedicatedworker
+by default; worker is the three kinds of workers."
+  (let ((line (find-if (lambda (l) (string-prefix-p "// META: global=" l))
+                       (split-string source #\Newline))))
+    (if (null line)
+        (list "window" "dedicatedworker")
+        (remove-duplicates
+         (loop for name in (split-string (strip-ascii-whitespace
+                                          (subseq line (length "// META: global=")))
+                                         #\,)
+               for g = (strip-ascii-whitespace name)
+               append (if (string= g "worker")
+                          (list "dedicatedworker" "sharedworker" "serviceworker")
+                          (and (assoc g +any-globals+ :test #'string=) (list g))))
+         :test #'string= :from-end t))))
+
+(defun any-variant (path)
+  "When PATH (without its query) names a worker variant of a .any.js test,
+the test (x.any.js) and the global; otherwise nil."
+  (loop for (global . suffix) in (rest +any-globals+)
+        when (string-suffix-p suffix path)
+          return (values (concat (subseq path 0 (- (length path) (length suffix))) ".any.js")
+                         global)))
+
+(defun meta-scripts (source)
+  (loop for line in (split-string source #\Newline)
+        when (string-prefix-p "// META: script=" line)
+          collect (strip-ascii-whitespace (subseq line (length "// META: script=")))))
+
+(defun long-timeout-p (source)
+  (search (format nil "~%// META: timeout=long") (concat (string #\Newline) source)))
+
 (defun js-wrapper (path)
-  "The HTML that runs the .window.js / .any.js test at PATH."
+  "The HTML that runs the .window.js / .any.js test at PATH in a window."
   (let ((source (read-text (concat *root* path))))
     (with-output-to-string (out)
       (format out "<!doctype html><meta charset=utf-8>~%")
       ;; (as wptserve: the test is given the long timeout)
-      (when (search (format nil "~%// META: timeout=long") (concat (string #\Newline) source))
+      (when (long-timeout-p source)
         (format out "<meta name=timeout content=long>~%"))
+      (when (string-suffix-p ".any.js" path)
+        (format out "<script>self.GLOBAL = {isWindow: function () { return true; }, isWorker: function () { return false; }, isShadowRealm: function () { return false; }};</script>~%"))
       (format out "<script src=/resources/testharness.js></script>~%<script src=/resources/testharnessreport.js></script>~%")
-      (dolist (line (split-string source #\Newline))
-        (when (string-prefix-p "// META: script=" line)
-          (format out "<script src=\"~A\"></script>~%"
-                  (strip-ascii-whitespace (subseq line (length "// META: script="))))))
+      (dolist (script (meta-scripts source))
+        (format out "<script src=\"~A\"></script>~%" script))
       (format out "<div id=log></div>~%<script src=\"/~A\"></script>~%" path))))
+
+(defun any-worker-wrappers (test global page query)
+  "The page (PAGE, a worker variant of the .any.js TEST in GLOBAL) and the
+script of its worker, as wptserve writes them: an alist path -> text."
+  (let* ((source (read-text (concat *root* test)))
+         (module (string-suffix-p "-module" global))
+         (script (concat (subseq test 0 (- (length test) 3))
+                         (if module ".worker-module.js" ".worker.js")))
+         (src (format nil "/~A~@[~A~]" script query))
+         (options (if module ", {type: 'module'}" "")))
+    (list
+     (cons page
+           (with-output-to-string (out)
+             (format out "<!doctype html><meta charset=utf-8>~%")
+             (when (long-timeout-p source)
+               (format out "<meta name=timeout content=long>~%"))
+             (format out "<script src=/resources/testharness.js></script>~%<script src=/resources/testharnessreport.js></script>~%<div id=log></div>~%<script>~%")
+             (cond ((string-prefix-p "dedicatedworker" global)
+                    (format out "fetch_tests_from_worker(new Worker(~S~A));~%" src options))
+                   ((string-prefix-p "sharedworker" global)
+                    (format out "fetch_tests_from_worker(new SharedWorker(~S~A));~%" src options))
+                   (t
+                    (format out "(async function () {
+  const scope = 'does/not/exist';
+  let reg = await navigator.serviceWorker.getRegistration(scope);
+  if (reg) await reg.unregister();
+  reg = await navigator.serviceWorker.register(~S, {scope~A});
+  fetch_tests_from_worker(reg.installing);
+})();~%" src (if module ", type: 'module'" ""))))
+             (format out "</script>~%")))
+     (cons script
+           (with-output-to-string (out)
+             (format out "self.GLOBAL = {isWindow: function () { return false; }, isWorker: function () { return true; }, isShadowRealm: function () { return false; }};~%")
+             (flet ((load-script (url)
+                      (if module
+                          (format out "import ~S;~%" url)
+                          (format out "importScripts(~S);~%" url))))
+               (load-script "/resources/testharness.js")
+               (dolist (s (meta-scripts source)) (load-script s))
+               (load-script (concat "/" test)))
+             (format out "done();~%"))))))
 
 (defun run-file (path)
   "Run the test at PATH (relative to the root).  A list: the harness status
@@ -316,12 +405,18 @@ and (status name message) for each subtest; or (:error message)."
   (let* ((query (position #\? path))   ; FILE?QUERY runs FILE with that query
          (file (subseq path 0 query))
          (js (string-suffix-p ".js" file))
+         (any-global (nth-value 1 (any-variant file)))
          ;; x.window.js runs in x.window.html, as with wptserve
          (page (if js (concat (subseq file 0 (- (length file) 3)) ".html") file))
-         (*generated* (and js (cons page (js-wrapper file))))
-         (url (concat (origin (search ".https." file)) page
-                      (if query (subseq path query) "")))
-         (html (if js (cdr *generated*) (read-text (concat *root* file))))
+         (generated (cond (js (list (cons page (js-wrapper file))))
+                           (any-global
+                            (any-worker-wrappers (any-variant file) any-global page
+                                                 (and query (subseq path query))))))
+         ;; (a service worker needs a secure context)
+         (url (concat (origin (or (search ".https." file)
+                                  (and any-global (search "serviceworker" any-global))))
+                      page (if query (subseq path query) "")))
+         (html (if generated (cdr (first generated)) (read-text (concat *root* file))))
          ;; (WPT_CONSOLE=1: the console of the pages goes to stderr)
          (clairn/script:*console-to-stderr* (and (sb-ext:posix-getenv "WPT_CONSOLE") t))
          ;; (as WPT runs browsers: window.open needs no user activation)
@@ -347,6 +442,7 @@ and (status name message) for each subtest; or (:error message)."
                                collect k)
             do (remhash key cache)))
     (setf clairn/net:*http-transport* #'transport
+          *generated* generated
           *no-output* (and (or *long* (search "/resources/testdriver.js" html)) t))
     (unwind-protect
          (progn
@@ -414,20 +510,33 @@ alone when it has none or names its query."
                                         (end (position #\" text :start from)))
                                    (setf start (or end from))
                                    (subseq text from end))))))
-        (if found
-            (mapcar (lambda (query) (concat path query)) found)
-            (list path)))))
+        (let ((files (if (string-suffix-p ".any.js" path)
+                         ;; (a .any.js test runs in each of its globals)
+                         (loop with stem = (subseq path 0 (- (length path) (length ".any.js")))
+                               for global in (any-globals text)
+                               collect (concat stem (cdr (assoc global +any-globals+
+                                                                :test #'string=))))
+                         (list path))))
+          (loop for file in files
+                append (if found
+                           (mapcar (lambda (query) (concat file query)) found)
+                           (list file)))))))
 
 (defun files-under (path)
   (let ((full (concat *root* (subseq path 0 (position #\? path)))))
-    (if (and (probe-file full) (pathname-name (probe-file full)))
-        (variants path)
-        (loop for rel in (sort (loop for f in (directory (concat full (if (string-suffix-p "/" full) "" "/")
-                                                                 "**/*.*"))
-                                     for rel = (subseq (namestring f) (length (namestring (truename *root*))))
-                                     when (test-file-p rel) collect rel)
-                               #'string<)
-              append (variants rel)))))
+    (cond
+      ((any-variant (subseq path 0 (position #\? path)))
+       ;; (a worker variant of a .any.js test, as x.any.worker.html)
+       (list path))
+      ((and (probe-file full) (pathname-name (probe-file full)))
+       (variants path))
+      (t
+       (loop for rel in (sort (loop for f in (directory (concat full (if (string-suffix-p "/" full) "" "/")
+                                                                "**/*.*"))
+                                    for rel = (subseq (namestring f) (length (namestring (truename *root*))))
+                                    when (test-file-p rel) collect rel)
+                              #'string<)
+             append (variants rel))))))
 
 ;;; ---- running the files
 ;;;
