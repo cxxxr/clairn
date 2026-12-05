@@ -254,3 +254,27 @@ av1-inter-170x126.ivf, which av1-170x126.webm holds, as the decoder makes it."
       (is (inked-p 240 24))
       ;; the narrow one: nothing about 82 (140 less 58) above the timeline
       (is (not (inked-p 78 (+ 54 24)))))))
+
+#-(and clysm (not clysm-native))
+(deftest showing-cues-are-painted-over-the-video
+  ;; the active cue of a showing subtitles track: white text on dark at the
+  ;; bottom of the video; once the track is hidden, the frame only
+  (let* ((webm (media-data-url "2x2-green.webm" "video/webm"))
+         (browser (open-test-browser
+                   (format nil "<body style='margin:0'><video id=v src='~A' width=400 height=400></video>
+<script>var t = v.addTextTrack('subtitles'); t.mode = 'showing';
+t.addCue(new VTTCue(0, 100, 'MMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMMM'));
+v.currentTime = 0.01;</script>" webm))))
+    (clairn/browser::browser-run-loop browser)
+    (flet ((white-near-p (y0 y1)
+             (loop for y from y0 below y1 thereis
+                   (loop for x from 150 to 250 thereis (= (page-pixel browser x y) #xFFFFFF))))
+           (dark-p (x y) (< (logand (ash (page-pixel browser x y) -8) #xFF) 60)))
+      ;; the line wraps: the last rows at the bottom, on black at 80%
+      (is (white-near-p 370 400))
+      (is (dark-p 2 395))
+      (is (not (white-near-p 100 200)))
+      (browser-js browser "t.mode = 'hidden'; 'x'")
+      (clairn/browser::browser-run-loop browser)
+      (is (not (white-near-p 370 400)))
+      (is (not (dark-p 2 395))))))
