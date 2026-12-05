@@ -3488,8 +3488,10 @@ if (!scopeURL.pathname.startsWith(max))
 return reject(new DOMException(\"Failed to register a ServiceWorker for scope ('\" + scope + \"') with script ('\" + script + \"'): The path of the provided scope ('\" + scopeURL.pathname + \"') is not under the max scope allowed ('\" + max + \"'). Adjust the scope, move the Service Worker script, or use the Service-Worker-Allowed HTTP header to allow the scope.\", \"SecurityError\"));
 const mode = opts.updateViaCache === undefined ? \"imports\" : String(opts.updateViaCache);
 if (![\"imports\", \"all\", \"none\"].includes(mode)) return reject(new TypeError(\"Failed to read the 'updateViaCache' property from 'RegistrationOptions': The provided value '\" + mode + \"' is not a valid enum value of type ServiceWorkerUpdateViaCache.\"));
+const type = opts.type === undefined ? \"classic\" : String(opts.type);
+if (![\"classic\", \"module\"].includes(type)) return reject(new TypeError(\"Failed to read the 'type' property from 'RegistrationOptions': The provided value '\" + type + \"' is not a valid enum value of type WorkerType.\"));
 const reg = swRegistration(scope);
-$host.serviceWorkerRegister(script, scope, reg._onState, mode, (kind, status, installing) => {
+$host.serviceWorkerRegister(script, scope, reg._onState, mode, type, (kind, status, installing) => {
 if (kind === null && installing) return reg._pending.push({ resolve, reject, url: script, at: swArrivals });
 if (kind === null) {
 const now = $host.serviceWorkerWatch(scope, reg._onState);

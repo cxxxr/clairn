@@ -806,7 +806,7 @@ report() with the request (method, headers, GET, POST, body, cookie)."
                (list (cons "access-control-expose-headers" (param get "ACEHeaders"))))))
 
 (defun sw-redirect (url headers &key &allow-other-keys)
-  "service-workers/service-worker/resources/redirect.py: a redirect
+  "service-workers/service-worker/resources/redirect.py (and scope1/): a redirect
 (?Status=, 302) to ?Redirect=, with the Access-Control-* of the query."
   (declare (ignore headers))
   (let ((get (query-parameters (url-query url))))
@@ -2024,6 +2024,7 @@ list of URLs of ?location= (a JSON array), the next ones kept in the stash
         (cons "service-workers/service-worker/resources/fetch-access-control.py"
               #'fetch-access-control)
         (cons "service-workers/service-worker/resources/redirect.py" #'sw-redirect)
+        (cons "service-workers/service-worker/resources/scope1/redirect.py" #'sw-redirect)
         (cons "service-workers/service-worker/resources/echo-content.py" #'echo-content)
         (cons (sw-resource "mime-type-worker.py") #'mime-type-worker)
         (cons (sw-resource "import-mime-type-worker.py") #'import-mime-type-worker)
