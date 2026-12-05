@@ -25,6 +25,9 @@
                                         #:make-image #:make-image-from-rgba #:open-font
                                         #:open-window #:os-window #:os-window-p #:post-window-event
                                         #:raise-window #:register-web-font #:run-shell-command
+                                        #:open-audio-output #:audio-output-write
+                                        #:audio-output-queued #:set-audio-output-gain
+                                        #:close-audio-output
                                         #:run-window #:schedule-tick #:set-application-metadata
                                         #:set-clipboard-text #:set-text-input-area
                                         #:set-window-class #:set-window-fullscreen #:set-window-icon
@@ -1627,3 +1630,26 @@ draw them)."
         (values (max (font-ascent font) (coerce (js:get result 0) 'double-float))
                 (max (font-descent font) (coerce (js:get result 1) 'double-float)))
         (values (font-ascent font) (font-descent font)))))
+
+;;; Sound: not played on clysm yet (no output opens; media play silently,
+;;; timed by the clock).
+
+(defun open-audio-output (rate channels)
+  (declare (ignore rate channels))
+  nil)
+
+(defun audio-output-write (output pcm count)
+  (declare (ignore pcm count))
+  output)
+
+(defun audio-output-queued (output)
+  (declare (ignore output))
+  0)
+
+(defun set-audio-output-gain (output gain)
+  (declare (ignore gain))
+  output)
+
+(defun close-audio-output (output)
+  (declare (ignore output))
+  nil)

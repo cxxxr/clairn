@@ -55,12 +55,15 @@
                                         #:set-window-class #:clipboard-text #:set-clipboard-text
                                         #:set-text-input-area #:clear-text-composition #:run-async
                                         #:post #:take-posted #:wait-for-posted #:schedule-tick
-                                        #:run-shell-command)
+                                        #:run-shell-command #:open-audio-output
+                                        #:audio-output-write #:audio-output-queued
+                                        #:set-audio-output-gain #:close-audio-output)
   (:import-from :clairn/platform/svg-colors)
   #+sbcl (:import-from :clairn/platform/sbcl)
   #+clysm-native (:import-from :clairn/platform/native)
   #+(or sbcl clysm-native) (:import-from :clairn/platform/sbcl-window)
   #+(or sbcl clysm-native) (:import-from :clairn/platform/gpu)
+  #+(or sbcl clysm-native) (:import-from :clairn/platform/sbcl-audio)
   #+(and clysm (not clysm-native)) (:import-from :clairn/platform/clysm-canvas)
   (:export #:exchange #:run-main #:exit #:getenv #:command-line-arguments #:program-file
            #:read-file-octets #:write-file-octets #:file-exists-p #:ensure-directory #:move-file
@@ -92,4 +95,6 @@
            #:window-fullscreen-p #:set-window-fullscreen #:show-message-box
            #:set-application-metadata #:set-window-class #:clipboard-text #:set-clipboard-text
            #:set-text-input-area #:clear-text-composition #:run-async #:post #:take-posted
-           #:wait-for-posted #:schedule-tick #:run-shell-command))
+           #:wait-for-posted #:schedule-tick #:run-shell-command #:open-audio-output
+           #:audio-output-write #:audio-output-queued #:set-audio-output-gain
+           #:close-audio-output))
