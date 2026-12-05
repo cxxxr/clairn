@@ -8,7 +8,7 @@
                 #:window-document #:window-focus #:window-js)
   (:import-from :clairn/script/binding #:%args #:&args #:*element-interface-function* #:*ifaces*
                 #:add-member #:arg #:call-helper #:definterface #:dict-bool #:dict-get #:dom-throw
-                #:iface #:iface-get #:illegal-invocation #:int #:jbool #:js-list #:js-object
+                #:iface #:iface-get #:illegal-invocation #:int #:jbool #:js-list
                 #:nullish #:str #:target #:this-data #:unwrap-node #:wclass #:with-window #:wrap)
   (:import-from :clairn/script/events #:*forwarding-element* #:define-event-handlers #:event-target
                 #:fire-event #:node-host)
