@@ -4597,3 +4597,35 @@ var v = window.open('https://b.test/c.html'); v.onload = () => L.push('c'); 'x'"
       (clairn/browser::browser-run-loop browser)
       (is-equal "q" (frame-js browser "f" "document.body.textContent"))
       (is-equal '("POST" "POST") (mapcar #'second (requests-for log "https://a.test/q.html"))))))
+
+#-(and clysm (not clysm-native))
+(deftest going-back-to-a-top-level-form-submission-posts-it-again
+  ;; HTML: the entry of the document that a form posted keeps its request;
+  ;; back or forward to it (not from the back/forward cache), and a reload,
+  ;; send the POST again with the same body
+  (with-fake-sites (log `(("https://a.test/p.html" "text/html"
+                           "<form method=post action=q.html><input name=n value=v></form>")
+                          ("https://a.test/q.html" "text/html" "<p>q")
+                          ("https://a.test/o.html" "text/html" "<p>o")))
+    (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600
+                                                :scripting t))
+          (clairn/browser/window::*page-cache-limit* 0))
+      (clairn/browser:browser-navigate browser "https://a.test/p.html")
+      (clairn/browser::browser-run-loop browser)
+      (browser-js browser "document.forms[0].submit(); 1")
+      (clairn/browser::browser-run-loop browser)
+      (is-equal "q" (browser-js browser "document.body.textContent"))
+      (clairn/browser:browser-navigate browser "https://a.test/o.html")
+      (clairn/browser::browser-run-loop browser)
+      (clairn/browser:browser-back browser)
+      (clairn/browser::browser-run-loop browser)
+      (is-equal "q" (browser-js browser "document.body.textContent"))
+      (clairn/browser:browser-reload browser)
+      (clairn/browser::browser-run-loop browser)
+      (is-equal "q" (browser-js browser "document.body.textContent"))
+      (let ((requests (requests-for log "https://a.test/q.html")))
+        (is-equal '("POST" "POST" "POST") (mapcar #'second requests)))
+      ;; (the entry before it is a GET)
+      (clairn/browser:browser-back browser)
+      (clairn/browser::browser-run-loop browser)
+      (is-equal '("GET" "GET") (mapcar #'second (requests-for log "https://a.test/p.html"))))))
