@@ -4534,3 +4534,24 @@ self.addEventListener('fetch', e => {
               (browser-js browser "var k = c.getBoundingClientRect(); [c.getClientRects().length, k.width, k.height > 0].join(' ')"))
     (is-equal "0 0"
               (browser-js browser "i.style.display = 'none'; var z = r.getBoundingClientRect(); [z.width, z.height].join(' ')"))))
+
+#-clysm
+(deftest window-open-onload-is-that-of-the-document-of-the-url
+  ;; as Chrome: the initial about:blank of a context opened to a URL fires
+  ;; no load, and when the document of the URL has the same origin, the
+  ;; onload that the opener set on the window is that document's
+  (with-fake-sites (log '(("https://a.test/o.html" "text/html" "<p>opener</p>")
+                          ("https://a.test/b.html" "text/html" "<title>b</title>")
+                          ("https://b.test/c.html" "text/html" "<title>c</title>")))
+    (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600
+                                                :scripting t
+                                                :embedder (clairn/browser:make-headless-embedder)))
+          (clairn/script:*block-popups* nil))
+      (clairn/browser:browser-navigate browser "https://a.test/o.html")
+      (clairn/browser::browser-run-loop browser)
+      (browser-js browser "var L = []; var w = window.open('b.html'); w.onload = () => L.push(w.document.title);
+var v = window.open('https://b.test/c.html'); v.onload = () => L.push('c'); 'x'")
+      (clairn/browser::browser-run-loop browser)
+      (clairn/browser:browser-wait browser 200)
+      (is-equal "b" (browser-js browser "L.join()"))
+      (is (requests-for log "https://b.test/c.html")))))

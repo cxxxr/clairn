@@ -12,7 +12,8 @@
 (defpackage :clairn/script/context
   (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*window* #:host-history-length #:wdata
-                #:window #:window-closed #:window-document #:window-host #:window-js #:window-p
+                #:window #:window-closed #:window-document #:window-host #:window-js
+                #:window-listeners #:window-p
                 #:window-url)
   (:import-from :clairn/script/binding #:*accessing-window* #:*agent-windows* #:*calling-window*
                 #:arg #:call-helper #:dom-throw #:proxy-window #:target #:with-window)
@@ -225,9 +226,27 @@ use only some of it)."
                (opener (and context (context-opener context))))
           (and opener (not (window-closed opener)) (list opener)))))
 
+(defun carry-initial-listeners (window context)
+  "As Chrome, the Window of the initial about:blank of a context that a
+script opened is that of the first document of its URL when the two are
+of the same origin: the listeners that the opener put on it (w.onload)
+go to WINDOW, the window of that document."
+  (let ((old (funcall (context-current context))))
+    (when (and old (not (eq old window)) (not (window-closed old))
+               (let ((plist (node-plist (window-document old))))
+                 (and (getf plist :initial-about-blank) (getf plist :no-load-event)))
+               (same-origin-windows-p old window))
+      (setf (window-listeners window) (append (window-listeners old) (window-listeners window)))
+      (let ((listened (wdata :listened old)))
+        (when listened
+          (let ((table (or (wdata :listened window)
+                           (setf (wdata :listened window) (make-hash-table :test 'eq)))))
+            (maphash (lambda (type v) (setf (gethash type table) v)) listened)))))))
+
 (defun attach-context (window context)
   "WINDOW is shown in the browsing context CONTEXT: its name, its opener.  Called before
 its scripts run."
+  (carry-initial-listeners window context)
   (setf (wdata :context window) context
         ;; (until the browser shows its page: then CONTEXT-CURRENT gives it)
         (context-loading context) window)
