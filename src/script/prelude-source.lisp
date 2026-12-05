@@ -5892,6 +5892,15 @@ disposedIds.add(id);
 $host.navDispatch(e, new Event(\"dispose\"));
 }
 }
+if (disposed.length > 0 && traverseTrackers.size > 0) {
+const keys = new Set(theNav().entries().map((e) => e.key));
+for (const [key, t] of [...traverseTrackers]) {
+if (!keys.has(key)) {
+traverseTrackers.delete(key);
+rejectFinished(t, new DOMException(\"Navigation was aborted\", \"AbortError\"));
+}
+}
+}
 };
 helpers.navDispose = disposeEntries;
 helpers.navDisposeGone = () => {

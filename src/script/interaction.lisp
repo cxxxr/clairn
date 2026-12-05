@@ -430,21 +430,35 @@ ENTRIES have CR LF line breaks; a value is a string or a FORM-FILE."
          (flet ((send (url &rest request)
                   ;; in the form's target (context.lisp): this window, a
                   ;; frame, another browsing context or a new one
-                  (let ((target (element-target form submitter))
-                        ;; (the navigate event: the submitter or the form,
-                        ;; and for a POST the data)
-                        (*navigation-source*
-                          (list :source (or submitter form) :form t :user *user-activation*
-                                :form-data (if (and (string= method "post")
-                                                    (not (wdata :scripts-off window)))
-                                               (call-helper "formDataOf" (wrap form) (wrap submitter))
-                                               :null))))
-                    (if (target-self-p window target)
-                        (navigate-to url :request request)
-                        (multiple-value-bind (noopener noreferrer)
-                            (link-open-flags form target)
-                          (apply #'navigate-target window target url
-                                 :noopener noopener :noreferrer noreferrer request))))))
+                  (let* ((target (element-target form submitter))
+                         ;; (the navigate event: the submitter or the form,
+                         ;; and for a POST the data)
+                         (source
+                           (list :source (or submitter form) :form t :user *user-activation*
+                                 ;; (whether the document had completely
+                                 ;; loaded when it submitted itself)
+                                 :loaded (and (target-self-p window target)
+                                              (if (wdata :load-event-finished window) :yes :no))
+                                 :form-data (if (and (string= method "post")
+                                                     (not (wdata :scripts-off window)))
+                                                (call-helper "formDataOf" (wrap form) (wrap submitter))
+                                                :null)))
+                         (plan (list :planned)))
+                    ;; (HTML, plan to navigate: the navigation is done from
+                    ;; a task; a later submission of the form replaces it)
+                    (setf (getf (node-plist form) :planned-navigation) plan)
+                    (queue-task
+                     (lambda ()
+                       (when (eq (getf (node-plist form) :planned-navigation) plan)
+                         (remf (node-plist form) :planned-navigation)
+                         (let ((*navigation-source* source))
+                           (if (target-self-p window target)
+                               (navigate-to url :request request)
+                               (multiple-value-bind (noopener noreferrer)
+                                   (link-open-flags form target)
+                                 (apply #'navigate-target window target url
+                                        :noopener noopener :noreferrer noreferrer request))))))
+                     window))))
            (cond ((string= method "post")
                   (multiple-value-bind (body content-type) (encode-form-body entries enctype)
                     (send url-string :method "POST" :body body :content-type content-type)))

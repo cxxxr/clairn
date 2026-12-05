@@ -142,15 +142,19 @@ addEventListener('popstate', () => log.push('popstate'));
 #-(and clysm (not clysm-native))
 (deftest navigation-api-navigate-event-of-forms-and-links
   ;; a form submitted fires navigate with the submitter (or the form) as
-  ;; sourceElement and, for a POST, its formData; a link, the link
+  ;; sourceElement and, for a POST, its formData; a link, the link.  A form
+  ;; navigates from a task, and a second submission of the form replaces
+  ;; the first: the link goes first
   (with-navigation-browser (browser `(("https://a.test/p.html" "text/html"
                                        ,(concatenate 'string *navigation-log-script*
                                                 "<form id=f method=post action=q.html><input name=n value=v><button id=b>b</button></form><a id=l href=#x>l</a>"))))
     (browser-js browser "navigation.onnavigate = e => { e.preventDefault(); log.push([e.navigationType, name(e.destination.url), e.sourceElement && e.sourceElement.id, e.formData && e.formData.get('n')].join(' ')); }; f.requestSubmit(b); f.method = 'get'; f.requestSubmit(); l.click(); 1")
     (clairn/browser::browser-run-loop browser)
-    (is-equal (concatenate 'string "navigate push q.html false, push q.html b v, error AbortError, "
+    (browser-js browser "f.method = 'post'; f.requestSubmit(b); 1")
+    (clairn/browser::browser-run-loop browser)
+    (is-equal (concatenate 'string "navigate push p.html#x true, push p.html#x l , error AbortError, "
                            "navigate push q.html?n=v false, push q.html?n=v f , error AbortError, "
-                           "navigate push p.html#x true, push p.html#x l , error AbortError")
+                           "navigate push q.html false, push q.html b v, error AbortError")
               (browser-js browser "log.join(', ')"))))
 
 #-(and clysm (not clysm-native))

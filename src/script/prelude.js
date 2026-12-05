@@ -6297,6 +6297,16 @@
           $host.navDispatch(e, new Event("dispose"));
         }
       }
+      // (a traversal whose entry went is aborted: before its navigate event)
+      if (disposed.length > 0 && traverseTrackers.size > 0) {
+        const keys = new Set(theNav().entries().map((e) => e.key));
+        for (const [key, t] of [...traverseTrackers]) {
+          if (!keys.has(key)) {
+            traverseTrackers.delete(key);
+            rejectFinished(t, new DOMException("Navigation was aborted", "AbortError"));
+          }
+        }
+      }
     };
     // entries that a navigation elsewhere removed (a frame's push)
     helpers.navDispose = disposeEntries;

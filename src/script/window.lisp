@@ -364,7 +364,10 @@ link or form that navigates: *NAVIGATION-SOURCE*."
          ;; (HTML: a form of a document that has not completely loaded
          ;; replaces the entry)
          (replace (or replace (and (getf from :form) (not (wdata :scripts-off window))
-                                   (not (wdata :load-event-finished window)))))
+                                   (case (getf from :loaded)
+                                     (:yes nil)
+                                     (:no t)
+                                     (t (not (wdata :load-event-finished window)))))))
          ;; (relative to the document of the script that asked: a parent
          ;; that navigates its frame names a URL of its own)
          (resolved (resolve-url string (window-document (or *entry-window* *calling-window* window))))
@@ -1984,6 +1987,14 @@ document, with its state.  Nothing when the frame is gone."
          (parent (and window (wdata :parent-window window))))
     (when (and window parent (not (window-closed parent)) (not (window-closed window)))
       (cond ((eq key (getf (node-plist element) :frame-key))
+             ;; (a traversal to another document that is still loading
+             ;; goes nowhere: back() then forward())
+             (let ((traversal (getf (node-plist element) :frame-traversal)))
+               (when (and traversal (= (third traversal)
+                                       (getf (node-plist element) :frame-generation 0)))
+                 (remf (node-plist element) :frame-traversal)
+                 (incf (getf (node-plist element) :frame-generation 0))
+                 (with-window (parent) (frame-stopped-delaying-load element))))
              (let ((old (wdata :frame-entry window)))
                (setf (wdata :frame-entry window) (list url state nav))
                (unless (notify-popstate window url state nav)
