@@ -27,6 +27,8 @@
                 #:vorbis-decoder-rate #:vorbis-decoder-channels #:vorbis-decoder-reset)
   (:import-from :clairn/media/aac #:make-aac-decoder #:aac-decode-packet
                 #:aac-decoder-rate #:aac-decoder-channels #:aac-decoder-reset)
+  (:import-from :clairn/media/opus #:make-opus-decoder #:opus-decode-packet
+                #:opus-decoder-channels #:opus-decoder-reset)
   (:export #:audio-decoder #:audio-decoder-p #:make-audio-decoder #:audio-decode-packet
            #:audio-decoder-codec #:audio-decoder-rate #:audio-decoder-channels
            #:audio-decoder-reset))
@@ -47,7 +49,10 @@ CODEC-PRIVATE; signals MEDIA-ERROR when it cannot be made."
                    (values d (vorbis-decoder-rate d) (vorbis-decoder-channels d))))
         (:aac (let ((d (make-aac-decoder codec-private)))
                 (values d (aac-decoder-rate d) (aac-decoder-channels d))))
-        ;; (:opus: opus.lisp)
+        ;; (Opus decodes at 48 kHz whatever the OpusHead says the input was)
+        (:opus (let ((d (handler-case (make-opus-decoder codec-private)
+                          (error () (error 'media-error)))))
+                 (values d 48000 (opus-decoder-channels d))))
         (t (error 'media-error)))
     (%make-audio-decoder :codec codec :state state :rate rate :channels channels)))
 
@@ -58,6 +63,8 @@ number of samples (see above)."
     (case (audio-decoder-codec decoder)
       (:vorbis (vorbis-decode-packet state octets start end))
       (:aac (aac-decode-packet state octets start end))
+      (:opus (handler-case (opus-decode-packet state octets start end)
+               (error () (error 'media-error))))
       (t (error 'media-error)))))
 
 (defun audio-decoder-reset (decoder)
@@ -65,5 +72,6 @@ number of samples (see above)."
     (case (audio-decoder-codec decoder)
       (:vorbis (vorbis-decoder-reset state))
       (:aac (aac-decoder-reset state))
+      (:opus (opus-decoder-reset state))
       (t nil))
     decoder))

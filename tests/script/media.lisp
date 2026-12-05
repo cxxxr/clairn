@@ -121,3 +121,15 @@ tries.join()"))
       (is-equal '("volumechange,seeking,play,waiting,timeupdate,seeked,canplay,playing,canplaythrough,timeupdate,pause,ended"
                   "true true true")
                 (play-end-of-sound-5)))))
+
+(deftest media-element-plays-opus
+  ;; an Ogg Opus file (0.2135 s: 11 packets of 20 ms less the pre-skip)
+  ;; plays to its end; without sound, so that the tests do not sound
+  (let ((clairn/script/media:*play-sound* nil)
+        (w (media-test-window)))
+    (js w (format nil "var v = watch(document.createElement('audio')); v.src = '~A'; 'x'"
+                  (data-url "audio/ogg" "opus-hybrid-stereo.opus")))
+    (js w "log = []; v.play(); 'x'")
+    (is-equal "0.2135 true true"
+              (js w "[v.duration.toFixed(4), v.currentTime === v.duration, v.ended].join(' ')"))
+    (is (search "playing" (js w "log.join()")))))
