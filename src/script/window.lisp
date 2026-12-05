@@ -2133,45 +2133,59 @@ persisted), then unload, on WINDOW, then on the windows of its frames."
                      (js-condition (c) (report-js-condition c))))
                  (setf windows (append (connected-frames w) windows)))))))
 
+(defun window-and-frames (window)
+  "WINDOW, then the windows of its frames and theirs, in tree order."
+  (let ((result '()) (windows (list window)))
+    (loop while windows
+          do (let ((w (pop windows)))
+               (unless (window-closed w)
+                 (push w result)
+                 (setf windows (append (connected-frames w) windows)))))
+    (nreverse result)))
+
 (defun freeze-window (window)
   "The page of WINDOW is left and kept in the back/forward cache.  As
-HTML: pagehide (persisted), then freeze on the document; then its tasks,
-timers and the work that finishes wait until THAW-WINDOW."
-  (note-referrer-policy-on-leave window)
-  (setf (wdata :unload-counter window) (1+ (or (wdata :unload-counter window) 0)))
-  (unwind-protect
-       (with-window (window)
-         (handler-case
-             (let ((*termination-nesting* (1+ *termination-nesting*)))
-               (fire-event window "pagehide" :iface "PageTransitionEvent"
-                                             :fields (list "persisted" t)
-                                             :legacy-target (window-document window))
-               (when (window-document window)
-                 (fire-event (window-document window) "freeze"))
-               (call-helper "navLeft")
-               (microtask-checkpoint window))
-           (js-condition (c) (report-js-condition c))))
-    (setf (wdata :unload-counter window) (1- (wdata :unload-counter window))))
+HTML: pagehide (persisted), then freeze on the document, on WINDOW, then
+on the windows of its frames; then its tasks, timers and the work that
+finishes wait until THAW-WINDOW."
+  (dolist (w (window-and-frames window))
+    (note-referrer-policy-on-leave w)
+    (setf (wdata :unload-counter w) (1+ (or (wdata :unload-counter w) 0)))
+    (unwind-protect
+         (with-window (w)
+           (handler-case
+               (let ((*termination-nesting* (1+ *termination-nesting*)))
+                 (fire-event w "pagehide" :iface "PageTransitionEvent"
+                                          :fields (list "persisted" t)
+                                          :legacy-target (window-document w))
+                 (when (window-document w)
+                   (fire-event (window-document w) "freeze"))
+                 (call-helper "navLeft")
+                 (microtask-checkpoint w))
+             (js-condition (c) (report-js-condition c))))
+      (setf (wdata :unload-counter w) (1- (wdata :unload-counter w)))))
   (setf (clairn/loop:event-loop-frozen (window-loop window)) t))
 
 (defun thaw-window (window)
   "The page of WINDOW comes back from the back/forward cache: resume on
-the document, then pageshow (persisted); then what waited runs."
+the document, then pageshow (persisted), on WINDOW, then on the windows of
+its frames; then what waited runs."
   (setf (clairn/loop:event-loop-frozen (window-loop window)) nil)
-  (with-window (window)
-    (handler-case
-        (progn
-          (when (window-document window)
-            (fire-event (window-document window) "resume"))
-          (fire-event window "pageshow" :iface "PageTransitionEvent"
-                                        :fields (list "persisted" t)
-                                        :legacy-target (window-document window))
-          (microtask-checkpoint window)
-          ;; (Navigation API: the entries that went while it was away)
-          (when (wdata :nav-history window)
-            (call-helper "navDisposeGone")
-            (microtask-checkpoint window)))
-      (js-condition (c) (report-js-condition c))))
+  (dolist (w (window-and-frames window))
+    (with-window (w)
+      (handler-case
+          (progn
+            (when (window-document w)
+              (fire-event (window-document w) "resume"))
+            (fire-event w "pageshow" :iface "PageTransitionEvent"
+                                     :fields (list "persisted" t)
+                                     :legacy-target (window-document w))
+            (microtask-checkpoint w)
+            ;; (Navigation API: the entries that went while it was away)
+            (when (wdata :nav-history w)
+              (call-helper "navDisposeGone")
+              (microtask-checkpoint w)))
+        (js-condition (c) (report-js-condition c)))))
   (clairn/platform:schedule-tick 0))
 
 (defun install-realm-hooks (window)

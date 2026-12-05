@@ -902,6 +902,12 @@ of the page that navigates)."
       (cond ((and replace (<= 0 (browser-index browser) (1- (length history))))
              (setf (aref history (browser-index browser)) entry))
             (t
+             ;; (the frames of the page left lose their entries after the
+             ;; current one: dispose when it comes back)
+             (let ((index (browser-index browser)))
+               (when (<= 0 index (1- (length history)))
+                 (let ((left (fourth (aref history index))))
+                   (when left (prune-frame-entries browser left nil)))))
              (setf (fill-pointer history) (1+ (browser-index browser)))
              (vector-push-extend entry history)
              (setf (browser-index browser) (1- (length history)))))
