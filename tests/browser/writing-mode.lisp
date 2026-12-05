@@ -633,3 +633,34 @@ sideways-lr scroll container.")
                (is-equal nil (shape-at 160 50))
                (clairn/browser:browser-event browser (list :mouse-up 160 (+ +view-top+ 50) 1))))
         (setf (fdefinition 'clairn/platform:set-pointer-shape) real)))))
+
+#-(and clysm (not clysm-native))
+(deftest points-out-of-vertical-text-find-it-down-the-blocks
+  ;; as Chrome: a point out of the text goes down the blocks by their block
+  ;; direction (the horizontal body: by the y) into a vertical one, then
+  ;; past its last line (to the left in vertical-rl, to the right in
+  ;; vertical-lr) is the end of that line, before its first line the start;
+  ;; the fragments (24px) of lines 20px apart reach into the next line,
+  ;; whose line box has the point; caretPositionFromPoint,
+  ;; caretRangeFromPoint and a click agree (values of Chrome)
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><meta charset=utf-8><body style='margin:0;font:16px/20px sans-serif'>
+<div id=rl style='writing-mode:vertical-rl;height:100px;width:200px;margin:20px'>abcdefghij klmnop qrstu</div>
+<div id=lr style='writing-mode:vertical-lr;height:100px;width:200px;margin:20px'>abcdefghij klmnop qrstu</div>
+<script>
+function at(x, y) { const p = document.caretPositionFromPoint(x, y), r = document.caretRangeFromPoint(x, y); return p.offsetNode.parentNode.id + p.offset + (r.startContainer == p.offsetNode && r.startOffset == p.offset ? '' : '!'); }
+function all(points) { return points.map(([x, y]) => at(x, y)).join(' '); }
+</script>")))
+    ;; (the lines of rl are from x 220 to the left, of lr from x 20 to the
+    ;; right: abcdefghij, klmnop, qrstu at 0, 11 and 18)
+    (is-equal "rl23 rl23 rl23 rl0 rl4 lr23 lr18 lr23"
+              (browser-js browser "all([[100, 60], [10, 60], [5, 5], [250, 60], [215, 60], [100, 125], [60, 125], [215, 125]])"))
+    (is-equal "lr7 lr23 lr0 lr17 lr23 lr23"
+              (browser-js browser "all([[40, 200], [235, 200], [10, 200], [40, 330], [215, 330], [235, 290]])"))
+    (flet ((click-at (x y)
+             (clairn/browser:browser-event browser (list :mouse-down x (+ +view-top+ y) 1 1))
+             (clairn/browser:browser-event browser (list :mouse-up x (+ +view-top+ y) 1))
+             (browser-js browser "getSelection().anchorNode.parentNode.id + getSelection().anchorOffset")))
+      (is-equal "rl23" (click-at 10 60))
+      (is-equal "lr23" (click-at 235 290))
+      (is-equal "rl0" (click-at 250 60)))))
