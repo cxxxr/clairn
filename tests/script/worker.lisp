@@ -266,6 +266,9 @@ CONTROLLED: its navigation went through the service worker of its scope."
                            (cond ((search "/sw.js" url)
                                   (reply 200 script "text/javascript"))
                                  ((search "/net.txt" url) (reply 200 "net"))
+                                 ((search "/events" url)
+                                  (reply 200 (format nil ": c~%id: 7~%data: a~%data: b~%~%event: e~%data:c~%~%retry: 0~%")
+                                         "text/event-stream"))
                                  ;; (a redirect out of the scope /a/)
                                  ((search "/a/away" url)
                                   (reply 302 "" "text/plain"
@@ -690,3 +693,19 @@ for (const q of ['use', 'later', 'none']) fetch('net.txt?' + q, {method: 'POST',
         (is-equal "x" (run "log = []; for (const q of ['sw', 'none']) { const x = new XMLHttpRequest(); x.open('POST', 'net.txt?' + q); for (const t of ['loadstart', 'progress', 'load', 'loadend']) x.upload.addEventListener(t, () => log.push(q + ' ' + t)); x.onload = () => log.push(q + ' ' + x.responseText); x.send('body'); } 'x'"))
         (is-equal "none load|none loadend|none loadstart|none net|none progress|sw from sw|sw loadstart"
                   (run "log.sort().join('|')"))))))
+
+(deftest event-source-dispatches-the-events-of-the-stream
+  ;; HTML server-sent events: data lines join with a newline, the event
+  ;; field names the event, id is the last event ID; the end of the
+  ;; response is an error and the connection is made again (retry: 0)
+  ;; with Last-Event-ID, until close()
+  (let ((page (fetch-sw-window :script "")))
+    (is-equal "x" (js page "var log = []; var es = new EventSource('events');
+es.onopen = () => log.push('open ' + es.readyState);
+es.onmessage = e => log.push(e.data.replace('\\n', '+') + ' ' + e.lastEventId + ' ' + e.origin);
+es.addEventListener('e', e => log.push('e ' + e.data));
+es.onerror = () => { log.push('error ' + es.readyState); if (log.length > 5) es.close(); }; 'x'"))
+    (is-equal "open 1|a+b 7 https://example.com|e c|error 0|open 1|a+b 7 https://example.com|e c|error 0"
+              (js page "log.slice(0, 8).join('|')"))
+    (is-equal "2 false" (js page "es.readyState + ' ' + es.withCredentials"))
+    (is-equal "SyntaxError" (js page "try { new EventSource('http://[x'); } catch (e) { e.name }"))))

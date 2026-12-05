@@ -3400,7 +3400,63 @@ close() { this.readyState = 3; }
 for (const [k, v] of [[\"CONNECTING\", 0], [\"OPEN\", 1], [\"CLOSING\", 2], [\"CLOSED\", 3]]) { WebSocket[k] = v; WebSocket.prototype[k] = v; }
 handlers(WebSocket, [\"open\", \"message\", \"error\", \"close\"]);
 class EventSource extends EventTarget {
-constructor(url) { super(); this.url = String(url); this.readyState = 2; this.withCredentials = false; $host.queueTask(() => fire(this, \"error\")); }
+constructor(url, init = {}) {
+super();
+const resolved = $host.resolveURL(String(url));
+if (resolved === null) throw new DOMException(\"Failed to construct 'EventSource': Cannot open an EventSource to '\" + url + \"'. The URL is invalid.\", \"SyntaxError\");
+this.url = resolved;
+this.withCredentials = !!(init && init.withCredentials);
+this.readyState = 0;
+this._lastId = \"\"; this._retry = 3000;
+this._connect();
+}
+_connect() {
+const headers = [[\"Accept\", \"text/event-stream\"], [\"Cache-Control\", \"no-cache\"]];
+if (this._lastId !== \"\") headers.push([\"Last-Event-ID\", this._lastId]);
+const fields = [[\"mode\", \"cors\"], [\"credentials\", this.withCredentials ? \"include\" : \"same-origin\"],
+[\"cache\", \"no-store\"], [\"destination\", \"\"]];
+$host.fetch(this.url, \"GET\", headers, null, false, (r) => this._response(r), fields);
+}
+_response(r) {
+if (this.readyState === 2) return;
+if (!r) { this._reconnect(); return; }
+const type = (r[2].find((p) => p[0].toLowerCase() === \"content-type\") || [, \"\"])[1];
+if (r[0] !== 200 || type.split(\";\")[0].trim().toLowerCase() !== \"text/event-stream\") {
+this.readyState = 2; fire(this, \"error\"); return;
+}
+this.readyState = 1; fire(this, \"open\");
+this._parse($host.decodeText(r[3], \"utf-8\"));
+if (this.readyState !== 2) this._reconnect();
+}
+_reconnect() {
+this.readyState = 0; fire(this, \"error\");
+if (this.readyState !== 0) return;
+G.setTimeout(() => { if (this.readyState === 0) this._connect(); }, this._retry);
+}
+_parse(text) {
+const origin = new URL(this.url).origin;
+let data = \"\", type = \"\";
+for (const line of text.replace(/^\\uFEFF/, \"\").split(/\\r\\n|\\r|\\n/)) {
+if (this.readyState === 2) return;
+if (line === \"\") {
+if (data !== \"\") {
+const event = new G.MessageEvent(type || \"message\", { data: data.endsWith(\"\\n\") ? data.slice(0, -1) : data, origin, lastEventId: this._lastId });
+this.dispatchEvent(event);
+}
+data = \"\"; type = \"\";
+continue;
+}
+if (line[0] === \":\") continue;
+const colon = line.indexOf(\":\");
+const field = colon < 0 ? line : line.slice(0, colon);
+let value = colon < 0 ? \"\" : line.slice(colon + 1);
+if (value[0] === \" \") value = value.slice(1);
+if (field === \"event\") type = value;
+else if (field === \"data\") data += value + \"\\n\";
+else if (field === \"id\") { if (!value.includes(\"\\0\")) this._lastId = value; }
+else if (field === \"retry\") { if (/^[0-9]+$/.test(value)) this._retry = Number(value); }
+}
+}
 close() { this.readyState = 2; }
 }
 for (const [k, v] of [[\"CONNECTING\", 0], [\"OPEN\", 1], [\"CLOSED\", 2]]) { EventSource[k] = v; EventSource.prototype[k] = v; }
