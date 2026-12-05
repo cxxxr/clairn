@@ -459,6 +459,9 @@ white space as its white-space property says."
          ;; in a vertical line (VERTICAL.LISP): text-orientation: upright
          ;; advances each character 1em; text-combine-upright: all sets
          ;; the whole text in 1em
+         ;; (sideways-rl, sideways-lr: every character turned, as on a
+         ;; horizontal line)
+         (sideways (eq (sref style +text-orientation+) :sideways))
          (vertical-advance
            (cond ((eq (sref style +text-combine-upright+) :vertical-all) :combine)
                  ((eq (sref style +text-orientation+) :vertical-upright)
@@ -499,7 +502,7 @@ white space as its white-space property says."
                                    (- (* (- end part-start) (+ vertical-advance letter-spacing))
                                       (if trim (* 0.5d0 vertical-advance) 0d0)))
                                   (t
-                                   (+ (if *in-vertical-layout*
+                                   (+ (if (and *in-vertical-layout* (not sideways))
                                           (vertical-text-width font out part-start end)
                                           (clairn/platform:text-width font out part-start end))
                                    (* letter-spacing (- end part-start))
@@ -507,7 +510,7 @@ white space as its white-space property says."
                                    ;; that the parts are split between (kana;
                                    ;; not down a vertical line)
                                    (if (and next (zerop letter-spacing) (not trim)
-                                            (not (and *in-vertical-layout*
+                                            (not (and *in-vertical-layout* (not sideways)
                                                       (or (cjk-char-p (char-code next))
                                                           (cjk-char-p
                                                            (char-code (char out (1- end))))))))

@@ -76,9 +76,9 @@ horizontal and its inline axis does (rtl)."
 (defun scrolls-from-the-bottom-p (writing-mode direction)
   "True when a scroll container of WRITING-MODE and DIRECTION is scrolled
 from its bottom edge (scrollTop 0) up (negative), as Chrome does: it is
-vertical and its inline axis goes up (rtl).  (In Chrome also sideways-lr
-when ltr, but the layout sets sideways-lr down as vertical-lr.)"
-  (and (vertical-writing-mode-p writing-mode) (eq direction :rtl)))
+vertical and its inline axis goes up (rtl; in sideways-lr ltr)."
+  (and (vertical-writing-mode-p writing-mode)
+       (if (eq writing-mode :sideways-lr) (not (eq direction :rtl)) (eq direction :rtl))))
 
 (defun physical-axis (axis writing-mode)
   "AXIS (:width, :height, :inline or :block) as a physical axis."

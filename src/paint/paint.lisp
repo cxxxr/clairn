@@ -1299,12 +1299,19 @@ narrower forms of the font that fit, else narrowed."
   "Draw the text of FRAG in a vertical line: the column X, Y, its width
 and height those of FRAG, with the baseline at BASELINE-X (the ascent to
 its right).  Wide characters stand upright, centered in the column, in
-their vertical forms (vert); the others are turned clockwise."
+their vertical forms (vert); the others are turned clockwise.  In
+sideways-rl every character is turned clockwise; in sideways-lr every
+character is turned counterclockwise, the line going up from the bottom of
+the column, the ascent to the left of the baseline."
   (let* ((text (or (frag-text frag) (box-text box)))
          (start (if (frag-text frag) 0 (frag-start frag)))
          (end (if (frag-text frag) (length text) (frag-end frag)))
          (style (box-style box))
-         (orientation (sref style +text-orientation+))
+         (mode (sref style +writing-mode+))
+         (up (eq mode :sideways-lr))
+         (orientation (if (member mode '(:sideways-rl :sideways-lr))
+                          :sideways
+                          (sref style +text-orientation+)))
          (letter-spacing (let ((v (sref style +letter-spacing+)))
                            (if (realp v) (float v 0d0) 0d0)))
          (w (frag-width frag))
@@ -1343,12 +1350,27 @@ their vertical forms (vert); the others are turned clockwise."
                            text i j (or vertical-font (setf vertical-font (vertical-font font)))
                            color base))
                    (let ((top (+ top shift)))
-                     ;; drawn on a line from (X, TOP) to the right, turned
-                     ;; around that point: what is above it goes to the right
-                     (emit :transform x (- top w) length w 0d0 1d0 -1d0 0d0 x top)
-                     (emit :text x (- top w) length w text i j font color
-                           (- top (- baseline-x x)))
-                     (emit :untransform)))
+                     (if up
+                         ;; drawn on a line from the right edge at the
+                         ;; bottom of the part (its length up from the
+                         ;; bottom of the column) to the right, turned
+                         ;; counterclockwise around that point: what is
+                         ;; above it goes to the left
+                         (let ((right (+ x w))
+                               (bottom (- (+ y (frag-height frag)) (- top y))))
+                           (emit :transform right (- bottom w) length w 0d0 -1d0 1d0 0d0
+                                 right bottom)
+                           (emit :text right (- bottom w) length w text i j font color
+                                 (- bottom (- right baseline-x)))
+                           (emit :untransform))
+                         (progn
+                           ;; drawn on a line from (X, TOP) to the right,
+                           ;; turned around that point: what is above it
+                           ;; goes to the right
+                           (emit :transform x (- top w) length w 0d0 1d0 -1d0 0d0 x top)
+                           (emit :text x (- top w) length w text i j font color
+                                 (- top (- baseline-x x)))
+                           (emit :untransform)))))
                (incf top length)
                (setf i j)))))
 
@@ -1373,16 +1395,21 @@ ancestor that has one) is Japanese, Korean or Chinese."
 (defun paint-vertical-decorations (box frag x y font color)
   "The text decorations of FRAG in a vertical line (the column at X, Y):
 as Chrome, the underline is on the right of the text in Japanese, Korean
-and Chinese and on its left otherwise, the overline on the other side,
-and the line-through in the middle."
-  (let ((decorations (decoration-lines box)))
+and Chinese and on its left otherwise (on the line-under side in
+sideways-rl and sideways-lr: the left, the right), the overline on the
+other side, and the line-through in the middle."
+  (let ((decorations (decoration-lines box))
+        (mode (sref (box-style box) +writing-mode+)))
     (when decorations
       (let* ((size (clairn/platform:font-size font))
              (thickness (max 1d0 (fround (/ size 16d0))))
              (center (+ x (/ (frag-width frag) 2)))
              (right (+ center (* 0.55d0 size)))
              (left (- center (* 0.55d0 size) thickness))
-             (cjk (cjk-language-p box)))
+             (cjk (case mode
+                    (:sideways-rl nil)
+                    (:sideways-lr t)
+                    (t (cjk-language-p box)))))
         (dolist (decoration decorations)
           (destructuring-bind (line decoration-color line-style) decoration
             (declare (ignore line-style))
@@ -1451,24 +1478,26 @@ below the top of the ascent and OFFSET the room of an outside marker
 
 (defun paint-symbol (box x baseline)
   "Draw the disc, circle or square of the marker BOX with its left at X."
-  (let* ((style (box-style box))
-         (font (box-font box))
-         (color (sref style +color+))
-         (type (sref (box-style (box-parent box)) +list-style-type+)))
+  (let ((font (box-font box)))
     (multiple-value-bind (size top) (symbol-marker-metrics font)
-      (let ((y (+ (- (fround baseline) (round (clairn/platform:font-ascent font))) top))
-            (x (fround x))
-            (d (coerce size 'double-float)))
-        (when (plusp size)
-          (case type
-            (:square (emit :rect x y d d color))
-            (:circle
-             ;; a stroke 1px wide on the edge of the square
-             (let ((r (+ (/ d 2) 0.5d0)) (inner (max 0d0 (- (/ d 2) 0.5d0))))
-               (emit :ring (- x 0.5d0) (- y 0.5d0) (+ d 1) (+ d 1) color (list r r r r)
-                     (list (+ x 0.5d0) (+ y 0.5d0) (* 2 inner) (* 2 inner)
-                           (list inner inner inner inner)))))
-            (t (let ((r (/ d 2))) (emit :rrect x y d d color (list r r r r))))))))))
+      (paint-symbol-at box (fround x)
+                       (+ (- (fround baseline) (round (clairn/platform:font-ascent font))) top)
+                       (coerce size 'double-float)))))
+
+(defun paint-symbol-at (box x y d)
+  "Draw the disc, circle or square of the marker BOX, D px wide, at X, Y."
+  (let ((color (sref (box-style box) +color+))
+        (type (sref (box-style (box-parent box)) +list-style-type+)))
+    (when (plusp d)
+      (case type
+        (:square (emit :rect x y d d color))
+        (:circle
+         ;; a stroke 1px wide on the edge of the square
+         (let ((r (+ (/ d 2) 0.5d0)) (inner (max 0d0 (- (/ d 2) 0.5d0))))
+           (emit :ring (- x 0.5d0) (- y 0.5d0) (+ d 1) (+ d 1) color (list r r r r)
+                 (list (+ x 0.5d0) (+ y 0.5d0) (* 2 inner) (* 2 inner)
+                       (list inner inner inner inner)))))
+        (t (let ((r (/ d 2))) (emit :rrect x y d d color (list r r r r))))))))
 
 (defun paint-inside-symbol-marker (frag ox oy)
   "An inside disc, circle or square marker: its bullet is at the start of
@@ -1488,6 +1517,18 @@ bullet is 1px in it)."
       ;; in it) begins OFFSET + 8px before the content box
       (multiple-value-bind (size top offset) (symbol-marker-metrics (box-font box))
         (declare (ignore top))
+        (when (clairn/css/container::vertical-writing-mode-p (sref style +writing-mode+))
+          ;; in a vertical line (turned, VERTICAL.LISP): across the middle
+          ;; of the column, as far before the content box along the line
+          ;; as on a horizontal line (below it in sideways-lr, where the
+          ;; line goes up)
+          (let ((d (coerce size 'double-float)))
+            (paint-symbol-at box (fround (+ x (/ (- (box-width box) d) 2)))
+                             (fround (if (eq (sref style +writing-mode+) :sideways-lr)
+                                         (- (+ y offset 5) d)
+                                         (- (+ y (box-height box)) offset 7)))
+                             d))
+          (return-from paint-marker))
         (paint-symbol box
                       (if (eq (sref style +direction+) :rtl)
                           (- (+ x offset 7) size)
@@ -1499,9 +1540,25 @@ bullet is 1px in it)."
                       ;; ("1. " is drawn " .1")
                       (clairn/bidi:visual-string (box-text box) 1)
                       (box-text box))))
-        (emit :text x y (box-width box) (box-height box)
-              text 0 (length text) (box-font box) (sref style +color+)
-              (+ y (or (box-baseline box) 0d0)))))))
+        (if (clairn/css/container::vertical-writing-mode-p (sref style +writing-mode+))
+            ;; in a vertical line (turned, VERTICAL.LISP): drawn on a
+            ;; horizontal line turned clockwise around its left end at the
+            ;; top of the box (counterclockwise around the bottom right in
+            ;; sideways-lr), its ascent on the line-over side
+            (let* ((w (box-width box)) (h (box-height box))
+                   (ascent (clairn/platform:font-ascent (box-font box)))
+                   (up (eq (sref style +writing-mode+) :sideways-lr))
+                   (px (if up (+ x w) x))
+                   (py (if up (+ y h) y)))
+              (if up
+                  (emit :transform px (- py w) h w 0d0 -1d0 1d0 0d0 px py)
+                  (emit :transform px (- py w) h w 0d0 1d0 -1d0 0d0 px py))
+              (emit :text px (- py w) h w text 0 (length text) (box-font box)
+                    (sref style +color+) (+ (- py w) ascent))
+              (emit :untransform))
+            (emit :text x y (box-width box) (box-height box)
+                  text 0 (length text) (box-font box) (sref style +color+)
+                  (+ y (or (box-baseline box) 0d0))))))))
 
 ;;; ---- replaced content
 

@@ -917,16 +917,18 @@ the edit, and input.  TRANSFER: their dataTransfer."
 control HOST, as in a horizontal line: in a vertical writing mode (as
 Chrome), Up and Down go along the line (as Left and Right) and Left and
 Right go to the line before or after (vertical-rl: Left to the next one,
-as Down)."
+as Down; sideways-lr: Up goes forward, as Right)."
   (funcall (host-flush-layout (window-host *window*)))
   (let* ((style (element-style host))
          (mode (and style (svref style clairn/css:+writing-mode+))))
     (if (and mode (clairn/css:vertical-writing-mode-p mode)
              (member key '(:left :right :up :down)))
-        (let ((lr (member mode '(:vertical-lr :sideways-lr))))
+        (let ((lr (member mode '(:vertical-lr :sideways-lr)))
+              ;; (sideways-lr: the line goes up)
+              (up (eq mode :sideways-lr)))
           (ecase key
-            (:up :left)
-            (:down :right)
+            (:up (if up :right :left))
+            (:down (if up :left :right))
             (:left (if lr :up :down))
             (:right (if lr :down :up))))
         key)))

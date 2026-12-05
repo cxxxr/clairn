@@ -6,8 +6,9 @@
 ;;;; subtree are put on their logical sides (the block-start side on the
 ;;;; top, the inline-start side on the left, the width and the height
 ;;;; swapped) while it is laid out, and the geometry is then turned to the
-;;;; physical sides.  In vertical-rl the block axis runs from right to
-;;;; left; in vertical-lr from left to right.  The inline axis runs down.
+;;;; physical sides.  In vertical-rl (and sideways-rl) the block axis runs
+;;;; from right to left; in vertical-lr and sideways-lr from left to right.
+;;;; The inline axis runs down, but up in sideways-lr.
 ;;;;
 ;;;; (A box of another writing mode inside such a subtree is laid out in the
 ;;;; mode of the subtree.)
@@ -70,27 +71,43 @@
         (cons +max-width+ +max-height+) (cons +overflow-x+ +overflow-y+))
   "The properties of the two axes: horizontal, vertical.")
 
-(defun logical-style (style rl)
-  "STYLE with the values of its physical sides on their logical ones."
+(defun subtree-mode (style)
+  "How the vertical subtree of a box of STYLE is turned to physical
+coordinates: :RL when its block axis goes from right to left (vertical-rl,
+sideways-rl), :UP when its inline axis goes up (sideways-lr), else :LR."
+  (cond ((vertical-rl-style-p style) :rl)
+        ((eq (sref style +writing-mode+) :sideways-lr) :up)
+        (t :lr)))
+
+(defun logical-style (style mode)
+  "STYLE with the values of its physical sides on their logical ones (MODE:
+SUBTREE-MODE)."
   (let ((s (copy-seq style)))
     (dolist (quad *physical-quads*)
       (destructuring-bind (top right bottom left) quad
-        (if rl
-            (setf (svref s top) (svref style right)
-                  (svref s right) (svref style bottom)
-                  (svref s bottom) (svref style left)
-                  (svref s left) (svref style top))
-            (setf (svref s top) (svref style left)
-                  (svref s right) (svref style bottom)
-                  (svref s bottom) (svref style right)
-                  (svref s left) (svref style top)))))
+        (ecase mode
+          (:rl (setf (svref s top) (svref style right)
+                     (svref s right) (svref style bottom)
+                     (svref s bottom) (svref style left)
+                     (svref s left) (svref style top)))
+          (:lr (setf (svref s top) (svref style left)
+                     (svref s right) (svref style bottom)
+                     (svref s bottom) (svref style right)
+                     (svref s left) (svref style top)))
+          (:up (setf (svref s top) (svref style left)
+                     (svref s right) (svref style top)
+                     (svref s bottom) (svref style right)
+                     (svref s left) (svref style bottom))))))
     (loop for (h . v) in *physical-pairs*
           do (setf (svref s h) (svref style v)
                    (svref s v) (svref style h)))
+    ;; (what the text of a vertical line is measured by: INLINE.LISP; in
+    ;; sideways-rl and sideways-lr every character is turned)
+    (if (member (svref s +writing-mode+) '(:sideways-rl :sideways-lr))
+        (setf (svref s +text-orientation+) :sideways)
+        (when (eq (svref s +text-orientation+) :upright)
+          (setf (svref s +text-orientation+) :vertical-upright)))
     (setf (svref s +writing-mode+) :horizontal-tb)
-    ;; (what the text of a vertical line is measured by: INLINE.LISP)
-    (when (eq (svref s +text-orientation+) :upright)
-      (setf (svref s +text-orientation+) :vertical-upright))
     (let ((combine (svref s +text-combine-upright+)))
       (cond ((eq combine :all)
              (setf (svref s +text-combine-upright+) :vertical-all))
@@ -98,9 +115,9 @@
              (setf (svref s +text-combine-upright+) (cons :vertical-digits (cdr combine))))))
     s))
 
-(defvar *subtree-rl* nil
-  "While a vertical subtree is laid out on logical coordinates: true when
-it is vertical-rl.")
+(defvar *subtree-mode* nil
+  "While a vertical subtree is laid out on logical coordinates: its
+SUBTREE-MODE.")
 
 (defun horizontal-in-vertical-p (box)
   (and (member (box-kind box) '(:block :inline-block :list-item :flex :inline-flex
@@ -130,7 +147,7 @@ hash table NESTED when given)."
       ((null b) nil)
     (when (eq b root) (return t))))
 
-(defun call-on-logical-styles (root rl fn)
+(defun call-on-logical-styles (root mode fn)
   "Call FN while the boxes of ROOT's subtree have their logical styles."
   (let* ((nested (make-hash-table :test 'eq))
          (boxes (subtree-boxes root nested))
@@ -143,15 +160,15 @@ hash table NESTED when given)."
           ;; its physical style, for its own layout; the parent sees its
           ;; logical one
           (setf (gethash box nested) style
-                (box-style box) (nested-logical-style style rl)
+                (box-style box) (nested-logical-style style mode)
                 style nil))
         (when style
           (setf (box-style box)
                 (or (gethash style copies)
-                    (setf (gethash style copies) (logical-style style rl)))))
+                    (setf (gethash style copies) (logical-style style mode)))))
         (setf (box-min-content box) nil (box-max-content box) nil)))
     (unwind-protect (let ((*in-vertical-layout* t) (*vertical-root* root)
-                          (*nested-roots* nested) (*subtree-rl* rl))
+                          (*nested-roots* nested) (*subtree-mode* mode))
                       (funcall fn))
       (dolist (pair saved)
         (setf (box-style (car pair)) (cdr pair)
@@ -160,81 +177,101 @@ hash table NESTED when given)."
 
 ;;; ---- from logical to physical coordinates
 
-(defun physical-edges (box rl)
+(defun physical-edges (box mode)
   "Put the margins, borders and paddings of BOX on their physical sides."
   (macrolet ((turn (top right bottom left)
                `(let ((lt (,top box)) (lr (,right box)) (lb (,bottom box)) (ll (,left box)))
-                  ;; logical top: block-start; left: inline-start (the top)
-                  (setf (,top box) ll (,bottom box) lr)
-                  (if rl
+                  ;; logical top: block-start; left: inline-start (the top,
+                  ;; the bottom in sideways-lr)
+                  (if (eq mode :up)
+                      (setf (,bottom box) ll (,top box) lr)
+                      (setf (,top box) ll (,bottom box) lr))
+                  (if (eq mode :rl)
                       (setf (,right box) lt (,left box) lb)
                       (setf (,left box) lt (,right box) lb)))))
     (turn box-margin-top box-margin-right box-margin-bottom box-margin-left)
     (turn box-border-top box-border-right box-border-bottom box-border-left)
     (turn box-padding-top box-padding-right box-padding-bottom box-padding-left)))
 
-(defun to-physical (root rl)
+(defun to-physical (root mode)
   "Turn the geometry of ROOT's subtree, laid out on logical coordinates,
-to physical ones.  ROOT's own position is left to its container.  The
-line-over side is on the right in both modes: in vertical-lr the contents
-of a line are mirrored in it."
+to physical ones (MODE: SUBTREE-MODE).  ROOT's own position is left to its
+container.  The line-over side is on the right in vertical-rl and
+vertical-lr: in vertical-lr the contents of a line are mirrored in it.  In
+sideways-lr it is on the left, and the inline axis goes up: a logical span
+from x, w long is at the width of its container - x - w."
   (let* ((nested (make-hash-table :test 'eq))
          (boxes (subtree-boxes root nested))
          (heights (make-hash-table :test 'eq))
+         (widths (make-hash-table :test 'eq))
          (done (make-hash-table :test 'eq)))
-    ;; the logical heights of the containers, before anything is turned
+    ;; the logical sizes of the containers, before anything is turned
     (dolist (box boxes)
-      (setf (gethash box heights) (box-height box)))
-    (flet ((container-height (box)
+      (setf (gethash box heights) (box-height box)
+            (gethash box widths) (box-width box)))
+    (flet ((container-size (box table)
              (let ((c (box-container box)))
-               (if c (gethash c heights 0d0) 0d0))))
+               (if c (gethash c table 0d0) 0d0))))
       (dolist (box boxes)
-        (let ((ch (container-height box))
-              (bh (gethash box heights)))
+        (let ((ch (container-size box heights))
+              (cw (container-size box widths))
+              (bh (gethash box heights))
+              (bw (gethash box widths)))
           (if (gethash box nested)
               ;; laid out on its physical coordinates: only placed
               (progn
-                (psetf (box-x box) (if rl (- ch (box-y box) (box-height box)) (box-y box))
-                       (box-y box) (box-x box))
+                (psetf (box-x box) (if (eq mode :rl) (- ch (box-y box) (box-height box)) (box-y box))
+                       (box-y box) (if (eq mode :up) (- cw (box-x box) (box-width box)) (box-x box)))
                 (restore-nested-physical box))
-              (turn-box box root ch bh rl done)))))))
+              (turn-box box root ch cw bh bw mode done)))))))
 
-(defun turn-box (box root ch bh rl done)
-  "Turn BOX, whose container is CH and itself BH high on logical
-coordinates, to physical ones (TO-PHYSICAL)."
+(defun turn-box (box root ch cw bh bw mode done)
+  "Turn BOX, whose container is CH high and CW wide and itself BH high and
+BW wide on logical coordinates, to physical ones (TO-PHYSICAL)."
           ;; the lines and fragments of a block container: a logical span
           ;; from Y, H long is at M - Y - H
           (dolist (line (box-lines box))
-            (let ((m (if rl bh (+ (* 2 (line-y line)) (line-height line)))))
-              (psetf (line-x line) (- m (line-y line) (line-height line))
-                     (line-y line) (line-x line)
-                     (line-width line) (line-height line)
-                     (line-height line) (line-width line)
-                     (line-baseline line) (- m (line-baseline line)))
+            (let ((m (if (eq mode :rl) bh (+ (* 2 (line-y line)) (line-height line)))))
+              (if (eq mode :up)
+                  (psetf (line-x line) (line-y line)
+                         (line-y line) (- bw (line-x line) (line-width line))
+                         (line-width line) (line-height line)
+                         (line-height line) (line-width line))
+                  (psetf (line-x line) (- m (line-y line) (line-height line))
+                         (line-y line) (line-x line)
+                         (line-width line) (line-height line)
+                         (line-height line) (line-width line)
+                         (line-baseline line) (- m (line-baseline line))))
               (dolist (frag (line-fragments line))
                 (unless (gethash frag done)
                   (setf (gethash frag done) t)
-                  (turn-frag frag m)))))
+                  (if (eq mode :up)
+                      (turn-frag-up frag bw)
+                      (turn-frag frag m))))))
           (dolist (frag (box-fragments box))
             (unless (gethash frag done)
               (setf (gethash frag done) t)
-              (turn-frag frag (if rl ch (+ (* 2 (frag-y frag)) (frag-height frag))))))
+              (case mode
+                (:rl (turn-frag frag ch))
+                (:up (turn-frag-up frag cw))
+                (t (turn-frag frag (+ (* 2 (frag-y frag)) (frag-height frag)))))))
           (unless (eq box root)
-            (let ((x (if rl (- ch (box-y box) (box-height box)) (box-y box))))
-              (psetf (box-x box) x
-                     (box-y box) (box-x box)))
+            (let ((x (if (eq mode :rl) (- ch (box-y box) (box-height box)) (box-y box)))
+                  (y (if (eq mode :up) (- cw (box-x box) (box-width box)) (box-x box))))
+              (setf (box-x box) x
+                    (box-y box) y))
             ;; a static position kept for later
             (let ((sx (getf (box-plist box) :static-x))
                   (sy (getf (box-plist box) :static-y)))
               (when (and (realp sx) (realp sy))
-                (setf (getf (box-plist box) :static-x) (if rl (- ch sy) sy)
-                      (getf (box-plist box) :static-y) sx))))
+                (setf (getf (box-plist box) :static-x) (if (eq mode :rl) (- ch sy) sy)
+                      (getf (box-plist box) :static-y) (if (eq mode :up) (- cw sx) sx)))))
           (psetf (box-width box) (box-height box)
                  (box-height box) (box-width box)
                  (box-scroll-width box) (box-scroll-height box)
                  (box-scroll-height box) (box-scroll-width box))
           (setf (box-baseline box) nil)
-          (physical-edges box rl))
+          (physical-edges box mode))
 
 (defun turn-frag (frag m)
   "Turn FRAG to physical coordinates: its logical span from y is at M - y
@@ -246,13 +283,22 @@ right)."
          (frag-height frag) (frag-width frag)
          (frag-baseline frag) (- m (frag-baseline frag))))
 
+(defun turn-frag-up (frag width)
+  "Turn FRAG to physical coordinates in sideways-lr: its logical span from
+x is at WIDTH - x - width, going up; its baseline is the x of the baseline
+(the ascent is to its left)."
+  (psetf (frag-x frag) (frag-y frag)
+         (frag-y frag) (- width (frag-x frag) (frag-width frag))
+         (frag-width frag) (frag-height frag)
+         (frag-height frag) (frag-width frag)))
+
 ;;; ---- laying out
 
 (defun layout-vertical-subtree (box cb-width cb-height fn)
   "Lay out BOX, in a vertical writing mode, by FN on its logical
 coordinates: FN is called with the logical width and height of the
 containing block (the height NIL when it is not known)."
-  (let ((rl (vertical-rl-style-p (box-style box)))
+  (let ((mode (subtree-mode (box-style box)))
         (outer *positioned*)
         (*positioned* '())
         ;; (the percentages of its margins and paddings refer to the
@@ -263,7 +309,7 @@ containing block (the height NIL when it is not known)."
                           (cons box cb-width)
                           *edge-basis*)))
     (call-on-logical-styles
-     box rl
+     box mode
      (lambda ()
        (funcall fn (or cb-height *viewport-height*) cb-width)
        ;; the absolutely positioned boxes whose containing block is in the
@@ -275,7 +321,7 @@ containing block (the height NIL when it is not known)."
                     (if (inside-box-p (containing-block-of-positioned p) box)
                         (layout-positioned p)
                         (push p outer)))))))
-    (to-physical box rl)
+    (to-physical box mode)
     (setf *positioned* outer)
     box))
 
@@ -377,29 +423,31 @@ the viewport)."
 
 ;;; ---- a horizontal writing mode in a vertical subtree
 
-(defun nested-logical-style (style rl)
+(defun nested-logical-style (style mode)
   "STYLE, of a box in a horizontal writing mode in a vertical subtree, with
 the values of its physical sides on the sides that they are on in the
 logical coordinates of the subtree (the inverse of LOGICAL-STYLE)."
   (let ((s (copy-seq style)))
     (dolist (quad *physical-quads*)
       (destructuring-bind (top right bottom left) quad
-        (setf (svref s left) (svref style top)
-              (svref s right) (svref style bottom)
-              (svref s top) (svref style (if rl right left))
-              (svref s bottom) (svref style (if rl left right)))))
+        (setf (svref s left) (svref style (if (eq mode :up) bottom top))
+              (svref s right) (svref style (if (eq mode :up) top bottom))
+              (svref s top) (svref style (if (eq mode :rl) right left))
+              (svref s bottom) (svref style (if (eq mode :rl) left right)))))
     (loop for (h . v) in *physical-pairs*
           do (setf (svref s h) (svref style v)
                    (svref s v) (svref style h)))
     s))
 
-(defun logical-edges (box rl)
+(defun logical-edges (box mode)
   "Put the margins, borders and paddings of BOX, on their physical sides,
 on their logical ones (the inverse of PHYSICAL-EDGES)."
   (macrolet ((turn (top right bottom left)
                `(let ((pt (,top box)) (pr (,right box)) (pb (,bottom box)) (pl (,left box)))
-                  (setf (,left box) pt (,right box) pb)
-                  (if rl
+                  (if (eq mode :up)
+                      (setf (,left box) pb (,right box) pt)
+                      (setf (,left box) pt (,right box) pb))
+                  (if (eq mode :rl)
                       (setf (,top box) pr (,bottom box) pl)
                       (setf (,top box) pl (,bottom box) pr)))))
     (turn box-margin-top box-margin-right box-margin-bottom box-margin-left)
@@ -412,7 +460,7 @@ laid out on logical coordinates, on its physical coordinates (it shrinks
 to fit the block size of its container, or the width of the viewport),
 and give it its logical size and edges (TO-PHYSICAL gives it back its
 physical ones)."
-  (let ((rl *subtree-rl*)
+  (let ((mode *subtree-mode*)
         (logical (box-style box))
         ;; (its intrinsic widths here are on logical coordinates)
         (min (box-min-content box))
@@ -439,7 +487,7 @@ physical ones)."
            (box-height box) (box-width box)
            (box-scroll-width box) (box-scroll-height box)
            (box-scroll-height box) (box-scroll-width box))
-    (logical-edges box rl)
+    (logical-edges box mode)
     box))
 (setf *layout-nested-horizontal* #'layout-nested-horizontal)
 
