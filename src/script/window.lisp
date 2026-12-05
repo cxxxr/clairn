@@ -81,8 +81,8 @@
   (:export #:custom-element-registry #:decode-script #:fetch-through-service-worker
            #:make-client-id
            #:focus-fragment-target #:load-document-with-scripts #:load-module #:navigation-commit
-           #:navigation-fire #:navigation-init #:navigation-pending-state #:navigation-reload
-           #:navigation-request-init #:navigation-traverse-away #:navigation-url-update
+           #:navigation-fire #:navigation-init #:navigation-not-initial #:navigation-pending-state
+           #:navigation-reload #:navigation-request-init #:navigation-traverse-away #:navigation-url-update
            #:notify-popstate #:resolve-module-specifier #:run-javascript-url
            #:reset-initial-controller #:service-worker-client-gone #:service-worker-for-navigation
            #:service-workers-registered-p #:set-initial-controller
@@ -1691,6 +1691,10 @@ after the script whatever it gives."
              (let ((document (window-document window)))
                (with-window (window)
                  (document-open document)
+                 ;; (HTML: the document that the string makes is not the
+                 ;; initial about:blank; as Chrome, its entry is not either)
+                 (remf (node-plist document) :initial-about-blank)
+                 (navigation-not-initial window)
                  (when (window-parser window)
                    (document-write document (list (lisp-string result)) nil)
                    (document-close document)))))
