@@ -1950,8 +1950,8 @@ when GROWING-LEFT."
                    (dolist (part (vertical-parts font text))
                      (destructuring-bind (i j upright length) part
                        (if upright
-                           (let* ((glyph (clairn/platform:text-width font text i j))
-                                  (base (+ y (/ length 2) (* 0.38d0 size))))
+                           (let ((glyph (clairn/platform:text-width font text i j))
+                                 (base (+ y (/ length 2) (* 0.38d0 size))))
                              (emit :text (+ cx (/ (- step glyph) 2)) (- base (* 0.88d0 size))
                                    glyph size text i j (vertical-font font) color base))
                            (progn
