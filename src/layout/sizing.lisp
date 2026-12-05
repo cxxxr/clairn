@@ -9,7 +9,7 @@
                 #:box-margin-right #:box-margin-top #:box-node #:box-padding-bottom
                 #:box-padding-left #:box-padding-right #:box-padding-top #:box-parent #:box-plist
                 #:box-pseudo #:box-style #:font-line-height #:inline-level-p #:sref #:style-font)
-  (:import-from :clairn/layout/tree #:html-element-named #:out-of-flow-p)
+  (:import-from :clairn/layout/tree #:out-of-flow-p)
   (:import-from :clairn/css #:+aspect-ratio+ #:+border-bottom-width+ #:+border-left-width+
                 #:+border-right-width+ #:+border-top-width+ #:+box-sizing+ #:+direction+
                 #:+font-size+ #:+height+ #:+justify-items+ #:+justify-self+ #:+margin-bottom+
