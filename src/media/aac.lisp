@@ -364,7 +364,7 @@ reflection coefficients COEFS."
             (when (plusp order)
               (let* ((direction (read-bit b))
                      (compress (read-bit b))
-                     (width (- (+ coef-res 4) compress))
+                     (width (- (+ coef-res 3) compress))
                      (coefs (make-array order)))
                 (dotimes (i order)
                   (let ((c (read-bits b width)))
@@ -550,8 +550,15 @@ bands of noise get random values of their energy, those of intensity zeros."
                                         'single-float))))
                   (loop for k from start below end
                         do (setf (aref r k) (* scale (aref l k))))))
-               ((and ms (/= cb +noise-hcb+)
-                     (/= (aref (ics-codebook left) i) +noise-hcb+))
+               ((= cb +noise-hcb+)
+                ;; noise in both with mid/side: the same noise (of the right's energy)
+                (when (and ms (= (aref (ics-codebook left) i) +noise-hcb+))
+                  (let ((ratio (expt 2f0 (/ (- (aref (ics-scale right) i)
+                                               (aref (ics-scale left) i))
+                                            4f0))))
+                    (loop for k from start below end
+                          do (setf (aref r k) (* ratio (aref l k)))))))
+               ((and ms (/= (aref (ics-codebook left) i) +noise-hcb+))
                 (loop for k from start below end
                       do (let ((a (aref l k)) (b (aref r k)))
                            (setf (aref l k) (+ a b) (aref r k) (- a b)))))))))))
