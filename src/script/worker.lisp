@@ -42,7 +42,7 @@
   (:import-from :clairn/script/origin #:current-url)
   (:import-from :clairn/script/window #:*navigation-client-id* #:*navigation-controller*
                 #:decode-script #:defnative #:fetch-through-service-worker #:load-module
-                #:make-client-id #:make-window
+                #:creation-url #:make-client-id #:make-window
                 #:navigation-request-init #:reset-initial-controller #:run-destroy-hooks
                 #:service-worker-client-gone #:service-workers-registered-p
                 #:service-worker-for-navigation #:set-initial-controller #:terminate-worker)
@@ -1474,39 +1474,71 @@ integrity attribute).  Waits for the response."
 ;;; ---- clients
 ;;;
 ;;; The clients of a service worker are the windows of its origin (pages
-;;; and frames; not workers): clients.matchAll() gives those it controls
-;;; (or all of them), clients.claim() makes it the controller of those
-;;; under its scope, Client.postMessage() posts to navigator.serviceWorker
-;;; of the window.
+;;; and frames) and its dedicated and shared workers (the globals of
+;;; non-service workers): clients.matchAll() gives those it controls (or
+;;; all of them), clients.claim() makes it the controller of those under
+;;; its scope, Client.postMessage() posts to navigator.serviceWorker of the
+;;; window.
+
+(defun client-type (window)
+  "The ClientType of WINDOW: \"window\", \"worker\" or \"sharedworker\"."
+  (let ((worker (wdata :worker window)))
+    (cond ((null worker) "window")
+          ((worker-shared worker) "sharedworker")
+          (t "worker"))))
 
 (defun client-info (window)
-  "WINDOW as a client: (id url frame-type focused visibility origin)."
-  (list (window-client-id window)
-        (let ((url (current-url window)))
-          (cond ((null url) "about:blank")
-                ((stringp url) url)
-                (t (clairn/url:url-string url))))
-        ;; (a page that a script opened, with an opener, is auxiliary)
-        (cond ((window-parent-window window) "nested")
-              ((let ((context (window-context window)))
-                 (and context (context-opener context)))
-               "auxiliary")
-              (t "top-level"))
-        ;; (as document.hasFocus())
-        (window-inside-p (focused-window window) window)
-        "visible"
-        (window-origin window)))
+  "WINDOW as a client: (id url frame-type focused visibility origin type).
+Its URL is the creation URL (not one that pushState gave); a worker has
+the frame type \"none\" and neither focus nor visibility."
+  (let ((type (client-type window)))
+    (list (window-client-id window)
+          (let ((url (creation-url window)))
+            (cond ((null url) "about:blank")
+                  ((stringp url) url)
+                  (t (clairn/url:url-string url))))
+          ;; (a page that a script opened, with an opener, is auxiliary)
+          (cond ((string/= type "window") "none")
+                ((window-parent-window window) "nested")
+                ((let ((context (window-context window)))
+                   (and context (context-opener context)))
+                 "auxiliary")
+                (t "top-level"))
+          ;; (as document.hasFocus())
+          (and (string= type "window") (window-inside-p (focused-window window) window))
+          "visible"
+          (window-origin window)
+          type)))
 
 (defun client-info-js (info)
   "INFO (of CLIENT-INFO), made in the realm of *WINDOW*: [id, url,
-frameType, focused, visibilityState]."
+frameType, focused, visibilityState, type]."
   (js-list (list (js-string (first info)) (js-string (second info)) (js-string (third info))
-                 (and (fourth info) t) (js-string (fifth info)))))
+                 (and (fourth info) t) (js-string (fifth info)) (js-string (seventh info)))))
 
-(defun client-candidates ()
+(defun worker-globals (windows)
+  "The globals of the dedicated workers of WINDOWS (and theirs), and of the
+shared workers, that run (not service workers)."
+  (let ((found '())
+        (stack (copy-list windows)))
+    (flet ((add (w)
+             (let ((global (and (not (service-worker-p w)) (not (worker-terminated w))
+                                (worker-window w))))
+               (when (and global (not (window-closed global)) (not (member global found)))
+                 (push global found)
+                 (push global stack)))))
+      (dolist (w *shared-workers*)
+        (add w))
+      ;; (a stack, not recursion: the workers can nest deeply)
+      (loop while stack
+            do (dolist (w (wdata :workers (pop stack)))
+                 (add w))))
+    (nreverse found)))
+
+(defun client-candidates (&optional workers)
   "The windows that may be clients: *SERVICE-WORKER-CLIENTS*, and the pages
 and frames of their top-level windows (also frames made before the origin
-had a registration)."
+had a registration); with WORKERS, also the globals of their workers."
   (let ((seen (make-hash-table :test 'eq))
         (queue '()))
     (dolist (w *service-worker-clients*)
@@ -1519,35 +1551,40 @@ had a registration)."
                  (setf (gethash w seen) t)
                  (dolist (frame (connected-frames w))
                    (push frame queue)))))
-    (loop for w being the hash-keys of seen
-          unless (wdata :worker w) collect w)))
+    (let ((windows (loop for w being the hash-keys of seen
+                         unless (wdata :worker w) collect w)))
+      (if workers
+          (append windows (worker-globals windows))
+          windows))))
 
-(defun worker-clients-of (worker &optional all)
-  "The windows of the origin of the service WORKER, those that had the focus
-last first, then the oldest first: those it controls, or ALL of them."
+(defun worker-clients-of (worker &optional all (type "window"))
+  "The clients of the origin of the service WORKER, those that had the focus
+last first, then the oldest first: those it controls, or ALL of them.
+TYPE: the ClientType (\"window\", \"worker\", \"sharedworker\" or \"all\")."
   (let ((origin (registration-origin (worker-registration worker))))
     (remove-if-not (lambda (w)
                      (and (not (window-closed w))
+                          (or (string= type "all") (string= type (client-type w)))
                           (or all (eq (wdata :controller w) worker))
                           (equal (window-origin w) origin)))
-                   (stable-sort (sort (client-candidates) #'<
+                   (stable-sort (sort (client-candidates (string/= type "window")) #'<
                                       :key (lambda (w) (or (wdata :client-order w) 0)))
                                 #'> :key (lambda (w) (or (wdata :focus-order w) 0))))))
 
-(defun find-client (worker id)
-  (find id (worker-clients-of worker t) :key #'window-client-id :test #'string=))
+(defun find-client (worker id &optional (type "window"))
+  (find id (worker-clients-of worker t type) :key #'window-client-id :test #'string=))
 
-(defnative "serviceWorkerClients" (all)
-  ;; -> [[id, url, frameType, focused, visibilityState] ...]: the clients
-  ;; this worker controls, or ALL those of its origin
+(defnative "serviceWorkerClients" (all (type :str))
+  ;; -> [[id, url, frameType, focused, visibilityState, type] ...]: the
+  ;; clients of TYPE that this worker controls, or ALL those of its origin
   (let ((worker (this-service-worker)))
     (js-list (and worker
                   (mapcar (lambda (w) (client-info-js (client-info w)))
-                          (worker-clients-of worker (value-to-boolean all)))))))
+                          (worker-clients-of worker (value-to-boolean all) type))))))
 
 (defnative "serviceWorkerClientGet" ((id :str))
   (let* ((worker (this-service-worker))
-         (window (and worker (find-client worker id))))
+         (window (and worker (find-client worker id "all"))))
     (if window (client-info-js (client-info window)) :null)))
 
 (defnative "serviceWorkerClaim" ()

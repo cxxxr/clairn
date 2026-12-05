@@ -584,6 +584,44 @@ self.addEventListener('message', e => e.source.postMessage(e.source.id));")
     (setf clairn/script/worker::*service-worker-clients* '()
           *fetch-service-worker-script* script)))
 
+(defparameter *client-types-service-worker-script*
+  "self.addEventListener('install', e => skipWaiting());
+self.addEventListener('message', e => {
+  const show = (c) => [c.type, c.frameType, c.url.startsWith('blob:') ? 'blob' : new URL(c.url).pathname, c.constructor.name, c.focused === undefined].join(':');
+  e.waitUntil(Promise.all(['window', 'worker', 'sharedworker', 'all', undefined].map(t => clients.matchAll({includeUncontrolled: t !== undefined, type: t || 'all'})))
+    .then(ls => e.source.postMessage(ls.map(l => l.map(show).sort().join(',')).join(' | '))));
+});")
+
+(deftest service-worker-clients-of-each-type
+  ;; as Chrome: clients.matchAll() gives the dedicated and the shared
+  ;; workers of the origin too (also those of blob: URLs), as Clients of
+  ;; the type "worker" or "sharedworker" (frameType "none", no focused);
+  ;; the type selects them; without includeUncontrolled only those it
+  ;; controls.  The url of a client is its creation URL, not one that
+  ;; pushState gave it (WPT clients-matchall-client-types,
+  ;; clients-matchall-blob-url-worker, clients-matchall-include-uncontrolled)
+  (let ((clairn/script/worker::*service-worker-registrations* '())
+        (clairn/script/worker::*service-workers-loaded-from* nil)
+        (clairn/net:*profile-directory* nil)
+        (clairn/script:*console-to-stderr* nil)
+        ;; (not the shared workers of other tests)
+        (clairn/script/worker::*shared-workers* '())
+        (script *fetch-service-worker-script*))
+    ;; (set, not bound: the script is fetched in another thread)
+    (setf clairn/script/worker::*service-worker-clients* '()
+          *fetch-service-worker-script* *client-types-service-worker-script*)
+    (let ((page (fetch-sw-window)))
+      (flet ((run (source) (js page source)))
+        (is-equal "x" (run "var log = [], reg; navigator.serviceWorker.onmessage = e => log.push(e.data); navigator.serviceWorker.register('sw.js').then(r => reg = r); var blob = (s) => URL.createObjectURL(new Blob([s])); var w = new Worker(blob('onmessage = e => postMessage(e.data)')); w.onmessage = e => log.push(e.data); w.postMessage('ready'); var s = new SharedWorker(blob('onconnect = e => e.ports[0].postMessage(1)')); s.port.onmessage = e => log.push('shared'); history.pushState(null, '', 'moved.html'); 'x'"))
+        (is-equal "ready|shared" (run "log.sort().join('|')"))
+        (is-equal "x" (run "log = []; reg.active.postMessage('types'); 'x'"))
+        (is-equal "window:top-level:/a/page.html:WindowClient:false | worker:none:blob:Client:true | sharedworker:none:blob:Client:true | sharedworker:none:blob:Client:true,window:top-level:/a/page.html:WindowClient:false,worker:none:blob:Client:true | "
+                  (run "log.join('|')"))))
+    (dolist (reg clairn/script/worker::*service-worker-registrations*)
+      (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))
+    (setf clairn/script/worker::*service-worker-clients* '()
+          *fetch-service-worker-script* script)))
+
 (deftest worker-close-closes-its-indexeddb-connections
   ;; a worker that closes (or is terminated) closes its connections of
   ;; IndexedDB and aborts their transactions: an upgrade it started is not
