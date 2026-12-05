@@ -1,12 +1,14 @@
 ;;;; MP4 (ISO base media file format): the boxes of the movie (moov) and of
 ;;;; its fragments (moof).  The video frames are the samples of the first
-;;;; video track, from its sample tables or the runs of its fragments.
+;;;; video track, from its sample tables or the runs of its fragments; the
+;;;; audio packets those of the sound track (for AAC with the
+;;;; AudioSpecificConfig of its esds).
 
 (defpackage :clairn/media/mp4
   (:use :cl :clairn/util)
   (:import-from :clairn/media/container
                 #:make-media #:make-frame #:read-be #:media-error)
-  (:export #:mp4-p #:parse-mp4 #:mp4-audio-track))
+  (:export #:mp4-p #:parse-mp4))
 (in-package :clairn/media/mp4)
 
 (defun box-type (octets pos)
@@ -310,22 +312,17 @@ the movie's, its timescale and the fragments'."
   (remove-if (lambda (sample) (> (third sample) end))
              (append (track-samples track) (reverse (track-fragment-samples track)))))
 
-(defun mp4-audio-track (octets)
-  "The sound track of the MP4 file OCTETS: the codec (:aac...), its decoder
-configuration (for AAC, the AudioSpecificConfig octets, or NIL), the samples
-as a list of (decode-time offset size) in the TIMESCALE, the timescale and
-the media time that the edit list starts at.  NIL without a sound track."
-  (let ((end (length octets))
-        (audio (find "soun" (parse-tracks octets) :key #'track-handler :test #'equal
-                                                  :from-end t)))
-    (when audio
-      (values (track-codec audio) (track-private audio)
-              (mapcar (lambda (sample)
-                        (destructuring-bind (dts cto offset size key) sample
-                          (declare (ignore cto key))
-                          (list dts offset (max 0 (min size (- end offset))))))
-                      (track-all-samples audio end))
-              (track-timescale audio) (track-shift audio)))))
+(defun audio-frames (track end)
+  "The packets of the sound TRACK, as FRAMEs at the times the edit list
+gives them (those of the samples an encoder primes with are before 0)."
+  (let ((scale (coerce (max 1 (or (track-timescale track) 1)) 'double-float)))
+    (map 'simple-vector
+         (lambda (sample)
+           (destructuring-bind (dts cto offset size key) sample
+             (declare (ignore key))
+             (make-frame :time (/ (- (+ dts cto) (track-shift track)) scale)
+                         :offset offset :size (max 0 (min size (- end offset))) :key t)))
+         (track-all-samples track end))))
 
 (defun parse-mp4 (octets)
   "The MEDIA of the MP4 file OCTETS; signals MEDIA-ERROR when they are not valid."
@@ -366,4 +363,6 @@ the media time that the edit list starts at.  NIL without a sound track."
                     :audio-codec (and audio (track-codec audio))
                     :codec-private (and video (track-private video))
                     :frames frames
+                    :audio-private (and audio (track-private audio))
+                    :audio-frames (if audio (audio-frames audio end) #())
                     :data octets)))))

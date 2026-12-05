@@ -9,11 +9,13 @@
 (defpackage :clairn-tests/media/aac
   (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn/platform #:read-file-octets)
-  (:import-from :clairn/media/mp4 #:mp4-audio-track)
+  (:import-from :clairn/media #:parse-media #:media-audio-codec #:media-audio-private
+                #:media-audio-frames #:frame-offset #:frame-size #:frame-time
+                #:make-audio-decoder #:audio-decode-packet #:audio-decoder-rate
+                #:audio-decoder-channels)
   (:import-from :clairn/media/aac-filterbank #:imdct)
   (:import-from :clairn/media/aac
-                #:make-aac-decoder #:aac-decode-packet #:aac-decoder-sample-rate
-                #:aac-decoder-channels #:aac-error #:parse-audio-specific-config
+                #:make-aac-decoder #:aac-error #:parse-audio-specific-config
                 #:audio-config-object-type #:audio-config-sample-rate
                 #:audio-config-channels #:audio-config-sbr #:audio-config-ps))
 
@@ -44,15 +46,16 @@
     (values config (nreverse packets))))
 
 (defun decode-all (config octets packets)
-  "The decoded samples of PACKETS ((start end)...) as one vector a channel."
-  (let* ((decoder (make-aac-decoder config))
-         (channels (aac-decoder-channels decoder))
+  "The decoded samples of PACKETS ((start end)...) as one vector a channel,
+by the decoder that <audio> uses."
+  (let* ((decoder (make-audio-decoder :aac config))
+         (channels (audio-decoder-channels decoder))
          (out (loop repeat channels
                     collect (make-array (* 1024 (length packets)) :element-type 'single-float)))
          (pos 0))
     (dolist (p packets)
       (multiple-value-bind (planes count)
-          (aac-decode-packet decoder octets :start (first p) :end (second p))
+          (audio-decode-packet decoder octets (first p) (second p))
         (loop for plane across planes
               for o in out
               do (replace o plane :start1 pos :end2 count))
@@ -110,15 +113,21 @@ channels OUT against the 16-bit reference REF (every second frame)."
         (aac-error () t))))
 
 (deftest aac-sfx-mp4-matches-chrome
-  (let ((file (data-file "aac-sfx.mp4")))
-    (multiple-value-bind (codec config samples) (mp4-audio-track file)
-      (is-equal :aac codec)
-      (is-equal 10 (length samples))
+  (let* ((file (data-file "aac-sfx.mp4"))
+         (media (parse-media file))
+         (frames (media-audio-frames media)))
+    (is-equal :aac (media-audio-codec media))
+    (is-equal 10 (length frames))
+    ;; the edit list starts at the second packet's time (1024 samples of priming)
+    (is (< (abs (+ (frame-time (aref frames 0)) (/ 1024 48000d0))) 1d-6))
+    (let ((config (media-audio-private media)))
       (multiple-value-bind (out count decoder)
-          (decode-all config file (mapcar (lambda (s) (list (second s) (+ (second s) (third s))))
-                                          samples))
+          (decode-all config file (map 'list (lambda (f)
+                                               (list (frame-offset f)
+                                                     (+ (frame-offset f) (frame-size f))))
+                                       frames))
         (is-equal '(48000 1 10240)
-                  (list (aac-decoder-sample-rate decoder) (aac-decoder-channels decoder) count))
+                  (list (audio-decoder-rate decoder) (audio-decoder-channels decoder) count))
         ;; noise in every frame
         (check-against-chrome out (data-file "aac-sfx.ref") 1 2d-3 70d0)))))
 
@@ -127,7 +136,7 @@ channels OUT against the 16-bit reference REF (every second frame)."
     (multiple-value-bind (config packets) (adts-stream file)
       (multiple-value-bind (out count decoder) (decode-all config file packets)
         (is-equal '(32000 2 9216)
-                  (list (aac-decoder-sample-rate decoder) (aac-decoder-channels decoder) count))
+                  (list (audio-decoder-rate decoder) (audio-decoder-channels decoder) count))
         ;; no noise: as close as the 16 bits of the reference
         (check-against-chrome out (data-file "aac-sweep.ref") 2 1d-4 85d0))))
   (let ((file (data-file "aac-clicks.adts")))

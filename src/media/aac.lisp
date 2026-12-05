@@ -20,17 +20,18 @@
   (:import-from :clairn/media/aac-tables-data
                 #:+scalefactor-codes+ #:+scalefactor-bits+ #:+spectrum-codes+ #:+spectrum-bits+
                 #:+swb-offsets-long+ #:+swb-offsets-short+)
+  (:import-from :clairn/media/container #:media-error)
   (:import-from :clairn/media/aac-filterbank
                 #:make-filterbank #:filterbank-run #:filterbank-reset #:+eight-short+)
   (:export #:make-aac-decoder #:aac-decode-packet #:aac-decoder-reset #:aac-error
-           #:aac-decoder-sample-rate #:aac-decoder-channels
+           #:aac-decoder-rate #:aac-decoder-channels
            #:parse-audio-specific-config #:audio-config-object-type #:audio-config-sample-rate
            #:audio-config-channels #:audio-config-sbr #:audio-config-ps))
 (in-package :clairn/media/aac)
 
 (deftype floats () '(simple-array single-float (*)))
 
-(define-condition aac-error (error)
+(define-condition aac-error (media-error)
   ((text :initarg :text :reader aac-error-text))
   (:report (lambda (c stream) (format stream "AAC: ~A" (aac-error-text c)))))
 
@@ -573,7 +574,7 @@ bands of noise get random values of their energy, those of intensity zeros."
 
 (defstruct (aac-decoder (:constructor %make-aac-decoder))
   config
-  (sample-rate 0)
+  (rate 0)
   (channels 0)
   (banks #() :type simple-vector)       ; a filter bank of each channel (in the stream's order)
   (order #() :type simple-vector)       ; the output channel of each of the stream's
@@ -596,11 +597,12 @@ bands of noise get random values of their energy, those of intensity zeros."
 (defun make-aac-decoder (config-octets)
   "A decoder of the AAC stream of the AudioSpecificConfig CONFIG-OCTETS;
 signals AAC-ERROR when the stream is not one it can decode."
+  (unless config-octets (aac-fail "no AudioSpecificConfig"))
   (let* ((config (parse-audio-specific-config config-octets))
          (channels (audio-config-channels config))
          (banks (make-array channels)))
     (dotimes (i channels) (setf (svref banks i) (make-filterbank)))
-    (%make-aac-decoder :config config :sample-rate (audio-config-sample-rate config)
+    (%make-aac-decoder :config config :rate (audio-config-sample-rate config)
                        :channels channels :banks banks
                        :order (output-order config channels))))
 
@@ -616,7 +618,7 @@ signals AAC-ERROR when the stream is not one it can decode."
                       (ics-sequence ics) (ics-shape ics)
                       (svref outputs (svref order channel)) 0))))
 
-(defun aac-decode-packet (decoder octets &key (start 0) (end (length octets)))
+(defun aac-decode-packet (decoder octets &optional (start 0) (end (length octets)))
   "Decode the raw_data_block in OCTETS from START to END: a vector of the
 channels' samples, (simple-array single-float (1024)) each, and the number
 of samples."
