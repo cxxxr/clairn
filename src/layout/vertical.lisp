@@ -26,7 +26,7 @@
                 #:sref)
   (:import-from :clairn/layout/tree #:html-element-named)
   (:import-from :clairn/layout/sizing #:*edge-basis* #:*in-vertical-layout* #:*nested-roots*
-                #:*orthogonal-inline-size* #:horizontal-edges #:resolve-edges #:specified-height
+                #:*orthogonal-inline-size* #:distribute-auto-margins #:horizontal-edges #:resolve-edges #:specified-height
                 #:vertical-rl-style-p #:vertical-style-p)
   (:import-from :clairn/layout/intrinsic #:*nested-horizontal-intrinsic-widths*
                 #:*orthogonal-intrinsic-widths* #:clamp-width #:width-content-size)
@@ -291,16 +291,24 @@ size) is that of its content when auto.  Returns the shift beside floats."
            ;; the root element fills the initial containing block
            (layout-block box logical-width logical-height nil 0d0 0d0)
            (layout-independent box logical-width logical-height))))
-    (let ((shift 0d0))
+    (let ((shift 0d0) (available cb-width))
       (setf (getf (box-plist box) :float-shift) nil)
       (when (and fctx (or (fc-left fctx) (fc-right fctx)))
         (multiple-value-bind (y l r)
             (fit-beside-floats fctx bfc-y
                                (+ (box-width box) (box-margin-left box) (box-margin-right box))
                                1d0 bfc-x (+ bfc-x cb-width))
-          (declare (ignore r))
           (setf (getf (box-plist box) :float-shift) (- l bfc-x)
-                shift (- y bfc-y))))
+                shift (- y bfc-y)
+                available (- r l))))
+      (unless root
+        ;; its width is fixed by its content: its margins take the rest as
+        ;; in the horizontal container (auto ones; or the left one in an
+        ;; rtl container, where the box is against the right edge)
+        (let ((style (box-style box)))
+          (distribute-auto-margins box (- (box-width box) (horizontal-edges box)) available
+                                   (eq (sref style +margin-left+) :auto)
+                                   (eq (sref style +margin-right+) :auto))))
       (setf (box-x box)
             (if (and root (vertical-rl-style-p (box-style box)))
                 ;; the root of vertical-rl starts at the right of the
