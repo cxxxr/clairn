@@ -3603,6 +3603,21 @@
     if (shared) delete methods.postMessage;
     if (kind === "service") { delete methods.close; delete G.close; }
     for (const name in methods) Object.defineProperty(G, name, { value: methods[name], writable: true, configurable: true, enumerable: true });
+    // (Web IDL: the members of WorkerGlobalScope and of the mixins it
+    // includes, such as WindowOrWorkerGlobalScope, are on its prototype; only
+    // those of the [Global] interface itself, DedicatedWorkerGlobalScope and
+    // the others, are on the global.  Window is [Global]: its members stay.)
+    for (const name of ["self", "location", "navigator", "importScripts", "onerror", "onlanguagechange",
+                        "onoffline", "ononline", "onrejectionhandled", "onunhandledrejection",
+                        "origin", "isSecureContext", "crossOriginIsolated", "reportError", "btoa", "atob",
+                        "setTimeout", "clearTimeout", "setInterval", "clearInterval", "queueMicrotask",
+                        "createImageBitmap", "structuredClone", "fetch", "caches", "indexedDB", "crypto",
+                        "performance", "scheduler", "trustedTypes", "fonts"]) {
+      const d = Object.getOwnPropertyDescriptor(G, name);
+      if (!d || !d.configurable) continue;
+      Object.defineProperty(WorkerGlobalScope.prototype, name, d);
+      delete G[name];
+    }
   };
   class WebSocket extends EventTarget {
     constructor(url, protocols) {
