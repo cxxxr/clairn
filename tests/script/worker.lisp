@@ -477,8 +477,8 @@ self.addEventListener('fetch', e => {
     "log.join()" "ran,upgrade 0 0,open"))
 
 (defvar *sw-files* '()
-  "The files of FILES-WINDOW's network: (path type text), TEXT a string or a
-function of no arguments that gives it.")
+  "The files of FILES-WINDOW's network: (path type text [headers]), TEXT a
+string or a function of no arguments that gives it, HEADERS more headers.")
 
 (defun files-window (&key controlled (url "https://example.com/a/page.html"))
   "A window of URL whose network serves *SW-FILES* (others are 404);
@@ -492,7 +492,8 @@ CONTROLLED: its navigation went through the service worker of its scope."
                                 (file (find path *sw-files* :key #'first :test #'string=))
                                 (text (if file (third file) "none")))
                            (values (if file 200 404) ""
-                                   (list (cons "content-type" (if file (second file) "text/plain")))
+                                   (cons (cons "content-type" (if file (second file) "text/plain"))
+                                         (fourth file))
                                    (map '(vector (unsigned-byte 8)) #'char-code
                                         (if (functionp text) (funcall text) text))
                                    url)))))
@@ -608,3 +609,25 @@ b.onmessage = e => log.push('b ' + e.data); w.postMessage(1); b.postMessage(1); 
         (is-equal "claimed true" (run "log.join() + ' ' + !!c.controller"))
         (is-equal "x" (run "log = []; w.postMessage(1); b.postMessage(1); 'x'"))
         (is-equal "b sw,w sw" (run "log.sort().join()"))))))
+
+(deftest service-worker-allowed-header-sets-the-max-scope
+  ;; as Chrome: the Service-Worker-Allowed header of the script sets the max
+  ;; scope (by default the script's directory); one cross-origin to the
+  ;; script fails with a SecurityError; a scope that is not http(s) or has
+  ;; an encoded slash fails with a TypeError
+  (setf *sw-files*
+        '(("/a/w/sw.js" "text/javascript" "" (("Service-Worker-Allowed" . "../")))
+          ("/a/w/other.js" "text/javascript" ""
+           (("service-worker-allowed" . "https://other.test/a/")))
+          ("/a/w/plain.js" "text/javascript" "")))
+  (with-service-workers ()
+    (let ((page (files-window)))
+      (flet ((run (source) (js page source)))
+        (is-equal "x" (run "var log = [], c = navigator.serviceWorker, put = (n) => [(r) => log.push(n + ' ' + r.scope), (e) => log.push(n + ' ' + e.name)];
+c.register('w/sw.js', {scope: './'}).then(...put('sw'));
+c.register('w/plain.js', {scope: './p/'}).then(...put('plain'));
+c.register('w/other.js', {scope: './w/'}).then(...put('other'));
+c.register('w/plain.js', {scope: './w/x%2Fy'}).then(...put('slash'));
+c.register('w/plain.js', {scope: 'ftp://example.com/a/w/'}).then(...put('ftp')); 'x'"))
+        (is-equal "ftp TypeError,other SecurityError,plain SecurityError,slash TypeError,sw https://example.com/a/"
+                  (run "log.sort().join()"))))))

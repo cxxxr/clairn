@@ -678,6 +678,10 @@ kind and the status of the failure."
                   (cdr (assoc "content-type" headers
                               :test (lambda (name key) (string= name (ascii-downcase key)))))))
             (fail "mimeerror" nil))
+           ;; (a cached script was checked when it was fetched)
+           ((and (not (eq body :cached))
+                 (scope-refusal (registration-scope reg) url headers))
+            (fail "scope" (scope-refusal (registration-scope reg) url headers)))
            (t
             (let ((source (if (eq body :cached)
                               (worker-source newest)
@@ -695,6 +699,27 @@ kind and the status of the failure."
                                                    (worker-fresh-until newest)
                                                    (cache-fresh-until headers))
                                                mode type)))))))))))
+
+(defun scope-refusal (scope url headers)
+  "NIL when the path of SCOPE is under the max scope of the service worker
+script URL: its directory, or the path of the Service-Worker-Allowed header
+of HEADERS (which must be of the origin of URL).  Otherwise the reason."
+  (let* ((script (clairn/url:parse-url url))
+         (allowed (cdr (assoc "service-worker-allowed" headers
+                              :test (lambda (name key) (string= name (ascii-downcase key))))))
+         (max-url (and allowed (handler-case (clairn/url:parse-url allowed script)
+                                 (error () nil))))
+         (path (clairn/url:url-path-string (clairn/url:parse-url scope)))
+         (max (cond (max-url (clairn/url:url-path-string max-url))
+                    (t (let ((dir (clairn/url:url-path-string script)))
+                         (subseq dir 0 (1+ (or (position #\/ dir :from-end t) -1))))))))
+    (cond ((and allowed
+                (or (null max-url)
+                    (string/= (clairn/url:url-origin max-url) (clairn/url:url-origin script))))
+           "The Service-Worker-Allowed header of the script is invalid or cross-origin.")
+          ((not (and (<= (length max) (length path)) (string= max path :end2 (length max))))
+           (format nil "The path of the provided scope ('~A') is not under the max scope allowed ('~A'). Adjust the scope, move the Service Worker script, or use the Service-Worker-Allowed HTTP header to allow the scope."
+                   path max)))))
 
 (defun install-service-worker (reg url source host &optional done fresh-until mode
                                                              (type :classic))
@@ -827,7 +852,9 @@ DONE in WINDOW with the kind and the status of the failure (or null), and
   (lambda (kind status &optional installing)
     (queue-task (lambda ()
                   (call-reporting done :undefined (if kind (js-string kind) :null)
-                                  (if status (js-number status) :null)
+                                  (cond ((stringp status) (js-string status))
+                                        (status (js-number status))
+                                        (t :null))
                                   (if installing (js-number 1) :null)))
                 window)))
 
