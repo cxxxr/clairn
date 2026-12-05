@@ -862,18 +862,77 @@ the buttonface of its style, in a rectangle with rounded corners."
 
 (defun paint-native-select (box style x y w h)
   "The look of NativeThemeBase::PaintMenuList: white (#3b3b3b in the dark
-scheme; a faint gray when disabled) in a rounded rectangle inside the line
-of the border color."
+scheme; a faint gray when disabled) in a rectangle with corners rounded
+2px, inside a 1px line of the border color.  Chrome draws them without
+anti-aliasing: whole device pixels, those whose middle is in the shape."
   (when (and (> w 2) (> h 2))
-    (let ((disabled (clairn/dom:has-attribute (control-element box) "disabled")))
-      (emit :rrect x y w h
-            (cond ((dark-controls-p style) (gray 59))
-                  (disabled (make-color 239 239 239 0.3d0))
-                  (t (gray 255)))
-            (list 2d0 2d0 2d0 2d0))
-      (emit :ring x y w h (used-color style +border-top-color+)
-            (list 2d0 2d0 2d0 2d0)
-            (list (+ x 1) (+ y 1) (- w 2) (- h 2) (list 1d0 1d0 1d0 1d0))))))
+    (let ((disabled (clairn/dom:has-attribute (control-element box) "disabled"))
+          (ratio *device-pixel-ratio*))
+      (multiple-value-bind (outer inner) (aliased-ring-rows x y w h 2 1 ratio)
+        (emit-pixel-rows outer ratio
+                         (cond ((dark-controls-p style) (gray 59))
+                               (disabled (make-color 239 239 239 0.3d0))
+                               (t (gray 255))))
+        (emit-pixel-rows inner ratio (used-color style +border-top-color+))))))
+
+(defun aliased-rrect-span (row left top right bottom radius)
+  "The device pixels of ROW (a device row) in the rectangle LEFT, TOP,
+RIGHT, BOTTOM (device px) with corners rounded by RADIUS, drawn without
+anti-aliasing (as Skia does them: a pixel is in when its middle is a
+quarter pixel inside the arc), as the first and the end column; NIL when
+none."
+  (let* ((middle (+ row 0.5d0))
+         (dy (cond ((< middle (+ top radius)) (- (+ top radius) middle))
+                   ((> middle (- bottom radius)) (- middle (- bottom radius)))
+                   (t 0d0)))
+         (reach (- radius 0.25d0)))
+    (cond ((or (< middle top) (> middle bottom)) nil)
+          ((zerop dy) (cons left right))
+          ((>= dy reach) nil)
+          (t (let* ((s (sqrt (- (* reach reach) (* dy dy))))
+                    (from (1+ (floor (- (+ left radius) s 0.5d0))))
+                    (to (ceiling (- (+ (- right radius) s) 0.5d0))))
+               (and (< from to) (cons (max from left) (min to right))))))))
+
+(defun aliased-ring-rows (x y w h radius width ratio)
+  "The pixel rows of a rectangle X, Y, W, H (CSS px) with corners rounded
+by RADIUS and of the line WIDTH px wide inside its edge, drawn without
+anti-aliasing at RATIO device px a CSS px.  Two values: the rows of the
+whole shape and those of the line, each a list of (top count spans) in
+device px, a span being (from . to)."
+  (let ((left (round (* x ratio))) (top (round (* y ratio)))
+        (right (round (* (+ x w) ratio))) (bottom (round (* (+ y h) ratio)))
+        (r (* radius ratio)) (inset (max 1 (round (* width ratio))))
+        (outer '()) (line '()))
+    (flet ((add (rows row spans)
+             ;; (a row like the one above lengthens it)
+             (if (and rows (equal (third (first rows)) spans)
+                      (= (+ (first (first rows)) (second (first rows))) row))
+                 (progn (incf (second (first rows))) rows)
+                 (cons (list row 1 spans) rows))))
+      (loop for row from top below bottom
+            for span = (aliased-rrect-span row left top right bottom r)
+            for hole = (aliased-rrect-span row (+ left inset) (+ top inset)
+                                           (- right inset) (- bottom inset)
+                                           (max 0d0 (- r inset)))
+            when span
+              do (setf outer (add outer row (list span)))
+                 (setf line (add line row
+                                 (if hole
+                                     (remove-if (lambda (s) (>= (car s) (cdr s)))
+                                                (list (cons (car span) (car hole))
+                                                      (cons (cdr hole) (cdr span))))
+                                     (list span))))))
+    (values (nreverse outer) (nreverse line))))
+
+(defun emit-pixel-rows (rows ratio color)
+  "Fill the device pixels of ROWS (as ALIASED-RING-ROWS gives them) with
+COLOR."
+  (dolist (row rows)
+    (destructuring-bind (top count spans) row
+      (dolist (span spans)
+        (emit :rect (/ (car span) ratio) (/ top ratio) (/ (- (cdr span) (car span)) ratio)
+              (/ count ratio) color)))))
 
 (defun gray (level) (make-color level level level 1d0))
 
@@ -917,7 +976,8 @@ in a vertical WRITING-MODE its bottom edge, in sideways-lr its top edge)
 that points to where the lines go (down; left in vertical-rl and
 sideways-rl, right in vertical-lr and sideways-lr)."
   (if (eq writing-mode :horizontal-tb)
-      (let ((cx (if rtl (+ x 9.5d0) (+ x w -9.5d0))) (cy (+ y (/ h 2))))
+      ;; (Chrome's is 9px from the right edge, 8px from the left one)
+      (let ((cx (if rtl (+ x 8d0) (+ x w -9d0))) (cy (+ y (/ h 2))))
         (when (> w 12)
           (stroke-line (- cx 3.5d0) (- cy 2d0) cx (+ cy 1.5d0) 1.8d0 color)
           (stroke-line cx (+ cy 1.5d0) (+ cx 3.5d0) (- cy 2d0) 1.8d0 color)))

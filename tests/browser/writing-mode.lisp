@@ -546,17 +546,26 @@ sideways-lr scroll container.")
 #-(and clysm (not clysm-native))
 (deftest drop-down-lists-look-like-chrome
   ;; as Chrome: a drop-down list that the page does not decorate is white
-  ;; (not its buttonface background-color); one with a background keeps it;
-  ;; right to left, the arrow is at the left
+  ;; (not its buttonface background-color); one with a background keeps it,
+  ;; even buttonface (an author value equal to that of the UA sheet); right
+  ;; to left, the arrow is at the left; the corners are whole pixels, not
+  ;; anti-aliased
   (let ((browser (open-test-browser
                   "<!DOCTYPE html><meta charset=utf-8><body style='margin:0;font:16px sans-serif'>
 <div><select id=a style='display:block;width:100px'><option></select></div>
 <div><select id=b style='display:block;width:100px;background-color:yellow'><option>x</select></div>
 <div><select id=c style='display:block;width:100px' dir=rtl><option></select></div>
+<div><select id=d style='display:block;width:100px;background-color:buttonface'><option></select></div>
 <script>function r(e) { const q = e.getBoundingClientRect(); return [q.left, q.top, q.width, q.height].map(Math.round).join(','); }</script>")))
-    (is-equal "0,0,100,19 0,19,100,19 0,38,100,19" (browser-js browser "[r(a), r(b), r(c)].join(' ')"))
+    (is-equal "0,0,100,19 0,19,100,19 0,38,100,19 0,57,100,19"
+              (browser-js browser "[r(a), r(b), r(c), r(d)].join(' ')"))
     (is-equal #xFFFFFF (logand (window-pixel browser 50 9) #xFFFFFF))
     (is-equal #xFFFF00 (logand (window-pixel browser 50 28) #xFFFFFF))
+    (is-equal #xEFEFEF (logand (window-pixel browser 50 66) #xFFFFFF))
+    ;; (Chrome's pixels: 0, 0 and 1, 1 white, 1, 0 and 0, 1 the line's #767676)
+    (is-equal '(#xFFFFFF #xFFFFFF #x767676 #x767676 #xFFFFFF #xFFFFFF)
+              (mapcar (lambda (p) (logand (window-pixel browser (car p) (cdr p)) #xFFFFFF))
+                      '((0 . 0) (1 . 1) (1 . 0) (0 . 1) (99 . 0) (98 . 1))))
     (flet ((dark-p (x y) (< (logand (window-pixel browser x y) #xFF) #x80)))
       (is (loop for x from 4 below 16 thereis (dark-p x 47)))
       (is (not (loop for x from 84 below 96 thereis (dark-p x 47))))
