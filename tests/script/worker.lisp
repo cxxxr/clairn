@@ -599,11 +599,11 @@ self.addEventListener('fetch', e => { if (e.request.url.endsWith('/t.txt')) e.re
       (flet ((run (source) (js page source)))
         (is-equal "x" (run "var log = [], w = new Worker('w.js'); w.onmessage = e => log.push('w ' + e.data);
 var b = new Worker(URL.createObjectURL(new Blob([`var n = new Worker('${new URL('w.js', location.href)}'); n.onmessage = e => postMessage(e.data); onmessage = () => n.postMessage(1);`])));
-b.onmessage = e => log.push('b ' + e.data);
-var c = navigator.serviceWorker; c.register('sw.js').then(r => { r.installing.onstatechange = (e) => { if (e.target.state == 'activated') log.push('activated') } }); 'x'"))
-        (is-equal "activated" (run "log.join()"))
-        (is-equal "x" (run "log = []; w.postMessage(1); b.postMessage(1); 'x'"))
+b.onmessage = e => log.push('b ' + e.data); w.postMessage(1); b.postMessage(1); 'x'"))
+        ;; (the workers, the nested one too, run before the registration)
         (is-equal "b net,w net" (run "log.sort().join()"))
+        (is-equal "x" (run "log = []; var c = navigator.serviceWorker; c.register('sw.js').then(r => { r.installing.onstatechange = (e) => { if (e.target.state == 'activated') log.push('activated') } }); 'x'"))
+        (is-equal "activated" (run "log.join()"))
         (is-equal "x" (run "log = []; c.onmessage = () => log.push('claimed'); c.getRegistration().then(r => r.active.postMessage(1)); 'x'"))
         (is-equal "claimed true" (run "log.join() + ' ' + !!c.controller"))
         (is-equal "x" (run "log = []; w.postMessage(1); b.postMessage(1); 'x'"))
