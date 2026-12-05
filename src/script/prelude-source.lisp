@@ -2199,6 +2199,9 @@ this.destination = from ? from.destination : \"\";
 const kept = from && Object.keys(init).length === 0;
 this.isReloadNavigation = kept ? from.isReloadNavigation : false;
 this.isHistoryNavigation = kept ? from.isHistoryNavigation : false;
+this._site = kept ? from._site : undefined;
+this._origin = kept ? from._origin : undefined;
+this._dest = kept ? from._dest : undefined;
 this._bytes = null; this._stream = null; this._used = false;
 if (init.body !== undefined && init.body !== null) {
 if (init.body instanceof ReadableStream) {
@@ -2526,6 +2529,9 @@ const fields = [[\"mode\", request.mode], [\"destination\", request.destination]
 [\"integrity\", request.integrity], [\"keepalive\", String(request.keepalive)],
 [\"referrerPolicy\", requestPolicy(request)],
 [\"referrer\", requestReferrer(request)]];
+if (request.mode === \"navigate\" && request._site) fields.push([\"_site\", request._site]);
+if (request.mode === \"navigate\" && request._origin) fields.push([\"_origin\", request._origin]);
+if (request.mode === \"navigate\" && request._dest) fields.push([\"_dest\", request._dest]);
 if (request._stream) readAllBytes(request._stream).then((bytes) => $host.fetch(request.url, request.method, request.headers._list, bytes, false, done, fields), reject);
 else $host.fetch(request.url, request.method, request.headers._list, request._bytes, false, done, fields);
 });
@@ -3121,6 +3127,7 @@ try {
 r = new Request(url, { headers: [...headers, [\"Service-Worker-Navigation-Preload\", preload[1]]], mode: \"same-origin\",
 credentials: \"include\", redirect: \"manual\", referrerPolicy: request.referrerPolicy });
 r.referrer = referrer;
+r.mode = \"navigate\"; r._site = request._site; r._origin = request._origin; r._dest = request.destination;
 } catch (e) { r = null; }
 event._preload = r ? G.fetch(r) : Promise.resolve(undefined);
 event._preload.catch(noop);

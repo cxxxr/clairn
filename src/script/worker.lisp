@@ -1031,6 +1031,17 @@ values are strings, \"true\" for a boolean that is)."
                (string= method "GET"))
       (setf init (append init (list (cons "navigationPreload"
                                           (registration-preload-header reg)))))))
+  ;; (Fetch Metadata is not seen by the service worker: what the request
+  ;; had so far goes with it hidden, for a fetch of it that passes it on)
+  (let ((site (cdr (assoc "Sec-Fetch-Site" headers :test #'ascii-equal)))
+        (origin (cdr (assoc "Origin" headers :test #'ascii-equal))))
+    (setf headers (remove-if (lambda (h)
+                               (or (string-prefix-p "sec-fetch-" (ascii-downcase (car h)))
+                                   (ascii-equal (car h) "Origin")))
+                             headers)
+          init (append init
+                       (and site (list (cons "_site" site)))
+                       (and origin (list (cons "_origin" origin))))))
   (let ((id (incf *fetch-event-count*))
         (window (worker-window worker)))
     (push (cons id callback) *fetch-event-callbacks*)
