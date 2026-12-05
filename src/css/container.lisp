@@ -26,7 +26,7 @@
   (:export #:container-query #:container-query-p #:container-query-name
            #:container-query-condition #:container-query-axes #:container-query-scroll-state-p
            #:container-size-type #:container-scroll-state-type-p #:vertical-writing-mode-p
-           #:scrolls-from-the-right-p
+           #:scrolls-from-the-right-p #:scrolls-from-the-bottom-p
            #:physical-axis #:container-known-axes #:container-supports-query-p
            #:parse-container-prelude #:container-condition-matches-p))
 (in-package :clairn/css/container)
@@ -72,6 +72,13 @@ horizontal and its inline axis does (rtl)."
   (if (vertical-writing-mode-p writing-mode)
       (and (member writing-mode '(:vertical-rl :sideways-rl :tb-rl)) t)
       (eq direction :rtl)))
+
+(defun scrolls-from-the-bottom-p (writing-mode direction)
+  "True when a scroll container of WRITING-MODE and DIRECTION is scrolled
+from its bottom edge (scrollTop 0) up (negative), as Chrome does: it is
+vertical and its inline axis goes up (rtl).  (In Chrome also sideways-lr
+when ltr, but the layout sets sideways-lr down as vertical-lr.)"
+  (and (vertical-writing-mode-p writing-mode) (eq direction :rtl)))
 
 (defun physical-axis (axis writing-mode)
   "AXIS (:width, :height, :inline or :block) as a physical axis."

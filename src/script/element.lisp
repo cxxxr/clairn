@@ -147,31 +147,32 @@ keeps it there, and the user's scrolling changes it)."
 (defun element-scroll-limits (element)
   "How far the content of the scroll container ELEMENT goes: the largest
 scrollLeft and scrollTop, and the smallest scrollLeft (negative in
-vertical-rl or rtl, scrolled from the right: then the largest is 0); NIL for an
-element whose overflow is visible."
+vertical-rl or rtl, scrolled from the right: then the largest is 0) and
+scrollTop (negative when it is vertical and scrolled from the bottom); NIL
+for an element whose overflow is visible."
   (flush-layout element)
   (let ((style (element-style element)))
     (when (and style
                (not (and (eq (svref style clairn/css:+overflow-x+) :visible)
                          (eq (svref style clairn/css:+overflow-y+) :visible))))
-      (let ((across (max 0 (- (metric element :scroll-width) (metric element :client-width)))))
-        (if (clairn/css:scrolls-from-the-right-p (svref style clairn/css:+writing-mode+)
-                                                 (svref style clairn/css:+direction+))
-            (values 0 (max 0 (- (metric element :scroll-height) (metric element :client-height)))
-                    (- across))
-            (values across
-                    (max 0 (- (metric element :scroll-height) (metric element :client-height)))
-                    0))))))
+      (let* ((across (max 0 (- (metric element :scroll-width) (metric element :client-width))))
+             (down (max 0 (- (metric element :scroll-height) (metric element :client-height))))
+             (mode (svref style clairn/css:+writing-mode+))
+             (direction (svref style clairn/css:+direction+))
+             (from-right (clairn/css:scrolls-from-the-right-p mode direction))
+             (from-bottom (clairn/css:scrolls-from-the-bottom-p mode direction)))
+        (values (if from-right 0 across) (if from-bottom 0 down)
+                (if from-right (- across) 0) (if from-bottom (- down) 0))))))
 
 (defun set-element-scroll (element x y)
   "element.scrollTop = ... : as far as the content goes; nothing for an
 element whose overflow is visible."
-  (multiple-value-bind (max-x max-y min-x) (element-scroll-limits element)
+  (multiple-value-bind (max-x max-y min-x min-y) (element-scroll-limits element)
     (when max-x
       (flet ((clamp (v most &optional (least 0))
                (let ((v (if (realp v) v 0)))
                  (coerce (max least (min (round v) most)) 'double-float))))
-        (let ((new (cons (clamp x max-x min-x) (clamp y max-y))))
+        (let ((new (cons (clamp x max-x min-x) (clamp y max-y min-y))))
           (unless (equal new (element-scroll element))
             (setf (getf (node-plist element) :scroll) new)
             (invalidate :scroll element)
@@ -303,7 +304,7 @@ scroll-behavior (FLUSH: the styles are brought up to date first)."
   "Scroll TARGET (:viewport, or a scroll container) of WINDOW smoothly to
 X, Y (as far as it goes)."
   (let ((*window* window))
-    (multiple-value-bind (max-x max-y min-x)
+    (multiple-value-bind (max-x max-y min-x min-y)
         (if (eq target :viewport)
             (let ((root (document-element (window-document window))))
               (multiple-value-bind (w h) (viewport-size)
@@ -314,9 +315,9 @@ X, Y (as far as it goes)."
                       (if (and (element-style root)
                                (multiple-value-call #'clairn/css:scrolls-from-the-right-p
                                  (clairn/css:principal-writing-mode root)))
-                          (values 0 (max 0 (- (metric root :scroll-height) h)) (- across))
-                          (values across (max 0 (- (metric root :scroll-height) h)) 0)))
-                    (values 0 0 0))))
+                          (values 0 (max 0 (- (metric root :scroll-height) h)) (- across) 0)
+                          (values across (max 0 (- (metric root :scroll-height) h)) 0 0)))
+                    (values 0 0 0 0))))
             (element-scroll-limits target))
       (when max-x
         (cancel-smooth-scroll target)
@@ -324,7 +325,7 @@ X, Y (as far as it goes)."
           (flet ((clamp (v most &optional (least 0))
                    (coerce (max least (min (if (realp v) (round v) 0) most)) 'double-float)))
             (let* ((x (clamp x max-x min-x))
-                   (y (clamp y max-y))
+                   (y (clamp y max-y min-y))
                    (distance (max (abs (- x sx)) (abs (- y sy)))))
               (cond ((< distance 1) (put-scroll-target target x y))
                     (t

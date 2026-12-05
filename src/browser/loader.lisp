@@ -1170,7 +1170,8 @@ it can be scrolled (the root element: the viewport), and those it sticks to
                (multiple-value-bind (x y) (clairn/layout:box-scroll-offset box)
                  (multiple-value-bind (extent-x extent-y) (clairn/layout:box-scroll-extent box)
                    (setf scrollable
-                         (edges (- x (clairn/layout:box-min-scroll-x box)) y
+                         (edges (- x (clairn/layout:box-min-scroll-x box))
+                                (- y (clairn/layout:box-min-scroll-y box))
                                 (- (max client-width (clairn/layout:box-scroll-width box) extent-x)
                                    client-width)
                                 (- (max client-height (clairn/layout:box-scroll-height box)

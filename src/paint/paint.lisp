@@ -49,7 +49,7 @@
                 #:box-image #:box-kind #:box-lines #:box-node #:box-padding-bottom
                 #:box-padding-left #:box-padding-right #:box-padding-top #:box-page-homography
                 #:box-paint-children #:box-paint-homography #:box-paint-transform #:box-parent
-                #:box-plist #:box-pseudo #:box-scroll-extent #:box-scroll-height
+                #:box-min-scroll-y #:box-plist #:box-pseudo #:box-scroll-extent #:box-scroll-height
                 #:box-scroll-offset #:box-scroll-width #:box-scrollable-p #:box-style #:box-text
                 #:box-width #:box-x #:box-y #:control-checked-p #:control-input-type
                 #:control-value-string #:flex-or-grid-item-p #:frag #:frag-baseline #:frag-box
@@ -2143,8 +2143,9 @@ the border box of its container.)"
 
 (defun scrollbar-thumb (box x y scroll-y)
   "The rectangle x, y, width, height of the thumb at the right edge of the
-scroll container BOX (border box at X, Y) scrolled down by SCROLL-Y, or
-NIL when its content is not taller than it."
+scroll container BOX (border box at X, Y) scrolled down by SCROLL-Y (from
+its smallest, negative when it scrolls from the bottom), or NIL when its
+content is not taller than it."
   (multiple-value-bind (content-width content-height) (box-scroll-extent box)
     (declare (ignore content-width))
     (let ((view (- (box-height box) (box-border-top box) (box-border-bottom box))))
@@ -2152,7 +2153,8 @@ NIL when its content is not taller than it."
                  (member (sref (box-style box) +overflow-y+) '(:auto :scroll)))
         (let* ((thumb (max 16d0 (* view (/ view content-height))))
                (top (+ y (box-border-top box)
-                       (* (- view thumb) (/ scroll-y (- content-height view))))))
+                       (* (- view thumb) (/ (- scroll-y (box-min-scroll-y box))
+                                            (- content-height view))))))
           (values (- (+ x (box-width box)) (box-border-right box) 7) top 5d0 thumb))))))
 
 (defparameter *thumb-color* (make-color 120 120 120 0.5d0))

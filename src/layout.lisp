@@ -30,7 +30,7 @@
                 #:judge-content-visibility #:settle-content-visibility #:skipped-cv-ancestors
                 #:take-cv-events)
   (:import-from :clairn/layout/dump #:*char-under-point* #:*frame-hit-test* #:*svg-element-rect*
-                #:box-clip-rect #:box-min-scroll-x #:box-positioned-p #:box-scroll-extent
+                #:box-clip-rect #:box-min-scroll-x #:box-min-scroll-y #:box-positioned-p #:box-scroll-extent
                 #:box-scroll-limits #:box-scrollable-p #:control-caret-rect
                 #:control-row-edge-index #:control-selection-rects #:control-text-index
                 #:control-vertical-index #:dump-boxes #:editable-caret-rect
@@ -65,7 +65,8 @@
            #:box-clip-rect #:box-clips-p #:box-container #:box-content-height #:box-content-width
            #:box-content-x #:box-content-y #:box-floats #:box-font #:box-fragments #:box-gutter
            #:box-height #:box-hit-extent #:box-image #:box-kind #:box-lines #:box-margin-bottom
-           #:box-margin-left #:box-margin-right #:box-margin-top #:box-min-scroll-x #:box-node
+           #:box-margin-left #:box-margin-right #:box-margin-top #:box-min-scroll-x
+           #:box-min-scroll-y #:box-node
            #:box-p #:box-padding-bottom #:box-padding-left #:box-padding-right #:box-padding-top
            #:box-page-homography #:box-paint-children #:box-paint-homography #:box-paint-transform
            #:box-parent #:box-plist #:box-positioned #:box-positioned-p #:box-pseudo

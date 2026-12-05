@@ -22,17 +22,18 @@
   (:import-from :clairn/layout/stacking #:box-clips-p #:box-hit-extent #:box-paint-children
                 #:fragment-layer #:layer-3d-chain #:layer-box #:layer-placement #:layered-box-p
                 #:piece-of-box-p #:point-in-polygon-p #:stacking-context-p #:stacking-layers)
-  (:import-from :clairn/css #:+clip+ #:+float+ #:+overflow-x+ #:+overflow-y+ #:+pointer-events+
+  (:import-from :clairn/css #:+clip+ #:+direction+ #:+float+ #:+overflow-x+ #:+overflow-y+ #:+pointer-events+
                 #:+position+ #:+scroll-margin-bottom+ #:+scroll-margin-left+
                 #:+scroll-margin-right+ #:+scroll-margin-top+ #:+scroll-padding-bottom+
                 #:+scroll-padding-left+ #:+scroll-padding-right+ #:+scroll-padding-top+
                 #:+text-combine-upright+ #:+text-orientation+ #:+visibility+ #:origin-x
-                #:origin-y #:pending #:resolve-lp-or-zero #:transformed-style-p)
+                #:+writing-mode+ #:origin-y #:pending #:resolve-lp-or-zero
+                #:transformed-style-p)
   (:import-from :clairn/dom #:element-box #:element-local-name #:element-namespace #:element-p
                 #:element-style #:node-parent #:node-plist #:text-data #:text-p)
   (:import-from :clairn/platform)
   (:export #:*char-under-point* #:*frame-hit-test* #:*svg-element-rect* #:box-clip-rect
-           #:box-min-scroll-x #:box-positioned-p #:box-scroll-extent #:box-scroll-limits
+           #:box-min-scroll-x #:box-min-scroll-y #:box-positioned-p #:box-scroll-extent #:box-scroll-limits
            #:box-scrollable-p #:content-extent #:control-caret-rect #:control-row-edge-index
            #:control-selection-rects #:control-text-index #:control-vertical-index #:dump-boxes
            #:editable-caret-rect #:editable-row-edge-place #:editable-vertical-place
@@ -363,13 +364,14 @@ for it at each step."
   (let* ((right 0d0) (bottom 0d0) (abs-right 0d0) (abs-bottom 0d0)
          (left-edge (+ (box-border-left box) gutter-left)) (top-edge (box-border-top box))
          (right-edge (- (box-width box) (box-border-right box) gutter-right))
-         (left right-edge) (abs-left right-edge))
+         (bottom-edge (- (box-height box) (box-border-bottom box)))
+         (left right-edge) (abs-left right-edge) (top bottom-edge) (abs-top bottom-edge))
     (labels ((note (x y w h abs)
                (if abs
                    (setf abs-right (max abs-right (+ x w)) abs-bottom (max abs-bottom (+ y h))
-                         abs-left (min abs-left x))
+                         abs-left (min abs-left x) abs-top (min abs-top y))
                    (setf right (max right (+ x w)) bottom (max bottom (+ y h))
-                         left (min left x))))
+                         left (min left x) top (min top y))))
              (walk (b ox oy abs)
                (let* ((inline (eq (box-kind b) :inline))
                       (bx (if inline ox (+ ox (box-x b))))
@@ -395,8 +397,13 @@ for it at each step."
                      (- right-edge abs-left))
                 (max 0d0 (+ (- right left-edge) (- (box-padding-right box) gutter-right))
                      (- abs-right left-edge)))
-            (max 0d0 (+ (- bottom top-edge) (box-padding-bottom box))
-                 (- abs-bottom top-edge))))))
+            (if (scrolls-from-the-bottom-p box)
+                ;; (measured from the bottom: the content overflows up,
+                ;; past the padding on the top, its inline end)
+                (max 0d0 (- bottom-edge (- top (box-padding-top box)))
+                     (- bottom-edge abs-top))
+                (max 0d0 (+ (- bottom top-edge) (box-padding-bottom box))
+                     (- abs-bottom top-edge)))))))
 
 (defun scrolls-from-the-right-p (box)
   "True when the scroll container BOX is scrolled from its right edge
@@ -404,6 +411,18 @@ for it at each step."
 axis goes from right to left) or a horizontal rtl one (its inline axis)."
   (let ((style (box-style box)))
     (and style (scrolls-from-the-right-style-p style))))
+
+(defun scrolls-from-the-bottom-p (box)
+  "True when the scroll container BOX is scrolled from its bottom edge
+(scrollTop 0) up (negative): vertical, its inline axis going up."
+  (let ((style (box-style box)))
+    (and style (clairn/css:scrolls-from-the-bottom-p (sref style +writing-mode+)
+                                                     (sref style +direction+)))))
+
+(defun box-min-scroll-y (box)
+  "The smallest y the scroll container BOX can be scrolled to: 0, or
+negative when it scrolls from the bottom (SCROLLS-FROM-THE-BOTTOM-P)."
+  (nth-value 3 (box-scroll-limits box)))
 
 (defun box-min-scroll-x (box)
   "The smallest x the scroll container BOX can be scrolled to: 0, or
@@ -418,28 +437,30 @@ negative when it scrolls from the right (SCROLLS-FROM-THE-RIGHT-P)."
 (defun box-scroll-limits (box)
   "How far the content of the scroll container BOX can be scrolled: the
 largest x and y (0 across or down when its overflow there does not
-scroll), and the smallest x (negative when it scrolls from the right:
-then the largest x is 0)."
+scroll), and the smallest x and y (negative when it scrolls from the right
+or from the bottom: then the largest is 0)."
   (multiple-value-bind (content-width content-height) (box-scroll-extent box)
     (let* ((style (box-style box))
            (view-width (box-client-width box))
            (view-height (- (box-height box) (box-border-top box) (box-border-bottom box)))
            (across (if (member (sref style +overflow-x+) '(:auto :scroll))
                        (max 0d0 (- content-width view-width))
-                       0d0)))
+                       0d0))
+           (down (if (member (sref style +overflow-y+) '(:auto :scroll))
+                     (max 0d0 (- content-height view-height))
+                     0d0)))
       (values (if (scrolls-from-the-right-p box) 0d0 across)
-              (if (member (sref style +overflow-y+) '(:auto :scroll))
-                  (max 0d0 (- content-height view-height))
-                  0d0)
-              (if (scrolls-from-the-right-p box) (- across) 0d0)))))
+              (if (scrolls-from-the-bottom-p box) 0d0 down)
+              (if (scrolls-from-the-right-p box) (- across) 0d0)
+              (if (scrolls-from-the-bottom-p box) (- down) 0d0)))))
 
 (defun scroll-box-by (box dx dy)
   "Scroll the content of the scroll container BOX by DX, DY px, as far as
 it goes.  True when the scroll position changed."
-  (multiple-value-bind (max-x max-y min-x) (box-scroll-limits box)
+  (multiple-value-bind (max-x max-y min-x min-y) (box-scroll-limits box)
     (multiple-value-bind (sx sy) (box-scroll-offset box)
       (let ((nx (max min-x (min max-x (+ sx dx))))
-            (ny (max 0d0 (min max-y (+ sy dy)))))
+            (ny (max min-y (min max-y (+ sy dy)))))
         (unless (and (= nx sx) (= ny sy))
           (setf (getf (clairn/dom:node-plist (box-node box)) :scroll) (cons nx ny))
           t)))))

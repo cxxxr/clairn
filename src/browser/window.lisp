@@ -1446,7 +1446,8 @@ NIL when it has none."
               (values (- (+ bx (clairn/layout:box-width box))
                          (clairn/layout:box-border-right box) 7)
                       (+ by (clairn/layout:box-border-top box)
-                         (* (- view thumb) (/ sy (- content-height view))))
+                         (* (- view thumb) (/ (- sy (clairn/layout:box-min-scroll-y box))
+                                              (- content-height view))))
                       thumb (- view thumb) (- content-height view)))))))))
 
 (defun container-thumb-at (browser x y)
@@ -1472,10 +1473,13 @@ X, Y.  True when something scrolled."
            (declare (ignore left thumb))
            (when (and top (plusp range))
              (let* ((py (+ (- y (browser-view-top browser)) (browser-scroll-y browser)))
-                    (track-top (- top (* range (/ (nth-value 1 (clairn/layout:box-scroll-offset box))
-                                                  content-range))))
+                    ;; (from the smallest y: negative when it scrolls from
+                    ;; the bottom)
+                    (sy (- (nth-value 1 (clairn/layout:box-scroll-offset box))
+                           (clairn/layout:box-min-scroll-y box)))
+                    (track-top (- top (* range (/ sy content-range))))
                     (want (* content-range (/ (max 0d0 (min range (- py grab track-top))) range)))
-                    (dy (- want (nth-value 1 (clairn/layout:box-scroll-offset box)))))
+                    (dy (- want sy)))
                (when (clairn/layout:scroll-box-by box 0d0 dy)
                  (unless (clairn/paint:scroll-layer-box-p box)
                    (paint-page page))
@@ -2833,7 +2837,8 @@ when one did."
 
 (defun scroller-limits (browser scroller)
   "How far SCROLLER can be scrolled: the largest x and y, and the smallest
-x (negative when it is scrolled from the right, as in vertical-rl)."
+x and y (negative when it is scrolled from the right, as in vertical-rl, or
+from the bottom)."
   (let ((frame (cddr scroller)))
     (cond ((and (eq (first scroller) :viewport) frame)
            (let ((boxes (page-boxes frame)))
@@ -2842,10 +2847,10 @@ x (negative when it is scrolled from the right, as in vertical-rl)."
                    (values (+ min-x (max 0d0 (- (clairn/layout:box-scroll-width boxes)
                                                 (page-width frame))))
                            (max 0d0 (- (clairn/layout:box-scroll-height boxes) (page-height frame)))
-                           min-x))
-                 (values 0d0 0d0 0d0))))
+                           min-x 0d0))
+                 (values 0d0 0d0 0d0 0d0))))
           ((eq (first scroller) :viewport)
-           (values (max-scroll-x browser) (max-scroll browser) (min-scroll-x browser)))
+           (values (max-scroll-x browser) (max-scroll browser) (min-scroll-x browser) 0d0))
           (t (clairn/layout:box-scroll-limits (scroller-box scroller))))))
 
 (defun scroller-script-target (browser scroller)
@@ -2877,9 +2882,9 @@ going, as far as it goes; KIND :key or :wheel.  True when it moves."
 or :fragment says how.  True when it moves."
   (multiple-value-bind (cx cy) (scroller-position browser scroller)
     (when cx
-      (multiple-value-bind (max-x max-y min-x) (scroller-limits browser scroller)
+      (multiple-value-bind (max-x max-y min-x min-y) (scroller-limits browser scroller)
         (let* ((tx (max min-x (min max-x (coerce (round x) 'double-float))))
-               (ty (max 0d0 (min max-y (coerce (round y) 'double-float))))
+               (ty (max min-y (min max-y (coerce (round y) 'double-float))))
                (going (user-scroll-of browser scroller))
                (distance (max (abs (- tx cx)) (abs (- ty cy)))))
           (cond

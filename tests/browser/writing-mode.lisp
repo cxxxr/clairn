@@ -207,6 +207,24 @@ and a scroll container of six.")
     (is-equal "-300 700 -100" (browser-js browser "se.scrollIntoView({inline:'start'}), [s.scrollLeft, se.getBoundingClientRect().left, scrollX].join(' ')"))))
 
 #-(and clysm (not clysm-native))
+(deftest vertical-rtl-scroll-containers-scroll-from-the-bottom
+  ;; a vertical rtl scroll container is scrolled from its bottom edge
+  ;; (scrollTop 0, where its inline axis starts) up (negative), as Chrome
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><body style='margin:0'><div id=s style='writing-mode:vertical-rl;direction:rtl;width:200px;height:200px;overflow:auto'><div id=t style='width:50px;height:1000px'></div></div>")))
+    (is-equal "0 1000 -800 -800 0 -400 -100 -150"
+              (browser-js browser "[s.scrollTop, s.scrollHeight, t.getBoundingClientRect().top, (t.scrollIntoView({inline:'end'}), s.scrollTop), (t.scrollIntoView({inline:'start'}), s.scrollTop), (t.scrollIntoView({inline:'center'}), s.scrollTop), (s.scrollTop=-100, s.scrollTop), (s.scrollBy(0,-50), s.scrollTop)].join(' ')"))
+    (is-equal "-800 0" (browser-js browser "[(s.scrollTop=-5000, s.scrollTop), (s.scrollTop=300, s.scrollTop)].join(' ')"))
+    ;; the user scrolls it up from its bottom edge, and back
+    (clairn/browser:browser-event browser (list :mouse-move 100 (+ +view-top+ 100)))
+    (clairn/browser:browser-event browser (list :wheel 0 -100))
+    (clairn/browser/window::finish-user-scrolls browser)
+    (is-equal "-100" (browser-js browser "String(s.scrollTop)"))
+    (clairn/browser:browser-event browser (list :wheel 0 300))
+    (clairn/browser/window::finish-user-scrolls browser)
+    (is-equal "0" (browser-js browser "String(s.scrollTop)"))))
+
+#-(and clysm (not clysm-native))
 (deftest text-combine-upright-sets-short-runs-of-numbers-in-1em
   ;; text-combine-upright: digits N: in a vertical line a run of at most N
   ;; ASCII digits is set across the line in 1em (as all would set it);
