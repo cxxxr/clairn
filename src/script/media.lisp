@@ -42,12 +42,16 @@ the prelude); nothing while no script runs in the window."
 
 (defun media-connected (node)
   "NODE was inserted into the document: a media element with a src
-attribute starts loading, and a <source> element gives its parent media
-element another resource to try."
+attribute starts loading, a <source> element gives its parent media
+element another resource to try, and a <track> element adds its text track
+to those of its parent media element."
   (cond ((media-element-p node) (media-hook "mediaConnected" node))
         ((and (eq (element-local-name node) (load-time-value (intern-name "source")))
               (media-element-p (node-parent node)))
-         (media-hook "mediaSourceInserted" (node-parent node)))))
+         (media-hook "mediaSourceInserted" (node-parent node)))
+        ((and (eq (element-local-name node) (load-time-value (intern-name "track")))
+              (media-element-p (node-parent node)))
+         (media-hook "trackInserted" node))))
 
 (defnative "mediaParse" (node bytes &optional (tainted :bool))
   ;; TAINTED: the response was opaque (HTML: the media data are not

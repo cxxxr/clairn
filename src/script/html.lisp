@@ -1054,13 +1054,12 @@ the selection in its line (a collapsible space at the start is kept)."
   (:const "HAVE_FUTURE_DATA" 3) (:const "HAVE_ENOUGH_DATA" 4)
   (:const "NETWORK_EMPTY" 0) (:const "NETWORK_IDLE" 1) (:const "NETWORK_LOADING" 2)
   (:const "NETWORK_NO_SOURCE" 3)
-  ;; (the state, the playing and the events: the prelude, src/script/media.lisp)
-  (:get "textTracks" :any (e) (call-helper "emptyList"))
+  ;; (the state, the playing and the events, and the text tracks: the
+  ;; prelude, src/script/media.lisp)
   (:get "audioTracks" :any (e) (call-helper "emptyList"))
   (:get "videoTracks" :any (e) (call-helper "emptyList"))
   (:get "srcObject" :any (e) :null)
-  (:set "srcObject" (e v) nil)
-  (:method "addTextTrack" :any (e) (js-object)))
+  (:set "srcObject" (e v) nil))
 (define-reflections "HTMLMediaElement"
   ("src" "src" :url) ("crossOrigin" "crossorigin") ("autoplay" "autoplay" :bool)
   ("loop" "loop" :bool) ("controls" "controls" :bool)

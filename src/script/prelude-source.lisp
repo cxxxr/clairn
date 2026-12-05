@@ -4611,6 +4611,7 @@ def(tag === \"img\" ? \"Image\" : tag === \"audio\" ? \"Audio\" : \"Option\", f)
 elementConstructor(\"HTMLImageElement\", \"img\", (e, w, h) => { if (w !== undefined) e.width = w; if (h !== undefined) e.height = h; });
 elementConstructor(\"HTMLAudioElement\", \"audio\", (e, src) => { if (src !== undefined) e.src = src; });
 elementConstructor(\"HTMLOptionElement\", \"option\", (e, text, value, defaultSelected, selected) => { if (text !== undefined) e.text = text; if (value !== undefined) e.value = value; if (defaultSelected) e.defaultSelected = true; if (selected) e.selected = true; });
+const textTrackWait = { pending: () => false, wait: (e, f) => f() };
 if (G.HTMLMediaElement) {
 const MP = G.HTMLMediaElement.prototype;
 const mediaNames = [\"MEDIA_ERR_ABORTED\", \"MEDIA_ERR_NETWORK\", \"MEDIA_ERR_DECODE\", \"MEDIA_ERR_SRC_NOT_SUPPORTED\"];
@@ -4823,6 +4824,11 @@ const list = takePromises(s);
 queue(e, s, () => { fire(e, \"playing\"); resolveAll(list); }, () => resolveAll(list));
 };
 const loaded = (e, s, info) => {
+if (textTrackWait.pending(e)) {
+const g = s.gen;
+textTrackWait.wait(e, () => { if (g === s.gen) loaded(e, s, info); });
+return;
+}
 s.duration = info[0] < 0 ? Infinity : info[0];
 s.hasVideo = !!info[3];
 s.hasAudio = !!info[4];
@@ -4857,15 +4863,44 @@ return [[\"mode\", c === null ? \"no-cors\" : \"cors\"],
 [\"destination\", e.localName === \"video\" ? \"video\" : \"audio\"],
 [\"credentials\", c === null || v === \"use-credentials\" ? \"include\" : \"same-origin\"]];
 };
+const contentRange = (r) => {
+const h = r[2].find(([name]) => asciiLower(name) === \"content-range\");
+const m = h && /^bytes[ \\t]+(\\d+)-(\\d+)\\/(\\d+|\\*)$/.exec(h[1].trim());
+return m && Number(m[2]) >= Number(m[1]) ? [Number(m[1]), Number(m[2]), m[3] === \"*\" ? null : Number(m[3])] : null;
+};
+const originOf = (url) => { try { return new G.URL(url).origin; } catch (x) { return \"\"; } };
+const sameSource = (first, r) => (first[5] === \"opaque\") === (r[5] === \"opaque\") &&
+(r[5] !== \"opaque\" || originOf(first[4]) === originOf(r[4]));
 const fetchMedia = (e, s, url, done) => {
 const g = s.gen;
 const go = () => queue(e, s, () => {
 s.resume = null;
-$host.fetch(url, \"GET\", [], null, false, (r) => {
+const fields = mediaRequestFields(e);
+const parts = [];
+let first = null, size = 0, rounds = 0;
+const parse = (bytes) => done($host.mediaParse(e, bytes, first[5] === \"opaque\"));
+const request = (from) => $host.fetch(url, \"GET\", from ? [[\"Range\", `bytes=${from}-`]] : [], null, false, (r) => {
 if (g !== s.gen) return;
-const ok = r && (r[0] === 0 || (r[0] >= 200 && r[0] < 300));
-done(ok ? $host.mediaParse(e, r[3], r[5] === \"opaque\") : null);
-}, mediaRequestFields(e));
+const ok = r && (r[0] === 0 || (r[0] >= 200 && r[0] < 300)) && (!first || sameSource(first, r));
+if (!ok) { done(null); return; }
+if (!first) first = r;
+if (r[0] !== 206) { if (from) done(null); else parse(r[3]); return; }
+const range = contentRange(r);
+const bytes = r[3];
+if (!range || range[0] !== size) { done(null); return; }
+parts.push(bytes);
+size += bytes.length;
+if (range[2] !== null ? size < range[2] : bytes.length > 0) {
+if (++rounds > 4096) done(null);
+else request(size);
+return;
+}
+const all = new Uint8Array(size);
+let at = 0;
+for (const p of parts) { all.set(p, at); at += p.length; }
+parse(all);
+}, fields);
+request(0);
 });
 if (e.getAttribute(\"preload\") !== null && e.getAttribute(\"preload\").toLowerCase() === \"none\" &&
 !e.hasAttribute(\"autoplay\")) {
@@ -5097,6 +5132,407 @@ else if (s.waiting) { const next = s.waiting; s.waiting = null; s.network = 2; s
 };
 helpers.mediaRemoved = (e) => {
 queueMicrotask(() => { if (!e.isConnected) internalPause(e, S(e)); });
+};
+}
+if (G.HTMLMediaElement && G.HTMLTrackElement) {
+const kinds = [\"subtitles\", \"captions\", \"descriptions\", \"chapters\", \"metadata\"];
+const modes = [\"disabled\", \"hidden\", \"showing\"];
+const isMedia = (n) => !!n && n.namespaceURI === \"http://www.w3.org/1999/xhtml\" && (n.localName === \"video\" || n.localName === \"audio\");
+const trackData = new WeakMap();
+const cueData = new WeakMap();
+const listSizes = new WeakMap();
+const syncIndexes = (list, items) => {
+const old = listSizes.get(list) || 0;
+for (let i = items.length; i < old; i++) delete list[i];
+items.forEach((v, i) => Object.defineProperty(list, i, { value: v, enumerable: true, configurable: true }));
+listSizes.set(list, items.length);
+};
+const cueListTracks = new WeakMap();
+class TextTrackCueList {
+constructor() { illegal(); }
+get length() { const items = cueListTracks.get(this)(); syncIndexes(this, items); return items.length; }
+getCueById(id) { id = String(id); return cueListTracks.get(this)().find((c) => c.id === id && id !== \"\") || null; }
+}
+def(\"TextTrackCueList\", TextTrackCueList);
+const cueList = (items) => {
+const l = Object.create(TextTrackCueList.prototype);
+cueListTracks.set(l, items);
+syncIndexes(l, items());
+return l;
+};
+const token = {};
+class TextTrackCue extends EventTarget {
+constructor(t) { if (t !== token) illegal(); super(); }
+}
+for (const [name, check] of [[\"id\", String], [\"startTime\", Number], [\"endTime\", Number], [\"pauseOnExit\", Boolean]])
+Object.defineProperty(TextTrackCue.prototype, name, {
+get() { return cueData.get(this)[name]; },
+set(v) {
+v = check(v);
+if (check === Number && !isFinite(v)) throw new TypeError(`Failed to set the '${name}' property on 'TextTrackCue': The provided double value is non-finite.`);
+const d = cueData.get(this);
+d[name] = v;
+if (check === Number && d.track) sortCues(trackData.get(d.track));
+},
+enumerable: true, configurable: true,
+});
+Object.defineProperty(TextTrackCue.prototype, \"track\", { get() { return cueData.get(this).track || null; }, enumerable: true, configurable: true });
+handlers(TextTrackCue, [\"enter\", \"exit\"]);
+def(\"TextTrackCue\", TextTrackCue);
+const alignments = { vertical: [\"\", \"rl\", \"lr\"], lineAlign: [\"start\", \"center\", \"end\"],
+positionAlign: [\"line-left\", \"center\", \"line-right\", \"auto\"],
+align: [\"start\", \"center\", \"end\", \"left\", \"right\"] };
+const cueFields = (start, end, text) => ({
+id: \"\", startTime: start, endTime: end, pauseOnExit: false, track: null, order: 0,
+vertical: \"\", snapToLines: true, line: \"auto\", lineAlign: \"start\", position: \"auto\",
+positionAlign: \"auto\", size: 100, align: \"center\", text: String(text), region: null });
+class VTTCue extends TextTrackCue {
+constructor(startTime, endTime, text) {
+if (arguments.length < 3) throw new TypeError(`Failed to construct 'VTTCue': 3 arguments required, but only ${arguments.length} present.`);
+const s = Number(startTime), e = Number(endTime);
+if (!isFinite(s) || !isFinite(e)) throw new TypeError(\"Failed to construct 'VTTCue': The provided double value is non-finite.\");
+super(token);
+cueData.set(this, cueFields(s, e, text));
+}
+get text() { return cueData.get(this).text; }
+set text(v) { cueData.get(this).text = String(v); }
+get snapToLines() { return cueData.get(this).snapToLines; }
+set snapToLines(v) { cueData.get(this).snapToLines = !!v; }
+get line() { return cueData.get(this).line; }
+set line(v) {
+if (v !== \"auto\") { v = Number(v); if (!isFinite(v)) throw new TypeError(\"Failed to set the 'line' property on 'VTTCue': The provided double value is non-finite.\"); }
+cueData.get(this).line = v;
+}
+get position() { return cueData.get(this).position; }
+set position(v) {
+if (v !== \"auto\") {
+v = Number(v);
+if (!(v >= 0 && v <= 100)) throw new DOMException(`Failed to set the 'position' property on 'VTTCue': The value provided (${v}) is outside the range [0, 100].`, \"IndexSizeError\");
+}
+cueData.get(this).position = v;
+}
+get size() { return cueData.get(this).size; }
+set size(v) {
+v = Number(v);
+if (!(v >= 0 && v <= 100)) throw new DOMException(`Failed to set the 'size' property on 'VTTCue': The value provided (${v}) is outside the range [0, 100].`, \"IndexSizeError\");
+cueData.get(this).size = v;
+}
+get region() { return cueData.get(this).region; }
+set region(v) { cueData.get(this).region = v === undefined ? null : v; }
+getCueAsHTML() {
+const f = document.createDocumentFragment();
+f.appendChild(document.createTextNode(cueData.get(this).text.replace(/<[^>]*>/g, \"\")));
+return f;
+}
+}
+for (const name in alignments)
+Object.defineProperty(VTTCue.prototype, name, {
+get() { return cueData.get(this)[name]; },
+set(v) { v = String(v); if (alignments[name].includes(v)) cueData.get(this)[name] = v; },
+enumerable: true, configurable: true,
+});
+def(\"VTTCue\", VTTCue);
+const newCue = (start, end, text) => new VTTCue(start, end, text);
+let added = 0;
+const sortCues = (d) => {
+d.cues.sort((a, b) => {
+const x = cueData.get(a), y = cueData.get(b);
+return x.startTime - y.startTime || y.endTime - x.endTime || x.order - y.order;
+});
+syncIndexes(d.cueList, d.cues);
+};
+const addCue = (track, cue) => {
+const d = trackData.get(track), c = cueData.get(cue);
+if (c.track) {
+const old = trackData.get(c.track).cues, i = old.indexOf(cue);
+if (i >= 0) { old.splice(i, 1); syncIndexes(trackData.get(c.track).cueList, old); }
+}
+c.track = track; c.order = ++added;
+d.cues.push(cue);
+sortCues(d);
+};
+class TextTrack extends EventTarget {
+constructor(t) { if (t !== token) illegal(); super(); }
+get kind() { return trackData.get(this).kind(); }
+get label() { return trackData.get(this).label(); }
+get language() { return trackData.get(this).language(); }
+get id() { return trackData.get(this).id(); }
+get inBandMetadataTrackDispatchType() { return \"\"; }
+get mode() { return trackData.get(this).mode; }
+set mode(v) {
+v = String(v);
+if (!modes.includes(v)) return;
+const d = trackData.get(this);
+if (d.mode === v) return;
+d.mode = v;
+const media = d.media();
+if (media) { const list = media.textTracks; $host.queueTask(() => fire(list, \"change\")); }
+if (d.element && v !== \"disabled\") startProcessing(d.element);
+}
+get cues() { const d = trackData.get(this); return d.mode === \"disabled\" ? null : d.cueList; }
+get activeCues() {
+const d = trackData.get(this);
+if (d.mode === \"disabled\") return null;
+const media = d.media();
+const t = media ? media.currentTime : 0;
+const active = d.cues.filter((c) => { const x = cueData.get(c); return x.startTime <= t && t < x.endTime; });
+return cueList(() => active);
+}
+addCue(cue) {
+if (!(cue instanceof TextTrackCue)) throw new TypeError(\"Failed to execute 'addCue' on 'TextTrack': parameter 1 is not of type 'TextTrackCue'.\");
+addCue(this, cue);
+}
+removeCue(cue) {
+if (!(cue instanceof TextTrackCue)) throw new TypeError(\"Failed to execute 'removeCue' on 'TextTrack': parameter 1 is not of type 'TextTrackCue'.\");
+const d = trackData.get(this), i = d.cues.indexOf(cue);
+if (i < 0) throw new DOMException(\"Failed to execute 'removeCue' on 'TextTrack': The specified cue is not listed in the TextTrack's list of cues.\", \"NotFoundError\");
+d.cues.splice(i, 1);
+syncIndexes(d.cueList, d.cues);
+cueData.get(cue).track = null;
+}
+}
+handlers(TextTrack, [\"cuechange\"]);
+def(\"TextTrack\", TextTrack);
+const newTrack = (fields) => {
+const t = new TextTrack(token);
+const d = Object.assign({ cues: [], mode: \"disabled\", element: null, media: () => null }, fields);
+d.cueList = cueList(() => d.cues);
+trackData.set(t, d);
+return t;
+};
+const listMedia = new WeakMap();
+class TextTrackList extends EventTarget {
+constructor(t) { if (t !== token) illegal(); super(); }
+get length() { const items = tracksOf(listMedia.get(this)); syncIndexes(this, items); return items.length; }
+getTrackById(id) { id = String(id); return tracksOf(listMedia.get(this)).find((t) => t.id === id) || null; }
+}
+handlers(TextTrackList, [\"change\", \"addtrack\", \"removetrack\"]);
+def(\"TextTrackList\", TextTrackList);
+const mediaTracks = new WeakMap();
+const mediaTrackState = (media) => {
+let m = mediaTracks.get(media);
+if (!m) {
+const list = new TextTrackList(token);
+listMedia.set(list, media);
+m = { list, added: [] };
+mediaTracks.set(media, m);
+}
+return m;
+};
+const tracksOf = (media) =>
+[...media.children].filter((c) => c instanceof G.HTMLTrackElement).map((c) => c.track)
+.concat(mediaTrackState(media).added);
+const syncList = (media) => syncIndexes(mediaTrackState(media).list, tracksOf(media));
+Object.defineProperty(G.HTMLMediaElement.prototype, \"textTracks\", {
+get: Object.defineProperty(function () { const l = mediaTrackState(this).list; syncList(this); return l; }, \"name\", { value: \"get textTracks\" }),
+enumerable: true, configurable: true,
+});
+if (!G.TrackEvent) {
+const trackOfEvent = new WeakMap();
+class TrackEvent extends Event {
+constructor(type, init) {
+if (arguments.length < 1) throw new TypeError(\"Failed to construct 'TrackEvent': 1 argument required, but only 0 present.\");
+super(type, init);
+trackOfEvent.set(this, init && init.track !== undefined ? init.track : null);
+}
+get track() { return trackOfEvent.get(this); }
+}
+def(\"TrackEvent\", TrackEvent);
+}
+Object.defineProperty(G.HTMLMediaElement.prototype, \"addTextTrack\", {
+value: function addTextTrack(kind, label = \"\", language = \"\") {
+if (arguments.length < 1) throw new TypeError(\"Failed to execute 'addTextTrack' on 'HTMLMediaElement': 1 argument required, but only 0 present.\");
+kind = String(kind);
+if (!kinds.includes(kind)) throw new TypeError(`Failed to execute 'addTextTrack' on 'HTMLMediaElement': The provided value '${kind}' is not a valid enum value of type TextTrackKind.`);
+label = String(label); language = String(language);
+const media = this;
+const t = newTrack({ kind: () => kind, label: () => label, language: () => language, id: () => \"\",
+mode: \"hidden\", readiness: 2, media: () => media });
+const m = mediaTrackState(media);
+m.added.push(t);
+syncList(media);
+$host.queueTask(() => fire(m.list, \"addtrack\", { track: t }, G.TrackEvent));
+return t;
+},
+writable: true, enumerable: true, configurable: true,
+});
+const TP = G.HTMLTrackElement.prototype;
+[\"NONE\", \"LOADING\", \"LOADED\", \"ERROR\"].forEach((k, i) => {
+Object.defineProperty(G.HTMLTrackElement, k, { value: i, enumerable: true });
+Object.defineProperty(TP, k, { value: i, enumerable: true });
+});
+const kindOf = (e) => {
+const v = e.getAttribute(\"kind\");
+if (v === null) return \"subtitles\";
+const k = asciiLower(v);
+return kinds.includes(k) ? k : \"metadata\";
+};
+const elementTracks = new WeakMap();
+const elementTrack = (e) => {
+let t = elementTracks.get(e);
+if (!t) {
+t = newTrack({ kind: () => kindOf(e), label: () => e.getAttribute(\"label\") || \"\",
+language: () => e.getAttribute(\"srclang\") || \"\", id: () => e.getAttribute(\"id\") || \"\",
+readiness: 0, element: e, gen: 0, running: false,
+media: () => (isMedia(e.parentNode) ? e.parentNode : null) });
+elementTracks.set(e, t);
+}
+return t;
+};
+const reflect = (name, get, set) => Object.defineProperty(TP, name, {
+get: Object.defineProperty(function () { return get(this); }, \"name\", { value: \"get \" + name }),
+set: Object.defineProperty(function (v) { set(this, v); }, \"name\", { value: \"set \" + name }),
+enumerable: true, configurable: true,
+});
+const reflectString = (name) => reflect(name, (e) => e.getAttribute(name) || \"\", (e, v) => e.setAttribute(name, String(v)));
+reflect(\"kind\", kindOf, (e, v) => e.setAttribute(\"kind\", String(v)));
+reflect(\"src\", (e) => {
+const v = e.getAttribute(\"src\");
+if (v === null) return \"\";
+try { return new G.URL(v, document.baseURI).href; } catch (x) { return v; }
+}, (e, v) => e.setAttribute(\"src\", String(v)));
+reflectString(\"srclang\");
+reflectString(\"label\");
+reflect(\"default\", (e) => e.hasAttribute(\"default\"), (e, v) => { if (v) e.setAttribute(\"default\", \"\"); else e.removeAttribute(\"default\"); });
+Object.defineProperty(TP, \"readyState\", { get() { return trackData.get(elementTrack(this)).readiness; }, enumerable: true, configurable: true });
+Object.defineProperty(TP, \"track\", { get() { return elementTrack(this); }, enumerable: true, configurable: true });
+const timestamp = (s) => {
+const m = /^(?:(\\d{2,}):)?([0-5]\\d):([0-5]\\d)\\.(\\d{3})$/.exec(s);
+return m ? (m[1] ? Number(m[1]) * 3600 : 0) + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000 : null;
+};
+const percent = (s) => /^\\d+(\\.\\d+)?%$/.test(s) ? Number(s.slice(0, -1)) : null;
+const cueSettings = (d, settings) => {
+for (const setting of settings.split(/[ \\t]+/)) {
+const i = setting.indexOf(\":\");
+if (i <= 0 || i === setting.length - 1) continue;
+const name = setting.slice(0, i), value = setting.slice(i + 1);
+if (name === \"vertical\" && (value === \"rl\" || value === \"lr\")) d.vertical = value;
+else if (name === \"line\") {
+const [n, a] = value.split(\",\");
+if (a !== undefined && !alignments.lineAlign.includes(a)) continue;
+const p = percent(n);
+if (/^-?\\d+(\\.\\d+)?$/.test(n)) { d.line = Number(n); d.snapToLines = true; }
+else if (p !== null && p <= 100) { d.line = p; d.snapToLines = false; }
+else continue;
+if (a !== undefined) d.lineAlign = a;
+} else if (name === \"position\") {
+const [n, a] = value.split(\",\");
+const p = percent(n);
+if (p === null || p > 100 || (a !== undefined && ![\"line-left\", \"center\", \"line-right\"].includes(a))) continue;
+d.position = p;
+if (a !== undefined) d.positionAlign = a;
+} else if (name === \"size\") {
+const p = percent(value);
+if (p !== null && p <= 100) d.size = p;
+} else if (name === \"align\" && alignments.align.includes(value)) d.align = value;
+}
+};
+const parseVTT = (text) => {
+const lines = text.replace(/\\r\\n?/g, \"\\n\").replace(/\\0/g, \"�\").split(\"\\n\");
+if (!/^WEBVTT([ \\t].*)?$/.test(lines[0])) return null;
+const cues = [];
+let i = 1;
+while (i < lines.length && lines[i] !== \"\" && !lines[i].includes(\"-->\")) i++;
+while (i < lines.length) {
+while (i < lines.length && lines[i] === \"\") i++;
+if (i >= lines.length) break;
+let id = \"\";
+if (!lines[i].includes(\"-->\")) {
+id = lines[i++];
+if (i >= lines.length || !lines[i].includes(\"-->\")) {
+while (i < lines.length && lines[i] !== \"\") i++;
+continue;
+}
+}
+const m = /^([^ \\t]+)[ \\t]+-->[ \\t]+([^ \\t]+)(?:[ \\t]+(.*))?$/.exec(lines[i++].trim());
+const start = m && timestamp(m[1]), end = m && timestamp(m[2]);
+const body = [];
+while (i < lines.length && lines[i] !== \"\" && !lines[i].includes(\"-->\")) body.push(lines[i++]);
+if (start === null || end === null) continue;
+const cue = newCue(start, end, body.join(\"\\n\"));
+const d = cueData.get(cue);
+d.id = id;
+if (m[3]) cueSettings(d, m[3]);
+cues.push(cue);
+}
+return cues;
+};
+const trackRequestFields = (media) => {
+const c = media.getAttribute(\"crossorigin\");
+const v = c === null ? null : asciiLower(c);
+return [[\"mode\", c === null ? \"same-origin\" : \"cors\"], [\"destination\", \"track\"],
+[\"credentials\", c === null || v === \"use-credentials\" ? \"include\" : \"same-origin\"]];
+};
+const startProcessing = (e) => {
+const t = elementTrack(e), d = trackData.get(t);
+if (d.running || d.mode === \"disabled\") return;
+const media = d.media();
+if (!media) return;
+d.running = true;
+const g = ++d.gen;
+queueMicrotask(() => {
+if (g !== d.gen) return;
+d.readiness = 1;
+const src = e.getAttribute(\"src\");
+let url = null;
+try { if (src !== null && src !== \"\") url = new G.URL(src, document.baseURI).href; } catch (x) { url = null; }
+const finish = (cues) => {
+if (g !== d.gen) return;
+if (cues) { for (const c of cues) addCue(t, c); d.readiness = 2; fire(e, \"load\"); }
+else { d.readiness = 3; fire(e, \"error\"); }
+tracksSettled(media);
+};
+if (url === null) { $host.queueTask(() => finish(null)); return; }
+const fields = trackRequestFields(media);
+$host.queueTask(() => {
+if (g !== d.gen) return;
+$host.fetch(url, \"GET\", [], null, false, (r) => {
+const ok = r && r[0] >= 200 && r[0] < 300 && r[5] !== \"opaque\";
+finish(ok ? parseVTT($host.decodeText(r[3], \"utf-8\")) : null);
+}, fields);
+});
+});
+};
+const waiting = new WeakMap();
+textTrackWait.pending = (media) => tracksOf(media).some((t) => {
+const d = trackData.get(t);
+return d.element && d.running && d.readiness < 2 && d.media() === media;
+});
+textTrackWait.wait = (media, f) => {
+if (!waiting.has(media)) waiting.set(media, []);
+waiting.get(media).push(f);
+};
+const tracksSettled = (media) => {
+const list = waiting.get(media);
+if (!list || textTrackWait.pending(media)) return;
+waiting.delete(media);
+for (const f of list) f();
+};
+helpers.trackSrcChanged = (e) => {
+const t = elementTracks.get(e);
+if (!t) return;
+const d = trackData.get(t);
+for (const c of d.cues) cueData.get(c).track = null;
+d.cues.length = 0;
+syncIndexes(d.cueList, d.cues);
+if (!d.running) return;
+d.running = false;
+d.gen++;
+startProcessing(e);
+};
+helpers.trackInserted = (e) => {
+const media = e.parentNode;
+if (!isMedia(media)) return;
+const t = elementTrack(e), m = mediaTrackState(media);
+syncList(media);
+$host.queueTask(() => fire(m.list, \"addtrack\", { track: t }, G.TrackEvent));
+queueMicrotask(() => {
+if (e.parentNode !== media || t.mode !== \"disabled\" || !e.hasAttribute(\"default\")) return;
+const k = kindOf(e);
+if (k === \"metadata\") t.mode = \"hidden\";
+else if (!tracksOf(media).some((o) => o !== t && o.mode === \"showing\" && o.kind === k)) t.mode = \"showing\";
+});
+startProcessing(e);
 };
 }
 class FontFace {

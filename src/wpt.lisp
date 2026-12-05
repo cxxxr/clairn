@@ -745,6 +745,22 @@ a page the first time for ?key=, then a redirect to ?location=."
                  (push (logand (ash bits (- count)) #xff) bytes)))
     (coerce (nreverse bytes) '(vector (unsigned-byte 8)))))
 
+(defun partial-content-range (headers length)
+  "The first and last byte that ?PartialContent of fetch-access-control.py
+answers: the Range of HEADERS, but only the first byte for none or for
+bytes=0- (the client is to ask for the rest)."
+  (let* ((range (header-value headers "Range"))
+         (spec (and range (string-prefix-p "bytes=" range) (subseq range 6)))
+         (dash (and spec (position #\- spec)))
+         (from (and dash (parse-integer spec :end dash :junk-allowed t)))
+         (to (and dash (parse-integer spec :start (1+ dash) :junk-allowed t)))
+         (start (or from 0))
+         (end (cond ((null dash) start)
+                    (to to)
+                    ((eql from 0) start)
+                    (t (1- length)))))
+    (values (min start (1- length)) (min (max end start) (1- length)))))
+
 (defun fetch-access-control (url headers &key (method "GET") body &allow-other-keys)
   "service-workers/service-worker/resources/fetch-access-control.py: the
 Access-Control-Allow-* of ?ACAOrigin=, ?ACAHeaders=, ?ACAMethods=,
@@ -767,12 +783,17 @@ cookie)."
         ((param get "PNGIMAGE")
          (add "content-type" "image/png")
          (values 200 out (base64-decode +png-image+)))
-        ;; (not the range requests of ?PartialContent)
-        ((and (param get "VIDEO") (not (param get "PartialContent")))
-         (let ((mp4 (param get "mp4")))
+        ((param get "VIDEO")
+         (let* ((mp4 (param get "mp4"))
+                (data (read-test-file-octets (if mp4 "media/movie_5.mp4" "media/movie_5.webm"))))
            (add "content-type" (if mp4 "video/mp4" "video/webm"))
-           (values 200 out (read-test-file-octets
-                            (if mp4 "media/movie_5.mp4" "media/movie_5.webm")))))
+           (if (param get "PartialContent")
+               (multiple-value-bind (start end) (partial-content-range headers (length data))
+                 (add "accept-ranges" "bytes")
+                 (add "content-length" (format nil "~D" (- (1+ end) start)))
+                 (add "content-range" (format nil "bytes ~D-~D/~D" start end (length data)))
+                 (values 206 out (subseq data start (1+ end))))
+               (values 200 out data))))
         (t
          (let ((post (and (search "application/x-www-form-urlencoded"
                                   (or (header-value headers "Content-Type") ""))
