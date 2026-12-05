@@ -4120,6 +4120,35 @@ self.addEventListener('fetch', e => {
               (remove "" lines :test #'string=))))
 
 #-(and clysm (not clysm-native))
+(deftest a-held-pointer-is-followed-once-a-frame
+  ;; as Chrome, which sends pointermove once a frame: while a button is
+  ;; held, the page gets the moves of the pointer at once, not when it
+  ;; rests (as the hover waits), so that what it drags follows; moves
+  ;; less than a frame apart wait for the next frame (a tick)
+  (let ((browser (open-test-browser
+                  "<body style='margin:0'><div id=a style='height:300px'></div><script>log=[];a.onpointermove=e=>log.push(e.clientX+':'+e.buttons)</script>"))
+        (top +view-top+))
+    (flet ((send (&rest event) (clairn/browser:browser-page-event browser event))
+           (moves () (browser-js browser "log.join(' ')")))
+      (send :mouse-move 10 (+ top 10))
+      (send :tick)
+      (clairn/browser:browser-wait browser 50)
+      (send :tick)
+      (send :mouse-down 10 (+ top 10) 1 1)
+      (browser-js browser "log.length = 0; ''")
+      (send :mouse-move 30 (+ top 12))
+      ;; (at once, with no rest)
+      (is-equal "30:1" (moves))
+      (send :mouse-move 40 (+ top 12))
+      ;; (less than a frame later: not yet)
+      (is-equal "30:1" (moves))
+      (clairn/browser:browser-wait browser 20)
+      (send :tick)
+      ;; (at the next frame)
+      (is-equal "30:1 40:1" (moves))
+      (send :mouse-up 40 (+ top 12) 1))))
+
+#-(and clysm (not clysm-native))
 (deftest mouse-events-in-a-frame-have-the-frame-s-coordinates
   ;; as Chrome (its log): clientX and clientY of the mouse events of a
   ;; frame's document are in the frame's viewport (from the content box

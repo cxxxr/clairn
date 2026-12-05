@@ -1330,6 +1330,32 @@ another browsing context)."
 y ctrl shift alt meta still); STILL: it did not move, what is under it did
 (a scroll).")
 
+(defconstant +held-move-ms+ 16
+  "While a button is held, the page is told where the pointer is at most
+this often (ms): about once a frame, as Chrome sends its pointermove.")
+
+(defun held-press-p (browser)
+  "True while a button pressed on the page is held (and what it drags is
+not the selected text or an element, which gets drag events instead)."
+  (let ((press (browser-press browser)))
+    (and (eq (getf press :kind) :page) (not (getf press :dragging)))))
+
+(defun held-move-due-p (browser)
+  "True when the page is to be told now where the held pointer moved: a
+drag follows the pointer (the page's pointermove moves what it drags),
+without the pointer resting first as the hover waits for.  The first move
+of a press at once, then once a frame (the press keeps when it last told
+the page, as :HELD-AT)."
+  (and *pending-hover* (held-press-p browser)
+       (let ((at (getf (browser-press browser) :held-at)))
+         (or (null at)
+             (>= (- (clairn/platform:current-time-ms) at) +held-move-ms+)))))
+
+(defun apply-held-move (browser)
+  "Tell the page where the held pointer is (HELD-MOVE-DUE-P)."
+  (setf (getf (browser-press browser) :held-at) (clairn/platform:current-time-ms))
+  (apply-pending-hover browser))
+
 (defun apply-pending-hover (browser &optional (press (browser-press browser)))
   "Tell the scripts and the styles (:hover) where the pointer is.  PRESS:
 the button held (BROWSER-PRESS), whose frame has the mouse events."
@@ -3612,9 +3638,10 @@ has the keys."
            (clairn/platform:schedule-tick 16))
          ;; (the window is drawn again: BROWSER-SETTLE)
          (setf (browser-scrolled browser) t))
-       (when (and *pending-hover*
-                  (>= (- (clairn/platform:current-time-ms) (first *pending-hover*)) 30))
-         (apply-pending-hover browser))
+       (cond ((held-move-due-p browser) (apply-held-move browser))
+             ((and *pending-hover*
+                   (>= (- (clairn/platform:current-time-ms) (first *pending-hover*)) 30))
+              (apply-pending-hover browser)))
        (let ((page (browser-page browser)))
          (when (and page (null (page-loop page)) (animation-tick-due-p page))
            (tick-animations page))
@@ -3655,7 +3682,10 @@ has the keys."
            ;; rests a moment (APPLY-PENDING-HOVER): each change of :hover
            ;; makes the page compute its styles again
            (setf *pending-hover* (list* (clairn/platform:current-time-ms) (rest event)))
-           (clairn/platform:schedule-tick 40))
+           ;; (a button held: the page follows the drag once a frame)
+           (cond ((held-move-due-p browser) (apply-held-move browser))
+                 ((held-press-p browser) (clairn/platform:schedule-tick +held-move-ms+))
+                 (t (clairn/platform:schedule-tick 40))))
          (or (unless (equal link (browser-hover browser))
                (setf (browser-hover browser) link)
                t)
