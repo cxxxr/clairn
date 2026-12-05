@@ -1104,6 +1104,22 @@ sideways-lr negated: it goes up)."
         ((up-text-p box) (values fx (+ fx fw) (- (+ fy fh)) (- fy)))
         (t (values fx (+ fx fw) fy (+ fy fh)))))
 
+(defun other-line-p (b0 b1 other-b0 other-b1)
+  "True when the extents B0, B1 and OTHER-B0, OTHER-B1 across the lines
+are of two lines: their middles are apart by more than half of the
+thinner."
+  (> (abs (- (+ b0 b1) (+ other-b0 other-b1)))
+     (min (- b1 b0) (- other-b1 other-b0))))
+
+(defun frag-half-leading (box frag b0 b1)
+  "Half the leading of the text fragment FRAG of BOX, whose extent across
+the line is B0, B1: how far its line box reaches out of it on either side
+(less than 0 when the text is wider than the line)."
+  (let ((font (frag-font frag)))
+    (if font
+        (/ (- (font-line-height (box-style box) font) (- b1 b0)) 2)
+        0d0)))
+
 (defun point-line-axes (box x y)
   "The point X, Y on the axes of the lines of BOX (see FRAG-LINE-EXTENT):
 across the lines and along them."
@@ -1111,6 +1127,52 @@ across the lines and along them."
         ((vertical-rl-style-p (box-style (box-container box))) (values (- x) y))
         ((up-text-p box) (values x (- y)))
         (t (values x y))))
+
+(defun mixed-writing-modes-p (root)
+  "True when the text under the box ROOT is not all in one writing mode."
+  (let ((mode nil))
+    (do-boxes (box root nil)
+      (when (and (selectable-text-box-p box) (box-container box))
+        (let ((this (sref (box-style (box-container box)) +writing-mode+)))
+          (cond ((null mode) (setf mode this))
+                ((not (eq mode this)) (return-from mixed-writing-modes-p t))))))))
+
+;; (as Chrome's PhysicalBoxFragment::PositionForPointInBlockFlowDirection)
+(defun orthogonal-child-at (element x y scroll-x scroll-y)
+  "The element whose text a point X, Y in ELEMENT (or out of its children)
+is looked for in: as Chrome, the block child of ELEMENT that the point is
+before the block end of (in the block direction of ELEMENT), else the last
+one, and so on down.  When the text of ELEMENT is in more than one
+writing mode, the element it ends at (lines across one another are not on
+one axis, so that the nearest of all the text is not found); else ELEMENT
+(whose text nearest to the point is looked for)."
+  (let ((start element) (crossed (mixed-writing-modes-p (element-box element))))
+    (loop
+      (let* ((box (element-box element))
+             (style (and box (box-style box)))
+             (chosen nil))
+        (unless style (return))
+        (dolist (child (box-children box))
+          (let ((child-style (box-style child)))
+            (when (and child-style (element-p (box-node child))
+                       (not (inline-level-p child))
+                       (plusp (box-width child)) (plusp (box-height child))
+                       (eq (sref child-style +float+) :none)
+                       (not (member (sref child-style +position+) '(:absolute :fixed))))
+              (multiple-value-bind (cx cy) (box-absolute-position child)
+                (when (inside-fixed-p child)
+                  (incf cx scroll-x)
+                  (incf cy scroll-y))
+                (setf chosen child)
+                (when (cond ((not (vertical-style-p style)) (< y (+ cy (box-height child))))
+                            ((vertical-rl-style-p style) (> x cx))
+                            (t (< x (+ cx (box-width child)))))
+                  (return))))))
+        (unless chosen (return))
+        (unless (eq (sref (box-style chosen) +writing-mode+) (sref style +writing-mode+))
+          (setf crossed t))
+        (setf element (box-node chosen))))
+    (if crossed element start)))
 
 (defun text-position-at (viewport x y &key (scroll-x 0d0) (scroll-y 0d0))
   "The place in the text nearest to the page coordinates X, Y, where a
@@ -1127,10 +1189,13 @@ double click selects the line break in Chrome)."
                     (and root (box-node root)))))
          (element (do ((n hit (node-parent n)))
                       ((or (null n) (and (element-p n) (element-box n))) n))))
+    (when element
+      (setf element (orthogonal-child-at element x y scroll-x scroll-y)))
     (loop repeat 6
           while element
           do (let ((best nil) (best-box nil) (best-i0 0d0) (best-i1 0d0) (best-b0 0d0)
-                   (best-b1 0d0) (best-dy 0d0) (best-dx 0d0) (best-along 0d0) (above nil))
+                   (best-b1 0d0) (best-dy 0d0) (best-dx 0d0) (best-along 0d0) (above nil)
+                   (below nil))
                ;; (on the axes of the lines, FRAG-LINE-EXTENT: DY across
                ;; them, DX along them; for horizontal lines, the y and the x)
                (do-boxes (box (element-box element))
@@ -1142,6 +1207,8 @@ double click selects the line break in Chrome)."
                            (multiple-value-bind (fx fy fw fh) (frag-page-rect frag ox oy)
                              (multiple-value-bind (b0 b1 i0 i1) (frag-line-extent box fx fy fw fh)
                                (when (< across b1) (setf above t))
+                               (when (>= across (- b0 (frag-half-leading box frag b0 b1)))
+                                 (setf below t))
                                ;; (on the bottom edge of a line: below it, in the next)
                                (let ((dy (cond ((< across b0) (- b0 across))
                                                ((>= across b1) (+ (- across b1) 1d-3))
@@ -1149,7 +1216,19 @@ double click selects the line break in Chrome)."
                                      (dx (cond ((< along i0) (- i0 along)) ((> along i1) (- along i1))
                                                (t 0d0))))
                                  (when (or (null best) (< dy best-dy)
-                                           (and (= dy best-dy) (< dx best-dx)))
+                                           (and (= dy best-dy)
+                                                (if (and (zerop dy) (plusp dx) (plusp best-dx)
+                                                         (other-line-p b0 b1 best-b0 best-b1))
+                                                    ;; (in two lines whose text
+                                                    ;; reaches into the other:
+                                                    ;; the one whose middle is
+                                                    ;; nearer, the later at the
+                                                    ;; same distance, as line
+                                                    ;; boxes end to end)
+                                                    (let ((d (abs (- across (/ (+ b0 b1) 2))))
+                                                          (best-d (abs (- across (/ (+ best-b0 best-b1) 2)))))
+                                                      (or (< d best-d) (and (= d best-d) (> b0 best-b0))))
+                                                    (< dx best-dx))))
                                    (setf best frag best-box box best-i0 i0 best-i1 i1
                                          best-b0 b0 best-b1 b1 best-dy dy best-dx dx
                                          best-along along)))))))))))
@@ -1166,10 +1245,32 @@ double click selects the line break in Chrome)."
                                (multiple-value-bind (b0 b1 i0 i1)
                                    (frag-line-extent box fx fy fw fh)
                                  (declare (ignore i0))
-                                 (when (and (< b0 bottom) (> b1 top) (> i1 right))
+                                 ;; (in that line: its middle is; the
+                                 ;; fragments of the lines next to it
+                                 ;; can reach into it, wider than the
+                                 ;; line, as text 24px in lines 20px)
+                                 (when (and (< top (/ (+ b0 b1) 2) bottom) (> i1 right))
                                    (setf best frag best-box box right i1)))))))))
                    (return (values (box-node best-box)
                                    (aref (text-offset-map best-box) (frag-end best))
+                                   nil))))
+               (when (and best (not below))
+                 ;; before the line box of the first line: as Chrome on
+                 ;; Linux, the start of that line (the fragment of it that
+                 ;; starts furthest left)
+                 (let ((top best-b0) (bottom best-b1) (left best-i0))
+                   (do-boxes (box (element-box element))
+                     (when (selectable-text-box-p box)
+                       (multiple-value-bind (ox oy) (text-box-origin box scroll-x scroll-y)
+                         (dolist (frag (box-fragments box))
+                           (when (eq (frag-kind frag) :text)
+                             (multiple-value-bind (fx fy fw fh) (frag-page-rect frag ox oy)
+                               (multiple-value-bind (b0 b1 i0)
+                                   (frag-line-extent box fx fy fw fh)
+                                 (when (and (< top (/ (+ b0 b1) 2) bottom) (< i0 left))
+                                   (setf best frag best-box box left i0)))))))))
+                   (return (values (box-node best-box)
+                                   (aref (text-offset-map best-box) (frag-start best))
                                    nil))))
                (when best
                  (let ((index (frag-offset-at best-box best best-along best-i0)))

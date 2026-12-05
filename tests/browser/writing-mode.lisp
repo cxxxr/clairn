@@ -546,21 +546,39 @@ sideways-lr scroll container.")
 #-(and clysm (not clysm-native))
 (deftest drop-down-lists-look-like-chrome
   ;; as Chrome: a drop-down list that the page does not decorate is white
-  ;; (not its buttonface background-color); one with a background keeps it;
-  ;; right to left, the arrow is at the left
+  ;; (not its buttonface background-color); one with a background keeps it,
+  ;; even buttonface (an author value equal to that of the UA sheet); right
+  ;; to left, the arrow is at the left; the corners are whole pixels, not
+  ;; anti-aliased
   (let ((browser (open-test-browser
                   "<!DOCTYPE html><meta charset=utf-8><body style='margin:0;font:16px sans-serif'>
 <div><select id=a style='display:block;width:100px'><option></select></div>
 <div><select id=b style='display:block;width:100px;background-color:yellow'><option>x</select></div>
 <div><select id=c style='display:block;width:100px' dir=rtl><option></select></div>
+<div><select id=d style='display:block;width:100px;background-color:buttonface'><option></select></div>
 <script>function r(e) { const q = e.getBoundingClientRect(); return [q.left, q.top, q.width, q.height].map(Math.round).join(','); }</script>")))
-    (is-equal "0,0,100,19 0,19,100,19 0,38,100,19" (browser-js browser "[r(a), r(b), r(c)].join(' ')"))
+    (is-equal "0,0,100,19 0,19,100,19 0,38,100,19 0,57,100,19"
+              (browser-js browser "[r(a), r(b), r(c), r(d)].join(' ')"))
     (is-equal #xFFFFFF (logand (window-pixel browser 50 9) #xFFFFFF))
     (is-equal #xFFFF00 (logand (window-pixel browser 50 28) #xFFFFFF))
+    (is-equal #xEFEFEF (logand (window-pixel browser 50 66) #xFFFFFF))
+    ;; (Chrome's pixels: 0, 0 and 1, 1 white, 1, 0 and 0, 1 the line's #767676)
+    (is-equal '(#xFFFFFF #xFFFFFF #x767676 #x767676 #xFFFFFF #xFFFFFF)
+              (mapcar (lambda (p) (logand (window-pixel browser (car p) (cdr p)) #xFFFFFF))
+                      '((0 . 0) (1 . 1) (1 . 0) (0 . 1) (99 . 0) (98 . 1))))
     (flet ((dark-p (x y) (< (logand (window-pixel browser x y) #xFF) #x80)))
       (is (loop for x from 4 below 16 thereis (dark-p x 47)))
       (is (not (loop for x from 84 below 96 thereis (dark-p x 47))))
-      (is (loop for x from 84 below 96 thereis (dark-p x 9))))))
+      (is (loop for x from 84 below 96 thereis (dark-p x 9)))
+      ;; the dark columns of the arrow: as Chrome's, its middle is 9px from
+      ;; the right edge, 8px from the left one when right to left
+      (flet ((columns (top)
+               ;; (inside the border)
+               (loop for x from 2 below 98
+                     when (loop for y from (+ top 2) below (+ top 17) thereis (dark-p x y))
+                       collect x)))
+        (is-equal '(87 . 94) (let ((c (columns 0))) (cons (first c) (car (last c)))))
+        (is-equal '(4 . 11) (let ((c (columns 38))) (cons (first c) (car (last c)))))))))
 
 #-(and clysm (not clysm-native))
 (deftest dragging-the-resize-handle-resizes-the-box
@@ -588,3 +606,90 @@ sideways-lr scroll container.")
       ;; a press elsewhere in the box does not resize it
       (drag 100 10 50 25)
       (is-equal "0,0,205,69" (browser-js browser "r(a)")))))
+
+#-(and clysm (not clysm-native))
+(deftest the-pointer-takes-the-shape-of-what-is-under-it
+  ;; as Chrome's SelectCursor: the arrows of a resize handle's directions
+  ;; (se-resize, ns-resize for resize: vertical, sw-resize right to left);
+  ;; else the cursor property; auto: the I-beam on text and in a text
+  ;; control, the arrow elsewhere
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><meta charset=utf-8><body style='margin:0;font:16px sans-serif'>
+<textarea id=a>abc</textarea><br><textarea id=v style='resize:vertical'>abc</textarea><br><textarea id=r dir=rtl>abc</textarea>
+<div style='cursor:pointer;width:100px'>link</div><div style='width:300px;height:20px'>text</div><div style='cursor:vertical-text;height:20px'></div>"))
+        (shapes '()))
+    (let ((real (fdefinition 'clairn/platform:set-pointer-shape)))
+      (unwind-protect
+           (progn
+             (setf (fdefinition 'clairn/platform:set-pointer-shape)
+                   (lambda (shape) (push shape shapes)))
+             (flet ((shape-at (x y)
+                      (setf shapes '())
+                      (clairn/browser:browser-event
+                       browser (list :mouse-move x (+ +view-top+ y)))
+                      (first shapes)))
+               ;; (the textareas are 155x44 at y 0, 49 and 98)
+               (is-equal :se-resize (shape-at 148 37))
+               (is-equal :text (shape-at 50 20))
+               (is-equal :ns-resize (shape-at 148 86))
+               (is-equal :sw-resize (shape-at 6 135))
+               (is-equal :pointer (shape-at 10 155))
+               (is-equal :text (shape-at 10 175))
+               (is-equal :default (shape-at 200 175))
+               (is-equal :text (shape-at 200 195))
+               ;; (holding the handle keeps the shape it has)
+               (clairn/browser:browser-event browser (list :mouse-down 148 (+ +view-top+ 37) 1))
+               (is-equal nil (shape-at 160 50))
+               (clairn/browser:browser-event browser (list :mouse-up 160 (+ +view-top+ 50) 1))))
+        (setf (fdefinition 'clairn/platform:set-pointer-shape) real)))))
+
+#-(and clysm (not clysm-native))
+(deftest points-out-of-vertical-text-find-it-down-the-blocks
+  ;; as Chrome: a point out of the text goes down the blocks by their block
+  ;; direction (the horizontal body: by the y) into a vertical one, then
+  ;; past its last line (to the left in vertical-rl, to the right in
+  ;; vertical-lr) is the end of that line, before its first line the start;
+  ;; the fragments (24px) of lines 20px apart reach into the next line,
+  ;; whose line box has the point; caretPositionFromPoint,
+  ;; caretRangeFromPoint and a click agree (values of Chrome)
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><meta charset=utf-8><body style='margin:0;font:16px/20px sans-serif'>
+<div id=rl style='writing-mode:vertical-rl;height:100px;width:200px;margin:20px'>abcdefghij klmnop qrstu</div>
+<div id=lr style='writing-mode:vertical-lr;height:100px;width:200px;margin:20px'>abcdefghij klmnop qrstu</div>
+<script>
+function at(x, y) { const p = document.caretPositionFromPoint(x, y), r = document.caretRangeFromPoint(x, y); return p.offsetNode.parentNode.id + p.offset + (r.startContainer == p.offsetNode && r.startOffset == p.offset ? '' : '!'); }
+function all(points) { return points.map(([x, y]) => at(x, y)).join(' '); }
+</script>")))
+    ;; (the lines of rl are from x 220 to the left, of lr from x 20 to the
+    ;; right: abcdefghij, klmnop, qrstu at 0, 11 and 18)
+    (is-equal "rl23 rl23 rl23 rl0 rl4 lr23 lr18 lr23"
+              (browser-js browser "all([[100, 60], [10, 60], [5, 5], [250, 60], [215, 60], [100, 125], [60, 125], [215, 125]])"))
+    (is-equal "lr7 lr23 lr0 lr17 lr23 lr23"
+              (browser-js browser "all([[40, 200], [235, 200], [10, 200], [40, 330], [215, 330], [235, 290]])"))
+    (flet ((click-at (x y)
+             (clairn/browser:browser-event browser (list :mouse-down x (+ +view-top+ y) 1 1))
+             (clairn/browser:browser-event browser (list :mouse-up x (+ +view-top+ y) 1))
+             (browser-js browser "getSelection().anchorNode.parentNode.id + getSelection().anchorOffset")))
+      (is-equal "rl23" (click-at 10 60))
+      (is-equal "lr23" (click-at 235 290))
+      (is-equal "rl0" (click-at 250 60)))))
+
+#-(and clysm (not clysm-native))
+(deftest points-before-the-first-line-are-its-start
+  ;; as Chrome on Linux: a point before the line box of the first line (in
+  ;; the padding, or out of the element) is the start of that line, in
+  ;; horizontal and vertical lines; one in the leading of a line is placed
+  ;; in that line by its x (values of Chrome)
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><meta charset=utf-8><body style='margin:0;font:16px/40px sans-serif'>
+<div id=h style='width:100px;margin:20px;padding-top:10px'>abcdefghij klmnop qrstu</div>
+<div id=v style='writing-mode:vertical-rl;height:100px;margin:20px'>abcdefghij klmnop qrstu</div>
+<script>
+function at(x, y) { const p = document.caretPositionFromPoint(x, y); return p.offsetNode.parentNode.id + p.offset; }
+function all(points) { return points.map(([x, y]) => at(x, y)).join(' '); }
+</script>")))
+    ;; (the lines of h are from y 30, 40px apart; v is at y 170)
+    (is-equal "h0 h0 h4 h15 h15 h23"
+              (browser-js browser "all([[60, 5], [60, 25], [60, 32], [60, 72], [60, 78], [60, 112]])"))
+    (is-equal "v0 v0 v15"
+              (browser-js browser "all([[790, 200], [700, 200], [70, 210]])"))))
