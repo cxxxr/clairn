@@ -664,3 +664,23 @@ function all(points) { return points.map(([x, y]) => at(x, y)).join(' '); }
       (is-equal "rl23" (click-at 10 60))
       (is-equal "lr23" (click-at 235 290))
       (is-equal "rl0" (click-at 250 60)))))
+
+#-(and clysm (not clysm-native))
+(deftest points-before-the-first-line-are-its-start
+  ;; as Chrome on Linux: a point before the line box of the first line (in
+  ;; the padding, or out of the element) is the start of that line, in
+  ;; horizontal and vertical lines; one in the leading of a line is placed
+  ;; in that line by its x (values of Chrome)
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><meta charset=utf-8><body style='margin:0;font:16px/40px sans-serif'>
+<div id=h style='width:100px;margin:20px;padding-top:10px'>abcdefghij klmnop qrstu</div>
+<div id=v style='writing-mode:vertical-rl;height:100px;margin:20px'>abcdefghij klmnop qrstu</div>
+<script>
+function at(x, y) { const p = document.caretPositionFromPoint(x, y); return p.offsetNode.parentNode.id + p.offset; }
+function all(points) { return points.map(([x, y]) => at(x, y)).join(' '); }
+</script>")))
+    ;; (the lines of h are from y 30, 40px apart; v is at y 170)
+    (is-equal "h0 h0 h4 h15 h15 h23"
+              (browser-js browser "all([[60, 5], [60, 25], [60, 32], [60, 72], [60, 78], [60, 112]])"))
+    (is-equal "v0 v0 v15"
+              (browser-js browser "all([[790, 200], [700, 200], [70, 210]])"))))
