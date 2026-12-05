@@ -673,10 +673,12 @@ line</pre>last")
              (clairn/script:with-window (window) (funcall change))
              (browser-settle browser)
              (let ((before clairn/browser/window::*partial-redraws*)
-                   (whole (clairn/platform:make-canvas 400 400)))
-               (clairn/browser:browser-draw browser canvas)
+                   (whole (clairn/platform:make-canvas 400 400))
+                   (drawn (clairn/browser:browser-draw browser canvas)))
                (when partial
-                 (is (= (1+ before) clairn/browser/window::*partial-redraws*)))
+                 (is (= (1+ before) clairn/browser/window::*partial-redraws*))
+                 ;; (where it drew: the rectangle)
+                 (is (and (consp drawn) (= (length drawn) 4))))
                (clairn/browser/window::draw-whole browser whole)
                (is (equalp (clairn/platform:canvas-pixels canvas)
                            (clairn/platform:canvas-pixels whole)))))
@@ -703,5 +705,28 @@ line</pre>last")
       (check (lambda () (clairn/dom:set-attribute (element "f") "style" "opacity: .3")))
       ;; nothing changed: nothing drawn
       (check (lambda ()) nil)
+      (is (null (clairn/browser:browser-draw browser canvas)))
       ;; the page scrolled: all drawn
       (check (lambda () (setf (clairn/browser::browser-scroll-y browser) 20d0)) nil))))
+
+;;; The items of a frame or a native element (between :origin and
+;;; :unorigin) are where RENDER-DISPLAY-LIST draws them: a change there
+;;; damages only the rectangle of what changed.
+
+(deftest extents-of-an-origin
+  (flet ((items (color)
+           (vector (vector :rect 0d0 0d0 400d0 300d0 (clairn/css:make-color 255 255 255))
+                   (vector :clip 50d0 60d0 200d0 100d0)
+                   (vector :origin 50d0 60d0 0d0 0d0)
+                   (vector :rect 10d0 20d0 30d0 40d0 color)
+                   (vector :unorigin)
+                   (vector :unclip)
+                   (vector :rect 300d0 200d0 20d0 20d0 (clairn/css:make-color 0 0 0))))
+         (extents (items)
+           (clairn/paint:display-list-extents items :width 400 :height 300)))
+    (let ((old (extents (items (clairn/css:make-color 200 0 0))))
+          (new (extents (items (clairn/css:make-color 0 160 0)))))
+      (is (and old new))
+      (is (equal '((59 79 91 121) (59 79 91 121)) (clairn/paint:extents-damage old new)))
+      ;; (the item after :unorigin is back where the page puts it)
+      (is (= 299d0 (svref (svref new 2) 8))))))

@@ -8,11 +8,12 @@
   (:use :cl :clairn/test)
   (:import-from :stele/backend #:backend-document)
   (:import-from :stele/window #:application-backend #:application-browser #:application-event
-                             #:application-flush #:frame-total #:make-application
-                             #:with-application)
+                             #:application-draw #:application-flush #:frame-total
+                             #:make-application #:with-application)
   (:import-from :clairn/browser/window)
   (:import-from :clairn/css)
   (:import-from :clairn/dom)
+  (:import-from :clairn/platform)
   (:import-from :clairn/script)
   (:import-from :stele/ui))
 
@@ -83,6 +84,31 @@
       (declare (ignore changed))
       (is (numberp (frame-total frame))))
     (is-equal "2" (element-text (select-1 application ".value")))))
+
+;;; The third value of APPLICATION-EVENT: where the frame was drawn on the
+;;; canvas (the window shows only that part again).
+
+#+clysm-native
+(deftest application-event-tells-where-it-drew
+  (let ((application (make-application :width 400 :height 300))
+        (canvas (clairn/platform:make-canvas 400 300)))
+    (setf *count* 0)
+    (with-application (application)
+      (stele/ui:mount (counter) nil))
+    (application-flush application)
+    ;; (the first frame: all of it)
+    (is (eq t (application-draw application canvas)))
+    (multiple-value-bind (x y) (center-of application (select-1 application ".plus"))
+      (application-event application (list :mouse-down x y 1) canvas)
+      (multiple-value-bind (changed frame drawn)
+          (application-event application (list :mouse-up x y 1) canvas)
+        (declare (ignore frame))
+        (is changed)
+        (is-equal "1" (element-text (select-1 application ".value")))
+        ;; (the number changed: a rectangle, not all)
+        (is (and (consp drawn) (= 4 (length drawn))))))
+    ;; (nothing changed: nothing drawn)
+    (is (null (application-draw application canvas)))))
 
 (stele/ui:define-interface greeter ()
   ()

@@ -57,7 +57,10 @@
   ;; Clairn's frame (*OWN-FRAMES*): its state, the canvas its title bar is
   ;; drawn on, what the pointer did there last (FRAME-HIT) and when it
   ;; last pressed the title bar
-  (frame nil) (frame-canvas nil) (hit :normal) (title-pressed-at nil))
+  (frame nil) (frame-canvas nil) (hit :normal) (title-pressed-at nil)
+  ;; the surface its canvas was all shown on last (PRESENT-CANVAS): only
+  ;; what changed is copied there next
+  (surface nil))
 
 (defvar *os-windows* '() "The OS-WINDOWs that are open, the main one first.")
 (defvar *main-window* nil "The OS-WINDOW of RUN-WINDOW, while it runs.")
@@ -786,32 +789,56 @@ cursor property; :default for another)."
   (let ((mod (cffi:foreign-funcall "SDL_GetModState" :uint16)))
     (list (logtest mod #x00C0) (logtest mod #x0003) (logtest mod #x0300) (logtest mod #x0C00))))
 
-(defun present-canvas (window canvas &optional (top 0) title-bar)
+(defun present-canvas (window canvas &optional (top 0) title-bar rect)
   "Copy CANVAS to the surface of WINDOW, TOP px below its top, and show it;
-the canvas TITLE-BAR, if given, above it."
+the canvas TITLE-BAR, if given, above it.  RECT: NIL, or (x0 y0 x1 y1),
+the part of CANVAS that changed since it was copied onto the surface (the
+same surface): only that part is copied and shown, without TITLE-BAR."
   (let ((surface (cffi:foreign-funcall "SDL_GetWindowSurface" :pointer window :pointer)))
     (when (and (not (cffi:null-pointer-p surface))
                (plusp (cffi:foreign-funcall "SDL_LockSurface" :pointer surface :uint8)))
-      (unwind-protect
-           (let ((width (cffi:mem-ref surface :int 8))
-                 (height (cffi:mem-ref surface :int 12))
-                 (pitch (cffi:mem-ref surface :int 16))
-                 (pixels (cffi:mem-ref surface :pointer 24)))
-             (flet ((copy (canvas y)
-                      (let ((rows (min (canvas-height canvas) (- height y))))
-                        (when (plusp rows)
-                          (cffi:with-pointer-to-vector-data (base (canvas-pixels canvas))
-                            (cffi:foreign-funcall "SDL_ConvertPixels"
-                                                  :int (min (canvas-width canvas) width) :int rows
-                                                  :uint32 #x16161804 ; SDL_PIXELFORMAT_XRGB8888
-                                                  :pointer base :int (* 4 (canvas-width canvas))
-                                                  :uint32 (cffi:mem-ref surface :uint32 4)
-                                                  :pointer (cffi:inc-pointer pixels (* y pitch))
-                                                  :int pitch :uint8))))))
-               (when title-bar (copy title-bar 0))
-               (copy canvas top)))
-        (cffi:foreign-funcall "SDL_UnlockSurface" :pointer surface :void))
-      (cffi:foreign-funcall "SDL_UpdateWindowSurface" :pointer window :uint8))))
+      (let ((width (cffi:mem-ref surface :int 8))
+            (height (cffi:mem-ref surface :int 12))
+            (shown nil))
+        (unwind-protect
+             (let ((pitch (cffi:mem-ref surface :int 16))
+                   (pixels (cffi:mem-ref surface :pointer 24))
+                   (format (cffi:mem-ref surface :uint32 4)))
+               (flet ((copy (canvas x0 y0 x1 y1 y)
+                        ;; the part x0 y0 x1 y1 of CANVAS, Y px below the top
+                        (let ((x1 (min x1 (canvas-width canvas) width))
+                              (y1 (min y1 (canvas-height canvas) (- height y))))
+                          (when (and (< x0 x1) (< y0 y1))
+                            (cffi:with-pointer-to-vector-data (base (canvas-pixels canvas))
+                              (cffi:foreign-funcall
+                               "SDL_ConvertPixels"
+                               :int (- x1 x0) :int (- y1 y0)
+                               :uint32 #x16161804 ; SDL_PIXELFORMAT_XRGB8888
+                               :pointer (cffi:inc-pointer base (* 4 (+ x0 (* y0 (canvas-width canvas)))))
+                               :int (* 4 (canvas-width canvas))
+                               :uint32 format
+                               ;; (SDL_BYTESPERPIXEL: the low byte of the format)
+                               :pointer (cffi:inc-pointer pixels (+ (* (+ y y0) pitch)
+                                                                    (* x0 (ldb (byte 8 0) format))))
+                               :int pitch :uint8))
+                            (list x0 (+ y y0) (- x1 x0) (- y1 y0))))))
+                 (if rect
+                     (destructuring-bind (x0 y0 x1 y1) rect
+                       (setf shown (copy canvas (max 0 x0) (max 0 y0) x1 y1 top)))
+                     (progn
+                       (when title-bar
+                         (copy title-bar 0 0 (canvas-width title-bar) (canvas-height title-bar) 0))
+                       (copy canvas 0 0 (canvas-width canvas) (canvas-height canvas) top)))))
+          (cffi:foreign-funcall "SDL_UnlockSurface" :pointer surface :void))
+        (cond ((null rect)
+               (cffi:foreign-funcall "SDL_UpdateWindowSurface" :pointer window :uint8))
+              (shown
+               (cffi:with-foreign-object (r :int 4)
+                 (loop for v in shown for i from 0 do (setf (cffi:mem-aref r :int i) v))
+                 (cffi:foreign-funcall "SDL_UpdateWindowSurfaceRects"
+                                       :pointer window :pointer r :int 1 :uint8))))
+        ;; what tells the surface: a part is copied only onto the same
+        (list (cffi:pointer-address surface) width height top)))))
 
 ;;; For tests: CLAIRN_WINDOW_TEST holds steps separated by ";" that are fed
 ;;; to the window as real SDL events (so the event decoding is tested too):
@@ -1060,19 +1087,34 @@ C.UTF-8.  (Only the characters, LC_CTYPE, of glibc.)"
         (unless (utf-8-p (set-locale ""))
           (set-locale "C.UTF-8"))))))
 
-(defun present-window (window)
-  "Show what WINDOW (an OS-WINDOW) drew last, below its title bar if it has one."
+(defun present-window (window &optional rect)
+  "Show what WINDOW (an OS-WINDOW) drew last, below its title bar if it has
+one.  RECT: NIL, or (x0 y0 x1 y1), canvas px: the canvas changed only
+there since it was shown (the rest is not copied again)."
   (let ((sdl (os-window-sdl window))
         (canvas (os-window-canvas window))
         (top (frame-top window)))
     (when sdl
-      (cond (*gpu-windows*
-             (when (os-window-shown window)
-               (gpu-present-recording sdl (os-window-shown window)
-                                      (canvas-width canvas) (canvas-height canvas)
-                                      :title-bar (and (plusp top) (title-bar-canvas window)))))
-            ((plusp top) (present-canvas sdl canvas top (title-bar-canvas window)))
-            (t (present-canvas sdl canvas))))))
+      (if *gpu-windows*
+          (when (os-window-shown window)
+            (gpu-present-recording sdl (os-window-shown window)
+                                   (canvas-width canvas) (canvas-height canvas)
+                                   :title-bar (and (plusp top) (title-bar-canvas window))))
+          ;; (a part only onto the surface it was all shown on, unchanged)
+          (setf (os-window-surface window)
+                (if (and rect (os-window-surface window)
+                         (equal (window-surface-key sdl top) (os-window-surface window)))
+                    (present-canvas sdl canvas top nil rect)
+                    (present-canvas sdl canvas top
+                                    (and (plusp top) (title-bar-canvas window)))))))))
+
+(defun window-surface-key (sdl top)
+  "What tells the surface of the SDL window SDL now, as PRESENT-CANVAS
+returns it, or NIL."
+  (let ((surface (cffi:foreign-funcall "SDL_GetWindowSurface" :pointer sdl :pointer)))
+    (unless (cffi:null-pointer-p surface)
+      (list (cffi:pointer-address surface) (cffi:mem-ref surface :int 8)
+            (cffi:mem-ref surface :int 12) top))))
 
 (defun title-bar-canvas (window)
   "A canvas with the title bar of WINDOW (an OS-WINDOW with a frame) drawn on it."
@@ -1096,7 +1138,7 @@ the canvas when it returns true, close WINDOW when it returns :QUIT."
         (cond ((eq result :quit) (close-window window))
               (result
                (when *gpu-windows* (setf (os-window-shown window) recording))
-               (present-window window)))))))
+               (present-window window (and (consp result) result))))))))
 
 (defun start-window (window)
   "WINDOW (an OS-WINDOW) is new: its handler gets (:init), then it is shown."
@@ -1268,7 +1310,8 @@ ends the program with SIGFPE."
   "Open a window and call HANDLER with each event and the canvas to draw
 on: (funcall handler event canvas).  The first event is (:init), before
 the window is shown (the handler can set its size and icon).  When HANDLER
-returns true the canvas is shown; when it returns :QUIT the window closes.
+returns true the canvas is shown (a list (x0 y0 x1 y1): it changed only
+there); when it returns :QUIT the window closes.
 When the user asks the window to close (the close button of its frame, or
 the system asks the program to end), it closes, or with CONFIRM-CLOSE true
 HANDLER gets (:close-requested) and closes it by returning :QUIT.  Returns
