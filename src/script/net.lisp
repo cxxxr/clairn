@@ -64,14 +64,18 @@ request fails.  The others are as for clairn/net:fetch."
        octets
        (coerce octets '(simple-array (unsigned-byte 8) (*))))))
 
-(defun fetch-result (status reason headers body final &optional type)
+(defun fetch-result (status reason headers body final &optional type network)
+  "The result of $host.fetch: [status, reason, [[name, value]...], bytes,
+url, type, network] (NETWORK: whether the request went to the network, not
+to a service worker that answered it)."
   (js-list (list (js-number status) (js-string (or reason ""))
                  (js-list (mapcar (lambda (h)
                                     (js-list (list (js-string (car h)) (js-string (cdr h)))))
                                   headers))
                  (octets-object (or body (make-octets 0)))
                  (js-string final)
-                 (js-string (or type "")))))
+                 (js-string (or type ""))
+                 (and network t))))
 
 (defun string-pairs (value)
   "The JavaScript array of [name, value] pairs VALUE as an alist of strings."
@@ -163,7 +167,9 @@ Request: \"no-cors\" ...), else DEFAULT."
                        (if (and (string= mode "navigate") (eq redirect :manual)
                                 (member status '(301 302 303 307 308)))
                            "opaqueredirect"
-                           type)))))
+                           type)
+                       ;; (from the network)
+                       t))))
       (cond
         (sync
          ;; (the fetch event of the service worker that controls the
@@ -178,10 +184,12 @@ Request: \"no-cors\" ...), else DEFAULT."
                                              :client-id (window-client-id window) :init init)
                             :fallback)))
            (cond ((eq result :fallback)
-                  (multiple-value-bind (status reason response-headers response-body final type)
+                  (multiple-value-bind (status reason response-headers response-body final type
+                                        network)
                       (request)
                     (if status
-                        (fetch-result status reason response-headers response-body final type)
+                        (fetch-result status reason response-headers response-body final type
+                                      network)
                         :null)))
                  ;; (an opaque response is a network error for a request
                  ;; that is not no-cors)
@@ -196,14 +204,14 @@ Request: \"no-cors\" ...), else DEFAULT."
          ;; (through the service worker that controls the window)
          (fetch-through-service-worker
           window resolved #'request
-          (lambda (&optional status reason response-headers response-body final type)
+          (lambda (&optional status reason response-headers response-body final type network)
             (unless (window-closed window)
               (with-window (window)
                 (when (callable-p callback)
                   (call-reporting callback :undefined
                                   (if status
                                       (fetch-result status reason response-headers
-                                                    response-body final type)
+                                                    response-body final type network)
                                       :null))))))
           :method method :headers headers :body body :mode mode :destination destination
           :init init)

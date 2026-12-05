@@ -656,3 +656,37 @@ got.push(proto === WorkerGlobalScope.prototype, self.hasOwnProperty('skipWaiting
         (is-equal "x" (run "var log = []; navigator.serviceWorker.register('sw.js').then(r => { var w = r.installing || r.waiting || r.active; var mc = new MessageChannel(); mc.port1.onmessage = e => log.push(e.data); w.postMessage('ask', [mc.port2]); }); 'x'"))
         (is-equal "false true false true false true false true false true false true,true,true,function,self true"
                   (run "log.join()"))))))
+
+(deftest service-worker-network-fallback-of-a-request-body
+  ;; as Chrome: a ReadableStream body is a stream in the fetch event too; a
+  ;; worker that read it and gave no response leaves a network error, else
+  ;; the body goes to the network and the worker's request is canceled
+  ;; (clone() throws).  The upload events of XMLHttpRequest come when the
+  ;; body goes to the network, none when the worker answers
+  (let ((clairn/script/worker::*service-worker-registrations* '())
+        (clairn/script/worker::*service-workers-loaded-from* nil)
+        (clairn/net:*profile-directory* nil)
+        (clairn/script:*console-to-stderr* nil)
+        (first (fetch-sw-window
+                :script "self.addEventListener('install', () => skipWaiting());
+self.addEventListener('activate', e => e.waitUntil(clients.claim()));
+self.got = [];
+self.addEventListener('fetch', e => {
+  const q = new URL(e.request.url).search;
+  if (q === '?use') e.request.text();
+  else if (q === '?later') setTimeout(() => { try { e.request.clone(); self.got.push('cloned'); } catch (x) { self.got.push(x.name); } }, 0);
+  else if (q === '?sw') e.respondWith(new Response('from sw'));
+});
+self.addEventListener('message', e => e.ports[0].postMessage(self.got.join()));")))
+    (is-equal "x" (js first "navigator.serviceWorker.register('sw.js'); 'x'"))
+    (let ((page (fetch-sw-window :controlled t
+                                 :script "")))
+      (flet ((run (source) (js page source)))
+        (is-equal "x" (run "var log = []; var body = () => new ReadableStream({start(c) { c.enqueue(new TextEncoder().encode('b')); c.close(); }});
+for (const q of ['use', 'later', 'none']) fetch('net.txt?' + q, {method: 'POST', body: body(), duplex: 'half'}).then(r => r.text()).then(t => log.push(q + ':' + t), e => log.push(q + ':' + e.name)); 'x'"))
+        (is-equal "later:net|none:net|use:TypeError" (run "log.sort().join('|')"))
+        (is-equal "x" (run "log = []; var mc = new MessageChannel(); mc.port1.onmessage = e => log.push(e.data); navigator.serviceWorker.controller.postMessage('', [mc.port2]); 'x'"))
+        (is-equal "TypeError" (run "log.join()"))
+        (is-equal "x" (run "log = []; for (const q of ['sw', 'none']) { const x = new XMLHttpRequest(); x.open('POST', 'net.txt?' + q); for (const t of ['loadstart', 'progress', 'load', 'loadend']) x.upload.addEventListener(t, () => log.push(q + ' ' + t)); x.onload = () => log.push(q + ' ' + x.responseText); x.send('body'); } 'x'"))
+        (is-equal "none load|none loadend|none loadstart|none net|none progress|sw from sw|sw loadstart"
+                  (run "log.sort().join('|')"))))))

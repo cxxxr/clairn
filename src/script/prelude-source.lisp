@@ -2556,7 +2556,7 @@ const fields = [[\"mode\", request.mode], [\"destination\", request.destination]
 if (request.mode === \"navigate\" && request._site) fields.push([\"_site\", request._site]);
 if (request.mode === \"navigate\" && request._origin) fields.push([\"_origin\", request._origin]);
 if (request.mode === \"navigate\" && request._dest) fields.push([\"_dest\", request._dest]);
-if (request._stream) readAllBytes(request._stream).then((bytes) => $host.fetch(request.url, request.method, request.headers._list, bytes, false, done, fields), reject);
+if (request._stream) { fields.push([\"_streamBody\", \"true\"]); readAllBytes(request._stream).then((bytes) => $host.fetch(request.url, request.method, request.headers._list, bytes, false, done, fields), reject); }
 else $host.fetch(request.url, request.method, request.headers._list, request._bytes, false, done, fields);
 });
 });
@@ -2638,9 +2638,17 @@ bytes = b;
 if (type && !this._headers.some((p) => p[0].toLowerCase() === \"content-type\")) this._headers.push([\"Content-Type\", type]);
 }
 const generation = this._generation;
+const u = this.upload;
+const uploading = this._async && bytes !== null && (!!u._listened || xhrEvents.some((t) => typeof u[\"on\" + t] === \"function\"));
 const finish = (r) => {
 if (generation !== this._generation) return;
+if (uploading && r && r[6]) {
+const p = { lengthComputable: true, loaded: bytes.length, total: bytes.length };
+fire(u, \"progress\", p, G.ProgressEvent); fire(u, \"load\", p, G.ProgressEvent); fire(u, \"loadend\", p, G.ProgressEvent);
+if (generation !== this._generation) return;
+}
 if (!r) {
+if (uploading) { fire(u, \"error\", {}, G.ProgressEvent); fire(u, \"loadend\", {}, G.ProgressEvent); }
 this._sent = false; this.readyState = 4; this.status = 0;
 fire(this, \"readystatechange\");
 fire(this, \"error\", {}, G.ProgressEvent); fire(this, \"loadend\", {}, G.ProgressEvent);
@@ -2654,11 +2662,11 @@ this._sent = false; this.readyState = 4; fire(this, \"readystatechange\");
 fire(this, \"load\", p, G.ProgressEvent); fire(this, \"loadend\", p, G.ProgressEvent);
 };
 if (this._url.startsWith(\"blob:\")) { const r = blobResult(this._url); if (this._async) $host.queueTask(() => finish(r)); else finish(r); return; }
-const u = this.upload;
 const fields = [[\"mode\", \"cors\"], [\"credentials\", this._withCredentials ? \"include\" : \"same-origin\"],
 [\"forcePreflight\", String(bytes !== null && (!!u._listened || xhrEvents.some((t) => typeof u[\"on\" + t] === \"function\")))]];
 if (this._async) {
 fire(this, \"loadstart\", {}, G.ProgressEvent);
+if (uploading) fire(u, \"loadstart\", { lengthComputable: true, loaded: 0, total: bytes.length }, G.ProgressEvent);
 if (this.timeout > 0) G.setTimeout(() => { if (generation === this._generation && this.readyState !== 4) { this._generation++; this.readyState = 4; fire(this, \"readystatechange\"); fire(this, \"timeout\", {}, G.ProgressEvent); fire(this, \"loadend\", {}, G.ProgressEvent); } }, this.timeout);
 $host.fetch(this._url, this._method, this._headers, bytes, false, finish, fields);
 } else {
@@ -3141,12 +3149,15 @@ helpers.serviceWorkerFetch = (id, url, method, headers, body, mode, destination,
 const respond = (r) => $host.serviceWorkerRespond(id, r);
 let request;
 try {
-request = new Request(url, { method, headers, body: body === null || method === \"GET\" || method === \"HEAD\" ? undefined : body });
+const streamed = (init || []).some((p) => p[0] === \"_streamBody\");
+const b = body === null || method === \"GET\" || method === \"HEAD\" ? undefined : body;
+request = new Request(url, { method, headers, body: b !== undefined && streamed ? bytesStream(b) : b });
 } catch (e) { respond(undefined); return; }
 request.mode = mode; request.destination = destination;
 request.referrer = referrer;
 if (mode === \"navigate\") request.redirect = \"manual\";
 for (const [k, v] of init || []) {
+if (k === \"_streamBody\") continue;
 if (k === \"keepalive\" || k === \"isReloadNavigation\" || k === \"isHistoryNavigation\") request[k] = v === \"true\";
 else request[k] = v;
 }
@@ -3167,6 +3178,14 @@ event._preload.catch(noop);
 extend(event, () => {
 const responded = event._responded;
 if (!responded) {
+if (!event.defaultPrevented && request._stream) {
+if (request._stream._disturbed || request._stream.locked) {
+event._settleHandled[0]();
+respond(null);
+return;
+}
+request._stream.cancel().catch(noop);
+}
 if (event.defaultPrevented) event._settleHandled[1](new DOMException(\"The fetch event was canceled.\", \"NetworkError\"));
 else event._settleHandled[0]();
 respond(event.defaultPrevented ? null : undefined);
