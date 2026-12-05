@@ -1,6 +1,7 @@
 ;;;; WebM (Matroska): the EBML elements of the segment's Info, Tracks and
 ;;;; Clusters.  The video frames are the SimpleBlocks and Blocks of the
-;;;; first video track (without lacing, as video is stored).
+;;;; first video track (without lacing, as video is stored), the audio
+;;;; packets those of the first audio track (laced or not).
 
 (defpackage :clairn/media/webm
   (:use :cl :clairn/util)
@@ -83,12 +84,56 @@ element of unknown size ends at END."
         ((string-prefix-p "A_AAC" id) :aac)
         (t id)))
 
+(defun laced-frames (octets flags-pos end)
+  "The frames of the block whose flags are at FLAGS-POS, as (offset . size):
+one, or those of its Xiph, fixed-size or EBML lacing."
+  (let ((lacing (ldb (byte 2 1) (aref octets flags-pos)))
+        (pos (1+ flags-pos)))
+    (if (zerop lacing)
+        (list (cons pos (- end pos)))
+        (let ((count (1+ (aref octets pos)))
+               (sizes '()))
+          (incf pos)
+          (case lacing
+            (1 (dotimes (i (1- count))
+                 (let ((size 0))
+                   (loop (let ((b (aref octets pos)))
+                           (incf pos) (incf size b)
+                           (when (< b 255) (return))))
+                   (push size sizes))))
+            (3 (multiple-value-bind (first next) (read-vint octets pos end)
+                 (setf pos next)
+                 (push first sizes)
+                 (loop repeat (- count 2)
+                       do (let* ((b (aref octets pos))
+                                 (len (loop for i from 1 to 8
+                                            when (logbitp (- 8 i) b) return i
+                                            finally (error 'media-error))))
+                            (multiple-value-bind (raw next) (read-vint octets pos end)
+                              ;; a signed difference from the size before
+                              (let ((difference (- raw (1- (ash 1 (1- (* 7 len)))))))
+                                (setf pos next)
+                                (push (+ (first sizes) difference) sizes)))))))
+            (t nil))
+          (setf sizes (nreverse sizes))
+          (when (= lacing 2)
+            (setf sizes (make-list (1- count) :initial-element (floor (- end pos) count))))
+          (let ((frames '()))
+            (dolist (size sizes)
+              (when (or (minusp size) (> (+ pos size) end)) (error 'media-error))
+              (push (cons pos size) frames)
+              (incf pos size))
+            (push (cons pos (- end pos)) frames)
+            (nreverse frames))))))
+
 (defun parse-webm (octets)
   "The MEDIA of the WebM file OCTETS; signals MEDIA-ERROR when they are not
 valid."
   (let ((scale 1000000) (duration nil) (width nil) (height nil)
         (video-codec nil) (audio-codec nil) (video-track nil) (private nil)
+        (audio-track nil) (audio-private nil)
         (frames (make-array 0 :adjustable t :fill-pointer t))
+        (audio-frames (make-array 0 :adjustable t :fill-pointer t))
         (end (length octets))
         (segment nil))
     (do-elements (id start stop) (octets 0 end)
@@ -109,9 +154,17 @@ valid."
                  (cond ((and (eql type 1) (null video-track))
                         (setf video-track number video-codec codec width w height h private priv))
                        ((and (eql type 2) (null audio-codec))
-                        (setf audio-codec codec)))))
+                        (setf audio-codec codec audio-track number audio-private priv)))))
              (block-frame (s e cluster-time key-known key)
                (multiple-value-bind (track p) (read-vint octets s e)
+                 (when (and (eql track audio-track) (<= (+ p 3) e))
+                   (let* ((raw (read-be octets p 2))
+                          (relative (if (>= raw 32768) (- raw 65536) raw))
+                          (time (/ (* (+ cluster-time relative) scale) 1d9)))
+                     (loop for (offset . size) in (laced-frames octets (+ p 2) e)
+                           do (vector-push-extend
+                               (make-frame :time time :offset offset :size size :key t)
+                               audio-frames))))
                  (when (and (eql track video-track) (<= (+ p 3) e))
                    (let* ((raw (read-be octets p 2))
                           (relative (if (>= raw 32768) (- raw 65536) raw))
@@ -159,4 +212,6 @@ valid."
                 :video-codec video-codec :audio-codec audio-codec
                 :codec-private private
                 :frames (coerce frames 'simple-vector)
+                :audio-private audio-private
+                :audio-frames (coerce audio-frames 'simple-vector)
                 :data octets)))
