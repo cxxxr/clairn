@@ -134,9 +134,11 @@ tries.join()"))
               (js w "[v.duration.toFixed(4), v.currentTime === v.duration, v.ended].join(' ')"))
     (is (search "playing" (js w "log.join()")))))
 
+#-(and clysm (not clysm-native))
 (deftest video-drawn-on-a-canvas
   ;; drawImage of a <video> draws the frame of its current position; one
-  ;; whose data came opaque (another origin without CORS) taints the canvas
+  ;; whose data came opaque (another origin without CORS) taints the canvas.
+  ;; (Not on clysm without the Electron shell: it has no images.)
   (let ((w (media-test-window)))
     (js w "var v = document.createElement('video'); v.muted = true; v.src = W;
 var c = document.createElement('canvas'); c.width = 100; c.height = 100; var x = c.getContext('2d');
