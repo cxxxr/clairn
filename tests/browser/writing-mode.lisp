@@ -569,7 +569,16 @@ sideways-lr scroll container.")
     (flet ((dark-p (x y) (< (logand (window-pixel browser x y) #xFF) #x80)))
       (is (loop for x from 4 below 16 thereis (dark-p x 47)))
       (is (not (loop for x from 84 below 96 thereis (dark-p x 47))))
-      (is (loop for x from 84 below 96 thereis (dark-p x 9))))))
+      (is (loop for x from 84 below 96 thereis (dark-p x 9)))
+      ;; the dark columns of the arrow: as Chrome's, its middle is 9px from
+      ;; the right edge, 8px from the left one when right to left
+      (flet ((columns (top)
+               ;; (inside the border)
+               (loop for x from 2 below 98
+                     when (loop for y from (+ top 2) below (+ top 17) thereis (dark-p x y))
+                       collect x)))
+        (is-equal '(87 . 94) (let ((c (columns 0))) (cons (first c) (car (last c)))))
+        (is-equal '(4 . 11) (let ((c (columns 38))) (cons (first c) (car (last c)))))))))
 
 #-(and clysm (not clysm-native))
 (deftest dragging-the-resize-handle-resizes-the-box
