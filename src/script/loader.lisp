@@ -382,6 +382,8 @@ MIME type of the text when it is an XML document (the XML parser reads
 it; the report of its first error goes in the document)."
   (with-window (window)
     (let ((document (window-document window)))
+      ;; (the load event is to come: FINISH-SCRIPT-CREATED-PARSER)
+      (setf (wdata :load-pending) t)
       (setf (module-loader (window-realm window)) #'load-module)
       (when encoding (setf (document-encoding document) encoding))
       (when prefetch
@@ -415,7 +417,6 @@ it; the report of its first error goes in the document)."
       (setf (wdata :async-scripts) '())
       (let ((autofocus (find-element document (lambda (e) (has-attribute e "autofocus")))))
         (when autofocus (focus-element-1 autofocus)))
-      (setf (wdata :load-pending) t)
       (queue-task (lambda () (finish-document-load window)))
       (when form-state
         (queue-task (lambda () (restore-form-state window form-state))))
