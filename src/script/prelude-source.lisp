@@ -3399,6 +3399,7 @@ close() { this.readyState = 3; }
 }
 for (const [k, v] of [[\"CONNECTING\", 0], [\"OPEN\", 1], [\"CLOSING\", 2], [\"CLOSED\", 3]]) { WebSocket[k] = v; WebSocket.prototype[k] = v; }
 handlers(WebSocket, [\"open\", \"message\", \"error\", \"close\"]);
+const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
 class EventSource extends EventTarget {
 constructor(url, init = {}) {
 super();
@@ -3420,8 +3421,8 @@ $host.fetch(this.url, \"GET\", headers, null, false, (r) => this._response(r), f
 _response(r) {
 if (this.readyState === 2) return;
 if (!r) { this._reconnect(); return; }
-const type = (r[2].find((p) => p[0].toLowerCase() === \"content-type\") || [, \"\"])[1];
-if (r[0] !== 200 || type.split(\";\")[0].trim().toLowerCase() !== \"text/event-stream\") {
+const type = (r[2].find((p) => asciiLower(p[0]) === \"content-type\") || [, \"\"])[1];
+if (r[0] !== 200 || asciiLower(type.split(\";\")[0].trim()) !== \"text/event-stream\") {
 this.readyState = 2; fire(this, \"error\"); return;
 }
 this.readyState = 1; fire(this, \"open\");

@@ -3660,6 +3660,7 @@
   // (HTML server-sent events) the response comes whole (the network gives
   // no part of a body before its end): its events are dispatched, then the
   // connection is made again after the reconnection time
+  const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
   class EventSource extends EventTarget {
     constructor(url, init = {}) {
       super();
@@ -3681,8 +3682,8 @@
     _response(r) {
       if (this.readyState === 2) return;
       if (!r) { this._reconnect(); return; }
-      const type = (r[2].find((p) => p[0].toLowerCase() === "content-type") || [, ""])[1];
-      if (r[0] !== 200 || type.split(";")[0].trim().toLowerCase() !== "text/event-stream") {
+      const type = (r[2].find((p) => asciiLower(p[0]) === "content-type") || [, ""])[1];
+      if (r[0] !== 200 || asciiLower(type.split(";")[0].trim()) !== "text/event-stream") {
         this.readyState = 2; fire(this, "error"); return;
       }
       this.readyState = 1; fire(this, "open");
