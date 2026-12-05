@@ -1263,14 +1263,24 @@ the user presses there.  NIL when the control shows no text."
           (multiple-value-bind (ox oy) (text-box-origin box scroll-x scroll-y)
             (dolist (frag (box-fragments box))
               (when (eq (frag-kind frag) :text)
-                (multiple-value-bind (fx fy fw fh) (frag-page-rect frag ox oy)
-                  (let ((dy (cond ((< y fy) (- fy y)) ((>= y (+ fy fh)) (- y (+ fy fh))) (t 0d0)))
-                        (dx (cond ((< x fx) (- fx x)) ((> x (+ fx fw)) (- x (+ fx fw))) (t 0d0))))
-                    (when (or (null best) (< dy best-dy) (and (= dy best-dy) (< dx best-dx)))
-                      (setf best frag best-box box best-fx fx best-dy dy best-dx dx)))))))))
+                (multiple-value-bind (cross-start cross-end along-start along-end)
+                    (multiple-value-call #'frag-line-extent box (frag-page-rect frag ox oy))
+                  ;; (on the axes of the lines: across them and along them)
+                  (multiple-value-bind (cross along) (point-line-axes box x y)
+                    (let ((dy (cond ((< cross cross-start) (- cross-start cross))
+                                    ((>= cross cross-end) (- cross cross-end))
+                                    (t 0d0)))
+                          (dx (cond ((< along along-start) (- along-start along))
+                                    ((> along along-end) (- along along-end))
+                                    (t 0d0))))
+                      (when (or (null best) (< dy best-dy) (and (= dy best-dy) (< dx best-dx)))
+                        (setf best frag best-box box best-fx along-start
+                              best-dy dy best-dx dx))))))))))
       (when best
         (min (length raw)
-             (aref (text-offset-map best-box raw) (frag-offset-at best-box best x best-fx)))))))
+             (aref (text-offset-map best-box raw)
+                   (frag-offset-at best-box best (nth-value 1 (point-line-axes best-box x y))
+                                   best-fx)))))))
 
 ;;; ---- the caret of a text control
 
@@ -1283,8 +1293,9 @@ row that wraps): it is drawn there, not at the start of the next row."
 
 (defun control-caret-place (element raw index)
   "Where the caret is drawn before the character INDEX of RAW, the text
-that the form control ELEMENT shows: its text box, the x of the caret and
-the fragment, relative to the box's container (NIL when it shows no text)."
+that the form control ELEMENT shows: its text box, the x of the caret (the
+y in a vertical line) and the fragment, relative to the box's container
+(NIL when it shows no text)."
   (when (element-box element)
     (do-boxes (box (element-box element))
       (when (and (eq (box-kind box) :text) (box-fragments box))
@@ -1309,18 +1320,21 @@ the fragment, relative to the box's container (NIL when it shows no text)."
             (let ((font (frag-font frag)))
               (return-from control-caret-place
                 (values box
-                        (+ (frag-x frag)
-                           (if (and font (> at (frag-start frag)))
-                               (clairn/platform:text-width font (box-text box)
-                                                           (frag-start frag) at)
-                               0d0))
+                        (if (vertical-text-p box)
+                            (+ (frag-y frag) (frag-char-offset box frag at))
+                            (+ (frag-x frag)
+                               (if (and font (> at (frag-start frag)))
+                                   (clairn/platform:text-width font (box-text box)
+                                                               (frag-start frag) at)
+                                   0d0)))
                         frag)))))))))
 
 (defun control-caret-rect (element raw index &key (scroll-x 0d0) (scroll-y 0d0))
   "The rectangle (x y w h, page coordinates) of the caret before the
 character INDEX of RAW, the text that the form control ELEMENT shows: a
-line 1px wide, as high as the text.  On an empty line (of a textarea):
-at the start of the line, below the text before it (or above the text
+line 1px wide, as high as the text (in a vertical line: 1px high, as wide
+as the text).  On an empty line (of a textarea): at the start of the
+line, after the line of the text before it (or before that of the text
 after it).  NIL when the control shows no text."
   (flet ((newline-p (c) (char= c #\Newline)))
     (let ((place index) (lines 0))
@@ -1339,14 +1353,28 @@ after it).  NIL when the control shows no text."
       (multiple-value-bind (box x frag) (control-caret-place element raw place)
         (when box
           (multiple-value-bind (ox oy) (text-box-origin box scroll-x scroll-y)
-            (let ((pitch (let ((line (find-if (lambda (l)
-                                                (<= (line-y l) (frag-y frag)
-                                                    (+ (line-y l) (line-height l) -1d0)))
-                                              (box-lines (box-container box)))))
-                           (if line (line-height line) (frag-height frag)))))
-              (list (+ ox (if (zerop lines) x (box-content-x (box-container box))))
-                    (+ oy (frag-y frag) (* lines pitch))
-                    1d0 (frag-height frag)))))))))
+            (let ((container (box-container box)))
+              (if (vertical-text-p box)
+                  ;; the lines are columns: from right to left in
+                  ;; vertical-rl, from left to right in vertical-lr
+                  (let ((pitch (let ((line (find-if (lambda (l)
+                                                      (<= (line-x l) (frag-x frag)
+                                                          (+ (line-x l) (line-width l) -1d0)))
+                                                    (box-lines container))))
+                                 (if line (line-width line) (frag-width frag)))))
+                    (list (+ ox (frag-x frag)
+                             (* lines pitch
+                                (if (vertical-rl-style-p (box-style container)) -1 1)))
+                          (+ oy (if (zerop lines) x (box-content-y container)))
+                          (frag-width frag) 1d0))
+                  (let ((pitch (let ((line (find-if (lambda (l)
+                                                      (<= (line-y l) (frag-y frag)
+                                                          (+ (line-y l) (line-height l) -1d0)))
+                                                    (box-lines container))))
+                                 (if line (line-height line) (frag-height frag)))))
+                    (list (+ ox (if (zerop lines) x (box-content-x container)))
+                          (+ oy (frag-y frag) (* lines pitch))
+                          1d0 (frag-height frag)))))))))))
 
 (defun scroll-text-field (box raw index)
   "The one-line text field BOX has the focus, the caret before the
@@ -1354,12 +1382,16 @@ character INDEX of RAW (its value): as Chrome, its text scrolls as little
 as shows the caret, and no further than the end of the text.  Its scroll position is kept on its element (:scroll)."
   (multiple-value-bind (text-box x) (control-caret-place (box-node box) raw index)
     (when text-box
-      (let* ((left (box-content-x box))
-             (view (box-content-width box))
+      (let* ((vertical (vertical-text-p text-box))
+             ;; (along the line: down in a vertical field)
+             (left (if vertical (box-content-y box) (box-content-x box)))
+             (view (if vertical (box-content-height box) (box-content-width box)))
              (caret (- x left))
              (end (- (loop for f in (box-fragments text-box)
                            when (eq (frag-kind f) :text)
-                             maximize (+ (frag-x f) (frag-width f)))
+                             maximize (if vertical
+                                          (+ (frag-y f) (frag-height f))
+                                          (+ (frag-x f) (frag-width f))))
                      left))
              ;; (as far as the end of the text: the caret after it is
              ;; drawn in the padding)
@@ -1371,7 +1403,8 @@ as shows the caret, and no further than the end of the text.  Its scroll positio
         (let ((element (box-node box)))
           (if (zerop scroll)
               (remf (clairn/dom:node-plist element) :scroll)
-              (setf (getf (clairn/dom:node-plist element) :scroll) (cons scroll 0d0))))))))
+              (setf (getf (clairn/dom:node-plist element) :scroll)
+                    (if vertical (cons 0d0 scroll) (cons scroll 0d0)))))))))
 
 ;;; ---- the rows of a textarea: Up and Down, and the caret in view
 

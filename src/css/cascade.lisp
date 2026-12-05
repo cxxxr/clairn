@@ -987,7 +987,12 @@ below the important ones (the values of a keyframe of an animation)."
                                                             (clairn/dom:document-url document))))
                                        (presentational-hints element))
                                      hints))
-                     (set-value (car pair) (cdr pair) nil)))))
+                     ;; ((:logical PROP) . VALUE): PROP of horizontal-tb,
+                     ;; put on the side of the writing mode like a
+                     ;; logical property
+                     (if (consp (car pair))
+                         (push (list (second (car pair)) (cdr pair) nil (incf counter)) logical)
+                         (set-value (car pair) (cdr pair) nil))))))
           (dolist (entry entries)
             (when (>= (entry-origin entry) 3) (do-hints))
             (let ((rule (entry-rule entry)))

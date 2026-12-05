@@ -1932,8 +1932,11 @@ smooth scroll (a page that no window runs scripts in)."
                              (if (= from to)
                                  (let ((caret (clairn/layout:control-caret-rect
                                                element raw from :scroll-x sx :scroll-y sy)))
-                                   (and caret (list (list (first caret) (second caret)
-                                                          0d0 (fourth caret)))))
+                                   ;; (a caret wider than high: in a vertical line)
+                                   (and caret (destructuring-bind (x y w h) caret
+                                                (list (if (> w h)
+                                                          (list x y w 0d0)
+                                                          (list x y 0d0 h))))))
                                  (mapcar (lambda (r) (subseq r 0 4))
                                          (clairn/layout:control-selection-rects
                                           element raw from to :scroll-x sx :scroll-y sy)))))
