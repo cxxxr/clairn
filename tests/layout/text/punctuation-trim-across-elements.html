@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<!-- text-spacing-trim: normal across elements (#316): a closing bracket at
+     the end of an element is set half-width before the punctuation that the
+     next element starts with, as in one text (also in a vertical line). -->
+<html lang="ja"><meta charset="utf-8">
+<body style="margin:0;font:16px/20px sans-serif">
+<div><span>「あ」</span><span>、い</span></div>
+<div><span>「あ」</span>、<span>い</span></div>
+<div><span>あ」</span><b>（い）</b></div>
+<div><span>あ</span>「<span>」</span>い</div>
+<div><span>あ）</span><em><span>）</span>う</em></div>
+<div><span>あ」</span> <span>、い</span></div>
+<div>「あ」、い</div>
+<div style="writing-mode:vertical-rl;height:200px"><span>「あ」</span><span>、い</span></div>
+</body>
+</html>
