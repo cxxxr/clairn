@@ -431,6 +431,13 @@ link or form that navigates: *NAVIGATION-SOURCE*."
 (if replace :replace :push)
                         resolved event-keys)
                  :continue)
+         (when (and (string= (clairn/url:url-scheme url) "file")
+                    (eql 0 (search "http" (window-origin source))))
+           ;; as Chrome: a document of the web does not load a file (not
+           ;; allowed to load a local resource); the navigation is dropped
+           ;; and that of the Navigation API aborted
+           (queue-task (lambda () (when (wdata :nav-history window) (call-helper "navStop"))))
+           (return-from navigate-to nil))
          (fire-beforeunload window)
          (navigation-pending-state window)
          ;; (HTML: the referrer is the URL of the document that navigates,
