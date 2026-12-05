@@ -1636,6 +1636,16 @@ UUID."
                                       "%HEADERS%" (request-headers-json headers))
                          "%UUID%" (random-uuid)))))
 
+(defun redirect-webworker (url headers &key &allow-other-keys)
+  "worker_interception_redirect_webworker.py (also in scope2/ and subdir/):
+worker-interception-redirect-webworker.js with %GREETING_TEXT% replaced by
+?greeting=."
+  (declare (ignore headers))
+  (values 200 '(("content-type" . "text/javascript"))
+          (replace-all (read-test-file (sw-resource "worker-interception-redirect-webworker.js"))
+                       "%GREETING_TEXT%"
+                       (or (param (query-parameters (url-query url)) "greeting") ""))))
+
 (defun echo-cookie-worker (url headers &key &allow-other-keys)
   "echo-cookie-worker.py: a script that answers a message with the cookies
 of its request (a new script on each request for a ?key=)."
@@ -2049,6 +2059,13 @@ addEventListener('activate', event => { event.waitUntil(self.clients.claim()); }
         (cons (sw-resource "malformed-worker.py") #'malformed-worker)
         (cons (sw-resource "import-scripts-get.py") #'import-scripts-get)
         (cons (sw-resource "import-scripts-echo.py") #'import-scripts-get)
+        (cons (sw-resource "scope2/import-scripts-echo.py") #'import-scripts-get)
+        (cons (sw-resource "subdir/import-scripts-echo.py") #'import-scripts-get)
+        (cons (sw-resource "worker_interception_redirect_webworker.py") #'redirect-webworker)
+        (cons (sw-resource "scope2/worker_interception_redirect_webworker.py")
+              #'redirect-webworker)
+        (cons (sw-resource "subdir/worker_interception_redirect_webworker.py")
+              #'redirect-webworker)
         (cons (sw-resource "import-scripts-version.py") #'import-scripts-version)
         (cons (sw-resource "request-headers.py") #'request-headers)
         (cons (sw-resource "test-request-headers-worker.py")

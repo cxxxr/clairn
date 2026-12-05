@@ -5,7 +5,9 @@
   (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*window* #:default-fetch #:default-load-image #:host-fetch
                 #:host-get-cookies #:window #:window-closed #:window-document #:window-host
-                #:window-loop)
+                #:window-loop #:wdata)
+  (:import-from :clairn/script/loader #:service-worker-response-now #:window-client-id
+                #:worker-terminated)
   (:import-from :clairn/script/binding #:call-reporting #:js-list #:nullish #:str #:with-window)
   (:import-from :clairn/script/node #:node-owner #:resolve-url)
   (:import-from :clairn/script/context #:window-origin)
@@ -154,11 +156,32 @@ Request: \"no-cors\" ...), else DEFAULT."
                                      :referrer-policy referrer-policy :referer-from referer-from)))
       (cond
         (sync
-         (multiple-value-bind (status reason response-headers response-body final type)
-             (request)
-           (if status
-               (fetch-result status reason response-headers response-body final type)
-               :null)))
+         ;; (the fetch event of the service worker that controls the
+         ;; window first, waited for)
+         (let* ((worker (wdata :controller window))
+                (result (if (and worker (not (worker-terminated worker))
+                                 (or (string-prefix-p "http:" resolved)
+                                     (string-prefix-p "https:" resolved)))
+                            (service-worker-response-now
+                             worker resolved :method method :headers headers :body body
+                                             :mode mode :destination destination
+                                             :client-id (window-client-id window) :init init)
+                            :fallback)))
+           (cond ((eq result :fallback)
+                  (multiple-value-bind (status reason response-headers response-body final type)
+                      (request)
+                    (if status
+                        (fetch-result status reason response-headers response-body final type)
+                        :null)))
+                 ;; (an opaque response is a network error for a request
+                 ;; that is not no-cors)
+                 ((or (null result)
+                      (and (string= (sixth result) "opaque") (string/= mode "no-cors")))
+                  :null)
+                 (t (destructuring-bind (status reason response-headers response-body final type)
+                        result
+                      (fetch-result status reason response-headers response-body
+                                    (if (string= final "") resolved final) type))))))
         (t
          ;; (through the service worker that controls the window)
          (fetch-through-service-worker

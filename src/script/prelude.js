@@ -2364,7 +2364,14 @@
     // [[name, value]...], bytes, url]) is what a service worker gives the
     // page, and what a cache keeps
     static _opaque(internal) { const r = new Response(null, { status: 200 }); r.status = 0; r.type = "opaque"; r._internal = internal; return r; }
-    static redirect(url, status = 302) { return new Response(null, { status, headers: { location: String(url) } }); }
+    static redirect(url, status = 302) {
+      // (Fetch: the URL parsed against the base URL of the realm)
+      const parsed = $host.resolveURL(String(url));
+      if (parsed === null) throw new TypeError("Failed to execute 'redirect' on 'Response': Invalid URL");
+      status = Number(status);
+      if (![301, 302, 303, 307, 308].includes(status)) throw new RangeError("Failed to execute 'redirect' on 'Response': Invalid status code");
+      return new Response(null, { status, headers: { location: parsed } });
+    }
     static json(data, init = {}) { const r = new Response(JSON.stringify(data), init); if (!r.headers.has("content-type") || init.headers === undefined) r.headers.set("content-type", "application/json"); return r; }
   }
   bodyMixin(Response);
@@ -3227,7 +3234,7 @@
   def("NavigationPreloadManager", NavigationPreloadManager);
   // the global of a worker: called in the realm of the worker once the
   // members of windows that workers lack are gone
-  helpers.workerScope = (href, kind, scope) => {
+  helpers.workerScope = (href, kind, scope, module) => {
     const shared = kind !== "dedicated";
     class WorkerGlobalScope extends EventTarget {
       constructor() { throw new TypeError("Illegal constructor"); }
@@ -3511,6 +3518,7 @@
       },
       close() { $host.workerClose(); },
       importScripts(...urls) {
+        if (module) throw new TypeError("Failed to execute 'importScripts' on 'WorkerGlobalScope': Module scripts don't support importScripts().");
         // (an HTTP response needs a JavaScript MIME type as the essence of its Content-Type)
         const jsMimeType = /^(?:text\/(?:javascript(?:1\.[0-5])?|ecmascript|jscript|livescript|x-javascript|x-ecmascript)|application\/(?:x-)?(?:javascript|ecmascript))$/i;
         const resolved = urls.map((u) => {

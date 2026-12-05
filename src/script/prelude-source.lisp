@@ -2238,7 +2238,13 @@ get ok() { return this.status >= 200 && this.status <= 299; }
 clone() { const r = new Response(null, { statusText: this.statusText, headers: this.headers }); r.status = this.status; this._cloneBody(r); r.url = this.url; r.type = this.type; r.redirected = this.redirected; if (this._internal) r._internal = this._internal; return r; }
 static error() { const r = new Response(null, { status: 200 }); r.status = 0; r.type = \"error\"; return r; }
 static _opaque(internal) { const r = new Response(null, { status: 200 }); r.status = 0; r.type = \"opaque\"; r._internal = internal; return r; }
-static redirect(url, status = 302) { return new Response(null, { status, headers: { location: String(url) } }); }
+static redirect(url, status = 302) {
+const parsed = $host.resolveURL(String(url));
+if (parsed === null) throw new TypeError(\"Failed to execute 'redirect' on 'Response': Invalid URL\");
+status = Number(status);
+if (![301, 302, 303, 307, 308].includes(status)) throw new RangeError(\"Failed to execute 'redirect' on 'Response': Invalid status code\");
+return new Response(null, { status, headers: { location: parsed } });
+}
 static json(data, init = {}) { const r = new Response(JSON.stringify(data), init); if (!r.headers.has(\"content-type\") || init.headers === undefined) r.headers.set(\"content-type\", \"application/json\"); return r; }
 }
 bodyMixin(Response);
@@ -3025,7 +3031,7 @@ return Promise.resolve(s ? { enabled: s[0], headerValue: s[1] } : { enabled: fal
 }
 }
 def(\"NavigationPreloadManager\", NavigationPreloadManager);
-helpers.workerScope = (href, kind, scope) => {
+helpers.workerScope = (href, kind, scope, module) => {
 const shared = kind !== \"dedicated\";
 class WorkerGlobalScope extends EventTarget {
 constructor() { throw new TypeError(\"Illegal constructor\"); }
@@ -3285,6 +3291,7 @@ $host.workerPostMessage(data, ports);
 },
 close() { $host.workerClose(); },
 importScripts(...urls) {
+if (module) throw new TypeError(\"Failed to execute 'importScripts' on 'WorkerGlobalScope': Module scripts don't support importScripts().\");
 const jsMimeType = /^(?:text\\/(?:javascript(?:1\\.[0-5])?|ecmascript|jscript|livescript|x-javascript|x-ecmascript)|application\\/(?:x-)?(?:javascript|ecmascript))$/i;
 const resolved = urls.map((u) => {
 const r = $host.resolveURL(String(u));

@@ -181,15 +181,22 @@ URL: that of its script."
       (js-entry (call-helper "workerScope" (js-string url) (js-string (worker-kind worker))
                              (if (service-worker-p worker)
                                  (js-string (third (worker-shared worker)))
-                                 :undefined))))
+                                 :undefined)
+                             (eq (worker-type worker) :module))))
     window))
 
-(defun start-worker (worker source url)
+(defun start-worker (worker source url &optional controller client-id)
   "Run SOURCE, the script of WORKER fetched from URL, in a new worker
-global; then the messages that the page posted meanwhile."
+global; then the messages that the page posted meanwhile.  CONTROLLER:
+the service worker that controls the worker global; CLIENT-ID: its id as
+a client (that of the fetch of its script)."
   (unless (or (worker-terminated worker) (window-closed (worker-parent worker)))
     (let ((window (make-worker-window worker url)))
       (setf (worker-window worker) window)
+      (when controller
+        (setf (wdata :controller window) controller))
+      (when client-id
+        (setf (wdata :client-id window) client-id))
       (with-window (window)
         (if (eq (worker-type worker) :module)
             (run-module-script source url)
@@ -283,20 +290,49 @@ its global did not cancel: the error event of the Worker object."
 or undefined) and start it."
   (let ((parent (worker-parent worker)))
     (if (nullish source)
-        (let ((fetch (host-fetch (window-host parent))))
-          (clairn/loop:start-async
-           (window-loop parent)
-           (lambda () (funcall fetch url :cache t
-                               :referrer (document-url (window-document parent))
-                               :destination :script))
-           (lambda (&optional status reason headers body final &rest more)
-             (declare (ignore reason more))
-             (unless (or (window-closed parent) (worker-terminated worker))
-               (if (and status (< status 400) body)
-                   (start-worker worker (decode-script body headers nil) (or final url))
-                   (worker-load-failed worker "loaderror" status))))))
+        (let ((fetch (host-fetch (window-host parent)))
+              (client-id (make-client-id)))
+          ;; the script's request goes to the service worker whose scope
+          ;; its URL is under, and again after a redirect that a service
+          ;; worker answered with (one from the network is followed there);
+          ;; the last service worker that saw it controls the worker
+          (labels ((from (url last hops)
+                     (let ((controller (service-worker-for-navigation url)))
+                       (fetch-through-service-worker
+                        parent url
+                        (lambda () (funcall fetch url :cache t
+                                            :referrer (document-url (window-document parent))
+                                            :destination :script))
+                        (lambda (&optional status reason headers body final type)
+                          (declare (ignore reason))
+                          (let ((location (and type controller status (<= 300 status 399)
+                                               (cdr (assoc "location" headers
+                                                           :test (lambda (name key)
+                                                                   (string= name (ascii-downcase key))))))))
+                            (cond ((or (window-closed parent) (worker-terminated worker)))
+                                  ((and location (< hops 20))
+                                   (from (handler-case
+                                             (clairn/url:url-string
+                                              (clairn/url:parse-url
+                                               location (clairn/url:parse-url url)))
+                                           (error () location))
+                                         controller (1+ hops)))
+                                  ((and status (< status 400) body)
+                                   (start-worker worker (decode-script body headers nil)
+                                                 (or final url) (or controller last)
+                                                 client-id))
+                                  (t (worker-load-failed worker "loaderror" status)))))
+                        :mode "same-origin"
+                        :destination (if (worker-shared worker) "sharedworker" "worker")
+                        :worker controller :resulting-client-id client-id))))
+            (from url nil 0)))
         (let ((text (str source)))
-          (queue-task (lambda () (start-worker worker text url)) parent)))))
+          ;; (a worker of a blob: URL has the controller of its page)
+          (queue-task (lambda ()
+                        (start-worker worker text url
+                                      (and (null (worker-shared worker))
+                                           (wdata :controller parent))))
+                      parent)))))
 
 (defun live-worker-p (worker)
   "WORKER runs, and on the event loop of this window (a page of another
