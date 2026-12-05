@@ -4217,7 +4217,7 @@ if (!s) {
 s = { network: 0, ready: 0, paused: true, seeking: false, time: 0, official: null, defaultStart: 0,
 duration: NaN, error: null, volume: 1, muted: e.hasAttribute(\"muted\"), rate: 1, defaultRate: 1,
 preservesPitch: true, autoplaying: true, showPoster: true, pending: [], tasks: [], gen: 0,
-currentSrc: \"\", width: 0, height: 0, hasVideo: false, clockAt: null, clockTime: 0, timer: null,
+currentSrc: \"\", width: 0, height: 0, hasVideo: false, hasAudio: false, sound: false, clockAt: null, clockTime: 0, timer: null,
 lastUpdate: 0, played: [], seekGen: 0, resume: null, waiting: null, ended: false };
 states.set(e, s);
 }
@@ -4259,7 +4259,8 @@ s.width = size[0]; s.height = size[1];
 if (e.localName === \"video\") queueEvent(e, s, \"resize\");
 }
 };
-const stopClock = (s) => {
+const stopClock = (e, s) => {
+if (s.sound) { s.sound = false; $host.mediaAudioStop(e); }
 if (s.clockAt !== null) {
 s.time = position(s);
 if (s.time > s.clockTime) s.played.push([s.clockTime, s.time]);
@@ -4270,16 +4271,30 @@ if (s.timer) { G.clearTimeout(s.timer); s.timer = null; }
 const updateClock = (e, s) => {
 if (potentiallyPlaying(e, s) && s.rate !== 0) {
 if (s.clockAt === null) { s.clockTime = s.time; s.clockAt = now(); s.lastUpdate = now(); }
+startSound(e, s);
 if (!s.timer) schedule(e, s);
-} else stopClock(s);
+} else stopClock(e, s);
+};
+const gain = (s) => s.muted ? 0 : s.volume;
+const startSound = (e, s) => {
+if (!s.sound && s.hasAudio && s.rate === 1 && s.clockAt !== null) {
+s.sound = $host.mediaAudioStart(e, position(s), gain(s));
+s.soundTime = -1; s.soundAt = now();
+}
 };
 const schedule = (e, s) => {
 const left = isFinite(s.duration) && s.rate > 0 ? (s.duration - position(s)) / s.rate : Infinity;
-const step = Math.min(s.hasVideo ? 1 / 30 : 0.25, Math.max(left, 0));
+const step = Math.min(s.hasVideo ? 1 / 30 : s.sound ? 0.1 : 0.25, Math.max(left, 0));
 s.timer = G.setTimeout(() => { s.timer = null; tick(e, s); }, step * 1000);
 };
 const tick = (e, s) => {
 if (s.clockAt === null) return;
+if (s.sound) {
+const t = $host.mediaAudioPump(e);
+if (t > s.soundTime) { s.soundTime = t; s.soundAt = now(); }
+if (t >= 0 && now() - s.soundAt < 1) s.clockAt = now() - (t - s.clockTime) / s.rate;
+else { s.sound = false; $host.mediaAudioStop(e); }
+}
 show(e, s);
 const t = position(s);
 if (isFinite(s.duration) && s.rate > 0 && t >= s.duration) { reachedEnd(e, s); return; }
@@ -4287,8 +4302,8 @@ if (now() - s.lastUpdate >= 0.25) { s.lastUpdate = now(); fire(e, \"timeupdate\"
 if (s.clockAt !== null && !s.timer) schedule(e, s);
 };
 const reachedEnd = (e, s) => {
-if (e.hasAttribute(\"loop\")) { stopClock(s); seek(e, s, 0); return; }
-stopClock(s);
+if (e.hasAttribute(\"loop\")) { stopClock(e, s); seek(e, s, 0); return; }
+stopClock(e, s);
 s.time = s.duration;
 queue(e, s, () => {
 fire(e, \"timeupdate\");
@@ -4303,7 +4318,7 @@ fire(e, \"ended\");
 const seek = (e, s, t) => {
 if (s.ready === 0) return;
 const playing = s.clockAt !== null;
-stopClock(s);
+stopClock(e, s);
 if (isFinite(s.duration)) t = Math.min(t, s.duration);
 t = Math.max(0, t);
 s.time = t;
@@ -4354,6 +4369,7 @@ queue(e, s, () => { fire(e, \"playing\"); resolveAll(list); }, () => resolveAll(
 const loaded = (e, s, info) => {
 s.duration = info[0] < 0 ? Infinity : info[0];
 s.hasVideo = !!info[3];
+s.hasAudio = !!info[4];
 s.width = info[1]; s.height = info[2];
 s.time = 0;
 queueEvent(e, s, \"durationchange\");
@@ -4464,12 +4480,12 @@ s.network = 0;
 s.ready = 0;
 s.loadedData = false;
 if (!s.paused) { s.paused = true; rejectAll(takePromises(s), \"AbortError\", \"The play() request was interrupted by a new load request.\"); }
-stopClock(s);
+stopClock(e, s);
 s.seeking = false; s.seekGen++;
 const was = s.time;
 s.time = 0; s.played = [];
 if (was !== 0) queueEvent(e, s, \"timeupdate\");
-s.duration = NaN; s.width = 0; s.height = 0; s.hasVideo = false;
+s.duration = NaN; s.width = 0; s.height = 0; s.hasVideo = false; s.hasAudio = false;
 s.currentSrc = \"\";
 }
 s.rate = s.defaultRate;
@@ -4498,7 +4514,7 @@ const internalPause = (e, s) => {
 s.autoplaying = false;
 if (!s.paused) {
 s.paused = true;
-stopClock(s);
+stopClock(e, s);
 show(e, s);
 const list = takePromises(s);
 queue(e, s, () => {
@@ -4557,12 +4573,12 @@ seek(e, s, v);
 volume: [(e, s) => s.volume, (e, s, v) => {
 v = finiteNumber(v, \"volume\");
 if (v < 0 || v > 1) throw new DOMException(`Failed to set the 'volume' property on 'HTMLMediaElement': The volume provided (${v}) is outside the range [0, 1].`, \"IndexSizeError\");
-if (v !== s.volume) { s.volume = v; queueEvent(e, s, \"volumechange\"); }
+if (v !== s.volume) { s.volume = v; queueEvent(e, s, \"volumechange\"); if (s.sound) $host.mediaAudioGain(e, gain(s)); }
 }],
-muted: [(e, s) => s.muted, (e, s, v) => { v = !!v; if (v !== s.muted) { s.muted = v; queueEvent(e, s, \"volumechange\"); } }],
+muted: [(e, s) => s.muted, (e, s, v) => { v = !!v; if (v !== s.muted) { s.muted = v; queueEvent(e, s, \"volumechange\"); if (s.sound) $host.mediaAudioGain(e, gain(s)); } }],
 playbackRate: [(e, s) => s.rate, (e, s, v) => {
 v = checkRate(v, \"playbackRate\");
-if (v !== s.rate) { stopClock(s); s.rate = v; queueEvent(e, s, \"ratechange\"); updateClock(e, s); }
+if (v !== s.rate) { stopClock(e, s); s.rate = v; queueEvent(e, s, \"ratechange\"); updateClock(e, s); }
 }],
 defaultPlaybackRate: [(e, s) => s.defaultRate, (e, s, v) => {
 v = checkRate(v, \"defaultPlaybackRate\");

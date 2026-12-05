@@ -1,10 +1,13 @@
-;;;; The audio files: Ogg (Vorbis, Opus), MP3 and WAV.  Only what the media
-;;;; element needs of them: the codec and the duration.
+;;;; The audio files: Ogg (Vorbis, Opus), MP3 and WAV.  What the media
+;;;; element needs of them: the codec and the duration, and the packets of
+;;;; an Ogg stream for its decoder.
 
 (defpackage :clairn/media/audio
   (:use :cl :clairn/util)
-  (:import-from :clairn/media/container #:make-media #:read-be #:media-error)
-  (:export #:ogg-p #:parse-ogg #:mp3-p #:parse-mp3 #:wav-p #:parse-wav))
+  (:import-from :clairn/media/container #:make-media #:make-frame #:read-be #:media-error)
+  (:import-from :clairn/media/vorbis #:make-vorbis-decoder #:vorbis-packet-samples)
+  (:export #:ogg-p #:parse-ogg #:mp3-p #:parse-mp3 #:wav-p #:parse-wav #:xiph-lace
+           #:opus-packet-samples))
 (in-package :clairn/media/audio)
 
 (defun read-le (octets start count)
@@ -23,9 +26,92 @@
 
 (defun ogg-p (octets) (octets-match-p octets 0 "OggS"))
 
+(defun join-octets (vectors)
+  "One octet vector of the octet vectors VECTORS one after another."
+  (let ((result (make-octets (loop for v in vectors sum (length v)))) (pos 0))
+    (dolist (v vectors result)
+      (replace result v :start1 pos)
+      (incf pos (length v)))))
+
+(defun ogg-packets (octets serial)
+  "The packets of the logical stream SERIAL of the Ogg file OCTETS, in
+order, as octet vectors (a packet may go on over several pages); a packet
+cut short at the end of the file is dropped."
+  (let ((end (length octets)) (pos 0) (packets '()) (partial '()))
+    (loop while (and (<= (+ pos 27) end) (octets-match-p octets pos "OggS"))
+          do (let* ((segments (aref octets (+ pos 26)))
+                    (data (+ pos 27 segments))
+                    (mine (= (read-le octets (+ pos 14) 4) serial)))
+               (when (> data end) (return))
+               (when (and mine (not (logbitp 0 (aref octets (+ pos 5)))))
+                 ;; (not a continued packet: drop what a lost page left)
+                 (setf partial '()))
+               (dotimes (i segments)
+                 (let* ((size (aref octets (+ pos 27 i)))
+                        (stop (min end (+ data size))))
+                   (when mine
+                     (push (subseq octets data stop) partial)
+                     (when (< size 255)
+                       (push (join-octets (reverse partial)) packets)
+                       (setf partial '())))
+                   (setf data stop)))
+               (setf pos data)))
+    (nreverse packets)))
+
+(defun xiph-lace (packets)
+  "The octets of PACKETS (octet vectors) in Xiph lacing: as Matroska's
+CodecPrivate of Vorbis."
+  (let ((head (list (1- (length packets)))))
+    (dolist (p (butlast packets))
+      (let ((size (length p)))
+        (loop while (>= size 255) do (push 255 head) (decf size 255))
+        (push size head)))
+    (join-octets (cons (coerce (reverse head) 'octets) packets))))
+
+(defun opus-packet-samples (octets start end)
+  "The samples (at 48 kHz) of the Opus packet in OCTETS from START to END
+(RFC 6716, 3.1)."
+  (if (>= start end)
+      0
+      (let* ((toc (aref octets start))
+             (config (ash toc -3))
+             (frame (cond ((< config 12) (aref #(480 960 1920 2880) (mod config 4)))
+                          ((< config 16) (aref #(480 960) (mod config 2)))
+                          (t (aref #(120 240 480 960) (mod config 4)))))
+             (frames (case (logand toc 3)
+                       (0 1) ((1 2) 2)
+                       (t (if (< (1+ start) end) (logand (aref octets (1+ start)) 63) 0)))))
+        (* frame frames))))
+
+(defun audio-track (codec packets rate pre-skip)
+  "The set-up data, the frames and the octets of the packets of the stream
+of CODEC (:vorbis or :opus) whose packets are PACKETS."
+  (let* ((private (case codec
+                    (:vorbis (and (>= (length packets) 3) (xiph-lace (subseq packets 0 3))))
+                    (:opus (first packets))))
+         (audio (nthcdr (if (eq codec :vorbis) 3 2) packets))
+         (data (join-octets audio))
+         (vorbis (and (eq codec :vorbis) private
+                      (handler-case (make-vorbis-decoder private) (media-error () nil))))
+         (frames '()) (offset 0) (samples (- pre-skip)) (previous nil))
+    (dolist (p audio)
+      (let ((size (length p)))
+        (push (make-frame :time (/ (max 0 samples) (coerce rate 'double-float))
+                          :offset offset :size size :key t)
+              frames)
+        (case codec
+          (:vorbis (when vorbis
+                     (multiple-value-bind (n count)
+                         (vorbis-packet-samples vorbis data offset (+ offset size) previous)
+                       (when n (setf previous n) (incf samples count)))))
+          (:opus (incf samples (opus-packet-samples data offset (+ offset size)))))
+        (incf offset size)))
+    (values private (coerce (nreverse frames) 'simple-vector) data)))
+
 (defun parse-ogg (octets)
-  "The MEDIA of the Ogg file OCTETS: the codec of its first stream and its
-duration from the granule position of the last page of that stream."
+  "The MEDIA of the Ogg file OCTETS: the codec of its first stream, its
+duration from the granule position of the last page of that stream, and its
+packets."
   (let ((end (length octets)) (pos 0) (serial nil) (codec nil) (rate nil)
         (pre-skip 0) (granule nil))
     (loop while (and (<= (+ pos 27) end) (octets-match-p octets pos "OggS"))
@@ -50,10 +136,15 @@ duration from the granule position of the last page of that stream."
                       (setf granule page-granule)))
                (setf pos (+ data size))))
     (unless codec (error 'media-error))
-    (make-media :audio-codec codec
-                :duration (and granule rate (plusp rate)
-                               (/ (max 0 (- granule pre-skip)) (coerce rate 'double-float)))
-                :data octets)))
+    (multiple-value-bind (private frames data)
+        (if (member codec '(:vorbis :opus))
+            (audio-track codec (ogg-packets octets serial) rate pre-skip)
+            (values nil #() nil))
+      (make-media :audio-codec codec
+                  :duration (and granule rate (plusp rate)
+                                 (/ (max 0 (- granule pre-skip)) (coerce rate 'double-float)))
+                  :data octets
+                  :audio-private private :audio-frames frames :audio-data data))))
 
 ;;; ---- MP3
 
