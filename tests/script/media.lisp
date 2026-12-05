@@ -282,7 +282,9 @@ v.textTracks.onremovetrack = (e) => log.push('removetrack ' + (e.track === t.tra
     ;; VTTRegion checks its values
     (is-equal "IndexSizeError TypeError 3"
               (js w "var e1, e2, q = new VTTRegion(); try { q.width = 101; } catch (x) { e1 = x.name; }
-try { c[0].region = {}; } catch (x) { e2 = x.name; } [e1, e2, q.lines].join(' ')"))))
+try { c[0].region = {}; } catch (x) { e2 = x.name; } [e1, e2, q.lines].join(' ')"))
+    ;; an empty cue: one empty Text (as Chrome)
+    (is-equal "1 #text" (js w "var f = new VTTCue(0, 0, '').getCueAsHTML(); f.childNodes.length + ' ' + f.firstChild.nodeName"))))
 
 (deftest media-data-come-in-ranges
   ;; a server that answers 206 with a part is asked for the rest

@@ -5370,6 +5370,7 @@ const t = timestamp(tok.value);
 if (t !== null) top()[1].appendChild(doc.createProcessingInstruction(\"timestamp\", tok.value));
 }
 }
+if (text === \"\") f.appendChild(doc.createTextNode(\"\"));
 return f;
 };
 for (const name in alignments)

@@ -5792,6 +5792,8 @@
           if (t !== null) top()[1].appendChild(doc.createProcessingInstruction("timestamp", tok.value));
         }
       }
+      // (as Chrome: the fragment of an empty cue holds an empty Text)
+      if (text === "") f.appendChild(doc.createTextNode(""));
       return f;
     };
 
