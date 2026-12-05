@@ -1595,14 +1595,19 @@ as getBoundingClientRect."
 
 (defun script-fetch (url &key (method "GET") headers body cache site-for-cookies referrer
                           (destination :empty) mode (credentials :same-origin)
-                          (redirect :follow) origin force-preflight)
+                          (redirect :follow) origin force-preflight referrer-policy
+                          (referer-from :client))
   "The fetch of the host interface: status, reason, headers, body, final URL
 and the type of the response (\"basic\", \"cors\", \"opaque\",
 \"opaqueredirect\"; NIL without a MODE).  SITE-FOR-COOKIES is that of the
 document (DOCUMENT-SITE-FOR-COOKIES); REFERRER (the document that makes the
-request), DESTINATION, MODE, CREDENTIALS, REDIRECT, ORIGIN and
-FORCE-PREFLIGHT are as for clairn/net:fetch.  NIL for a network error."
-  (let ((response (if (and cache (string= method "GET") (null body) (null mode))
+request), DESTINATION, MODE, CREDENTIALS, REDIRECT, ORIGIN,
+FORCE-PREFLIGHT, REFERRER-POLICY and REFERER-FROM are as for clairn/net:fetch.  NIL for a network error."
+  (let ((response (if (and cache (string= method "GET") (null body) (null mode)
+                           ;; (the cache keeps what the default policy sent)
+                           (member referrer-policy '(nil "" "strict-origin-when-cross-origin")
+                                   :test #'equal)
+                           (eq referer-from :client))
                       (fetch-resource url :headers headers :site-for-cookies site-for-cookies
                                           :referrer referrer :destination destination)
                       (handler-case
@@ -1614,7 +1619,9 @@ FORCE-PREFLIGHT are as for clairn/net:fetch.  NIL for a network error."
                                                   :referrer referrer :destination destination
                                                   :mode mode :credentials credentials
                                                   :redirect redirect :origin origin
-                                                  :force-preflight force-preflight))
+                                                  :force-preflight force-preflight
+                                                  :referrer-policy referrer-policy
+                                                  :referer-from referer-from))
                         (error () nil)))))
     (and response
          (values (clairn/net:response-status response)

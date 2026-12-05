@@ -797,7 +797,8 @@ of the page that navigates)."
              (script-x 0d0))
         (cond
           ((and current (clairn/url:url-fragment url)
-                (loop for (key) on request by #'cddr always (member key '(:referrer :history)))
+                (loop for (key) on request by #'cddr
+                      always (member key '(:referrer :referrer-policy :history)))
                 (clairn/url:url-equal url (page-url current) :fragment nil))
            ;; the same document: only scroll
            (setf (page-url current) url

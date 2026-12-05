@@ -9,7 +9,7 @@
   (:import-from :clairn/script/binding #:call-reporting #:js-list #:nullish #:str #:with-window)
   (:import-from :clairn/script/node #:node-owner #:resolve-url)
   (:import-from :clairn/script/context #:window-origin)
-  (:import-from :clairn/script/origin #:current-url)
+  (:import-from :clairn/script/origin #:current-url #:document-referrer-policy)
   (:import-from :clairn/script/window #:defnative #:fetch-through-service-worker)
   (:import-from :clairn/dom #:document-url #:element #:get-attribute)
   (:import-from :clairn/js #:callable-p #:js-array-to-list #:js-array-to-vector #:js-number
@@ -24,7 +24,7 @@
 
 (defun default-fetch (url &key (method "GET") headers body cache referrer (destination :empty)
                              mode (credentials :same-origin) (redirect :follow) origin
-                             force-preflight)
+                             force-preflight referrer-policy (referer-from :client))
   "Fetch with clairn/net.  Six values: status, reason, headers (alist),
 body (octets), final URL string and the type of the response; NIL when the
 request fails.  The others are as for clairn/net:fetch."
@@ -34,7 +34,9 @@ request fails.  The others are as for clairn/net:fetch."
                                             :referrer referrer :destination destination
                                             :mode mode :credentials credentials
                                             :redirect redirect :origin origin
-                                            :force-preflight force-preflight)
+                                            :force-preflight force-preflight
+                                            :referrer-policy referrer-policy
+                                            :referer-from referer-from)
                     (error () nil))))
     (and response
          (values (clairn/net:response-status response)
@@ -110,6 +112,16 @@ Request: \"no-cors\" ...), else DEFAULT."
          (redirect (keyword-option (funcall option "redirect")
                                    '(:follow :error :manual) :follow))
          (force-preflight (equal (funcall option "forcePreflight") "true"))
+         ;; (Referrer Policy: that of the Request, else the document's; the
+         ;; referrer that fetch() determined, "" for none)
+         (referrer-policy (let ((policy (funcall option "referrerPolicy")))
+                            (if (and policy (string/= policy ""))
+                                policy
+                                (document-referrer-policy (window-document window)))))
+         (referer-from (let ((referrer (funcall option "referrer")))
+                         (cond ((null referrer) :client)
+                               ((string= referrer "") :none)
+                               (t referrer))))
          (origin (let ((u (current-url window)))
                    (and u (not (stringp u)) (window-origin window))))
          (init (remove-if (lambda (pair) (member (car pair) '("mode" "destination" "forcePreflight")
@@ -124,7 +136,8 @@ Request: \"no-cors\" ...), else DEFAULT."
                                      :mode (keyword-option mode '(:cors :no-cors :same-origin)
                                                            nil)
                                      :credentials credentials :redirect redirect
-                                     :origin origin :force-preflight force-preflight)))
+                                     :origin origin :force-preflight force-preflight
+                                     :referrer-policy referrer-policy :referer-from referer-from)))
       (cond
         (sync
          (multiple-value-bind (status reason response-headers response-body final type)
@@ -238,3 +251,9 @@ decoded (its natural size is 0 x 0)."
            (if (and status (< status 400))
                (funcall callback url 0 0)
                (funcall callback url nil nil)))))))
+
+(defnative "documentReferrerPolicy" ()
+  ;; -> the referrer policy of the document ("" for the default)
+  (js-string (if (window-document *window*)
+                 (document-referrer-policy (window-document *window*))
+                 "")))
