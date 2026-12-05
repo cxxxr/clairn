@@ -199,13 +199,14 @@ self.addEventListener('message', e => e.ports[0].postMessage(v + ' ' + seen.join
          (window (progn (setf *sw-version* "1") ; (not bound: the fetch may run in a thread)
                         (sw-test-window))))
     (flet ((run (source) (js window source)))
+      ;; (register() and update() resolve before the updatefound event of the new version)
       (is-equal "x" (run "var log = [], c = navigator.serviceWorker, reg; c.register('sw.js').then(r => { reg = r; r.onupdatefound = () => log.push('found ' + r.installing.state); }); c.ready.then(r => log.push('ready ' + r.active.state)); 'x'"))
-      (is-equal "ready activating|null null https://example.com/a/sw.js" (run "log.join() + '|' + reg.installing + ' ' + reg.waiting + ' ' + reg.active.scriptURL"))
+      (is-equal "found installing,ready activating|null null https://example.com/a/sw.js" (run "log.join() + '|' + reg.installing + ' ' + reg.waiting + ' ' + reg.active.scriptURL"))
       (is-equal "x" (run "log = []; var a1 = reg.active; reg.update().then(r => log.push('same ' + (r === reg) + ' ' + (reg.active === a1))); 'x'"))
       (is-equal "same true true" (run "log.join('|')"))
       (setf *sw-version* "2")
       (is-equal "x" (run "log = []; a1.onstatechange = () => log.push('old ' + a1.state); reg.update().then(() => { var w = reg.installing; log.push('updated ' + (w && w.state)); if (w) w.onstatechange = () => log.push('new ' + w.state); }); 'x'"))
-      (is-equal "found installing|updated installing|new installed|old redundant|new activating|new activated|true"
+      (is-equal "updated installing|found installing|new installed|old redundant|new activating|new activated|true"
                 (run "log.join('|') + '|' + (reg.active !== a1)"))
       (is-equal "x" (run "log = []; var mc = new MessageChannel(); mc.port1.onmessage = e => log.push(e.data); reg.active.postMessage('hi', [mc.port2]); 'x'"))
       (is-equal "2 install+activate" (run "log.join()")))
@@ -243,6 +244,8 @@ self.addEventListener('fetch', e => {
   else if (path.endsWith('/micro')) Promise.resolve().then(() => e.respondWith(new Response('in a microtask')));
   else if (path.endsWith('/err')) e.respondWith(Promise.reject(new Error('no')));
   else if (path.endsWith('/cancel')) e.preventDefault();
+  else if (path.endsWith('/redirected')) e.respondWith(Object.assign(new Response('moved'), {redirected: true}));
+  else if (path.endsWith('/gen')) e.respondWith(Response.redirect(new URL('net.txt', e.request.url).href));
   else if (path.endsWith('/proxy')) e.respondWith(fetch('net.txt').then(r => r.text()).then(t => new Response('proxied ' + t)));
   else if (path.endsWith('/frame.html')) e.respondWith(new Response('<p>framed ' + e.request.mode + ' ' + e.request.destination + ' ' + (e.resultingClientId === ''), {headers: {'content-type': 'text/html'}}));
   else if (path.endsWith('/client.html')) e.respondWith(new Response('<p>' + e.resultingClientId, {headers: {'content-type': 'text/html'}}));
@@ -298,6 +301,13 @@ CONTROLLED: its navigation went through the service worker of its scope."
         (is-equal "201 Made 1 https://example.com/a/hello from sw POST b cors true true" (run "log.join('|')"))
         (is-equal "x" (run "log = []; for (const p of ['net.txt', 'err', 'cancel', 'proxy']) fetch(p).then(r => r.text()).then(t => log.push(p + ':' + t), e => log.push(p + ':' + e.name)); 'x'"))
         (is-equal "cancel:TypeError|err:TypeError|net.txt:net|proxy:proxied net" (run "log.sort().join('|')"))
+        ;; a redirected response of the worker is a network error when the
+        ;; request does not follow redirects; a redirect that the worker
+        ;; makes is followed, given as opaqueredirect, or an error, as the
+        ;; redirect mode of the request says
+        (is-equal "x" (run "log = []; for (const [p, mode] of [['redirected', 'error'], ['redirected', 'follow'], ['gen', 'error'], ['gen', 'manual'], ['gen', 'follow']]) fetch(p, {redirect: mode}).then(r => r.type === 'opaqueredirect' ? r.type : r.text().then(t => p === 'gen' ? t + ' ' + r.redirected : t)).then(t => log.push(p + ' ' + mode + ':' + t), e => log.push(p + ' ' + mode + ':' + e.name)); 'x'"))
+        (is-equal "gen error:TypeError|gen follow:net true|gen manual:opaqueredirect|redirected error:TypeError|redirected follow:moved"
+                  (run "log.sort().join('|')"))
         (is-equal "x" (run "log = []; fetch('micro').then(r => r.text()).then(t => log.push(t)); var s = document.createElement('script'); s.src = 's.js'; document.body.append(s); 'x'"))
         (is-equal "in a microtask|script script no-cors" (run "log.sort().join('|')"))
         (is-equal "x" (run "log = []; var x = new XMLHttpRequest(); x.open('GET', 'hello'); x.onload = () => log.push(x.status + ' ' + x.responseText); x.send(); 'x'"))
@@ -385,15 +395,16 @@ self.addEventListener('fetch', e => {
                 (run "log.join('|')"))
       (is-equal "x" (run "log = []; c.delete('a?q=1').then(v => log.push(v)).then(() => c.delete('a')).then(v => log.push(v)).then(() => caches.delete('v1')).then(v => log.push(v)).then(() => caches.has('v1')).then(v => log.push(v)).then(() => c.put('later', new Response('L'))).then(() => c.match('later')).then(r => r.text()).then(t => log.push(t)); 'x'"))
       (is-equal "true,false,true,false,L" (run "log.join()"))
-      (is-equal "x" (run "log = []; caches.open('kept').then(x => x.put('k', new Response(new Uint8Array([0, 255, 10, 9])))).then(() => log.push('ok')); 'x'"))
+      ;; (a response that came through a redirect stays redirected)
+      (is-equal "x" (run "log = []; caches.open('kept').then(x => x.put('k', Object.assign(new Response(new Uint8Array([0, 255, 10, 9])), {redirected: true}))).then(() => log.push('ok')); 'x'"))
       (is-equal "ok" (run "log.join()")))
     (clairn/net:save-profile)
     ;; a new run: the caches come from the profile
     (setf clairn/script/cache::*caches* '()
           clairn/script/cache::*caches-loaded-from* nil)
     (let ((w (fetch-sw-window)))
-      (is-equal "x" (js w "var log = []; caches.keys().then(k => log.push(k.join())).then(() => caches.match('k')).then(r => r.arrayBuffer()).then(b => log.push(Array.from(new Uint8Array(b)).join(' '))); 'x'"))
-      (is-equal "kept|0 255 10 9" (js w "log.join('|')")))
+      (is-equal "x" (js w "var log = []; caches.keys().then(k => log.push(k.join())).then(() => caches.match('k')).then(r => { log.push(r.redirected); return r.arrayBuffer(); }).then(b => log.push(Array.from(new Uint8Array(b)).join(' '))); 'x'"))
+      (is-equal "kept|true|0 255 10 9" (js w "log.join('|')")))
     (let ((other (fetch-sw-window :url "https://other.example/")))
       (is-equal "x" (js other "var log = []; caches.keys().then(k => log.push(k.length)); 'x'"))
       (is-equal "0" (js other "log.join()")))))

@@ -2175,7 +2175,16 @@ this.credentials = init.credentials || (from ? from.credentials : \"same-origin\
 this.mode = init.mode || (from ? from.mode : \"cors\");
 this.cache = init.cache || (from ? from.cache : \"default\");
 this.redirect = init.redirect || (from ? from.redirect : \"follow\");
-this.referrer = \"about:client\";
+this.referrer = from ? from.referrer : \"about:client\";
+if (init.referrer !== undefined) {
+const r = String(init.referrer);
+if (r === \"\") this.referrer = \"\";
+else {
+const parsed = $host.resolveURL(r);
+if (parsed === null) throw new TypeError(\"Failed to construct 'Request': Referrer '\" + r + \"' is not a valid URL.\");
+this.referrer = parsed === \"about:client\" || new URL(parsed).origin !== G.origin ? \"about:client\" : parsed;
+}
+}
 this.referrerPolicy = init.referrerPolicy !== undefined ? String(init.referrerPolicy) : from ? from.referrerPolicy : \"\";
 this.integrity = init.integrity !== undefined ? String(init.integrity) : from ? from.integrity : \"\";
 this.keepalive = init.keepalive !== undefined ? !!init.keepalive : from ? from.keepalive : false;
@@ -2262,7 +2271,7 @@ _entries() { return $host.cacheEntries(this._id); }
 _response(e) {
 if (e[8] === \"opaque\") return Response._opaque([e[4], e[5], e[6], $host.cacheBody(this._id, e[0]), e[7]]);
 const r = new Response(null, { status: e[4] < 200 || e[4] > 599 ? 200 : e[4], statusText: e[5], headers: e[6] });
-r.status = e[4]; r.url = e[7]; r.type = e[8];
+r.status = e[4]; r.url = e[7]; r.type = e[8]; r.redirected = !!e[9];
 r._bytes = r.status === 204 || r.status === 304 ? null : $host.cacheBody(this._id, e[0]);
 return r;
 }
@@ -2304,7 +2313,7 @@ if (arguments.length < 2) return cacheFailure(\"Failed to execute 'put' on 'Cach
 let r;
 try {
 r = cacheRequest(request);
-if (!(response instanceof Response)) throw new TypeError(\"Failed to execute 'put' on 'Cache': parameter 2 is not of type 'Response'.\");
+if (Object.prototype.toString.call(response) !== \"[object Response]\") throw new TypeError(\"Failed to execute 'put' on 'Cache': parameter 2 is not of type 'Response'.\");
 } catch (e) { return Promise.reject(e); }
 if (!httpURL(r.url)) return cacheFailure(\"Failed to execute 'put' on 'Cache': Request scheme '\" + r.url.split(\":\")[0] + \"' is unsupported\");
 if (r.method !== \"GET\") return cacheFailure(\"Failed to execute 'put' on 'Cache': Request method '\" + r.method + \"' is unsupported\");
@@ -2326,7 +2335,7 @@ for (const e of queryCache(entries, r)) remove.push(e[0]);
 entries = entries.filter((e) => !remove.includes(e[0]));
 const o = response._internal;
 if (response.type === \"opaque\" && o) add.push([r.url, r.method, r.headers._list, o[0], o[1], o[2], o[3], o[4], \"opaque\"]);
-else add.push([r.url, r.method, r.headers._list, response.status, response.statusText, response.headers._list, bodies[i], response.url, response.type]);
+else add.push([r.url, r.method, r.headers._list, response.status, response.statusText, response.headers._list, bodies[i], response.url, response.type, response.redirected ? 1 : 0]);
 });
 $host.cacheWrite(this._id, remove, add);
 });
@@ -2416,10 +2425,33 @@ return e ? [200, \"OK\", [[\"content-type\", e[0]], [\"content-length\", String(
 const sameOriginURL = (url) => {
 try { return new G.URL(url).origin === G.location.origin; } catch (e) { return true; }
 };
+const requestReferrer = (request) => {
+let source = request.referrer;
+if (source === \"\") return \"\";
+if (source === \"about:client\") source = G.location.href;
+let from, to;
+try { from = new URL(source); to = new URL(request.url); } catch (e) { return \"\"; }
+if (from.protocol !== \"http:\" && from.protocol !== \"https:\") return \"\";
+from.username = \"\"; from.password = \"\"; from.hash = \"\";
+const full = from.href.split(\"#\")[0], origin = from.origin + \"/\";
+const same = from.origin === to.origin;
+const downgrade = from.protocol === \"https:\" && to.protocol === \"http:\";
+switch (request.referrerPolicy || \"strict-origin-when-cross-origin\") {
+case \"no-referrer\": return \"\";
+case \"unsafe-url\": return full;
+case \"origin\": return origin;
+case \"same-origin\": return same ? full : \"\";
+case \"origin-when-cross-origin\": return same ? full : origin;
+case \"strict-origin\": return downgrade ? \"\" : origin;
+case \"no-referrer-when-downgrade\": return downgrade ? \"\" : full;
+default: return same ? full : downgrade ? \"\" : origin;
+}
+};
 def(\"fetch\", function fetch(input, init) {
 return new Promise((resolve, reject) => {
 let request;
 try { request = new Request(input, init); } catch (e) { reject(e); return; }
+if (input instanceof Request && input._redirects) request._redirects = input._redirects;
 const signal = request.signal;
 if (signal && signal.aborted) { reject(signal.reason); return; }
 let settled = false;
@@ -2427,6 +2459,37 @@ const done = (r) => {
 if (settled) return;
 settled = true;
 if (!r) { reject(new TypeError(\"Failed to fetch\")); return; }
+const location = r[5] !== undefined && [301, 302, 303, 307, 308].includes(r[0])
+? new Headers(r[2]).get(\"location\") : null;
+if (location !== null) {
+if (request.redirect === \"error\") { reject(new TypeError(\"Failed to fetch\")); return; }
+if (request.redirect === \"manual\") {
+const o = new Response(null, { status: 200 });
+o.status = 0; o.type = \"opaqueredirect\"; o.url = request.url;
+o._internal = [r[0], r[1], r[2], r[3], request.url];
+resolve(o);
+return;
+}
+const count = (request._redirects || 0) + 1;
+let next = null;
+try { next = new URL(location, r[4]).href; } catch (e) { next = null; }
+if (count > 20 || next === null) { reject(new TypeError(\"Failed to fetch\")); return; }
+const toGet = r[0] === 303 && request.method !== \"GET\" && request.method !== \"HEAD\"
+|| (r[0] === 301 || r[0] === 302) && request.method === \"POST\";
+let nextRequest;
+try {
+nextRequest = new Request(next, { method: toGet ? \"GET\" : request.method, headers: request.headers,
+mode: request.mode === \"navigate\" ? \"same-origin\" : request.mode,
+credentials: request.credentials, cache: request.cache, redirect: \"follow\",
+integrity: request.integrity, referrerPolicy: request.referrerPolicy,
+signal: request.signal,
+body: toGet || request.method === \"GET\" || request.method === \"HEAD\" ? undefined : request._bytes });
+} catch (e) { reject(new TypeError(\"Failed to fetch\")); return; }
+nextRequest.referrer = request.referrer;
+nextRequest._redirects = count;
+G.fetch(nextRequest).then((response) => { response.redirected = true; resolve(response); }, reject);
+return;
+}
 if (r[5] === \"opaque\" || (request.mode === \"no-cors\" && !sameOriginURL(r[4]))) {
 resolve(Response._opaque([r[0], r[1], r[2], r[3], r[4]]));
 return;
@@ -2451,7 +2514,8 @@ if (request.url.startsWith(\"blob:\")) { $host.queueTask(() => done(blobResult(r
 const fields = [[\"mode\", request.mode], [\"destination\", request.destination], [\"cache\", request.cache],
 [\"credentials\", request.credentials], [\"redirect\", request.redirect],
 [\"integrity\", request.integrity], [\"keepalive\", String(request.keepalive)],
-[\"referrerPolicy\", request.referrerPolicy]];
+[\"referrerPolicy\", request.referrerPolicy || \"strict-origin-when-cross-origin\"],
+[\"referrer\", requestReferrer(request)]];
 if (request._stream) readAllBytes(request._stream).then((bytes) => $host.fetch(request.url, request.method, request.headers._list, bytes, false, done, fields), reject);
 else $host.fetch(request.url, request.method, request.headers._list, request._bytes, false, done, fields);
 });
@@ -3008,13 +3072,14 @@ try {
 request = new Request(url, { method, headers, body: body === null || method === \"GET\" || method === \"HEAD\" ? undefined : body });
 } catch (e) { respond(undefined); return; }
 request.mode = mode; request.destination = destination;
-if (referrer) request.referrer = referrer;
+request.referrer = referrer;
 if (mode === \"navigate\") request.redirect = \"manual\";
 for (const [k, v] of init || []) {
 if (k === \"keepalive\" || k === \"isReloadNavigation\" || k === \"isHistoryNavigation\") request[k] = v === \"true\";
 else request[k] = v;
 }
-const event = new FetchEvent(\"fetch\", { request, clientId, resultingClientId, cancelable: true });
+if (!request.referrerPolicy) request.referrerPolicy = \"strict-origin-when-cross-origin\";
+const event = new FetchEvent(\"fetch\",{ request, clientId, resultingClientId, cancelable: true });
 extend(event, () => {
 const responded = event._responded;
 if (!responded) {
@@ -3026,6 +3091,13 @@ return;
 const fail = (e) => { event._settleHandled[1](e); respond(null); };
 responded.then((r) => {
 if (!(r instanceof Response) || r.type === \"error\" || r.bodyUsed) return fail(new TypeError(\"The response is not usable.\"));
+if (r.redirected && request.redirect !== \"follow\") return fail(new TypeError(\"The response is redirected.\"));
+if (request.redirect === \"follow\" && r.url === \"\" && [301, 302, 303, 307, 308].includes(r.status)) {
+const location = r.headers.get(\"location\");
+let absolute = true;
+try { new URL(location); } catch (e) { absolute = false; }
+if (location !== null && !absolute) return fail(new TypeError(\"The redirect cannot be followed.\"));
+}
 if ((r.type === \"opaque\" || r.type === \"opaqueredirect\") && r._internal) {
 const o = r._internal;
 event._settleHandled[0]();
@@ -3160,18 +3232,22 @@ $host.workerPostMessage(data, ports);
 },
 close() { $host.workerClose(); },
 importScripts(...urls) {
+const jsMimeType = /^(?:text\\/(?:javascript(?:1\\.[0-5])?|ecmascript|jscript|livescript|x-javascript|x-ecmascript)|application\\/(?:x-)?(?:javascript|ecmascript))$/i;
 const resolved = urls.map((u) => {
 const r = $host.resolveURL(String(u));
 if (r === null) throw new DOMException(\"Failed to execute 'importScripts': The URL '\" + String(u) + \"' is invalid.\", \"SyntaxError\");
 return r;
 });
 for (const url of resolved) {
+const kept = kind === \"service\" ? $host.serviceWorkerImportedScript(url) : null;
+if (kept !== null) { $host.workerEvaluate(kept, url); continue; }
 const xhr = new XMLHttpRequest();
 xhr.open(\"GET\", url, false);
 try { xhr.send(); } catch (e) { xhr._failed = true; }
-if (xhr._failed || xhr.status === 0 || xhr.status >= 400)
+if (xhr._failed || xhr.status === 0 || xhr.status >= 400 || (/^https?:/.test(url) && !jsMimeType.test(String(xhr.getResponseHeader(\"content-type\")).split(\";\")[0].trim())))
 throw new DOMException(\"Failed to execute 'importScripts': The script at '\" + url + \"' failed to load.\", \"NetworkError\");
-(0, eval)(xhr.responseText);
+if (kind === \"service\") $host.serviceWorkerImported(url, xhr.responseText, String(xhr.getResponseHeader(\"cache-control\") || \"\"));
+$host.workerEvaluate(xhr.responseText, url);
 }
 },
 };
@@ -3220,17 +3296,19 @@ this._scope = scope; this._pending = [];
 this.installing = null; this.waiting = null; this.active = null;
 this.updateViaCache = \"imports\";
 this.navigationPreload = { enable: () => Promise.resolve(), disable: () => Promise.resolve(), setHeaderValue: () => Promise.resolve(), getState: () => Promise.resolve({ enabled: false, headerValue: \"true\" }) };
-this._onState = (kind, a, b, c) => swStateChanged(this, kind, a, b, c);
+this._onState = (kind, a, b, c, mode) => swStateChanged(this, kind, a, b, c, mode);
 }
 get scope() { return this._scope; }
 update() {
 return new Promise((resolve, reject) => {
 const newest = this.installing || this.waiting || this.active;
-$host.serviceWorkerUpdate(this._scope, (kind, status) => {
+$host.serviceWorkerUpdate(this._scope, (kind, status, installing) => {
+if (kind === null && installing) return this._pending.push({ resolve, reject, url: \"\", at: swArrivals });
 if (kind === null) return resolve(this);
 const what = \"Failed to update a ServiceWorker for scope ('\" + this._scope + \"') with script ('\" + (newest ? newest._url : \"Unknown\") + \"'): \";
-if (kind === \"gone\") reject(new DOMException(what + \"The registration does not exist.\", \"InvalidStateError\"));
-else reject(new TypeError(what + swFailure(kind, status)));
+if (kind === \"gone\" && !newest) reject(new DOMException(what + \"The registration does not exist.\", \"InvalidStateError\"));
+else if (kind === \"gone\") reject(new TypeError(what + \"The registration is uninstalling.\"));
+else reject(swError(what, kind, status));
 });
 });
 }
@@ -3247,8 +3325,12 @@ return r;
 };
 const swFailure = (kind, status) =>
 kind === \"evalerror\" ? \"ServiceWorker script evaluation failed\"
+: kind === \"mimeerror\" ? \"The script has an unsupported MIME type.\"
+: kind === \"redirect\" ? \"The script resource is behind a redirect, which is disallowed.\"
 : status !== null && status !== undefined ? \"A bad HTTP response code (\" + status + \") was received when fetching the script.\"
 : \"An unknown error occurred when fetching the script.\";
+const swError = (what, kind, status) =>
+kind === \"mimeerror\" ? new DOMException(what + swFailure(kind, status), \"SecurityError\") : new TypeError(what + swFailure(kind, status));
 const swObjects = new Map();
 const swObject = (info) => {
 if (!info) return null;
@@ -3260,15 +3342,27 @@ swObjects.set(info[0], sw);
 }
 return sw;
 };
-const swStateChanged = (reg, kind, a, b, c) => {
+let swArrivals = 0;
+const swStateChanged = (reg, ...args) => {
+const n = ++swArrivals;
+if (reg._held) reg._held.push([n, ...args]);
+else swApply(reg, n, ...args);
+};
+const swSettled = (reg, n) => {
+const settled = reg._pending.filter((p) => p.at < n);
+reg._pending = reg._pending.filter((p) => p.at >= n);
+return settled;
+};
+const swApply = (reg, n, kind, a, b, c, mode) => {
 if (kind !== \"update\") {
-const pending = reg._pending; reg._pending = [];
+const pending = swSettled(reg, n);
 const what = \"Failed to register a ServiceWorker for scope ('\" + reg._scope + \"') with script ('\";
-for (const p of pending) p.reject(new TypeError(what + p.url + \"'): \" + swFailure(kind, b)));
+for (const p of pending) p.reject(swError(what + p.url + \"'): \", kind, b));
 if (!(reg.installing || reg.waiting || reg.active)) swRegistrations.delete(reg._scope);
 return;
 }
 const infos = [a, b, c];
+if (mode !== undefined) reg.updateViaCache = mode;
 const old = [reg.installing, reg.waiting, reg.active];
 const now = infos.map(swObject);
 reg.installing = now[0]; reg.waiting = now[1]; reg.active = now[2];
@@ -3283,12 +3377,26 @@ if (sw && !sw._fresh && sw._state !== infos[i][2]) { sw._state = infos[i][2]; ch
 }
 const found = now[0] && now[0]._fresh;
 for (const sw of now) if (sw) sw._fresh = false;
+const pending = now[0] || now[1] || now[2] ? swSettled(reg, n) : [];
+if (found && pending.length) {
+reg._held = reg._held || [];
+for (const p of pending) p.resolve(reg);
+const drain = () => {
+if (reg._held.length === 0) { reg._held = null; return; }
+swApply(reg, ...reg._held.shift());
+if (reg._held) G.setTimeout(drain, 0);
+};
+G.setTimeout(() => {
+fire(reg, \"updatefound\");
+for (const sw of changed) fire(sw, \"statechange\");
+G.setTimeout(drain, 0);
+}, 0);
+if (reg.active) swContainer._registrationActive(reg);
+return;
+}
 if (found) fire(reg, \"updatefound\");
 for (const sw of changed) fire(sw, \"statechange\");
-if (now[0] || now[1] || now[2]) {
-const pending = reg._pending; reg._pending = [];
 for (const p of pending) p.resolve(reg);
-}
 if (reg.active) swContainer._registrationActive(reg);
 };
 helpers.controllerChanged = () => fire(swContainer, \"controllerchange\");
@@ -3325,9 +3433,19 @@ if (scopeURL.origin !== G.origin) return fail(\"The origin of the provided scope
 const max = new URL(\"./\", script).pathname;
 if (!scopeURL.pathname.startsWith(max))
 return reject(new DOMException(\"Failed to register a ServiceWorker for scope ('\" + scope + \"') with script ('\" + script + \"'): The path of the provided scope ('\" + scopeURL.pathname + \"') is not under the max scope allowed ('\" + max + \"'). Adjust the scope, move the Service Worker script, or use the Service-Worker-Allowed HTTP header to allow the scope.\", \"SecurityError\"));
+const mode = opts.updateViaCache === undefined ? \"imports\" : String(opts.updateViaCache);
+if (![\"imports\", \"all\", \"none\"].includes(mode)) return reject(new TypeError(\"Failed to read the 'updateViaCache' property from 'RegistrationOptions': The provided value '\" + mode + \"' is not a valid enum value of type ServiceWorkerUpdateViaCache.\"));
 const reg = swRegistration(scope);
-reg._pending.push({ resolve, reject, url: script });
-$host.serviceWorkerRegister(script, scope, reg._onState);
+$host.serviceWorkerRegister(script, scope, reg._onState, mode, (kind, status, installing) => {
+if (kind === null && installing) return reg._pending.push({ resolve, reject, url: script, at: swArrivals });
+if (kind === null) {
+const now = $host.serviceWorkerWatch(scope, reg._onState);
+if (now) swStateChanged(reg, \"update\", now[0], now[1], now[2], now[3]);
+return resolve(reg);
+}
+reject(swError(\"Failed to register a ServiceWorker for scope ('\" + scope + \"') with script ('\" + script + \"'): \", kind, status));
+if (!(reg.installing || reg.waiting || reg.active)) swRegistrations.delete(scope);
+});
 });
 }
 getRegistration(url) {
@@ -3341,7 +3459,7 @@ getRegistrations() { return Promise.resolve(Array.from($host.serviceWorkerScopes
 _watch(scope) {
 const reg = swRegistration(scope);
 const now = $host.serviceWorkerWatch(scope, reg._onState);
-if (now) swStateChanged(reg, \"update\", now[0], now[1], now[2]);
+if (now) swStateChanged(reg, \"update\", now[0], now[1], now[2], now[3]);
 return reg;
 }
 startMessages() {}

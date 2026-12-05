@@ -83,6 +83,15 @@
                 :classic))
           (t :classic))))
 
+(defun javascript-mime-type-p (content-type)
+  "Whether the essence of the Content-Type CONTENT-TYPE (a string or NIL) is
+a JavaScript MIME type."
+  (and content-type
+       (let ((type (ascii-downcase (strip-ascii-whitespace
+                                    (subseq content-type 0 (or (position #\; content-type)
+                                                               (length content-type)))))))
+         (and (member type *javascript-types* :test #'string=) t))))
+
 (defun decode-script (octets headers element)
   "The text of a fetched script."
   (multiple-value-bind (bom length) (clairn/encoding:sniff-bom octets)

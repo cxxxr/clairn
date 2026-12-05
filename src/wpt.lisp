@@ -1335,6 +1335,364 @@ away), as JSON: null when there is none."
                   (write-char #\" out))
                 "null"))))
 
+;;; ---- service-workers/service-worker/resources: the worker scripts made
+;;; by the server (a new script on each request, by a MIME type of the
+;;; query, ...)
+
+(defvar *read-file* nil
+  "A function of a path relative to the root of the tests that returns the
+file's text, or NIL; set by the runner (a handler that reads a file of the
+checkout needs it).")
+
+(defun read-test-file (path)
+  (or (and *read-file* (funcall *read-file* path)) ""))
+
+(defvar *stamp-count* 0)
+
+(defun fresh-stamp ()
+  "A number that grows with each call, as the text of Python's time.time():
+it makes each response of a worker script differ from the one before."
+  (incf *stamp-count*)
+  (format nil "~D.~6,'0D" (- (get-universal-time) 2208988800) *stamp-count*))
+
+(defparameter +no-cache-script-headers+
+  '(("cache-control" . "no-cache, must-revalidate") ("pragma" . "no-cache")
+    ("content-type" . "application/javascript")))
+
+(defun visit-count (key)
+  "How many times the stash's counter under KEY was counted, this request
+included (the visited_count of the handlers)."
+  (let ((count (1+ (or (stash-take key) 0))))
+    (stash-put key count)
+    count))
+
+(defun sw-resource (name)
+  (concat "service-workers/service-worker/resources/" name))
+
+(defun mime-type-worker (url headers &key &allow-other-keys)
+  "mime-type-worker.py: an empty script with the Content-Type of ?mime=
+(none without it)."
+  (declare (ignore headers))
+  (let ((mime (param (query-parameters (url-query url)) "mime")))
+    (values 200 (and mime (list (cons "content-type" mime))) "")))
+
+(defun import-mime-type-worker (url headers &key &allow-other-keys)
+  "import-mime-type-worker.py: a script that imports mime-type-worker.py with
+the ?mime= of the query."
+  (declare (ignore headers))
+  (let ((mime (param (query-parameters (url-query url)) "mime")))
+    (values 200 '(("content-type" . "application/javascript"))
+            (if mime
+                (format nil "importScripts('./mime-type-worker.py?mime=~A');" mime)
+                "importScripts('./mime-type-worker.py');"))))
+
+(defun mint-new-worker (url headers &key &allow-other-keys)
+  "mint-new-worker.py: a new worker on each request that claims its clients
+on activation and holds a message event while asked (skipWaiting() with
+?skip-waiting)."
+  (declare (ignore headers))
+  (values 200 +no-cache-script-headers+
+          (format nil "/* ~A */ ~A
+onactivate = (e) => e.waitUntil(clients.claim());
+var resolve_wait_until;
+var wait_until = new Promise(resolve => {
+    resolve_wait_until = resolve;
+  });
+onmessage = (e) => {
+    if (e.data == 'wait')
+      e.waitUntil(wait_until);
+    if (e.data == 'go')
+      resolve_wait_until();
+  };"
+                  (fresh-stamp)
+                  (if (query-has-p (query-parameters (url-query url)) "skip-waiting")
+                      "skipWaiting();" ""))))
+
+(defun update-worker (url headers &key &allow-other-keys)
+  "update-worker.py: a new script on each request; the second request for a
+?Key= answers as ?Mode= asks (a bad MIME type, 404, a redirect, a syntax
+error, an install handler that throws)."
+  (declare (ignore headers))
+  (let* ((get (query-parameters (url-query url)))
+         (count (visit-count (concat "update-worker:" (or (param get "Key") ""))))
+         (mode (and (= count 2) (param get "Mode"))))
+    (flet ((ok (&optional (extra "") (type "application/javascript"))
+             (values 200
+                     (list (cons "cache-control" "no-cache, must-revalidate")
+                           (cons "pragma" "no-cache") (cons "content-type" type))
+                     (format nil "/* ~D */ ~A" count extra))))
+      (cond ((equal mode "bad_mime_type") (ok "" "text/html"))
+            ((equal mode "not_found")
+             (values 404 '(("content-type" . "text/plain")) "Page not found"))
+            ((equal mode "redirect")
+             (values 301 (append +no-cache-script-headers+
+                                 (list (cons "location" (or (param get "Redirect") "empty.js"))))
+                     (format nil "/* ~D */" count)))
+            ((equal mode "syntax_error") (ok "badsyntax(isbad;"))
+            ((equal mode "throw_install")
+             (ok "addEventListener('install', function(e) { throw new Error('boom'); });"))
+            (t (ok))))))
+
+(defun update-worker-from-file (url headers &key &allow-other-keys)
+  "update-worker-from-file.py: the file ?First= for the first request of a
+?Key=, ?Second= for the second."
+  (declare (ignore headers))
+  (let* ((get (query-parameters (url-query url)))
+         (count (visit-count (concat "update-worker-from-file:" (or (param get "Key") ""))))
+         (file (case count (1 (param get "First")) (2 (param get "Second")))))
+    (if file
+        (values 200 +no-cache-script-headers+ (read-test-file (sw-resource file)))
+        (server-error))))
+
+(defun update-shell (url headers &key &allow-other-keys)
+  "update_shell.py: a new script on each request, with the file ?filename=."
+  (declare (ignore headers))
+  (let ((file (param (query-parameters (url-query url)) "filename")))
+    (values 200 +no-cache-script-headers+
+            (format nil "// ~A~%~A" (fresh-stamp)
+                    (if file (read-test-file (sw-resource file)) "")))))
+
+(defun fresh-script (extra)
+  "A handler that answers a new script on each request: a comment and EXTRA."
+  (lambda (url headers &key &allow-other-keys)
+    (declare (ignore url headers))
+    (values 200 +no-cache-script-headers+ (format nil "/* ~A */ ~A" (fresh-stamp) extra))))
+
+(defun update-max-aged-worker (url headers &key &allow-other-keys)
+  "update-max-aged-worker.py: a script to cache a day (max-age) that keeps
+the time it was made and imports update-max-aged-worker-imported-script.py."
+  (declare (ignore headers))
+  (values 200 '(("content-type" . "application/javascript")
+                ("cache-control" . "max-age=86400"))
+          (format nil "
+        const mainTime = ~A;
+        const testName = ~A;
+        importScripts('update-max-aged-worker-imported-script.py');
+
+        addEventListener('message', event => {
+            event.source.postMessage({
+                mainTime,
+                importTime,
+                test: ~:*~A
+            });
+        });
+"
+                  (fresh-stamp)
+                  (json-string (or (param (query-parameters (url-query url)) "test") "")))))
+
+(defun update-max-aged-imported (url headers &key &allow-other-keys)
+  "update-max-aged-worker-imported-script.py"
+  (declare (ignore url headers))
+  (values 200 '(("content-type" . "application/javascript")
+                ("cache-control" . "max-age=86400"))
+          (format nil "const importTime = ~A;~%" (fresh-stamp))))
+
+(defun bytecheck-worker (url headers &key &allow-other-keys)
+  "bytecheck-worker.py: a script that differs on each request with
+?main=time, importing bytecheck-worker-imported-script.py (from ?path=, a
+new one on each request with ?imported=time; a module with ?type=module)."
+  (declare (ignore headers))
+  (let* ((get (query-parameters (url-query url)))
+         (content (if (equal (param get "main") "time") (fresh-stamp) "default"))
+         (import (format nil "~Abytecheck-worker-imported-script.py~A"
+                         (or (param get "path") "")
+                         (if (equal (param get "imported") "time") "?imported=time" ""))))
+    (values 200 '(("content-type" . "application/javascript") ("cache-control" . "max-age=0"))
+            (if (equal (param get "type") "module")
+                (format nil "~%// ~A~%import '~A';~%" content import)
+                (format nil "~%// ~A~%importScripts('~A');~%" content import)))))
+
+(defun bytecheck-imported (url headers &key &allow-other-keys)
+  "bytecheck-worker-imported-script.py"
+  (declare (ignore headers))
+  (values 200 '(("content-type" . "application/javascript") ("cache-control" . "max-age=0")
+                ("access-control-allow-origin" . "*"))
+          (format nil "~%// ~A~%"
+                  (if (equal (param (query-parameters (url-query url)) "imported") "time")
+                      (fresh-stamp)
+                      "default"))))
+
+(defparameter +malformed-scripts+
+  '(("parse-error" . "var foo = function() {;")
+    ("undefined-error" . "foo.bar = 42;")
+    ("uncaught-exception" . "throw new DOMException(\"AbortError\");")
+    ("caught-exception" . "try { throw new Error; } catch(e) {}")
+    ("import-malformed-script" . "importScripts(\"malformed-worker.py?parse-error\");")
+    ("import-no-such-script" . "importScripts(\"no-such-script.js\");")
+    ("top-level-await" . "await Promise.resolve(1);")
+    ("instantiation-error" . "import nonexistent from \"./imported-module-script.js\";")
+    ("instantiation-error-and-top-level-await"
+     . "import nonexistent from \"./imported-module-script.js\"; await Promise.resolve(1);")))
+
+(defun malformed-worker (url headers &key &allow-other-keys)
+  "malformed-worker.py: the broken script named by the query."
+  (declare (ignore headers))
+  (let ((script (assoc (or (url-query url) "") +malformed-scripts+ :test #'string=)))
+    (if script
+        (values 200 '(("content-type" . "application/javascript")) (cdr script))
+        (server-error))))
+
+(defun import-scripts-get (url headers &key &allow-other-keys)
+  "import-scripts-get.py (and import-scripts-echo.py, which sets
+echo_output): a script that sets the global ?output= to ?msg=."
+  (declare (ignore headers))
+  (let ((get (query-parameters (url-query url))))
+    (values 200 +no-cache-script-headers+
+            (format nil "~A = \"~A\";~%" (or (param get "output") "echo_output")
+                    (or (param get "msg") "")))))
+
+(defun import-scripts-version (url headers &key &allow-other-keys)
+  "import-scripts-version.py: a script that sets version to the time."
+  (declare (ignore url headers))
+  (values 200 +no-cache-script-headers+ (format nil "version = \"~A\";~%" (fresh-stamp))))
+
+(defun request-headers-json (headers)
+  (json-object (mapcar (lambda (h) (cons (ascii-downcase (car h)) (cdr h))) headers)))
+
+(defun request-headers (url headers &key &allow-other-keys)
+  "request-headers.py: the headers of the request as a JSON object."
+  (declare (ignore url))
+  (values 200 '(("content-type" . "application/json")) (request-headers-json headers)))
+
+(defun replace-all (string old new)
+  (with-output-to-string (out)
+    (loop with start = 0
+          for at = (search old string :start2 start)
+          do (write-string string out :start start :end (or at (length string)))
+          while at
+          do (write-string new out)
+             (setf start (+ at (length old))))))
+
+(defun headers-worker (file)
+  "test-request-headers-worker.py and test-request-mode-worker.py: FILE with
+%HEADERS% replaced by the headers of the request (JSON) and %UUID% by a new
+UUID."
+  (lambda (url headers &key &allow-other-keys)
+    (declare (ignore url))
+    (values 200 '(("etag" . "etag") ("content-type" . "text/javascript"))
+            (replace-all (replace-all (read-test-file (sw-resource file))
+                                      "%HEADERS%" (request-headers-json headers))
+                         "%UUID%" (random-uuid)))))
+
+(defun echo-cookie-worker (url headers &key &allow-other-keys)
+  "echo-cookie-worker.py: a script that answers a message with the cookies
+of its request (a new script on each request for a ?key=)."
+  (let ((count (visit-count (concat "echo-cookie-worker:"
+                                    (or (param (query-parameters (url-query url)) "key") ""))))
+        (cookie (header-value headers "Cookie")))
+    (values 200 '(("content-type" . "text/javascript"))
+            (format nil "~%// ~D~%self.addEventListener('message', e => {~%  ~
+e.source.postMessage({~{~A~^,~}})~%});"
+                    count
+                    (and cookie
+                         (loop for part in (split-string cookie #\;)
+                               for item = (strip-ascii-whitespace part)
+                               for eq = (position #\= item)
+                               when eq
+                                 collect (format nil "\"~A\": \"~A\"" (subseq item 0 eq)
+                                                 (subseq item (1+ eq)))))))))
+
+(defun import-echo-cookie-worker-module (url headers &key &allow-other-keys)
+  "import-echo-cookie-worker-module.py"
+  (declare (ignore headers))
+  (values 200 '(("content-type" . "text/javascript"))
+          (format nil "import './echo-cookie-worker.py?key=~A'"
+                  (or (param (query-parameters (url-query url)) "key") ""))))
+
+(defun not-found (url headers &key &allow-other-keys)
+  "404.py"
+  (declare (ignore url headers))
+  (values 404 '(("content-type" . "text/plain")) "Page not found"))
+
+(defun update-registration-with-type (url headers &key &allow-other-keys)
+  "update-registration-with-type.py: a classic script for the first request
+of a ?key= and a module script after it (the other way round without
+?classic_first=1)."
+  (declare (ignore headers))
+  (let* ((get (query-parameters (url-query url)))
+         (first (= (visit-count (concat "update-registration-with-type:"
+                                        (or (param get "key") "")))
+                   1))
+         (classic (if (equal (param get "classic_first") "1") first (not first))))
+    (values 200 '(("content-type" . "application/javascript") ("pragma" . "no-store")
+                  ("cache-control" . "no-store"))
+            (if classic
+                "
+      importScripts('./imported-classic-script.js');
+      self.onmessage = e => {
+        e.source.postMessage(imported);
+      };
+"
+                "
+      import * as module from './imported-module-script.js';
+      self.onmessage = e => {
+        e.source.postMessage(module.imported);
+      };
+"))))
+
+(defun update-recovery-worker (url headers &key &allow-other-keys)
+  "update-recovery-worker.py: first a worker whose fetch handler breaks the
+navigations (and a cookie that says so), then a worker without it."
+  (declare (ignore url))
+  (let ((mode (or (cookie-value headers "update-recovery-mode") "init")))
+    (values 200
+            (append (cond ((string= mode "init")
+                           (list (set-cookie-header "update-recovery-mode" "bad" 3600)))
+                          ((string= mode "bad")
+                           (list (set-cookie-header "update-recovery-mode" "" -86400))))
+                    +no-cache-script-headers+)
+            (if (string= mode "init")
+                "addEventListener('fetch', function(e) { e.respondWith(Promise.reject()); });"
+                ""))))
+
+(defun update-missing-import-main (url headers &key &allow-other-keys)
+  "update-missing-import-scripts-main-worker.py: first a script that imports
+update-missing-import-scripts-imported-worker.py, then one that does not."
+  (declare (ignore headers))
+  (let ((key (or (param (query-parameters (url-query url)) "key") "")))
+    (values 200 '(("content-type" . "application/javascript"))
+            (if (= (visit-count (concat "update-missing-import-main:" key)) 1)
+                (format nil "importScripts(\"./update-missing-import-scripts-imported-worker.py?key=~A\")" key)
+                "// removed importScripts()"))))
+
+(defun update-missing-import-imported (url headers &key &allow-other-keys)
+  "update-missing-import-scripts-imported-worker.py: a script the first time,
+404 after it."
+  (declare (ignore headers))
+  (if (= (visit-count (concat "update-missing-import-imported:"
+                              (or (param (query-parameters (url-query url)) "key") "")))
+         1)
+      (values 200 '(("content-type" . "application/javascript")) "// initial script")
+      (values 404 '() "")))
+
+(defun service-worker-header (url headers &key &allow-other-keys)
+  "service-worker-header.py: 400 unless the Service-Worker: script header is
+there (?header) or not there (?no-header); a script importing ?import=."
+  (let ((get (query-parameters (url-query url)))
+        (script (equal (header-value headers "Service-Worker") "script")))
+    (if (or (and (query-has-p get "header") (not script))
+            (and (query-has-p get "no-header") script))
+        (values 400 '(("content-type" . "text/plain")) "Bad Request")
+        (values 200 +no-cache-script-headers+
+                (format nil "/* This is a service worker script */~%~@[importScripts('~A');~]"
+                        (param get "import"))))))
+
+(defun fetch-with-body-worker (url headers &key body &allow-other-keys)
+  "fetch-with-body-worker.py"
+  (declare (ignore url headers))
+  (if (plusp (length (body-string body)))
+      (values 200 '() "BODY")
+      (values 400 '() "NO BODY")))
+
+(defun success (url headers &key &allow-other-keys)
+  "success.py: a JSON success with the Access-Control-Allow-Origin of
+?ACAOrigin=."
+  (declare (ignore headers))
+  (let ((origins (param (query-parameters (url-query url)) "ACAOrigin")))
+    (values 200 (mapcar (lambda (o) (cons "access-control-allow-origin" o))
+                        (and origins (split-string origins #\,)))
+            "{ \"result\": \"success\" }")))
+
 ;;; ---- common/dispatcher (RemoteContextHelper and its executors)
 
 (defun dispatcher (url headers &key (method "GET") body &allow-other-keys)
@@ -1439,6 +1797,48 @@ loads first, ?startOn= the event that starts it, ?status=)."
               #'fetch-access-control)
         (cons "service-workers/service-worker/resources/redirect.py" #'sw-redirect)
         (cons "service-workers/service-worker/resources/echo-content.py" #'echo-content)
+        (cons (sw-resource "mime-type-worker.py") #'mime-type-worker)
+        (cons (sw-resource "import-mime-type-worker.py") #'import-mime-type-worker)
+        (cons (sw-resource "mint-new-worker.py") #'mint-new-worker)
+        (cons (sw-resource "update-worker.py") #'update-worker)
+        (cons (sw-resource "update-worker-from-file.py") #'update-worker-from-file)
+        (cons (sw-resource "update_shell.py") #'update-shell)
+        (cons (sw-resource "update-nocookie-worker.py") (fresh-script ""))
+        (cons (sw-resource "update-during-installation-worker.py") (fresh-script ""))
+        (cons (sw-resource "update-fetch-worker.py")
+              (fresh-script "self.onfetch = (event) => { event.respondWith(fetch(event.request)); };"))
+        (cons (sw-resource "update-claim-worker.py")
+              (fresh-script "
+addEventListener('fetch', event => { return; });
+addEventListener('install', event => { event.waitUntil(self.skipWaiting()); });
+addEventListener('activate', event => { event.waitUntil(self.clients.claim()); });"))
+        (cons (sw-resource "update-max-aged-worker.py") #'update-max-aged-worker)
+        (cons (sw-resource "update-max-aged-worker-imported-script.py")
+              #'update-max-aged-imported)
+        (cons (sw-resource "bytecheck-worker.py") #'bytecheck-worker)
+        (cons (sw-resource "bytecheck-worker-imported-script.py") #'bytecheck-imported)
+        (cons (sw-resource "malformed-worker.py") #'malformed-worker)
+        (cons (sw-resource "import-scripts-get.py") #'import-scripts-get)
+        (cons (sw-resource "import-scripts-echo.py") #'import-scripts-get)
+        (cons (sw-resource "import-scripts-version.py") #'import-scripts-version)
+        (cons (sw-resource "request-headers.py") #'request-headers)
+        (cons (sw-resource "test-request-headers-worker.py")
+              (headers-worker "test-request-headers-worker.js"))
+        (cons (sw-resource "test-request-mode-worker.py")
+              (headers-worker "test-request-mode-worker.js"))
+        (cons (sw-resource "echo-cookie-worker.py") #'echo-cookie-worker)
+        (cons (sw-resource "import-echo-cookie-worker-module.py")
+              #'import-echo-cookie-worker-module)
+        (cons (sw-resource "404.py") #'not-found)
+        (cons (sw-resource "update-registration-with-type.py") #'update-registration-with-type)
+        (cons (sw-resource "update-recovery-worker.py") #'update-recovery-worker)
+        (cons (sw-resource "update-missing-import-scripts-main-worker.py")
+              #'update-missing-import-main)
+        (cons (sw-resource "update-missing-import-scripts-imported-worker.py")
+              #'update-missing-import-imported)
+        (cons (sw-resource "service-worker-header.py") #'service-worker-header)
+        (cons (sw-resource "fetch-with-body-worker.py") #'fetch-with-body-worker)
+        (cons (sw-resource "success.py") #'success)
         (cons "service-workers/service-worker/resources/navigation-redirect-scope1.py"
               #'sw-navigation-redirect)
         (cons "service-workers/service-worker/resources/navigation-redirect-scope2.py"

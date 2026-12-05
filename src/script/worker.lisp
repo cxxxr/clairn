@@ -47,7 +47,7 @@
                 #:service-worker-client-gone #:service-workers-registered-p
                 #:service-worker-for-navigation #:set-initial-controller #:terminate-worker)
   (:import-from :clairn/script/net #:octets-object)
-  (:import-from :clairn/script/loader #:run-module-script #:service-worker-response-now
+  (:import-from :clairn/script/loader #:javascript-mime-type-p #:run-module-script #:service-worker-response-now
                 #:window-client-id #:worker-terminated)
   (:import-from :clairn/script/observers #:registration)
   (:import-from :clairn/dom #:document #:document-url #:make-document #:text)
@@ -86,7 +86,9 @@
   source                     ; the text of its script (it runs again when needed)
   registration               ; its SW-REGISTRATION
   (skip-waiting nil)         ; skipWaiting() was called
-  (controlled '()))          ; the windows it controls
+  (controlled '())           ; the windows it controls
+  (fresh-until nil)          ; until when its script is fresh in the HTTP cache
+  (imports '()))             ; the scripts it imported: (url text . fresh-until)
 
 (defparameter *worker-hidden-globals*
   '("document" "location" "history" "localStorage" "sessionStorage" "customElements"
@@ -352,6 +354,11 @@ loop does not share it)."
                           (if (js-object-p ports) ports (js-list '())))))
   :undefined)
 
+(defnative "workerEvaluate" ((source :str) (name :str))
+  ;; run SOURCE as a classic script of the global of the worker (for
+  ;; importScripts(): its let and const stay in the global scope)
+  (evaluate source :name name))
+
 (defnative "workerClose" ()
   ;; the tasks of the worker are dropped; what it posted is still delivered
   (let ((worker (wdata :worker)))
@@ -375,6 +382,7 @@ loop does not share it)."
   origin scope
   installing waiting active
   (watchers '())             ; (window . callback)
+  (update-via-cache "imports") ; "imports", "all" or "none"
   (removed nil))             ; unregistered
 
 (defvar *service-worker-registrations* '())
@@ -485,8 +493,10 @@ with KIND and ARGS (strings, numbers, :null, or the lists of WORKER-INFO)."
                   (car watcher)))))
 
 (defun notify-registration (reg)
-  "The windows that follow REG are told its versions and their states."
-  (apply #'call-watchers reg "update" (registration-snapshot reg)))
+  "The windows that follow REG are told its versions and their states, and
+its update via cache mode."
+  (apply #'call-watchers reg "update"
+         (append (registration-snapshot reg) (list (registration-update-via-cache reg)))))
 
 (defun watch-registration (reg callback &optional (window *window*))
   (let ((watcher (assoc window (registration-watchers reg))))
@@ -540,45 +550,107 @@ its origin, used when WORKER has none."
 (defun newest-version (reg)
   (or (registration-installing reg) (registration-waiting reg) (registration-active reg)))
 
-(defun fetch-service-worker-script (reg url host loop &optional done)
+(defun cache-fresh-until (headers)
+  "Until when (a universal time) a response with HEADERS is fresh in the HTTP
+cache by its Cache-Control max-age, or NIL."
+  (let* ((control (cdr (assoc "cache-control" headers
+                              :test (lambda (name key) (string= name (ascii-downcase key))))))
+         (at (and control (search "max-age=" (ascii-downcase control))))
+         (seconds (and at (parse-integer control :start (+ at 8) :junk-allowed t))))
+    (and seconds (plusp seconds) (+ (get-universal-time) seconds))))
+
+(defun fresh-p (until)
+  (and until (< (get-universal-time) until)))
+
+(defun imports-changed-p (worker mode fetch)
+  "Whether a script that WORKER imported is not the same any more: those
+fresh in the HTTP cache are (unless MODE is \"none\"), the others are
+fetched again (with FETCH, which blocks)."
+  (loop for (url text . until) in (worker-imports worker)
+        thereis (and (not (and (string/= mode "none") (fresh-p until)))
+                     (multiple-value-bind (status reason headers body)
+                         (funcall fetch url :destination :script)
+                       (declare (ignore reason))
+                       ;; (one that fails to load is not a change)
+                       (and status (< status 400) body
+                            (not (equal (decode-script body headers nil) text)))))))
+
+(defun fetch-service-worker-script (reg url host loop &optional done (mode (registration-update-via-cache reg)))
   "The update job of REG: fetch its script URL; when it differs from that
-of the newest version, a new version installs.  DONE (when given) is
-called with NIL, or with the kind and the status of the failure."
-  (let ((fetch (host-fetch host)))
+of the newest version (or a script it imported does), a new version
+installs.  MODE: the update via cache mode of the job, which REG takes
+when the script is fetched.  DONE (when given) is called with NIL, or with
+the kind and the status of the failure."
+  (let* ((fetch (host-fetch host))
+         (newest (newest-version reg))
+         (same (and newest (string= (worker-url newest) url))))
     (clairn/loop:start-async
      loop
-     (lambda () (funcall fetch url :destination :script))
-     (lambda (&optional status reason headers body final &rest more)
-       (declare (ignore reason final more))
-       (cond
-         ((registration-removed reg))
-         ((not (and status (< status 400) body))
-          (call-watchers reg "loaderror" url (or status :null))
-          (forget-empty-registration reg)
-          (when done (funcall done "loaderror" status)))
-         (t
-          (let ((source (decode-script body headers nil))
-                (newest (newest-version reg)))
-            (cond ((and newest (string= (worker-url newest) url)
-                        (equal (worker-source newest) source))
-                   (notify-registration reg)
-                   (when done (funcall done nil nil)))
-                  (t (install-service-worker reg url source host done))))))))))
+     (lambda ()
+       (if (and same (string= mode "all") (fresh-p (worker-fresh-until newest)))
+           ;; (the script comes from the HTTP cache)
+           (values 200 "OK" '(("content-type" . "text/javascript")) :cached url
+                   (imports-changed-p newest mode fetch))
+           (multiple-value-bind (status reason headers body final)
+               (funcall fetch url :destination :script)
+             (values status reason headers body final
+                     (and same (< (or status 500) 400) body
+                          (imports-changed-p newest mode fetch))))))
+     (lambda (&optional status reason headers body final imports-changed &rest more)
+       (declare (ignore reason more))
+       (flet ((fail (kind status)
+                (call-watchers reg kind url (or status :null))
+                (forget-empty-registration reg)
+                (when done (funcall done kind status))))
+         (cond
+           ((registration-removed reg))
+           ((not (and status (< status 400) body))
+            (fail "loaderror" status))
+           ;; (the script's request has redirect mode "error")
+           ((and final (string/= final url))
+            (fail "redirect" nil))
+           ((not (javascript-mime-type-p
+                  (cdr (assoc "content-type" headers
+                              :test (lambda (name key) (string= name (ascii-downcase key)))))))
+            (fail "mimeerror" nil))
+           (t
+            (let ((source (if (eq body :cached)
+                              (worker-source newest)
+                              (decode-script body headers nil)))
+                  (newest (newest-version reg)))
+              (cond ((and newest (string= (worker-url newest) url)
+                          (equal (worker-source newest) source)
+                          (not imports-changed))
+                     (setf (registration-update-via-cache reg) mode)
+                     (notify-registration reg)
+                     (when done (funcall done nil nil)))
+                    (t (install-service-worker reg url source host done
+                                               (if (eq body :cached)
+                                                   (worker-fresh-until newest)
+                                                   (cache-fresh-until headers))
+                                               mode)))))))))))
 
-(defun install-service-worker (reg url source host &optional done)
+(defun install-service-worker (reg url source host &optional done fresh-until mode)
   "A new version of REG with the script SOURCE: it runs, then its install
-event.  DONE: as for FETCH-SERVICE-WORKER-SCRIPT, called once it installs."
-  (let ((worker (make-service-worker reg url source host)))
+event.  DONE: as for FETCH-SERVICE-WORKER-SCRIPT, called (with a third
+argument, true) when it starts installing."
+  (let ((worker (make-service-worker reg url source host))
+        (old-mode (registration-update-via-cache reg)))
+    (setf (worker-fresh-until worker) fresh-until)
+    ;; (its script imports scripts by the MODE of the job)
+    (when mode (setf (registration-update-via-cache reg) mode))
     (cond ((start-service-worker worker)
            (make-redundant (registration-installing reg))
            (setf (registration-installing reg) worker
                  (worker-state worker) "installing")
+           ;; (the job resolves first, then the windows see the version)
+           (when done (funcall done nil nil t))
            (notify-registration reg)
-           (when done (funcall done nil nil))
            (with-window ((worker-window worker))
              (js-entry (call-helper "serviceWorkerInstall"))))
           (t
            ;; a script that throws is not installed
+           (setf (registration-update-via-cache reg) old-mode)
            (make-redundant worker)
            (call-watchers reg "evalerror" url)
            (when done (funcall done "evalerror" nil))
@@ -678,8 +750,21 @@ now activate; the version of a registration that went becomes redundant."
 
 ;;; natives: the page side
 
-(defnative "serviceWorkerRegister" ((url :str) (scope :str) (callback :fn))
-  ;; register the script URL for SCOPE; CALLBACK follows the registration
+(defun job-callback (window done)
+  "A DONE function for FETCH-SERVICE-WORKER-SCRIPT that calls the JS function
+DONE in WINDOW with the kind and the status of the failure (or null), and
+1 when a new version starts installing."
+  (lambda (kind status &optional installing)
+    (queue-task (lambda ()
+                  (call-reporting done :undefined (if kind (js-string kind) :null)
+                                  (if status (js-number status) :null)
+                                  (if installing (js-number 1) :null)))
+                window)))
+
+(defnative "serviceWorkerRegister" ((url :str) (scope :str) (callback :fn) (mode :str) (done :fn))
+  ;; register the script URL for SCOPE with the update via cache MODE;
+  ;; CALLBACK follows the registration, DONE gets the result of the job
+  ;; (as for serviceWorkerUpdate)
   (note-service-worker-client)
   (let* ((window *window*)
          (reg (or (window-registration scope)
@@ -689,11 +774,11 @@ now activate; the version of a registration that went becomes redundant."
                     new)))
          (newest (newest-version reg)))
     (watch-registration reg callback)
-    (if (and newest (string= (worker-url newest) url))
-        (let ((snapshot (mapcar #'info-js (registration-snapshot reg))))
-          (queue-task (lambda () (apply #'call-reporting callback :undefined (js-string "update")
-                                        snapshot))))
-        (fetch-service-worker-script reg url (window-host window) (window-loop window))))
+    (if (and newest (string= (worker-url newest) url)
+             (string= mode (registration-update-via-cache reg)))
+        (funcall (job-callback window done) nil nil)
+        (fetch-service-worker-script reg url (window-host window) (window-loop window)
+                                     (job-callback window done) mode)))
   :undefined)
 
 (defnative "serviceWorkerWatch" ((scope :str) (callback :fn))
@@ -702,7 +787,8 @@ now activate; the version of a registration that went becomes redundant."
   (note-service-worker-client)
   (let ((reg (window-registration scope)))
     (cond (reg (watch-registration reg callback)
-               (js-list (mapcar #'info-js (registration-snapshot reg))))
+               (js-list (append (mapcar #'info-js (registration-snapshot reg))
+                                (list (js-string (registration-update-via-cache reg))))))
           (t :null))))
 
 (defnative "serviceWorkerScopes" ()
@@ -730,11 +816,7 @@ now activate; the version of a registration that went becomes redundant."
         (queue-task (lambda () (call-reporting callback :undefined (js-string "gone") :null)))
         (fetch-service-worker-script
          reg (worker-url newest) (window-host window) (window-loop window)
-         (lambda (kind status)
-           (queue-task (lambda ()
-                         (call-reporting callback :undefined (if kind (js-string kind) :null)
-                                         (if status (js-number status) :null)))
-                       window)))))
+         (job-callback window callback))))
   :undefined)
 
 (defnative "serviceWorkerPost" ((id :int) data ports)
@@ -769,6 +851,37 @@ now activate; the version of a registration that went becomes redundant."
 (defnative "serviceWorkerActivated" ()
   (let ((worker (this-service-worker)))
     (when worker (service-worker-activated worker)))
+  :undefined)
+
+(defnative "serviceWorkerImportedScript" ((url :str))
+  ;; -> the text of the script at URL that this service worker imported (or
+  ;; that the version before it imported and that is still fresh in the
+  ;; HTTP cache), or null
+  (let* ((worker (this-service-worker))
+         (reg (and worker (worker-registration worker)))
+         (own (and worker (assoc url (worker-imports worker) :test #'string=))))
+    (cond (own (js-string (second own)))
+          ((and reg (string/= (registration-update-via-cache reg) "none"))
+           (let ((cached (loop for other in (list (registration-active reg)
+                                                  (registration-waiting reg))
+                               for entry = (and other (not (eq other worker))
+                                                (assoc url (worker-imports other)
+                                                       :test #'string=))
+                               when (and entry (fresh-p (cddr entry))) return entry)))
+             (cond (cached
+                    (push cached (worker-imports worker))
+                    (js-string (second cached)))
+                   (t :null))))
+          (t :null))))
+
+(defnative "serviceWorkerImported" ((url :str) (text :str) (cache-control :str))
+  ;; this service worker imported TEXT from URL
+  (let ((worker (this-service-worker)))
+    (when (and worker (not (assoc url (worker-imports worker) :test #'string=)))
+      (setf (worker-imports worker)
+            (append (worker-imports worker)
+                    (list (list* url text (cache-fresh-until
+                                           (list (cons "cache-control" cache-control)))))))))
   :undefined)
 
 (defnative "serviceWorkerSkipWaiting" ()
@@ -987,8 +1100,9 @@ error).  INIT: as for DISPATCH-FETCH-EVENT."
            :destination destination :init init
            :client-id (if (string= mode "navigate") "" (window-client-id window))
            :resulting-client-id resulting-client-id
-           :referrer (let ((url (document-url (window-document window))))
-                       (if (or (null url) (stringp url)) "" (clairn/url:url-string url))))
+           :referrer (or (cdr (assoc "referrer" init :test #'string=))
+                         (let ((url (document-url (window-document window))))
+                           (if (or (null url) (stringp url)) "" (clairn/url:url-string url)))))
           (from-network)))))
 
 ;; (a request that the main flow waits for: the worker's loop runs here

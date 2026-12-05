@@ -21,7 +21,8 @@
   (id 0)
   (url "") (method "GET") (request-headers '())         ; ((name . value) ...)
   (status 200) (status-text "") (headers '()) (body (make-octets 0))
-  (response-url "") (type "default"))
+  (response-url "") (type "default")
+  (redirected nil))                     ; (the response came through a redirect)
 
 (defvar *caches* '()
   "((origin . ((name . entries) ...)) ...): the caches of each origin, in the
@@ -79,16 +80,16 @@ order they were made; entries in the order they were put.")
                                                              *caches-header*)
                         (error () nil)))
         ;; origin name [url method request-headers status status-text
-        ;; headers body response-url type]
+        ;; headers body response-url type [redirected]]
         (destructuring-bind (origin name &rest entry) record
           (let* ((cell (origin-caches origin t))
                  (cache (or (assoc name (cdr cell) :test #'string=)
                             (let ((new (list name)))
                               (setf (cdr cell) (append (cdr cell) (list new)))
                               new))))
-            (when (= (length entry) 9)
+            (when (<= 9 (length entry) 10)
               (destructuring-bind (url method request-headers status status-text headers body
-                                   response-url type)
+                                   response-url type &optional redirected)
                   entry
                 (setf (cdr cache)
                       (append (cdr cache)
@@ -100,7 +101,8 @@ order they were made; entries in the order they were put.")
                                      :status-text status-text
                                      :headers (field-headers headers)
                                      :body (field-octets body)
-                                     :response-url response-url :type type))))))))))))
+                                     :response-url response-url :type type
+                                     :redirected (equal redirected "1")))))))))))))
 
 (defun save-caches (dir)
   (clairn/net:write-records
@@ -116,7 +118,8 @@ order they were made; entries in the order they were put.")
                                                      (entry-status-text e)
                                                      (headers-field (entry-headers e))
                                                      (octets-field (entry-body e))
-                                                     (entry-response-url e) (entry-type e)))
+                                                     (entry-response-url e) (entry-type e)
+                                                     (if (entry-redirected e) "1" "")))
                         else collect (list origin name)))))
 
 (clairn/net:register-profile-part "caches" 'save-caches)
@@ -190,7 +193,7 @@ when there are none and CREATE is NIL."
 
 (defnative "cacheEntries" ((id :int))
   ;; -> [[id, url, method, requestHeaders, status, statusText, headers,
-  ;; responseURL, type] ...], without the bodies
+  ;; responseURL, type, redirected] ...], without the bodies
   (js-list (mapcar (lambda (e)
                      (js-list (list (js-number (entry-id e)) (js-string (entry-url e))
                                     (js-string (entry-method e))
@@ -199,7 +202,8 @@ when there are none and CREATE is NIL."
                                     (js-string (entry-status-text e))
                                     (js-headers (entry-headers e))
                                     (js-string (entry-response-url e))
-                                    (js-string (entry-type e)))))
+                                    (js-string (entry-type e))
+                                    (if (entry-redirected e) (js-number 1) :null))))
                    (cdr (id-cache id)))))
 
 (defnative "cacheBody" ((id :int) (entry-id :int))
@@ -209,7 +213,7 @@ when there are none and CREATE is NIL."
 (defnative "cacheWrite" ((id :int) remove add)
   ;; remove the entries whose ids are in REMOVE, then append ADD: [[url,
   ;; method, requestHeaders, status, statusText, headers, bytes,
-  ;; responseURL, type] ...]
+  ;; responseURL, type, redirected] ...]
   (let ((cache (id-cache id)))
     (when cache
       (let ((ids (mapcar #'int (js-array-to-list remove))))
@@ -225,7 +229,9 @@ when there are none and CREATE is NIL."
                                    :headers (list-headers (svref v 5))
                                    :body (copy-seq (or (clairn/js:buffer-source-bytes (svref v 6))
                                                        (make-octets 0)))
-                                   :response-url (str (svref v 7)) :type (str (svref v 8)))))
+                                   :response-url (str (svref v 7)) :type (str (svref v 8))
+                                   :redirected (and (> (length v) 9)
+                                                    (/= 0 (int (svref v 9)))))))
                               (js-array-to-list add)))))
       (caches-changed)
       t)))

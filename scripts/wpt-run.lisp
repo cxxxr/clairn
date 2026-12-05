@@ -132,6 +132,11 @@ WINDOW, the top window of BROWSER."
 (defun read-text (file)
   (clairn/encoding:decode (clairn/platform:read-file-octets file) "UTF-8"))
 
+(setf clairn/wpt::*read-file*
+      (lambda (path)
+        (let ((file (concat *root* path)))
+          (and (probe-file file) (read-text file)))))
+
 (defun headers-file (file url request-headers)
   "The headers of FILE from its .headers (or .sub.headers) file and those of
 __dir__ beside it, as wptserve reads them."
@@ -305,7 +310,8 @@ and (status name message) for each subtest; or (:error message)."
          (clairn/script:*block-popups* nil)
          (clairn/browser/scripting::*script-log* nil)
          ;; <meta name=timeout content=long>: WPT gives such a test 6 times as long
-         (*long* (search "name=timeout content=long" html))
+         (*long* (or (search "name=timeout content=long" html)
+                     (search "name=\"timeout\" content=\"long\"" html)))
          (clairn/script/binding::*script-time-limit-ms* (if *long* 48000 8000))
          (browser (clairn/browser:make-browser
                    :width 800 :height 600 :scripting t
