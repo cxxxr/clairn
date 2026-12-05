@@ -4,8 +4,10 @@
 
 (defpackage :clairn-tests/script/canvas
   (:use :cl :clairn/test)
-  (:import-from :clairn-tests/script/support #:js-all)
+  (:import-from :clairn-tests/script/support #:js #:js-all #:make-test-window)
   (:import-from :clairn/canvas)
+  (:import-from :clairn/dom)
+  (:import-from :clairn/script)
   (:import-from :clairn/compress))
 
 (in-package :clairn-tests/script/canvas)
@@ -125,6 +127,22 @@ function clear() { x.reset(); }
     "x.fillStyle = 'red'; x.fillRect(0, 0, 10, 10); x.translate(5, 5); c.width = c.width; px(5, 5) + ' ' + x.fillStyle + ' ' + x.getTransform().e"
     "0:0:0:0 #000000 0"
     "c.width = 30; c.height = 20; x.getImageData(0, 0, 100, 100).data.length + ',' + px(40, 5)" "40000,0:0:0:0"))
+
+(deftest canvas-origin-clean
+  ;; a canvas that is not origin-clean (here marked as one that drew an
+  ;; image of another origin) cannot be read, nor can those it is drawn on
+  (let* ((w (make-test-window "<!doctype html><canvas id=a width=4 height=4></canvas>
+<canvas id=b width=4 height=4></canvas><canvas id=c width=4 height=4></canvas>"))
+         (a (clairn/dom:get-element-by-id (clairn/script:window-document w) "a")))
+    (is-equal "1" (js w "a.getContext('2d').getImageData(0, 0, 1, 1).width"))
+    (setf (getf (clairn/dom:node-plist a) :canvas-tainted) t)
+    (is-equal "SecurityError" (js w "try { a.getContext('2d').getImageData(0, 0, 1, 1); 'no' } catch (e) { e.name }"))
+    (is-equal "SecurityError" (js w "try { a.toDataURL(); 'no' } catch (e) { e.name }"))
+    (is-equal "SecurityError" (js w "try { a.toBlob(() => {}); 'no' } catch (e) { e.name }"))
+    (is-equal "true" (js w "c.getContext('2d').drawImage(c, 0, 0); c.toDataURL().startsWith('data:image/png')"))
+    (is-equal "SecurityError" (js w "b.getContext('2d').drawImage(a, 0, 0); try { b.toDataURL(); 'no' } catch (e) { e.name }"))
+    ;; (a new size clears the bitmap, not the flag)
+    (is-equal "SecurityError" (js w "a.width = 8; try { a.toDataURL(); 'no' } catch (e) { e.name }"))))
 
 (deftest canvas-image-data
   (js-all +canvas-page+
