@@ -5,7 +5,9 @@
   (:use :cl :clairn/util)
   (:import-from :clairn/script/host #:*window* #:default-fetch #:default-load-image #:host-fetch
                 #:host-get-cookies #:window #:window-closed #:window-document #:window-host
-                #:window-loop)
+                #:window-loop #:wdata)
+  (:import-from :clairn/script/loader #:service-worker-response-now #:window-client-id
+                #:worker-terminated)
   (:import-from :clairn/script/binding #:call-reporting #:js-list #:nullish #:str #:with-window)
   (:import-from :clairn/script/node #:node-owner #:resolve-url)
   (:import-from :clairn/script/context #:window-origin)
@@ -124,27 +126,72 @@ Request: \"no-cors\" ...), else DEFAULT."
                                (t referrer))))
          (origin (let ((u (current-url window)))
                    (and u (not (stringp u)) (window-origin window))))
-         (init (remove-if (lambda (pair) (member (car pair) '("mode" "destination" "forcePreflight")
+         ;; (Fetch Metadata of a navigation that a service worker passes
+         ;; on: what the request had so far; scripts set no Sec- header)
+         (headers (append (remove-if (lambda (h)
+                                       (string-prefix-p "sec-fetch-" (ascii-downcase (car h))))
+                                     headers)
+                          (and (string= mode "navigate")
+                               (append (list (cons "Sec-Fetch-Mode" "navigate"))
+                                       (let ((site (funcall option "_site")))
+                                         (and site (list (cons "Sec-Fetch-Site" site))))
+                                       (let ((dest (funcall option "_dest")))
+                                         (and dest (list (cons "Sec-Fetch-Dest" dest))))
+                                       (let ((origin (funcall option "_origin")))
+                                         (and origin (list (cons "Origin" origin))))))))
+         (init (remove-if (lambda (pair) (member (car pair) '("mode" "destination" "forcePreflight"
+                                                               "_site" "_origin" "_dest")
                                                  :test #'string=))
                           init))
          (body (value-octets body))
          (fetch (host-fetch (window-host window))))
     (flet ((request ()
-             (funcall fetch resolved :method method :headers headers :body body
-                                     :referrer (document-url (window-document window))
-                                     :destination :empty
-                                     :mode (keyword-option mode '(:cors :no-cors :same-origin)
-                                                           nil)
-                                     :credentials credentials :redirect redirect
-                                     :origin origin :force-preflight force-preflight
-                                     :referrer-policy referrer-policy :referer-from referer-from)))
+             (multiple-value-bind (status reason response-headers response-body final type)
+                 (funcall fetch resolved :method method :headers headers :body body
+                                         :referrer (document-url (window-document window))
+                                         :destination :empty
+                                         :mode (keyword-option mode '(:cors :no-cors :same-origin)
+                                                               nil)
+                                         :credentials credentials :redirect redirect
+                                         :origin origin :force-preflight force-preflight
+                                         :referrer-policy referrer-policy
+                                         :referer-from referer-from)
+               ;; (Fetch: the manual mode filters a redirect status even
+               ;; without a Location, also in the navigate mode, which the
+               ;; network does not see)
+               (values status reason response-headers response-body final
+                       (if (and (string= mode "navigate") (eq redirect :manual)
+                                (member status '(301 302 303 307 308)))
+                           "opaqueredirect"
+                           type)))))
       (cond
         (sync
-         (multiple-value-bind (status reason response-headers response-body final type)
-             (request)
-           (if status
-               (fetch-result status reason response-headers response-body final type)
-               :null)))
+         ;; (the fetch event of the service worker that controls the
+         ;; window first, waited for)
+         (let* ((worker (wdata :controller window))
+                (result (if (and worker (not (worker-terminated worker))
+                                 (or (string-prefix-p "http:" resolved)
+                                     (string-prefix-p "https:" resolved)))
+                            (service-worker-response-now
+                             worker resolved :method method :headers headers :body body
+                                             :mode mode :destination destination
+                                             :client-id (window-client-id window) :init init)
+                            :fallback)))
+           (cond ((eq result :fallback)
+                  (multiple-value-bind (status reason response-headers response-body final type)
+                      (request)
+                    (if status
+                        (fetch-result status reason response-headers response-body final type)
+                        :null)))
+                 ;; (an opaque response is a network error for a request
+                 ;; that is not no-cors)
+                 ((or (null result)
+                      (and (string= (sixth result) "opaque") (string/= mode "no-cors")))
+                  :null)
+                 (t (destructuring-bind (status reason response-headers response-body final type)
+                        result
+                      (fetch-result status reason response-headers response-body
+                                    (if (string= final "") resolved final) type))))))
         (t
          ;; (through the service worker that controls the window)
          (fetch-through-service-worker

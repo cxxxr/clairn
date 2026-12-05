@@ -1833,6 +1833,27 @@ to an https URL."
         (cons (cons "Sec-Fetch-Site" site) rest)
         rest)))
 
+(defun frame-request-origin (parent request referrer)
+  "The serialized origin of the client of the request of a navigation of a
+frame of PARENT (FETCH-FRAME-DOCUMENT): PARENT's, or that of REFERRER when
+another document asked (REQUEST's :referrer)."
+  (if (getf request :referrer)
+      (let ((from (if (stringp referrer) (clairn/url:parse-url referrer) referrer)))
+        (if from (clairn/url:url-origin from) "null"))
+      (window-origin parent)))
+
+(defun with-tainted-origin (headers origin url next)
+  "HEADERS of the request that follows a redirect from URL to NEXT, of a
+client of ORIGIN: with an Origin of null (for clairn/net:fetch: the origin
+of the request) once the origin is tainted (Fetch: a redirect from another
+origin than the client's to yet another)."
+  (if (or (equal (cdr (assoc "Origin" headers :test #'ascii-equal)) "null")
+          (and (string/= (clairn/url:url-origin next) (clairn/url:url-origin url))
+               (string/= origin (clairn/url:url-origin url))))
+      (cons (cons "Origin" "null")
+            (remove "Origin" headers :key #'car :test #'ascii-equal))
+      headers))
+
 (defun redirected-request (status method body headers)
   "Fetch (HTTP-redirect fetch): the method, body and headers of the request
 that follows a redirect of STATUS of a request of METHOD: GET without a
@@ -1867,13 +1888,12 @@ answers it, and the reserved client goes when the origin changes."
                           (document-referrer-policy (window-document parent))))))
         (manual (service-workers-registered-p))
         (controller (service-worker-for-navigation url-string)))
-    (setf headers (with-fetch-site headers
-                                   (if (getf request :referrer)
-                                       (let ((from (if (stringp referrer)
-                                                       (clairn/url:parse-url referrer)
-                                                       referrer)))
-                                         (if from (clairn/url:url-origin from) "null"))
-                                       (window-origin parent))
+    (setf headers (with-fetch-site (if (assoc "Origin" headers :test #'ascii-equal)
+                                       headers
+                                       (cons (cons "Origin" (frame-request-origin parent request
+                                                                                  referrer))
+                                             headers))
+                                   (frame-request-origin parent request referrer)
                                    url-string))
     (fetch-through-service-worker
      parent url-string
@@ -1902,7 +1922,10 @@ answers it, and the reserved client goes when the origin changes."
                 (when (and (null (clairn/url:url-fragment next)) (clairn/url:url-fragment url))
                   (setf (clairn/url:url-fragment next) (clairn/url:url-fragment url)))
                 (multiple-value-bind (method body headers)
-                    (redirected-request status method body headers)
+                    (redirected-request status method body
+                                        (with-tainted-origin
+                                            headers (frame-request-origin parent request referrer)
+                                          url next))
                   (fetch-frame-document
                    element parent generation (clairn/url:url-string next) method body headers
                    request history

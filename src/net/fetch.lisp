@@ -23,7 +23,8 @@
            #:*fetch-hook* #:data-url-response #:request-referrer #:request-headers
            #:cross-site-p #:frame-site-for-cookies #:same-site-p #:registrable-domain
            #:*http-transport* #:clear-preflight-cache #:cors-unsafe-header-names
-           #:register-blob-url #:revoke-blob-url #:blob-url-entry #:blob-url-response))
+           #:register-blob-url #:revoke-blob-url #:blob-url-entry #:blob-url-response
+           #:cors-check))
 (in-package :clairn/net/fetch)
 
 ;;; ---- cookies (RFC 6265 and 6265bis, as Chrome does them)
@@ -886,7 +887,69 @@ or :opaque; INCLUDE: the request included credentials)."
 (defun http-url-p (url)
   (and (member (url-scheme url) '("http" "https") :test #'string=) t))
 
+;;; ---- Fetch Metadata (Sec-Fetch-Dest, -Mode, -Site and -User)
+;;;
+;;; Each request to a potentially trustworthy URL says what it is for (its
+;;; destination), its mode, how its client's origin is related to the URLs
+;;; it went through (the widest at each redirect) and, for a navigation
+;;; that the user started, so.  A caller that knows more than FETCH (a
+;;; navigation followed redirect by redirect, or a service worker that
+;;; passes a navigation on) gives these headers itself: FETCH takes them as
+;;; what the request had so far.  An Origin of "null" given so says that
+;;; the origin of the request was tainted by an earlier redirect.
+
+(defparameter +fetch-metadata-names+
+  '("Sec-Fetch-Dest" "Sec-Fetch-Mode" "Sec-Fetch-Site" "Sec-Fetch-User"))
+
+(defun request-hint-p (header)
+  "Whether HEADER is one that a caller gives FETCH as what the request had
+so far (Fetch Metadata, or an Origin)."
+  (or (member (car header) +fetch-metadata-names+ :test #'ascii-equal)
+      (ascii-equal (car header) "Origin")))
+
+(defun destination-name (destination)
+  "The Sec-Fetch-Dest of DESTINATION (a keyword of REQUEST-HEADERS, or a string)."
+  (cond ((or (null destination) (eq destination :empty)) "empty")
+        ((stringp destination) (if (string= destination "") "empty" destination))
+        (t (ascii-downcase (symbol-name destination)))))
+
+(defun default-fetch-mode (mode destination)
+  "The Sec-Fetch-Mode of a request of MODE (a keyword or NIL) for DESTINATION."
+  (cond (mode (ascii-downcase (symbol-name mode)))
+        ((member destination '(:document :iframe)) "navigate")
+        ((member destination '(:empty :font)) "cors")
+        (t "no-cors")))
+
+(defun request-site (origin url)
+  "The Sec-Fetch-Site of a request for URL of a client of ORIGIN (serialized)."
+  (let ((from (and origin (string/= origin "null") (parse-url origin))))
+    (cond ((null from) "cross-site")
+          ((string= origin (url-origin url)) "same-origin")
+          ((same-site-p from url) "same-site")
+          (t "cross-site"))))
+
+(defun wider-site (a b)
+  "The wider of the Sec-Fetch-Site values A and B (NIL: none known)."
+  (let ((order '("same-origin" "same-site" "cross-site")))
+    (cond ((null a) b)
+          ((null b) a)
+          ((> (or (position a order :test #'string=) 0)
+              (or (position b order :test #'string=) 0))
+           a)
+          (t b))))
+
 ;;; ---- fetch, following redirects
+
+(defun fetch-metadata-headers (dest mode site user)
+  "The Fetch Metadata headers of a request for DEST in MODE, SITE as
+REQUEST-SITE (\"none\": a navigation that the user started) and USER
+(the Sec-Fetch-User given, NIL for none)."
+  (append (list (cons "Sec-Fetch-Dest" dest) (cons "Sec-Fetch-Mode" mode)
+                (cons "Sec-Fetch-Site" site))
+          (cond (user (list (cons "Sec-Fetch-User" user)))
+                ((and (string= site "none") (string= mode "navigate")
+                      (string= dest "document"))
+                 (list (cons "Sec-Fetch-User" "?1"))))))
 
 (defun fetch (url &key (method "GET") headers body (max-redirects 20) referrer
                         site-for-cookies initiator (destination :document)
@@ -910,7 +973,11 @@ default); REFERER-FROM: the referrer of the request when it is not
 REFERRER (a URL, or :NONE for no Referer; :CLIENT: REFERRER).  Its response has a RESPONSE-TYPE and the headers of the filtered
 response.  A network error signals an HTTP-ERROR."
   (clairn/stages:with-stage (:fetch)
-    (fetch-1 url method headers body max-redirects referrer site-for-cookies initiator
+    (fetch-1 url method
+             (if (or (null mode) (assoc "Sec-Fetch-Mode" headers :test #'ascii-equal))
+                 headers
+                 (cons (cons "Sec-Fetch-Mode" (default-fetch-mode mode destination)) headers))
+             body max-redirects referrer site-for-cookies initiator
              destination (and origin mode) credentials redirect origin force-preflight
              referrer-policy referer-from)))
 
@@ -921,13 +988,23 @@ response.  A network error signals an HTTP-ERROR."
                   (or (parse-url url) (http-error "invalid URL ~S" url))
                   url))
          (referrer (and referrer (as-url referrer)))
-         (client-origin (or origin (and referrer (url-origin referrer))))
+         ;; (an Origin that the caller gives: the origin of the request,
+         ;; "null" when tainted)
+         (given-origin (let ((o (cdr (assoc "Origin" headers :test #'ascii-equal))))
+                         (and o (string/= o "null") o)))
+         (client-origin (or given-origin origin (and referrer (url-origin referrer))))
          ;; (Fetch) the referrer of the request: at each redirect, what the
          ;; Referer of the request before was (an origin stays an origin)
          (referer-from (cond ((eq first-referer :client) referrer)
                              ((eq first-referer :none) :none)
                              (t (as-url first-referer))))
-         (tainted nil)
+         (hint (lambda (name) (cdr (assoc name headers :test #'ascii-equal))))
+         (fetch-dest (or (funcall hint "Sec-Fetch-Dest") (destination-name destination)))
+         (fetch-mode (or (funcall hint "Sec-Fetch-Mode") (default-fetch-mode nil destination)))
+         (fetch-site (funcall hint "Sec-Fetch-Site"))
+         (fetch-user (funcall hint "Sec-Fetch-User"))
+         (tainted (equal (funcall hint "Origin") "null"))
+         (headers (remove-if #'request-hint-p headers))
          ;; (Fetch) the response tainting of a request with a MODE
          (tainting :basic)
          (redirected nil))
@@ -961,6 +1038,10 @@ response.  A network error signals an HTTP-ERROR."
         ((string= (url-scheme url) "about")
          (return (make-response :status 200 :reason "OK" :url url
                                 :headers '(("content-type" . "text/html;charset=utf-8"))))))
+      ;; (Fetch Metadata: a navigation without a client is the user's)
+      (setf fetch-site (cond ((equal fetch-site "none") fetch-site)
+                             ((null client-origin) (or fetch-site "none"))
+                             (t (wider-site fetch-site (request-site client-origin url)))))
       (let* ((include (or (null mode) (eq credentials :include)
                           (and (eq credentials :same-origin) (eq tainting :basic))))
              (cors-origin (if tainted "null" client-origin))
@@ -980,11 +1061,17 @@ response.  A network error signals an HTTP-ERROR."
                                               :referrer-policy referrer-policy
                                               :destination destination
                                               :tainted-origin tainted
-                                              :origin (and mode client-origin)
+                                              :origin (and (or mode given-origin)
+                                                           client-origin)
                                               :cors (if mode
                                                         (eq mode :cors)
-                                                        (eq destination :empty)))
-                         (and cookie (list (cons "Cookie" cookie))))))
+                                                        (and (eq destination :empty)
+                                                             (string/= fetch-mode
+                                                                       "navigate"))))
+                         (and cookie (list (cons "Cookie" cookie)))
+                         (and (potentially-trustworthy-url-p url)
+                              (fetch-metadata-headers fetch-dest fetch-mode fetch-site
+                                                      fetch-user)))))
              (referer (cdr (assoc "Referer" request-headers :test #'ascii-equal)))
              (response (funcall (or *http-transport* #'http-request)
                                 url :method method :headers request-headers :body body))

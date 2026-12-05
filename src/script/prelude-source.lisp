@@ -2199,6 +2199,9 @@ this.destination = from ? from.destination : \"\";
 const kept = from && Object.keys(init).length === 0;
 this.isReloadNavigation = kept ? from.isReloadNavigation : false;
 this.isHistoryNavigation = kept ? from.isHistoryNavigation : false;
+this._site = kept ? from._site : undefined;
+this._origin = kept ? from._origin : undefined;
+this._dest = kept ? from._dest : undefined;
 this._bytes = null; this._stream = null; this._used = false;
 if (init.body !== undefined && init.body !== null) {
 if (init.body instanceof ReadableStream) {
@@ -2235,7 +2238,13 @@ get ok() { return this.status >= 200 && this.status <= 299; }
 clone() { const r = new Response(null, { statusText: this.statusText, headers: this.headers }); r.status = this.status; this._cloneBody(r); r.url = this.url; r.type = this.type; r.redirected = this.redirected; if (this._internal) r._internal = this._internal; return r; }
 static error() { const r = new Response(null, { status: 200 }); r.status = 0; r.type = \"error\"; return r; }
 static _opaque(internal) { const r = new Response(null, { status: 200 }); r.status = 0; r.type = \"opaque\"; r._internal = internal; return r; }
-static redirect(url, status = 302) { return new Response(null, { status, headers: { location: String(url) } }); }
+static redirect(url, status = 302) {
+const parsed = $host.resolveURL(String(url));
+if (parsed === null) throw new TypeError(\"Failed to execute 'redirect' on 'Response': Invalid URL\");
+status = Number(status);
+if (![301, 302, 303, 307, 308].includes(status)) throw new RangeError(\"Failed to execute 'redirect' on 'Response': Invalid status code\");
+return new Response(null, { status, headers: { location: parsed } });
+}
 static json(data, init = {}) { const r = new Response(JSON.stringify(data), init); if (!r.headers.has(\"content-type\") || init.headers === undefined) r.headers.set(\"content-type\", \"application/json\"); return r; }
 }
 bodyMixin(Response);
@@ -2526,6 +2535,9 @@ const fields = [[\"mode\", request.mode], [\"destination\", request.destination]
 [\"integrity\", request.integrity], [\"keepalive\", String(request.keepalive)],
 [\"referrerPolicy\", requestPolicy(request)],
 [\"referrer\", requestReferrer(request)]];
+if (request.mode === \"navigate\" && request._site) fields.push([\"_site\", request._site]);
+if (request.mode === \"navigate\" && request._origin) fields.push([\"_origin\", request._origin]);
+if (request.mode === \"navigate\" && request._dest) fields.push([\"_dest\", request._dest]);
 if (request._stream) readAllBytes(request._stream).then((bytes) => $host.fetch(request.url, request.method, request.headers._list, bytes, false, done, fields), reject);
 else $host.fetch(request.url, request.method, request.headers._list, request._bytes, false, done, fields);
 });
@@ -3019,7 +3031,7 @@ return Promise.resolve(s ? { enabled: s[0], headerValue: s[1] } : { enabled: fal
 }
 }
 def(\"NavigationPreloadManager\", NavigationPreloadManager);
-helpers.workerScope = (href, kind, scope) => {
+helpers.workerScope = (href, kind, scope, module) => {
 const shared = kind !== \"dedicated\";
 class WorkerGlobalScope extends EventTarget {
 constructor() { throw new TypeError(\"Illegal constructor\"); }
@@ -3057,7 +3069,9 @@ get ports() { return this._ports; }
 def(\"ExtendableMessageEvent\", ExtendableMessageEvent);
 helpers.serviceWorkerMessageEvent = (data, ports, info, origin) => {
 const event = new ExtendableMessageEvent(\"message\", { data, ports, origin, source: makeClient(info) });
-extend(event).catch(noop);
+$host.serviceWorkerBusy(1);
+const finished = () => $host.serviceWorkerBusy(-1);
+extend(event).then(finished, finished);
 };
 const extend = (event, after) => new Promise((resolve, reject) => {
 let pending = 0, failed = false, dispatching = true;
@@ -3121,6 +3135,7 @@ try {
 r = new Request(url, { headers: [...headers, [\"Service-Worker-Navigation-Preload\", preload[1]]], mode: \"same-origin\",
 credentials: \"include\", redirect: \"manual\", referrerPolicy: request.referrerPolicy });
 r.referrer = referrer;
+r.mode = \"navigate\"; r._site = request._site; r._origin = request._origin; r._dest = request.destination;
 } catch (e) { r = null; }
 event._preload = r ? G.fetch(r) : Promise.resolve(undefined);
 event._preload.catch(noop);
@@ -3278,6 +3293,7 @@ $host.workerPostMessage(data, ports);
 },
 close() { $host.workerClose(); },
 importScripts(...urls) {
+if (module) throw new TypeError(\"Failed to execute 'importScripts' on 'WorkerGlobalScope': Module scripts don't support importScripts().\");
 const jsMimeType = /^(?:text\\/(?:javascript(?:1\\.[0-5])?|ecmascript|jscript|livescript|x-javascript|x-ecmascript)|application\\/(?:x-)?(?:javascript|ecmascript))$/i;
 const resolved = urls.map((u) => {
 const r = $host.resolveURL(String(u));
@@ -3481,8 +3497,10 @@ if (!scopeURL.pathname.startsWith(max))
 return reject(new DOMException(\"Failed to register a ServiceWorker for scope ('\" + scope + \"') with script ('\" + script + \"'): The path of the provided scope ('\" + scopeURL.pathname + \"') is not under the max scope allowed ('\" + max + \"'). Adjust the scope, move the Service Worker script, or use the Service-Worker-Allowed HTTP header to allow the scope.\", \"SecurityError\"));
 const mode = opts.updateViaCache === undefined ? \"imports\" : String(opts.updateViaCache);
 if (![\"imports\", \"all\", \"none\"].includes(mode)) return reject(new TypeError(\"Failed to read the 'updateViaCache' property from 'RegistrationOptions': The provided value '\" + mode + \"' is not a valid enum value of type ServiceWorkerUpdateViaCache.\"));
+const type = opts.type === undefined ? \"classic\" : String(opts.type);
+if (![\"classic\", \"module\"].includes(type)) return reject(new TypeError(\"Failed to read the 'type' property from 'RegistrationOptions': The provided value '\" + type + \"' is not a valid enum value of type WorkerType.\"));
 const reg = swRegistration(scope);
-$host.serviceWorkerRegister(script, scope, reg._onState, mode, (kind, status, installing) => {
+$host.serviceWorkerRegister(script, scope, reg._onState, mode, type, (kind, status, installing) => {
 if (kind === null && installing) return reg._pending.push({ resolve, reject, url: script, at: swArrivals });
 if (kind === null) {
 const now = $host.serviceWorkerWatch(scope, reg._onState);

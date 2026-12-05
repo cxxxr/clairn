@@ -21,7 +21,8 @@
                 #:*fetch-hook* #:data-url-response #:request-referrer #:request-headers
                 #:cross-site-p #:frame-site-for-cookies #:same-site-p #:registrable-domain
                 #:*http-transport* #:clear-preflight-cache
-                #:register-blob-url #:revoke-blob-url #:blob-url-entry #:blob-url-response)
+                #:register-blob-url #:revoke-blob-url #:blob-url-entry #:blob-url-response
+                #:cors-check)
   (:export #:response #:make-response #:response-status #:response-reason #:response-headers
            #:response-body #:response-url #:response-type #:response-header
            #:response-headers-all
@@ -34,6 +35,7 @@
            #:cross-site-p #:frame-site-for-cookies #:same-site-p #:registrable-domain
            #:*http-transport* #:clear-preflight-cache
            #:register-blob-url #:revoke-blob-url #:blob-url-entry #:blob-url-response
+           #:cors-check
            #:*profile-directory* #:profile-directory #:directory-name
            #:register-profile-part #:profile-changed #:save-profile
            #:write-records #:read-records))
