@@ -53,7 +53,7 @@
   (:import-from :clairn/dom #:document #:document-url #:make-document #:text)
   (:import-from :clairn/js #:catching-js-exceptions #:delete-property #:evaluate #:evaluate-module #:js-array-to-list
                 #:js-array-to-vector #:js-number #:js-object-p #:js-string #:lisp-string
-                #:module-loader #:property #:value-to-boolean)
+                #:module-loader #:property #:realm-hook #:value-to-boolean)
   (:import-from :clairn/loop)
   (:import-from :clairn/net)
   (:import-from :clairn/platform)
@@ -172,6 +172,9 @@ URL: that of its script."
       (setf (wdata :worker) worker
             (wdata :name) (worker-name worker)
             (module-loader (window-realm window)) #'load-module)
+      ;; (HTML: import() rejects in a service worker)
+      (when service
+        (setf (realm-hook (window-realm window) :dynamic-import) (constantly nil)))
       (let ((global (window-js window)))
         (dolist (name *worker-hidden-globals*)
           (delete-property global name))

@@ -546,9 +546,21 @@
 
   // ---- Blob, File, FileReader
   const encoder = new G.TextEncoder();
+  // (an instance of the class C, or of the class of that name of another
+  // realm: a frame's fetch() given a Blob or a stream of its parent)
+  const isKind = (o, C) => {
+    if (o instanceof C) return true;
+    if (o === null || (typeof o !== "object" && typeof o !== "function")) return false;
+    for (let p = Object.getPrototypeOf(o); p && p !== Object.prototype; p = Object.getPrototypeOf(p)) {
+      const c = Object.getOwnPropertyDescriptor(p, "constructor");
+      if (c && typeof c.value === "function" && c.value.name === C.name) return true;
+    }
+    return false;
+  };
+  const isArrayBuffer = (o) => o instanceof ArrayBuffer || Object.prototype.toString.call(o) === "[object ArrayBuffer]";
   const toBytes = (part) => {
-    if (part instanceof Blob) return part._bytes;
-    if (part instanceof ArrayBuffer) return new Uint8Array(part);
+    if (isKind(part, Blob)) return part._bytes;
+    if (isArrayBuffer(part)) return new Uint8Array(part);
     if (ArrayBuffer.isView(part)) return new Uint8Array(part.buffer, part.byteOffset, part.byteLength);
     return encoder.encode(String(part));
   };
@@ -2125,7 +2137,7 @@
     let inLoop = false, again = false;
     const req = {
       chunk: (c) => {
-        if (!(c instanceof Uint8Array)) { reject(new TypeError("Received non-Uint8Array chunk")); readerCancel(reader, undefined); return; }
+        if (!(c instanceof Uint8Array || Object.prototype.toString.call(c) === "[object Uint8Array]")) { reject(new TypeError("Received non-Uint8Array chunk")); readerCancel(reader, undefined); return; }
         chunks.push(c);
         if (inLoop) again = true; else loop();
       },
@@ -2226,8 +2238,8 @@
   const extractBody = (body) => {
     if (body === null || body === undefined) return [null, null];
     if (typeof body === "string") return [body, "text/plain;charset=UTF-8"];
-    if (body instanceof URLSearchParams) return [body.toString(), "application/x-www-form-urlencoded;charset=UTF-8"];
-    if (body instanceof FormData) {
+    if (isKind(body, URLSearchParams)) return [body.toString(), "application/x-www-form-urlencoded;charset=UTF-8"];
+    if (isKind(body, FormData)) {
       const boundary = "----ClairnFormBoundary" + Math.random().toString(36).slice(2);
       const parts = [];
       // (HTML: multipart/form-data encoding) line breaks are CR LF; in the header, " CR LF are escaped
@@ -2241,9 +2253,9 @@
       parts.push("--" + boundary + "--\r\n");
       return [new Blob(parts)._bytes, "multipart/form-data; boundary=" + boundary];
     }
-    if (body instanceof Blob) return [body._bytes, body.type || null];
-    if (body instanceof ArrayBuffer || ArrayBuffer.isView(body)) return [toBytes(body), null];
-    if (body instanceof ReadableStream) return [null, null];
+    if (isKind(body, Blob)) return [body._bytes, body.type || null];
+    if (isArrayBuffer(body) || ArrayBuffer.isView(body)) return [toBytes(body), null];
+    if (isKind(body, ReadableStream)) return [null, null];
     return [String(body), "text/plain;charset=UTF-8"];
   };
   const bodyMixin = (C) => {
@@ -2336,7 +2348,7 @@
       this._dest = kept ? from._dest : undefined;
       this._bytes = null; this._stream = null; this._used = false;
       if (init.body !== undefined && init.body !== null) {
-        if (init.body instanceof ReadableStream) {
+        if (isKind(init.body, ReadableStream)) {
           if (init.body.locked || init.body._disturbed) throw new TypeError("Failed to construct 'Request': The body stream is locked or disturbed");
           this._stream = init.body;
         } else {

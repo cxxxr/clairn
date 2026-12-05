@@ -2085,6 +2085,7 @@ list of URLs of ?location= (a JSON array), the next ones kept in the stash
         (cons "fetch/api/resources/stash-put.py" #'stash-put-handler)
         (cons "fetch/api/resources/stash-take.py" #'stash-take-handler)
         (cons "fetch/api/resources/echo-content.py" #'echo-content)
+        (cons "fetch/api/resources/echo-content.h2.py" #'echo-content)
         (cons "fetch/api/resources/preflight.py" #'fetch-preflight)
         (cons "xhr/resources/redirect.py" #'xhr-redirect)
         (cons "xhr/resources/content.py" #'xhr-content)

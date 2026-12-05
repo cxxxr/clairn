@@ -419,7 +419,11 @@ the second value is :done or the promise of its evaluation."
     (js-try
      (let* ((*realm* realm)
             (name (to-string specifier))
-            (m (load-module realm name referrer-name)))
+            (allowed (getf (realm-hooks realm) :dynamic-import))
+            (m (if (or (null allowed) (funcall allowed))
+                   (load-module realm name referrer-name)
+                   (throw-type-error "import() is disallowed here: '~A'"
+                                     (utf16-to-lisp-string name)))))
        (link-module m)
        (let ((r (module-evaluate m)))
          (if (js-promise-p r)
