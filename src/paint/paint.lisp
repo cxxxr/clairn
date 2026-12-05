@@ -755,6 +755,8 @@ content (CSS: outlines are drawn last)."
              (paint-native-text-field box style x y w h))
             ((natively-drawn-button-p box)
              (paint-native-button box style x y w h))
+            ((natively-drawn-select-p box)
+             (paint-native-select box style x y w h))
             ((not (root-or-body-background-propagated-p box))
              (paint-background style x y w h
                               (+ x (box-border-left box)) (+ y (box-border-top box))
@@ -765,6 +767,7 @@ content (CSS: outlines are drawn last)."
           (paint-listbox-option box x y)
           (cond ((natively-drawn-text-field-p box))
                 ((natively-drawn-button-p box))
+                ((natively-drawn-select-p box))
                 ((or (getf (box-plist box) :collapsed-border)
                      (and (member (box-kind box) '(:table :inline-table))
                           (eq (sref style +border-collapse+) :collapse))))
@@ -847,6 +850,31 @@ colors are those that Chrome's pixels show over black and over white)."
             (list 2d0 2d0 2d0 2d0)
             (list (+ x 1) (+ y 1) (- w 2) (- h 2) (list 1d0 1d0 1d0 1d0))))))
 
+(defun natively-drawn-select-p (box)
+  "True for a drop-down list that the browser draws (the page does not
+set its border or background): Chrome paints the field's background, not
+the buttonface of its style, in a rectangle with rounded corners."
+  (let ((element (control-element box)))
+    (and element (html-named element "select")
+         (not (listbox-rows element))
+         (native-appearance-p (box-style box))
+         (eql (sref (box-style box) +-clairn-author-decorated+) 0))))
+
+(defun paint-native-select (box style x y w h)
+  "The look of NativeThemeBase::PaintMenuList: white (#3b3b3b in the dark
+scheme; a faint gray when disabled) in a rounded rectangle inside the line
+of the border color."
+  (when (and (> w 2) (> h 2))
+    (let ((disabled (clairn/dom:has-attribute (control-element box) "disabled")))
+      (emit :rrect x y w h
+            (cond ((dark-controls-p style) (gray 59))
+                  (disabled (make-color 239 239 239 0.3d0))
+                  (t (gray 255)))
+            (list 2d0 2d0 2d0 2d0))
+      (emit :ring x y w h (used-color style +border-top-color+)
+            (list 2d0 2d0 2d0 2d0)
+            (list (+ x 1) (+ y 1) (- w 2) (- h 2) (list 1d0 1d0 1d0 1d0))))))
+
 (defun gray (level) (make-color level level level 1d0))
 
 (defun dark-controls-p (style)
@@ -881,14 +909,15 @@ dark scheme)."
                    (- (+ y0 (* (- y1 y0) (/ i steps))) (/ pen 2))
                    pen pen color))))
 
-(defun paint-select-arrow (x y w h color &optional (writing-mode :horizontal-tb))
+(defun paint-select-arrow (x y w h color &optional (writing-mode :horizontal-tb) rtl)
   "The arrow of a drop-down select whose border box is X, Y, W, H: as
-Chrome draws it, a chevron 9.5px from the end of its line (its right edge;
+Chrome draws it, a chevron 9.5px from the end of its line (its right edge,
+the left one when RTL;
 in a vertical WRITING-MODE its bottom edge, in sideways-lr its top edge)
 that points to where the lines go (down; left in vertical-rl and
 sideways-rl, right in vertical-lr and sideways-lr)."
   (if (eq writing-mode :horizontal-tb)
-      (let ((cx (+ x w -9.5d0)) (cy (+ y (/ h 2))))
+      (let ((cx (if rtl (+ x 9.5d0) (+ x w -9.5d0))) (cy (+ y (/ h 2))))
         (when (> w 12)
           (stroke-line (- cx 3.5d0) (- cy 2d0) cx (+ cy 1.5d0) 1.8d0 color)
           (stroke-line cx (+ cy 1.5d0) (+ cx 3.5d0) (- cy 2d0) 1.8d0 color)))
@@ -1121,7 +1150,8 @@ of a color input, the bars of progress and meter."
         ((html-named element "progress" "meter")
          (paint-bar element style x y w h))
         ((and (html-named element "select") (not (listbox-rows element)))
-         (paint-select-arrow x y w h (sref style +color+) (sref style +writing-mode+)))))))
+         (paint-select-arrow x y w h (sref style +color+) (sref style +writing-mode+)
+                             (eq (sref style +direction+) :rtl)))))))
 
 (defun paint-listbox-option (box x y)
   "A selected option of a list box is drawn on gray (Chrome's selection

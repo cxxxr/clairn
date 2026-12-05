@@ -544,6 +544,25 @@ sideways-lr scroll container.")
       (is (and (dark-p 58 120) (dark-p 52 126))))))
 
 #-(and clysm (not clysm-native))
+(deftest drop-down-lists-look-like-chrome
+  ;; as Chrome: a drop-down list that the page does not decorate is white
+  ;; (not its buttonface background-color); one with a background keeps it;
+  ;; right to left, the arrow is at the left
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><meta charset=utf-8><body style='margin:0;font:16px sans-serif'>
+<div><select id=a style='display:block;width:100px'><option></select></div>
+<div><select id=b style='display:block;width:100px;background-color:yellow'><option>x</select></div>
+<div><select id=c style='display:block;width:100px' dir=rtl><option></select></div>
+<script>function r(e) { const q = e.getBoundingClientRect(); return [q.left, q.top, q.width, q.height].map(Math.round).join(','); }</script>")))
+    (is-equal "0,0,100,19 0,19,100,19 0,38,100,19" (browser-js browser "[r(a), r(b), r(c)].join(' ')"))
+    (is-equal #xFFFFFF (logand (window-pixel browser 50 9) #xFFFFFF))
+    (is-equal #xFFFF00 (logand (window-pixel browser 50 28) #xFFFFFF))
+    (flet ((dark-p (x y) (< (logand (window-pixel browser x y) #xFF) #x80)))
+      (is (loop for x from 4 below 16 thereis (dark-p x 47)))
+      (is (not (loop for x from 84 below 96 thereis (dark-p x 47))))
+      (is (loop for x from 84 below 96 thereis (dark-p x 9))))))
+
+#-(and clysm (not clysm-native))
 (deftest dragging-the-resize-handle-resizes-the-box
   ;; as Chrome: the border box grows as much as the pointer moved, in the
   ;; axes of resize, and the inline style gets the width and the height
