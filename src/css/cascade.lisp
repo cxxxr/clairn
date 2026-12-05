@@ -1185,7 +1185,7 @@ below the important ones (the values of a keyframe of an animation)."
           (setf (svref style +-clairn-quirky-margins+) bits)))
       (when (svref cascaded +appearance+)
         (setf (svref style +-clairn-author-decorated+)
-              (if (author-decorated-p cascaded cascaded-ua) 1 0)))
+              (if (author-decorated-p cascaded cascaded-ua order ua-order) 1 0)))
       ;; a border or outline given a style but no width is medium (the
       ;; initial style keeps 0, the width of a style of none)
       (loop for (w . s) in *medium-width-pairs*
@@ -1219,14 +1219,16 @@ below the important ones (the values of a keyframe of an animation)."
   "The properties whose author values make Chrome paint a form control with
 CSS (LayoutTheme::IsControlStyled: an author border or background).")
 
-(defun author-decorated-p (cascaded cascaded-ua)
+(defun author-decorated-p (cascaded cascaded-ua order ua-order)
   "True when one of the border and background properties of CASCADED was
-not set by the user agent's style sheet."
-  (declare (simple-vector cascaded cascaded-ua))
+not set by the user agent's style sheet (by the declaration of its ORDER:
+an author value equal to that of the user agent counts, as Chrome)."
+  (declare (simple-vector cascaded cascaded-ua order ua-order))
   (dolist (i *decoration-indices* nil)
-    (let ((value (svref cascaded i)))
-      (when (and value (not (eq value (svref cascaded-ua i))))
-        (return t)))))
+    (when (and (svref cascaded i)
+               (or (null (svref cascaded-ua i))
+                   (not (eql (svref order i) (svref ua-order i)))))
+      (return t))))
 
 (defun color-scheme-dark-p (scheme)
   "True when the computed color-scheme SCHEME makes an element use the dark
