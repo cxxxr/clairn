@@ -24,21 +24,33 @@
   (:export #:octets-object))
 (in-package :clairn/script/net)
 
+(defun body-receiver (url receive)
+  "A clairn/net:*BODY-RECEIVER* for the RECEIVE of the fetch of the host
+(the request for URL)."
+  (lambda (head)
+    (let ((final (clairn/net:response-url head)))
+      (funcall receive (clairn/net:response-status head) (clairn/net:response-reason head)
+               (clairn/net:response-headers head)
+               (cond ((null final) url) ((stringp final) final) (t (clairn/url:url-string final)))
+               (clairn/net:response-type head)))))
+
 (defun default-fetch (url &key (method "GET") headers body cache referrer (destination :empty)
                              mode (credentials :same-origin) (redirect :follow) origin
-                             force-preflight referrer-policy (referer-from :client))
+                             force-preflight referrer-policy (referer-from :client) receive)
   "Fetch with clairn/net.  Six values: status, reason, headers (alist),
 body (octets), final URL string and the type of the response; NIL when the
-request fails.  The others are as for clairn/net:fetch."
+request fails.  RECEIVE: as for the fetch of the host.  The others are as
+for clairn/net:fetch."
   (declare (ignore cache))
   (let ((response (handler-case
-                      (clairn/net:fetch url :method method :headers headers :body body
-                                            :referrer referrer :destination destination
-                                            :mode mode :credentials credentials
-                                            :redirect redirect :origin origin
-                                            :force-preflight force-preflight
-                                            :referrer-policy referrer-policy
-                                            :referer-from referer-from)
+                      (let ((clairn/net:*body-receiver* (and receive (body-receiver url receive))))
+                        (clairn/net:fetch url :method method :headers headers :body body
+                                              :referrer referrer :destination destination
+                                              :mode mode :credentials credentials
+                                              :redirect redirect :origin origin
+                                              :force-preflight force-preflight
+                                              :referrer-policy referrer-policy
+                                              :referer-from referer-from))
                     (error () nil))))
     (and response
          (values (clairn/net:response-status response)
@@ -90,6 +102,54 @@ Request: \"no-cors\" ...), else DEFAULT."
   (or (and value (find value choices :key (lambda (k) (ascii-downcase (symbol-name k)))
                                :test #'string=))
       default))
+
+(defun fetch-in-parts (window url request callback &rest keys)
+  "The fetch of $host.fetch whose INIT has _stream: CALLBACK gets
+(\"response\", the result without the body, or null for a network error),
+then (\"data\", bytes) for each part of the body as it arrives, then
+(\"end\").  KEYS: those of FETCH-THROUGH-SERVICE-WORKER.  The value: a
+function that stops the fetch (no more calls)."
+  (let ((loop (window-loop window))
+        (streamed nil)                ; the network gave the response a part at a time
+        (stopped nil))
+    (labels ((deliver (kind &optional value)
+               ;; (VALUE: a function that makes the JS value, in the window)
+               (unless (or stopped (window-closed window))
+                 (with-window (window)
+                   (if value
+                       (call-reporting callback :undefined (js-string kind) (funcall value))
+                       (call-reporting callback :undefined (js-string kind))))))
+             (receiver (status reason response-headers final type)
+               ;; (away from the main flow)
+               (setf streamed t)
+               (clairn/loop:post-from-async
+                loop (lambda ()
+                       (deliver "response" (lambda ()
+                                             (fetch-result status reason response-headers nil
+                                                           final type t)))))
+               (lambda (octets)
+                 (cond (stopped nil)
+                       (octets
+                        (clairn/loop:post-from-async
+                         loop (lambda () (deliver "data" (lambda () (octets-object octets)))))
+                        t)))))
+      (apply #'fetch-through-service-worker
+             window url
+             (lambda () (funcall request #'receiver))
+             (lambda (&optional status reason response-headers response-body final type network)
+               (cond (streamed (deliver "end"))
+                     (status
+                      (deliver "response" (lambda ()
+                                            (fetch-result status reason response-headers nil final
+                                                          type network)))
+                      (deliver "data" (lambda () (octets-object (or response-body (make-octets 0)))))
+                      (deliver "end"))
+                     (t (deliver "response" (lambda () :null)))))
+             keys)
+      (make-function "stop" 0 (lambda (this args)
+                                (declare (ignore this args))
+                                (setf stopped t)
+                                :undefined)))))
 
 (defnative "fetch" ((url :str) (method :str) headers body (sync :bool) &optional callback init)
   ;; -> for a synchronous request: [status, reason, [[name, value]...], bytes, url, type]
@@ -143,15 +203,17 @@ Request: \"no-cors\" ...), else DEFAULT."
                                          (and dest (list (cons "Sec-Fetch-Dest" dest))))
                                        (let ((origin (funcall option "_origin")))
                                          (and origin (list (cons "Origin" origin))))))))
+         (in-parts (and (not sync) (funcall option "_stream") (callable-p callback)))
          (init (remove-if (lambda (pair) (member (car pair) '("mode" "destination" "forcePreflight"
-                                                               "_site" "_origin" "_dest")
+                                                               "_site" "_origin" "_dest" "_stream")
                                                  :test #'string=))
                           init))
          (body (value-octets body))
          (fetch (host-fetch (window-host window))))
-    (flet ((request ()
+    (flet ((request (&optional receive)
              (multiple-value-bind (status reason response-headers response-body final type)
                  (funcall fetch resolved :method method :headers headers :body body
+                                         :receive receive
                                          :referrer (document-url (window-document window))
                                          :destination :empty
                                          :mode (keyword-option mode '(:cors :no-cors :same-origin)
@@ -200,6 +262,10 @@ Request: \"no-cors\" ...), else DEFAULT."
                         result
                       (fetch-result status reason response-headers response-body
                                     (if (string= final "") resolved final) type))))))
+        (in-parts
+         (fetch-in-parts window resolved #'request callback
+                         :method method :headers headers :body body :mode mode
+                         :destination destination :init init))
         (t
          ;; (through the service worker that controls the window)
          (fetch-through-service-worker

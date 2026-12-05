@@ -3801,9 +3801,9 @@
   }
   for (const [k, v] of [["CONNECTING", 0], ["OPEN", 1], ["CLOSING", 2], ["CLOSED", 3]]) { WebSocket[k] = v; WebSocket.prototype[k] = v; }
   handlers(WebSocket, ["open", "message", "error", "close"]);
-  // (HTML server-sent events) the response comes whole (the network gives
-  // no part of a body before its end): its events are dispatched, then the
-  // connection is made again after the reconnection time
+  // (HTML server-sent events) the body comes a part at a time ($host.fetch
+  // with _stream): the events of each part are dispatched as it arrives;
+  // at the end the connection is made again after the reconnection time
   const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
   class EventSource extends EventTarget {
     constructor(url, init = {}) {
@@ -3813,57 +3813,81 @@
       this.url = resolved;
       this.withCredentials = !!(init && init.withCredentials);
       this.readyState = 0;
-      this._lastId = ""; this._retry = 3000;
+      this._lastId = ""; this._retry = 3000; this._stop = null;
       this._connect();
     }
     _connect() {
       const headers = [["Accept", "text/event-stream"], ["Cache-Control", "no-cache"]];
       if (this._lastId !== "") headers.push(["Last-Event-ID", this._lastId]);
       const fields = [["mode", "cors"], ["credentials", this.withCredentials ? "include" : "same-origin"],
-                      ["cache", "no-store"], ["destination", ""]];
-      $host.fetch(this.url, "GET", headers, null, false, (r) => this._response(r), fields);
+                      ["cache", "no-store"], ["destination", ""], ["_stream", "true"]];
+      // (the state of the parser: the line not ended, the event being made)
+      this._decoder = new G.TextDecoder(); this._line = ""; this._data = ""; this._type = "";
+      this._failed = false;
+      this._stop = $host.fetch(this.url, "GET", headers, null, false, (kind, v) => this._part(kind, v), fields);
     }
-    _response(r) {
-      if (this.readyState === 2) return;
-      if (!r) { this._reconnect(); return; }
-      const type = (r[2].find((p) => asciiLower(p[0]) === "content-type") || [, ""])[1];
-      if (r[0] !== 200 || asciiLower(type.split(";")[0].trim()) !== "text/event-stream") {
-        this.readyState = 2; fire(this, "error"); return;
+    _part(kind, v) {
+      if (this.readyState === 2 || this._failed) return;
+      if (kind === "response") {
+        if (!v) { this._reconnect(); return; }
+        const type = (v[2].find((p) => asciiLower(p[0]) === "content-type") || [, ""])[1];
+        if (v[0] !== 200 || asciiLower(type.split(";")[0].trim()) !== "text/event-stream") {
+          this._failed = true; this._end();
+          this.readyState = 2; fire(this, "error"); return;
+        }
+        this.readyState = 1; fire(this, "open");
+      } else if (kind === "data") {
+        this._parse(this._decoder.decode(v, { stream: true }), false);
+      } else {
+        this._parse(this._decoder.decode(), true);
+        if (this.readyState !== 2) this._reconnect();
       }
-      this.readyState = 1; fire(this, "open");
-      this._parse($host.decodeText(r[3], "utf-8"));
-      if (this.readyState !== 2) this._reconnect();
     }
+    _end() { if (this._stop) { const stop = this._stop; this._stop = null; stop(); } }
     _reconnect() {
+      this._end();
       this.readyState = 0; fire(this, "error");
       if (this.readyState !== 0) return;
       G.setTimeout(() => { if (this.readyState === 0) this._connect(); }, this._retry);
     }
-    _parse(text) {
-      const origin = new URL(this.url).origin;
-      let data = "", type = "";
-      for (const line of text.replace(/^\uFEFF/, "").split(/\r\n|\r|\n/)) {
+    _parse(text, end) {
+      // (TextDecoder takes the BOM off)
+      const buffer = this._line + text;
+      let start = 0;
+      for (;;) {
         if (this.readyState === 2) return;
-        if (line === "") {
-          if (data !== "") {
-            const event = new G.MessageEvent(type || "message", { data: data.endsWith("\n") ? data.slice(0, -1) : data, origin, lastEventId: this._lastId });
-            this.dispatchEvent(event);
-          }
-          data = ""; type = "";
-          continue;
-        }
-        if (line[0] === ":") continue;
-        const colon = line.indexOf(":");
-        const field = colon < 0 ? line : line.slice(0, colon);
-        let value = colon < 0 ? "" : line.slice(colon + 1);
-        if (value[0] === " ") value = value.slice(1);
-        if (field === "event") type = value;
-        else if (field === "data") data += value + "\n";
-        else if (field === "id") { if (!value.includes("\0")) this._lastId = value; }
-        else if (field === "retry") { if (/^[0-9]+$/.test(value)) this._retry = Number(value); }
+        let i = start;
+        while (i < buffer.length && buffer[i] !== "\n" && buffer[i] !== "\r") i++;
+        // (the last line: it ends in a later part; a CR may be followed by an LF there)
+        if (i >= buffer.length || (buffer[i] === "\r" && i + 1 >= buffer.length && !end)) break;
+        this._field(buffer.slice(start, i));
+        start = i + (buffer[i] === "\r" && buffer[i + 1] === "\n" ? 2 : 1);
       }
+      // (at the end, the event not ended is dropped)
+      this._line = end ? "" : buffer.slice(start);
     }
-    close() { this.readyState = 2; }
+    _field(line) {
+      if (line === "") {
+        if (this._data !== "") {
+          const data = this._data.endsWith("\n") ? this._data.slice(0, -1) : this._data;
+          const event = new G.MessageEvent(this._type || "message", { data, origin: new URL(this.url).origin, lastEventId: this._lastId });
+          this._data = ""; this._type = "";
+          this.dispatchEvent(event);
+        }
+        this._data = ""; this._type = "";
+        return;
+      }
+      if (line[0] === ":") return;
+      const colon = line.indexOf(":");
+      const field = colon < 0 ? line : line.slice(0, colon);
+      let value = colon < 0 ? "" : line.slice(colon + 1);
+      if (value[0] === " ") value = value.slice(1);
+      if (field === "event") this._type = value;
+      else if (field === "data") this._data += value + "\n";
+      else if (field === "id") { if (!value.includes("\0")) this._lastId = value; }
+      else if (field === "retry") { if (/^[0-9]+$/.test(value)) this._retry = Number(value); }
+    }
+    close() { this.readyState = 2; this._end(); }
   }
   for (const [k, v] of [["CONNECTING", 0], ["OPEN", 1], ["CLOSED", 2]]) { EventSource[k] = v; EventSource.prototype[k] = v; }
   handlers(EventSource, ["open", "message", "error"]);

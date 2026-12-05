@@ -55,20 +55,24 @@
       (cffi:foreign-funcall "setsockopt" :int fd :int #+darwin #xffff #-darwin 1
                                          :int option :pointer timeout :uint 16 :int))))
 
-(defun read-all-plain (fd)
+(defun read-all-plain (fd &optional receive)
+  "The octets of FD until the server closes it; RECEIVE: as for EXCHANGE."
   (let ((chunks '()) (total 0))
     (loop
       (wait-input fd)
       (let* ((buffer (make-octets 16384))
              (n (sys::%tcp-read fd buffer)))
         (when (zerop n) (return))
-        (push (if (= n (length buffer)) buffer (subseq buffer 0 n)) chunks)
-        (incf total n)))
-    (join-octet-chunks (nreverse chunks) total)))
+        (let ((chunk (if (= n (length buffer)) buffer (subseq buffer 0 n))))
+          (if receive
+              (unless (funcall receive chunk) (return))
+              (progn (push chunk chunks)
+                     (incf total n))))))
+    (and (not receive) (join-octet-chunks (nreverse chunks) total))))
 
-(defun read-all-tls (stream fd)
+(defun read-all-tls (stream fd &optional receive)
   "Read the TLS STREAM (on FD) until the server closes it: SSL_read, waiting
-for the socket first when OpenSSL has nothing left."
+for the socket first when OpenSSL has nothing left.  RECEIVE: as for EXCHANGE."
   (let ((ssl (cl+ssl::ssl-stream-handle stream)) (chunks '()) (total 0))
     (cffi:with-foreign-object (buf :uint8 16384)
       (loop
@@ -78,18 +82,22 @@ for the socket first when OpenSSL has nothing left."
           (if (plusp n)
               (let ((chunk (make-octets n)))
                 (dotimes (i n) (setf (aref chunk i) (cffi:mem-aref buf :uint8 i)))
-                (push chunk chunks)
-                (incf total n))
+                (if receive
+                    (unless (funcall receive chunk) (return))
+                    (progn (push chunk chunks)
+                           (incf total n))))
               (let ((e (cffi:foreign-funcall "SSL_get_error" :pointer ssl :int n :int)))
                 (case e
                   ((2 3))                                  ; WANT_READ, WANT_WRITE: again
                   ((5 6) (return))                         ; SYSCALL (no close_notify), ZERO_RETURN
                   (t (error "TLS error ~D" e))))))))
-    (join-octet-chunks (nreverse chunks) total)))
+    (and (not receive) (join-octet-chunks (nreverse chunks) total))))
 
-(defun exchange (host port tls request)
+(defun exchange (host port tls request &optional receive)
   "Connect to HOST:PORT (with TLS if TLS), send the octets REQUEST and
-return every octet the server sends until it closes the connection."
+return every octet the server sends until it closes the connection.
+RECEIVE: a function that gets instead each part as it arrives (octets),
+and returns NIL to close the connection; EXCHANGE then returns NIL."
   (handler-case
       (let ((fd (sys::%tcp-connect host port :timeout +io-timeout+)))
         (unwind-protect
@@ -106,14 +114,14 @@ return every octet the server sends until it closes the connection."
                                            :uint64 #x80 :uint64)
                      (write-sequence request stream)
                      (finish-output stream)
-                     (prog1 (read-all-tls stream fd)
+                     (prog1 (read-all-tls stream fd receive)
                        (handler-case (cffi:foreign-funcall "SSL_free"
                                                            :pointer (cl+ssl::ssl-stream-handle stream)
                                                            :void)
                          (error () nil))))
                    (progn
                      (sys::%tcp-write fd request)
-                     (read-all-plain fd))))
+                     (read-all-plain fd receive))))
           (handler-case (sys::%tcp-close fd) (error () nil))))
     (network-error (e) (error e))
     (error (e)

@@ -706,6 +706,7 @@ back loads it again (WPT history_back_1.html counts its load events)."
     (clairn/script:destroy-window (page-window page)))
   (setf (browser-cached browser) (remove page (browser-cached browser)))
   (let ((referrer (page-navigation-referrer page))
+        (posted (getf (page-data page) :navigation-request))
         (mark (list :forgotten)))
     (loop for entry across (browser-history browser)
           do (when (eq (fourth entry) page)
@@ -715,7 +716,12 @@ back loads it again (WPT history_back_1.html counts its load events)."
                      do (setf (cdr (last entry)) (list nil)))
                (setf (nth 7 entry) referrer
                      (nth 8 entry) mark
-                     (fourth entry) nil)))))
+                     (fourth entry) nil)
+               ;; (and the request of a form that posted it: ENTRY-REQUEST)
+               (when posted
+                 (loop while (< (length entry) 11)
+                       do (setf (cdr (last entry)) (list nil)))
+                 (setf (nth 10 entry) posted))))))
 
 (defun leave-page (browser page)
   "PAGE is no longer shown: it goes to the back/forward cache when it can,
@@ -853,6 +859,16 @@ of the page that navigates)."
                      (if (or (null referrer) (stringp referrer))
                          referrer
                          (clairn/url:url-string referrer))))
+             ;; the request of a form that posted the document (not when a
+             ;; redirect made it a GET): going back to its entry, or
+             ;; reloading it, sends it again (HTML: the POST resource of the
+             ;; document state)
+             (let ((method (getf request :method)))
+               (when (and method (string/= method "GET")
+                          (clairn/url:url-equal url (page-url page) :fragment nil))
+                 (setf (getf (page-data page) :navigation-request)
+                       (list (clairn/url:url-string (page-url page)) method
+                             (getf request :body) (getf request :content-type)))))
              (when (and (clairn/url:url-fragment url)
                         (null (clairn/url:url-fragment (page-url page))))
                (setf (clairn/url:url-fragment (page-url page)) (clairn/url:url-fragment url)))
@@ -1016,8 +1032,10 @@ of the page that navigates)."
                  ;; (its frames go to their entries)
                  (*frame-restore* (frame-restore-table
                                    browser index (lambda (e) (same-page-entry-p e entry)))))
-             (browser-load browser (first entry) (second entry)
-                           :referrer (entry-referrer entry) :history t))
+             (apply #'browser-load browser (first entry) (second entry)
+                    :referrer (entry-referrer entry) :history t
+                    ;; (HTML: the POST of a form is sent again)
+                    (entry-request entry)))
            (setf (browser-index browser) index
                  (fourth entry) (browser-page browser))
            (let ((nav (page-nav (browser-page browser)))
@@ -1042,6 +1060,18 @@ of the page that navigates)."
 was let go (FORGET-PAGE)."
   (or (page-navigation-referrer (fourth entry)) (nth 7 entry)))
 
+(defun entry-request (entry)
+  "The request to send again for the history ENTRY: :method, :body and
+:content-type of the form that posted its document (BROWSER-LOAD), when
+ENTRY is the entry of that URL; else NIL (a GET)."
+  (let ((posted (or (let ((page (fourth entry)))
+                      (and page (getf (page-data page) :navigation-request)))
+                    (nth 10 entry)))
+        (url (clairn/url:parse-url (first entry))))
+    (when (and posted url
+               (clairn/url:url-equal url (clairn/url:parse-url (first posted)) :fragment nil))
+      (list :method (second posted) :body (third posted) :content-type (fourth posted)))))
+
 (defun browser-navigate-soon (browser url-string &rest request)
   "Go to URL-STRING (BROWSER-NAVIGATE with REQUEST) when BROWSER next
 settles (BROWSER-SETTLE), as a navigation that a script asked for."
@@ -1061,7 +1091,11 @@ settles (BROWSER-SETTLE), as a navigation that a script asked for."
       (let ((url (browser-url browser)) (scroll (browser-scroll-y browser))
             (scroll-x (browser-scroll-x browser))
             (history (browser-history browser))
-            (index (browser-index browser)))
+            (index (browser-index browser))
+            ;; (the POST of a form is sent again, as Chrome after it asks)
+            (posted (and (<= 0 (browser-index browser) (1- (length (browser-history browser))))
+                         (entry-request (aref (browser-history browser)
+                                              (browser-index browser))))))
         (clear-resource-cache)
         ;; the old page is left: its scripts stop
         (when (page-window old)
@@ -1072,9 +1106,9 @@ settles (BROWSER-SETTLE), as a navigation that a script asked for."
                                (cons (max 1 (length history)) (max 0 index)))
                              (clairn/script:*navigation-load*
                                (list (browser-navigation browser) :reload)))
-                         (browser-load browser url scroll
-                                       :referrer (page-navigation-referrer old)
-                                       :reload t)))
+                         (apply #'browser-load browser url scroll
+                                :referrer (page-navigation-referrer old)
+                                :reload t posted)))
                (new (and loaded (browser-page browser))))
           ;; as Chrome: the entries of the old document are those of the
           ;; new one (going back to one of them is within the document)

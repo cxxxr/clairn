@@ -4597,3 +4597,137 @@ var v = window.open('https://b.test/c.html'); v.onload = () => L.push('c'); 'x'"
       (clairn/browser::browser-run-loop browser)
       (is-equal "q" (frame-js browser "f" "document.body.textContent"))
       (is-equal '("POST" "POST") (mapcar #'second (requests-for log "https://a.test/q.html"))))))
+
+#-(and clysm (not clysm-native))
+(deftest going-back-to-a-top-level-form-submission-posts-it-again
+  ;; HTML: the entry of the document that a form posted keeps its request;
+  ;; back or forward to it (not from the back/forward cache), and a reload,
+  ;; send the POST again with the same body
+  (with-fake-sites (log `(("https://a.test/p.html" "text/html"
+                           "<form method=post action=q.html><input name=n value=v></form>")
+                          ("https://a.test/q.html" "text/html" "<p>q")
+                          ("https://a.test/o.html" "text/html" "<p>o")))
+    (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600
+                                                :scripting t))
+          (clairn/browser/window::*page-cache-limit* 0))
+      (clairn/browser:browser-navigate browser "https://a.test/p.html")
+      (clairn/browser::browser-run-loop browser)
+      (browser-js browser "document.forms[0].submit(); 1")
+      (clairn/browser::browser-run-loop browser)
+      (is-equal "q" (browser-js browser "document.body.textContent"))
+      (clairn/browser:browser-navigate browser "https://a.test/o.html")
+      (clairn/browser::browser-run-loop browser)
+      (clairn/browser:browser-back browser)
+      (clairn/browser::browser-run-loop browser)
+      (is-equal "q" (browser-js browser "document.body.textContent"))
+      (clairn/browser:browser-reload browser)
+      (clairn/browser::browser-run-loop browser)
+      (is-equal "q" (browser-js browser "document.body.textContent"))
+      (let ((requests (requests-for log "https://a.test/q.html")))
+        (is-equal '("POST" "POST" "POST") (mapcar #'second requests)))
+      ;; (the entry before it is a GET)
+      (clairn/browser:browser-back browser)
+      (clairn/browser::browser-run-loop browser)
+      (is-equal '("GET" "GET") (mapcar #'second (requests-for log "https://a.test/p.html"))))))
+
+;;; ---- a server on this machine whose responses do not end (#+sbcl: its
+;;; sockets and threads)
+
+#+sbcl
+(defun start-test-server (handler)
+  "Listen on 127.0.0.1 (a free port); HANDLER gets the path, the octet
+stream and the socket of each request (in a thread of its own) and writes
+the response.
+The port and a function that stops listening."
+  (let ((socket (make-instance 'sb-bsd-sockets:inet-socket :type :stream :protocol :tcp)))
+    (setf (sb-bsd-sockets:sockopt-reuse-address socket) t)
+    (sb-bsd-sockets:socket-bind socket #(127 0 0 1) 0)
+    (sb-bsd-sockets:socket-listen socket 8)
+    (sb-thread:make-thread
+     (lambda ()
+       (loop
+         (let ((client (handler-case (sb-bsd-sockets:socket-accept socket) (error () (return)))))
+           (sb-thread:make-thread
+            (lambda ()
+              (let ((stream (sb-bsd-sockets:socket-make-stream
+                             client :input t :output t :element-type '(unsigned-byte 8)
+                                    :buffering :full)))
+                (handler-case
+                    (let ((head (make-array 0 :element-type '(unsigned-byte 8)
+                                              :adjustable t :fill-pointer 0)))
+                      ;; (the request line and the headers)
+                      (loop until (and (>= (length head) 4)
+                                       (equalp (subseq head (- (length head) 4)) #(13 10 13 10)))
+                            do (vector-push-extend (read-byte stream) head))
+                      (let* ((line (map 'string #'code-char
+                                        (subseq head 0 (position 13 head))))
+                             (start (1+ (position #\Space line)))
+                             (path (subseq line start (position #\Space line :start start))))
+                        (funcall handler path stream client)))
+                  (error () nil))
+                (handler-case (sb-bsd-sockets:socket-close client) (error () nil))))
+            :name "test server connection"))))
+     :name "test server")
+    (values (nth-value 1 (sb-bsd-sockets:socket-name socket))
+            (lambda () (handler-case (sb-bsd-sockets:socket-close socket) (error () nil))))))
+
+#+sbcl
+(defun write-text (stream text)
+  (write-sequence (clairn/util:string-to-utf8 text) stream)
+  (finish-output stream))
+
+#+sbcl
+(deftest event-source-gets-the-events-of-a-stream-that-does-not-end
+  ;; HTML server-sent events: each event is dispatched as its part of the
+  ;; body arrives (#323), also one split between parts of the body;
+  ;; close() ends the connection
+  (let ((state (list :open t)))
+    (multiple-value-bind (port stop)
+        (start-test-server
+         (lambda (path stream client)
+           (cond
+             ((string= path "/")
+              (write-text stream (format nil "HTTP/1.1 200 OK~C~%Content-Type: text/html~C~%~C~%~A"
+                                         #\Return #\Return #\Return
+                                         "<script>var log = []; var es = new EventSource('/events');
+es.onopen = () => log.push('open'); es.onmessage = e => log.push(e.data);
+es.onerror = () => log.push('error');</script>")))
+             (t
+              (write-text stream (format nil "HTTP/1.1 200 OK~C~%Content-Type: text/event-stream~C~%~C~%"
+                                         #\Return #\Return #\Return))
+              (write-text stream (format nil "data: one~%~%data: t"))
+              (sleep 0.2)
+              (write-text stream (format nil "wo~%~%"))
+              ;; (the client sends nothing more: the end of what it sends is
+              ;; the end of the connection)
+              (sb-thread:make-thread
+               (lambda ()
+                 (handler-case (sb-bsd-sockets:socket-receive client nil 1) (error () nil))
+                 (setf (getf state :open) nil)))
+              ;; (then only comments, until the client closes the connection)
+              (handler-case
+                  (loop repeat 100
+                        while (getf state :open)
+                        do (sleep 0.05)
+                           (write-text stream (format nil ":~%")))
+                (error () nil))))))
+      (unwind-protect
+           (with-fake-sites (log '())
+             ;; (the real network, to the server above)
+             (setf clairn/net:*http-transport* nil)
+             (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800
+                                                         :height 600 :scripting t)))
+               (clairn/browser:browser-navigate browser (format nil "http://127.0.0.1:~D/" port))
+               ;; (the response goes on: the events come before its end)
+               (loop repeat 40 until (equal (browser-js browser "log.join()") "open,one,two")
+                     do (clairn/browser:browser-wait browser 50) (sleep 0.05))
+               (is-equal "open,one,two" (browser-js browser "log.join()"))
+               (is (getf state :open))
+               (browser-js browser "es.close(); 1")
+               ;; (the connection ends with the part that arrives next)
+               (loop repeat 40 while (getf state :open)
+                     do (clairn/browser:browser-wait browser 50) (sleep 0.05))
+               (is (null (getf state :open)))
+               (is-equal "open,one,two" (browser-js browser "log.join()"))
+               (is (null (car log)))))
+        (funcall stop)))))

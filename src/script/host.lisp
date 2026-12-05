@@ -181,7 +181,10 @@ nothing, so that a window works without a browser."
   (prompt (lambda (message default) (declare (ignore message)) default))
   ;; (url-string &key method headers body cache) -> status, status-text, headers
   ;; (alist), body (octets), final URL string; or NIL when the network fails.
-  ;; Runs away from the main flow: it must not touch the page.
+  ;; Runs away from the main flow: it must not touch the page.  :receive (may
+  ;; be ignored): a function of the status, reason, headers, final URL and
+  ;; type, before the body, that returns NIL or a function that gets the body
+  ;; a part at a time (NIL at the end; it returns NIL to stop).
   (fetch (lambda (url &rest keys) (apply 'default-fetch url keys)))
   ;; (element callback): load the image that the img ELEMENT shows (its
   ;; src, srcset, <picture>), away from the main flow when it can; then
