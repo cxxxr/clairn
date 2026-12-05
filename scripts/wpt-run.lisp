@@ -259,6 +259,13 @@ substituted."
        :url string :headers (or response-headers '())
        :body (or octets (string-to-utf8 "unknown host"))))))
 
+(defun shared-resource-key-p (key)
+  "True when KEY (of the resource cache) is a URL under /resources/ of the
+checkout (testharness.js and the like)."
+  (let* ((scheme (search "://" key))
+         (slash (and scheme (position #\/ key :start (+ scheme 3)))))
+    (and slash (string-prefix-p "/resources/" (subseq key slash)))))
+
 (defun read-results (window)
   "The results that *REPORT-SCRIPT* left in WINDOW, or \"\"."
   (if (clairn/script/host::window-closed window)
@@ -305,10 +312,15 @@ and (status name message) for each subtest; or (:error message)."
                    :embedder (clairn/browser:make-headless-embedder)))
          (window nil))
     ;; (set, not bound: frames load in other threads)
-    ;; (testharnessreport.js differs with *NO-OUTPUT*: not from the cache of the session)
+    ;; (the cache of the session keeps the shared files of /resources/;
+    ;; not testharnessreport.js, which differs with *NO-OUTPUT*, nor the
+    ;; files of the tests: a .sub. file answers each request differently,
+    ;; as its {{headers[referer]}})
     (let ((cache clairn/browser/loader::*resource-cache*))
       (loop for key in (loop for k being the hash-keys of cache
-                             when (search "/resources/testharnessreport.js" k) collect k)
+                             unless (and (shared-resource-key-p k)
+                                         (not (search "/resources/testharnessreport.js" k)))
+                               collect k)
             do (remhash key cache)))
     (setf clairn/net:*http-transport* #'transport
           *no-output* (and (or *long* (search "/resources/testdriver.js" html)) t))

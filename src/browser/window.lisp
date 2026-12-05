@@ -306,7 +306,8 @@ position changed."
                             (if (eq (first (browser-pending browser)) :go)
                                 (setf (browser-pending browser)
                                       (append (browser-pending browser) (list delta)))
-                                (setf (browser-pending browser) (list :go delta)))
+                                (setf (browser-pending browser)
+                                      (list :go (traversal-target browser delta))))
                             (clairn/platform:schedule-tick 0))
               ;; navigation.traverseTo(): to the entry NAV of the page or
               ;; of a frame (false when there is none)
@@ -1293,6 +1294,21 @@ outside the frame.  NIL when it was not pressed in a frame."
                                  :scroll-y (frame-view-sy view))))
                        (and hit (eq (clairn/dom:node-document hit) document) hit)))
                 (clairn/dom:document-element document)))))))
+
+(defun traversal-target (browser delta)
+  "What BROWSER-GO-QUEUED does for history.go(DELTA) asked when no traversal
+is queued: as Chrome, the entry DELTA from the current one is the target,
+found now; a pushState or fragment that the scripts add before it is done
+does not move it (WPT the-history-interface/001), and one that the
+pushState removed is not gone to.  (A delta of 0, a reload, stays.)"
+  (let ((history (browser-history browser))
+        (index (+ (browser-index browser) delta)))
+    (if (and (/= delta 0) (<= 0 index (1- (length history))))
+        (let ((entry (aref history index)))
+          (lambda ()
+            (let ((i (position entry (browser-history browser))))
+              (and i (- i (browser-index browser))))))
+        delta)))
 
 (defun browser-go-queued (browser deltas)
   "history.go of each of DELTAS, in order.  HTML: a traversal that the

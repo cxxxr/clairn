@@ -313,6 +313,16 @@
     "var g = document.createElement('iframe'); g.name = '1-0-45;5;hello{}'; g.srcdoc = '<script>parent.got = window.name; window.name = \"\"</script>'; document.body.appendChild(g); 'x'" "x"
     "got + ',' + g.contentWindow.name.length" "1-0-45;5;hello{},0"))
 
+(deftest document-location-is-unforgeable
+  ;; HTML: Document's location is [LegacyUnforgeable]: an own accessor of
+  ;; each document, the same getter and setter for all; null out of a
+  ;; browsing context
+  (js-all "<!doctype html><body></body>"
+    "var d = Object.getOwnPropertyDescriptor(document, 'location'), e = Object.getOwnPropertyDescriptor(new Document(), 'location'); [d.get === e.get, d.set === e.set, d.configurable, 'location' in Document.prototype].join()"
+    "true,true,false,false"
+    "[document.location === location, document.implementation.createHTMLDocument('').location].join()"
+    "true,"))
+
 (deftest frames-are-there-before-they-load
   ;; as Chrome (WPT location-protocol-setter): an iframe inserted has its
   ;; window at once, which shows about:blank until its document comes
@@ -653,8 +663,8 @@ var c = make('about:blank', 'c'); c.contentWindow.location.href = \"javascript:'
   (let* ((document (clairn/dom:make-document :url (clairn/url:parse-url "https://example.com/a/")))
          (requests '())
          (host (clairn/script:make-host
-                :navigate (lambda (url &key replace method body content-type)
-                            (declare (ignore replace))
+                :navigate (lambda (url &key replace method body content-type referrer)
+                            (declare (ignore replace referrer))
                             (push (list url method
                                         (and content-type
                                              (subseq content-type 0 (position #\; content-type)))
@@ -692,8 +702,8 @@ var c = make('about:blank', 'c'); c.contentWindow.location.href = \"javascript:'
   (let* ((document (clairn/dom:make-document :url (clairn/url:parse-url "https://example.com/a/")))
          (requests '())
          (host (clairn/script:make-host
-                :navigate (lambda (url &key replace method body content-type)
-                            (declare (ignore replace))
+                :navigate (lambda (url &key replace method body content-type referrer)
+                            (declare (ignore replace referrer))
                             (push (list url method
                                         (and content-type
                                              (subseq content-type 0 (position #\; content-type)))
