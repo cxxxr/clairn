@@ -3273,7 +3273,10 @@
       // a message posted by the client INFO
       helpers.serviceWorkerMessageEvent = (data, ports, info, origin) => {
         const event = new ExtendableMessageEvent("message", { data, ports, origin, source: makeClient(info) });
-        extend(event).catch(noop);
+        // (a version waiting to activate waits for its waitUntil())
+        $host.serviceWorkerBusy(1);
+        const finished = () => $host.serviceWorkerBusy(-1);
+        extend(event).then(finished, finished);
       };
       // dispatch EVENT; the promise settles once the promises given to
       // waitUntil() have (rejected when one of them was).  The microtasks

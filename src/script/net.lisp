@@ -146,14 +146,24 @@ Request: \"no-cors\" ...), else DEFAULT."
          (body (value-octets body))
          (fetch (host-fetch (window-host window))))
     (flet ((request ()
-             (funcall fetch resolved :method method :headers headers :body body
-                                     :referrer (document-url (window-document window))
-                                     :destination :empty
-                                     :mode (keyword-option mode '(:cors :no-cors :same-origin)
-                                                           nil)
-                                     :credentials credentials :redirect redirect
-                                     :origin origin :force-preflight force-preflight
-                                     :referrer-policy referrer-policy :referer-from referer-from)))
+             (multiple-value-bind (status reason response-headers response-body final type)
+                 (funcall fetch resolved :method method :headers headers :body body
+                                         :referrer (document-url (window-document window))
+                                         :destination :empty
+                                         :mode (keyword-option mode '(:cors :no-cors :same-origin)
+                                                               nil)
+                                         :credentials credentials :redirect redirect
+                                         :origin origin :force-preflight force-preflight
+                                         :referrer-policy referrer-policy
+                                         :referer-from referer-from)
+               ;; (Fetch: the manual mode filters a redirect status even
+               ;; without a Location, also in the navigate mode, which the
+               ;; network does not see)
+               (values status reason response-headers response-body final
+                       (if (and (string= mode "navigate") (eq redirect :manual)
+                                (member status '(301 302 303 307 308)))
+                           "opaqueredirect"
+                           type)))))
       (cond
         (sync
          ;; (the fetch event of the service worker that controls the

@@ -3069,7 +3069,9 @@ get ports() { return this._ports; }
 def(\"ExtendableMessageEvent\", ExtendableMessageEvent);
 helpers.serviceWorkerMessageEvent = (data, ports, info, origin) => {
 const event = new ExtendableMessageEvent(\"message\", { data, ports, origin, source: makeClient(info) });
-extend(event).catch(noop);
+$host.serviceWorkerBusy(1);
+const finished = () => $host.serviceWorkerBusy(-1);
+extend(event).then(finished, finished);
 };
 const extend = (event, after) => new Promise((resolve, reject) => {
 let pending = 0, failed = false, dispatching = true;

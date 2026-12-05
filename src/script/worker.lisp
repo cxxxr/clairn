@@ -88,7 +88,8 @@
   (skip-waiting nil)         ; skipWaiting() was called
   (controlled '())           ; the windows it controls
   (fresh-until nil)          ; until when its script is fresh in the HTTP cache
-  (imports '()))             ; the scripts it imported: (url text . fresh-until)
+  (imports '())              ; the scripts it imported: (url text . fresh-until)
+  (busy 0))                  ; its message events not finished (their waitUntil())
 
 (defparameter *worker-hidden-globals*
   '("document" "location" "history" "localStorage" "sessionStorage" "customElements"
@@ -743,10 +744,13 @@ third argument, true) when it starts installing."
 
 (defun try-activate (reg)
   "The waiting version of REG becomes active when there is no active one,
-when it called skipWaiting(), or when the active one controls no window."
+when it called skipWaiting(), or when the active one controls no window
+(and the active one has finished its message events)."
   (let ((waiting (registration-waiting reg))
         (active (registration-active reg)))
     (when (and waiting (not (registration-removed reg))
+               ;; (the active version finishes its events first)
+               (not (and active (plusp (worker-busy active))))
                (or (null active) (worker-skip-waiting waiting)
                    (null (live-controlled active))))
       (let ((clients (and active (live-controlled active))))
@@ -933,6 +937,17 @@ DONE in WINDOW with the kind and the status of the failure (or null), and
 (defun this-service-worker ()
   (let ((worker (wdata :worker)))
     (and worker (service-worker-p worker) (not (worker-terminated worker)) worker)))
+
+(defnative "serviceWorkerBusy" ((delta :int))
+  ;; this service worker started (1) or finished (-1) an event that may
+  ;; keep it busy; a waiting version may activate once it is not
+  (let ((worker (this-service-worker)))
+    (when worker
+      (setf (worker-busy worker) (max 0 (+ (worker-busy worker) delta)))
+      (when (and (zerop (worker-busy worker)) (worker-registration worker)
+                 (eq (registration-active (worker-registration worker)) worker))
+        (try-activate (worker-registration worker)))))
+  :undefined)
 
 (defnative "serviceWorkerInstalled" (ok)
   (let ((worker (this-service-worker)))
