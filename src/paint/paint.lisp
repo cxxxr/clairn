@@ -93,7 +93,7 @@
            #:*painted-indeterminate-progress* #:*progress-phase* #:*reuse-paint* #:*svg-image*
            #:*svg-mask* #:*video-image* #:canvas-background #:display-list-extents #:extents-damage
            #:paint-box-image #:paint-document #:render-display-list #:resizer-corner
-           #:resizer-left-p #:resizer-p #:scroll-layer-box-p))
+           #:resizer-left-p #:resizer-p #:scroll-layer-box-p #:scrollbar-track))
 (in-package :clairn/paint/paint)
 
 (defvar *items* nil "The display list being made (an adjustable vector).")
@@ -2212,6 +2212,14 @@ the border box of its container.)"
     (when scaled (emit scaled))
     (when fixed (emit :unfixed))))
 
+(defun scrollbar-track (box view)
+  "The length of the track of the thumb of the scroll container BOX whose
+view is VIEW px tall: the view, without the corner of the resize handle
+under it (as Chrome's scroll bar ends at the scroll corner)."
+  (if (and (resizer-p box) (not (resizer-left-p box)))
+      (max 0d0 (- view 15))
+      view))
+
 (defun scrollbar-thumb (box x y scroll-y)
   "The rectangle x, y, width, height of the thumb at the right edge of the
 scroll container BOX (border box at X, Y) scrolled down by SCROLL-Y (from
@@ -2222,10 +2230,11 @@ content is not taller than it."
     (let ((view (- (box-height box) (box-border-top box) (box-border-bottom box))))
       (when (and (> content-height (+ view 1)) (> view 20)
                  (member (sref (box-style box) +overflow-y+) '(:auto :scroll)))
-        (let* ((thumb (max 16d0 (* view (/ view content-height))))
+        (let* ((track (scrollbar-track box view))
+               (thumb (max 16d0 (* track (/ view content-height))))
                (top (+ y (box-border-top box)
-                       (* (- view thumb) (/ (- scroll-y (box-min-scroll-y box))
-                                            (- content-height view))))))
+                       (* (max 0d0 (- track thumb)) (/ (- scroll-y (box-min-scroll-y box))
+                                                        (- content-height view))))))
           (values (- (+ x (box-width box)) (box-border-right box) 7) top 5d0 thumb))))))
 
 (defun resizer-p (box)

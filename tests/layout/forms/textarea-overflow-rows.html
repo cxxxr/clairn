@@ -1,0 +1,15 @@
+<!DOCTYPE html><meta charset=utf-8><body style='margin:0;font:16px sans-serif'>
+<!-- a textarea is rows lines tall, with the room of a scroll bar when the inline overflow is scroll; cols characters wide, with the room of a scroll bar unless the block overflow is hidden -->
+<textarea id=a style='overflow-x:scroll'>a</textarea><br>
+<textarea id=b style='overflow-y:scroll'>a</textarea><br>
+<textarea id=c style='overflow:scroll' rows=3 cols=10>a</textarea><br>
+<textarea id=d style='overflow:scroll;writing-mode:vertical-lr'>a</textarea>
+<textarea id=e style='overflow-x:scroll;writing-mode:vertical-lr'>a</textarea>
+<textarea id=f style='overflow-y:scroll;writing-mode:vertical-lr'>a</textarea><br>
+<textarea id=g style='overflow:scroll;box-sizing:border-box'>a</textarea><br>
+<textarea id=i style='overflow:hidden'>a</textarea><br>
+<textarea id=j style='overflow-x:scroll;line-height:30px' rows=1>a</textarea><br>
+<textarea id=k style='max-height:50px' rows=5>a</textarea><br>
+<textarea id=l style='box-sizing:border-box'>a</textarea><br>
+<textarea id=m rows=4 style='font-size:12px'>a</textarea>
+<div style='display:flex;height:100px'><textarea id=n>a</textarea></div>
