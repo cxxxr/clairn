@@ -2473,6 +2473,140 @@ or below the content the root element (as in Chrome)."
       (and (>= y (browser-view-top browser)) (browser-page browser)
            (clairn/dom:document-element (page-document (browser-page browser))))))
 
+;;; ---- the resize handle (CSS resize) and the shape of the pointer
+
+(defun resizer-at (browser node x y)
+  "The element of the page whose resize handle is at X, Y (in the view),
+NODE being what is there; else NIL.  As Chrome, the handle of the box that
+paints NODE (the nearest scroll container or positioned box around it)."
+  (let ((page (browser-page browser)))
+    (when (and page node (page-boxes page)
+               (eq (clairn/dom:node-document node) (page-document page)))
+      (let ((px (+ x (browser-scroll-x browser)))
+            (py (+ (- y (browser-view-top browser)) (browser-scroll-y browser))))
+        (do ((n (if (clairn/dom:element-p node) node (clairn/dom:node-parent node))
+                (clairn/dom:node-parent n)))
+            ((not (clairn/dom:element-p n)) nil)
+          (let* ((box (clairn/dom:element-box n))
+                 (style (and box (clairn/layout:box-style box))))
+            (when style
+              (when (and (clairn/paint:resizer-p box)
+                         (eq (svref style clairn/css:+visibility+) :visible))
+                (multiple-value-bind (left top size) (clairn/paint:resizer-corner box)
+                  (multiple-value-bind (bx by) (clairn/layout:box-absolute-position box)
+                    (when (and (<= (+ bx left) px) (< px (+ bx left size))
+                               (<= (+ by top) py) (< py (+ by top size)))
+                      (return n)))))
+              (unless (and (eq (svref style clairn/css:+overflow-x+) :visible)
+                           (eq (svref style clairn/css:+position+) :static))
+                (return nil)))))))))
+
+(defun start-resize (element x y)
+  "The resize of ELEMENT that a press at X, Y (in the view) on its handle
+begins: (element width height x y), with the size of its border box then."
+  (let ((box (clairn/dom:element-box element)))
+    (list element (clairn/layout:box-width box) (clairn/layout:box-height box) x y)))
+
+(defun used-resize (style)
+  "The resize of STYLE in physical axes: :both, :horizontal or :vertical
+\(block and inline as the writing mode turns them), or :none."
+  (let ((resize (svref style clairn/css:+resize+))
+        (vertical (clairn/css:vertical-writing-mode-p (svref style clairn/css:+writing-mode+))))
+    (case resize
+      (:block (if vertical :horizontal :vertical))
+      (:inline (if vertical :vertical :horizontal))
+      (t resize))))
+
+(defun drag-resize (browser press x y)
+  "The pointer moved to X, Y (in the view) while it holds the resize handle
+of an element: as Chrome, the element's style gets the width and the
+height that make its border box as much larger as the pointer moved (at
+least 15 px, the size of the handle).  True when something changed."
+  (destructuring-bind (element width height x0 y0) (getf press :resize)
+    (let ((box (clairn/dom:element-box element)))
+      (when (and box (clairn/paint:resizer-p box))
+        (let* ((style (clairn/layout:box-style box))
+               (axes (used-resize style))
+               (border-box (eq (svref style clairn/css:+box-sizing+) :border-box))
+               ;; (the handle on the left: the box grows as it moves left)
+               (new-width (max 15 (floor (+ width (if (clairn/paint:resizer-left-p box)
+                                                       (- x0 x)
+                                                       (- x x0))))))
+               (new-height (max 15 (floor (+ height (- y y0)))))
+               (style-width
+                 (and (member axes '(:both :horizontal))
+                      (/= new-width (clairn/layout:box-width box))
+                      (round (- new-width
+                                (if border-box
+                                    0
+                                    (+ (clairn/layout:box-border-left box)
+                                       (clairn/layout:box-padding-left box)
+                                       (clairn/layout:box-padding-right box)
+                                       (clairn/layout:box-border-right box)))))))
+               (style-height
+                 (and (member axes '(:both :vertical))
+                      (/= new-height (clairn/layout:box-height box))
+                      (round (- new-height
+                                (if border-box
+                                    0
+                                    (+ (clairn/layout:box-border-top box)
+                                       (clairn/layout:box-padding-top box)
+                                       (clairn/layout:box-padding-bottom box)
+                                       (clairn/layout:box-border-bottom box))))))))
+          (when (or style-width style-height)
+            (clairn/script:user-resize-element (getf press :window) element
+                                               style-width style-height)
+            (browser-settle browser)
+            t))))))
+
+(defun pointer-shape (browser x y)
+  "The shape of the pointer at X, Y (in the view), as Chrome's
+SelectCursor: on a scroll bar's thumb the arrow; on a resize handle the
+arrows of its directions; else the cursor property of what is there (auto:
+the I-beam on text or an editable element, else the arrow).  NIL keeps the
+shape it has (while a resize handle is held)."
+  (let ((press (browser-press browser)))
+    (cond
+      ((getf press :resize) nil)
+      ((< y (browser-view-top browser)) :default)
+      ((or (page-thumb-at browser x y) (container-thumb-at browser x y)) :default)
+      (t
+       (let* ((node (node-at browser x y))
+              (element (and node (if (clairn/dom:element-p node)
+                                     node
+                                     (clairn/dom:node-parent node))))
+              (resizer (and node (resizer-at browser node x y))))
+         (cond
+           (resizer
+            (let ((box (clairn/dom:element-box resizer)))
+              (case (used-resize (clairn/layout:box-style box))
+                (:vertical :ns-resize)
+                (:horizontal :ew-resize)
+                (t (if (clairn/paint:resizer-left-p box) :sw-resize :se-resize)))))
+           ((not (clairn/dom:element-p element)) :default)
+           (t
+            (let* ((style (clairn/dom:element-style element))
+                   (cursor (and style (svref style clairn/css:+cursor+))))
+              (case cursor
+                ((nil :auto)
+                 (if (or (and (not (clairn/dom:element-p node))
+                              (not (eq (svref style clairn/css:+user-select+) :none)))
+                         (editable-element-p element))
+                     :text
+                     :default))
+                (:vertical-text :text)
+                (t cursor))))))))))
+
+(defun editable-element-p (element)
+  "True when the user types into ELEMENT: a text control or an element in
+an editing host."
+  (or (clairn/script:text-control-p element)
+      (do ((n element (clairn/dom:node-parent n)))
+          ((not (clairn/dom:element-p n)) nil)
+        (let ((value (clairn/dom:get-attribute n "contenteditable")))
+          (when value
+            (return (not (equal (ascii-downcase value) "false"))))))))
+
 (defun browser-mouse-down (browser x y &optional (button 1) count ctrl shift alt meta)
   "(:mouse-down x y button count ctrl shift alt meta): a button is pressed.
 COUNT is the click count the platform gives (or run-browser-script); when
@@ -2512,9 +2646,20 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
            (setf (browser-select-frame browser) frame))
          ;; the keys go to the document pressed (as Chrome's focused frame)
          (clairn/script:user-focus-window window)
-         (when (and (clairn/script:user-mouse-down window node x (- y (browser-view-top browser))
-                                                   :button (dom-button button) :count count
-                                                   :ctrl ctrl :shift shift :alt alt :meta meta)
+         (when (and (let ((resizer (and (= button 1) (resizer-at browser node x y))))
+                      (cond ((not (clairn/script:user-mouse-down
+                                   window node x (- y (browser-view-top browser))
+                                   :button (dom-button button) :count count
+                                   :ctrl ctrl :shift shift :alt alt :meta meta
+                                   :resizer (and resizer t)))
+                             nil)
+                            (resizer
+                             ;; the resize handle: it follows the pointer
+                             ;; (BROWSER-DRAG), nothing is selected
+                             (setf (getf (browser-press browser) :resize)
+                                   (start-resize resizer x y))
+                             nil)
+                            (t t)))
                     (= button 1)
                     (or frame (eq window (browser-window browser))))
            ;; the default action of the press: a selection starts (in the
@@ -3145,6 +3290,7 @@ itself drags.  True when the window has to be drawn again."
       (:page
        (cond
          ((not (eq (getf press :page) (browser-page browser))) nil)
+         ((getf press :resize) (drag-resize browser press x y))
          ((getf press :dragging)
           ;; the selected text or the element is dragged (its picture
           ;; follows the pointer)
@@ -3370,6 +3516,9 @@ has the keys."
       (:mouse-move
        ;; (:mouse-move x y ctrl shift alt meta)
        (setf *pointer* (cons (second event) (third event)))
+       (let ((shape (pointer-shape browser (second event) (third event))))
+         (when shape
+           (clairn/platform:set-pointer-shape shape)))
        (let ((link (link-at browser (second event) (third event)))
              (dragged (browser-drag browser (second event) (third event))))
          (when (getf (browser-press browser) :select)

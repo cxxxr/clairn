@@ -92,7 +92,8 @@
   (:export #:*canvas-image* #:*frame-items* #:*image-at-scale* #:*image-for-url*
            #:*painted-indeterminate-progress* #:*progress-phase* #:*reuse-paint* #:*svg-image*
            #:*svg-mask* #:*video-image* #:canvas-background #:display-list-extents #:extents-damage
-           #:paint-box-image #:paint-document #:render-display-list #:scroll-layer-box-p))
+           #:paint-box-image #:paint-document #:render-display-list #:resizer-corner
+           #:resizer-left-p #:resizer-p #:scroll-layer-box-p))
 (in-package :clairn/paint/paint)
 
 (defvar *items* nil "The display list being made (an adjustable vector).")
@@ -2231,22 +2232,47 @@ content is not taller than it."
   "True when the user can resize BOX (its resize property, with an
 overflow that clips)."
   (let ((style (box-style box)))
-    (and (not (eq (sref style +resize+) :none))
+    (and style
+         (not (eq (sref style +resize+) :none))
          (not (eq (box-kind box) :viewport))
          (member (sref style +overflow-x+) '(:hidden :auto :scroll))
          (> (box-width box) 12) (> (box-height box) 12))))
 
+(defun resizer-left-p (box)
+  "True when the resize handle of BOX is in its bottom left corner (as
+Chrome: where the scroll bar of a right-to-left box is)."
+  (let ((style (box-style box)))
+    (and (eq (sref style +direction+) :rtl)
+         (eq (sref style +writing-mode+) :horizontal-tb))))
+
+(defun resizer-corner (box)
+  "The square in which the user grabs the resize handle of BOX (when
+RESIZER-P): its left and top relative to the border box, and its size.  As
+Chrome, 15 px in the bottom right corner of the padding box (bottom left
+when RESIZER-LEFT-P)."
+  (values (if (resizer-left-p box)
+              (box-border-left box)
+              (- (box-width box) (box-border-right box) 15))
+          (- (box-height box) (box-border-bottom box) 15)
+          15))
+
 (defun paint-resizer (box x y)
   "The handle in the bottom right corner of the padding box of BOX (border
 box at X, Y) with which the user resizes it: as Chrome draws it, two
-diagonal lines of gray pixels, 7 and 3 px long."
+diagonal lines of gray pixels, 7 and 3 px long (mirrored in the bottom
+left corner when RESIZER-LEFT-P)."
   (let ((right (- (+ x (box-width box)) (box-border-right box)))
+        (left (+ x (box-border-left box)))
         (bottom (- (+ y (box-height box)) (box-border-bottom box)))
+        (mirror (resizer-left-p box))
         (color (gray 102)))
-    (dotimes (k 7)
-      (emit :rect (- right 3 k) (+ (- bottom 9) k) 1d0 1d0 color))
-    (dotimes (k 3)
-      (emit :rect (- right 3 k) (+ (- bottom 5) k) 1d0 1d0 color))))
+    (flet ((dot (dx dy)
+             ;; (DX px left of the corner, or right of it when mirrored)
+             (emit :rect (if mirror (+ left dx -1) (- right dx)) dy 1d0 1d0 color)))
+      (dotimes (k 7)
+        (dot (+ 3 k) (+ (- bottom 9) k)))
+      (dotimes (k 3)
+        (dot (+ 3 k) (+ (- bottom 5) k))))))
 
 (defparameter *thumb-color* (make-color 120 120 120 0.5d0))
 (defparameter *thumb-radii* (list 2.5d0 2.5d0 2.5d0 2.5d0))

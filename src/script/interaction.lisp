@@ -32,7 +32,7 @@
                 #:set-control-checked #:set-control-value #:set-input-files #:set-option-selected
                 #:submit-form #:synthetic-click)
   (:import-from :clairn/script/style #:computed-longhand #:computed-style-vector #:entries-to-text
-                #:make-style-decl #:parse-entries)
+                #:make-style-decl #:parse-entries #:style-set-property)
   (:import-from :clairn/script/context #:context-link-click-fn #:current-url-string
                 #:element-target #:follow-hyperlink #:link-open-flags #:navigate-target
                 #:*navigation-source* #:*user-activation* #:navigate-to #:note-user-activation #:sandboxed-p #:target-self-p #:top-context)
@@ -77,6 +77,7 @@
            #:user-drag-over #:user-drag-start #:user-draggable-at #:user-drop #:user-drop-files
            #:user-drop-text #:user-element-drag-start #:user-focus-window #:user-key
            #:user-mouse-down #:user-mouse-up #:user-point-in-control-selection-p
+           #:user-resize-element
            #:user-point-in-selection-p #:user-type-text #:user-wheel #:window-frame-element
            #:word-end-after #:word-start-before)
   ;; Forward declarations: this file uses these first; their definitions are in
@@ -1217,12 +1218,14 @@ focused (in a modal dialog or on its backdrop, the dialog itself)."
                        (and modal (contains-p modal target) modal))))
       (focus-element-1 element :visible (and element (text-control-p element))))))
 
-(defun user-mouse-down (window node x y &key (button 0) (count 1) ctrl shift alt meta)
+(defun user-mouse-down (window node x y &key (button 0) (count 1) ctrl shift alt meta resizer)
   "The user pressed BUTTON (DOM numbering: 0 main, 1 middle, 2 secondary)
 at NODE (viewport coordinates X, Y): pointerdown and mousedown, the focus,
 and for the secondary button contextmenu (as Chrome on Linux: on the
 press).  True when the page let the press have its default action (the
-browser may then start a selection)."
+browser may then start a selection).  RESIZER: the main button is on the
+resize handle of an element; its default action is to resize it (as
+Chrome: the focus does not move)."
   (note-user-activation window)
   (with-window (window)
     (let ((target (event-target-element node))
@@ -1247,6 +1250,9 @@ browser may then start a selection)."
                         (popover-pointer-target document target))))
            (mouse "pointerdown" :buttons buttons)
            (let ((proceed (mouse "mousedown" :buttons buttons :detail count)))
+             (when (and proceed (= button 0) resizer)
+               (setf (wdata :range-drag window) nil)
+               (return-from user-mouse-down t))
              (when (and proceed (member button '(0 2)))
                (focus-on-press window target))
              (when (and proceed (= button 0))
@@ -1258,6 +1264,14 @@ browser may then start a selection)."
                (setf proceed (and (mouse "contextmenu" :buttons buttons :detail 0)
                                   proceed)))
              proceed)))))))
+
+(defun user-resize-element (window element width height)
+  "The user dragged the resize handle of ELEMENT: as Chrome, its inline
+style gets WIDTH and HEIGHT (integers, px; NIL leaves that one as it is)."
+  (with-window (window)
+    (let ((sd (make-style-decl :kind :inline :owner element)))
+      (when width (style-set-property sd "width" (format nil "~Dpx" width)))
+      (when height (style-set-property sd "height" (format nil "~Dpx" height))))))
 
 (defun user-wheel (window node x y dx dy &key ctrl shift alt meta)
   "The user turned the wheel by DX, DY (px; positive DY is down) with the
