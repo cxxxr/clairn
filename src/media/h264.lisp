@@ -1165,7 +1165,7 @@ of the picture) of COMP when its macroblock is in the slice, else -1."
       (setf (aref coef (+ o (aref *zigzag-4x4* k))) (aref levels k)))))
 
 (defun read-residual (dec kind cbp t8)
-  (let* ((cabac (dec-cabac-p dec))
+  (let ((cabac (dec-cabac-p dec))
          (intra (intra-kind-p kind))
          (mbx (dec-mbx dec)) (mby (dec-mby dec)) (m (dec-mb dec))
          (tc (dec-tc dec)) (levels (dec-levels dec)) (coef (dec-coef dec)))
@@ -1794,7 +1794,7 @@ position FROM (1 for the AC of blocks with a separate DC)."
 
 (defun luma-residual-4x4 (dec blk intra i16 qp)
   "Adds the residual of the luma 4x4 block BLK of the macroblock."
-  (let* ((coef (dec-coef dec)) (o (* 16 blk))
+  (let ((coef (dec-coef dec)) (o (* 16 blk))
          (pic (dec-cur dec)) (stride (* 16 (dec-mbw dec)))
          (px (+ (* 16 (dec-mbx dec)) (* 4 (aref *blk-x* blk))))
          (py (+ (* 16 (dec-mby dec)) (* 4 (aref *blk-y* blk))))
@@ -1815,7 +1815,7 @@ position FROM (1 for the AC of blocks with a separate DC)."
                    (+ (* 16 (dec-mby dec)) (* 8 (ash b8 -1))))))))
 
 (defun chroma-residual (dec intra)
-  (let* ((pps (sh-pps (dec-sh dec))) (pic (dec-cur dec))
+  (let ((pps (sh-pps (dec-sh dec))) (pic (dec-cur dec))
          (stride (* 8 (dec-mbw dec))) (qp (dec-qp dec)))
     (dotimes (comp 2)
       (let* ((qpc (chroma-qp qp (if (= comp 0) (pps-chroma-qp-offset pps) (pps-chroma-qp-offset2 pps))))
@@ -2296,7 +2296,7 @@ between the samples across the edge (8.7.2.3, 8.7.2.4)."
                                  (p (if (= dir 0) (1- q) (- q w4))))
                             (setf (aref bs k) (boundary-strength dec p q (= e 0)))))
                         (when (some #'plusp bs)
-                          (let* ((qpp (aref (dec-mb-qp dec) nm)) (qpq (aref (dec-mb-qp dec) m))
+                          (let ((qpp (aref (dec-mb-qp dec) nm)) (qpq (aref (dec-mb-qp dec) m))
                                  (step (if (= dir 0) 1 w)))
                             (flet ((edge (plane stride len qpav chroma x0 y0)
                                      (let* ((ia (clip3 0 51 (+ qpav (sh-alpha-offset sh))))
@@ -2521,7 +2521,7 @@ between the samples across the edge (8.7.2.3, 8.7.2.4)."
             (dec-cur dec) pic))))
 
 (defun finish-picture (dec)
-  (let* ((pic (dec-cur dec)) (sh (aref (dec-slices dec) 0)))
+  (let ((pic (dec-cur dec)) (sh (aref (dec-slices dec) 0)))
     (deblock-picture dec)
     (unless (zerop (sh-ref-idc sh)) (mark-references dec sh))
     (let ((mmco5 (pic-mmco5 pic)))
