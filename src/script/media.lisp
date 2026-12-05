@@ -1,7 +1,9 @@
 ;;;; <video> and <audio>: the natives under the media elements of the prelude
 ;;;; (HTMLMediaElement's state, events and clock are there).  The media data
 ;;;; are parsed here (clairn/media) and kept on the element, where layout
-;;;; finds the size of the video and paint the frame to show.
+;;;; finds the size of the video and paint the frame to show.  The sound is
+;;;; decoded here too and queued on an output of the platform, a little
+;;;; ahead of what it plays; the prelude's clock follows what it played.
 
 (defpackage :clairn/script/media
   (:use :cl :clairn/util)
@@ -15,7 +17,7 @@
   (:import-from :clairn/js #:callable-p #:js-number #:property)
   (:import-from :clairn/media)
   (:import-from :clairn/platform)
-  (:export #:element-video-image))
+  (:export #:element-video-image #:*play-sound*))
 (in-package :clairn/script/media)
 
 (defun media-changed (element kind)
@@ -84,6 +86,7 @@ element another resource to try."
         (remf (node-plist element) :video-size)
         (remf (node-plist element) :media-time)
         (remf (node-plist element) :video-frame)
+        (stop-sound element)
         (setf (getf (node-plist element) :show-poster) t)
         (when had-size (media-changed element :image))))
     :undefined))
@@ -138,6 +141,142 @@ MEDIA has no video."
         (if size
             (js-list (list (js-number (car size)) (js-number (cdr size))))
             :null)))))
+
+;;; ---- the sound
+
+(defvar *play-sound* t
+  "False: media play silently (their clock is the wall clock), as when
+there is no audio device.  The tests set it.")
+
+(defconstant +sound-ahead+ 0.5d0
+  "How far (seconds) the PCM queued on the output goes ahead of what it plays.")
+
+(defstruct (sound (:constructor %make-sound))
+  media decoder output
+  (rate 1 :type fixnum)
+  ;; the packet to decode next (an index of MEDIA-AUDIO-FRAMES)
+  (next 0 :type fixnum)
+  ;; the position (seconds) of the first sample queued, and the samples
+  ;; (of each channel) queued since
+  (start 0d0)
+  (written 0)
+  ;; the samples still to drop before the position the sound starts at
+  ;; (NIL: not known before the first samples come)
+  (skip nil))
+
+(defun sound-packet-before (media time)
+  "The index of the last audio packet of MEDIA that starts at or before TIME."
+  (let ((frames (clairn/media:media-audio-frames media)))
+    (loop with found = 0
+          for i from 0 below (length frames)
+          while (<= (clairn/media:frame-time (aref frames i)) time)
+          do (setf found i)
+          finally (return found))))
+
+(defun fill-sound (sound)
+  "Decode and queue packets until the output has +SOUND-AHEAD+ seconds to
+play, or the packets run out."
+  (let* ((media (sound-media sound))
+         (frames (clairn/media:media-audio-frames media))
+         (data (or (clairn/media:media-audio-data media) (clairn/media:media-data media)))
+         (output (sound-output sound))
+         (rate (sound-rate sound)))
+    (loop while (and (< (sound-next sound) (length frames))
+                     (< (clairn/platform:audio-output-queued output) (* rate +sound-ahead+)))
+          do (let* ((frame (aref frames (sound-next sound)))
+                    (start (clairn/media:frame-offset frame)))
+               (incf (sound-next sound))
+               (multiple-value-bind (pcm count)
+                   (clairn/media:audio-decode-packet (sound-decoder sound) data start
+                                                     (+ start (clairn/media:frame-size frame)))
+                 (when (plusp count)
+                   (unless (sound-skip sound)
+                     ;; the first samples: those of this packet's time
+                     (let ((skip (round (* (- (sound-start sound) (clairn/media:frame-time frame))
+                                           rate))))
+                       (setf (sound-skip sound) (max skip 0))
+                       (when (minusp skip)
+                         (setf (sound-start sound) (clairn/media:frame-time frame)))))
+                   (let ((drop (min count (sound-skip sound))))
+                     (decf (sound-skip sound) drop)
+                     (when (< drop count)
+                       (clairn/platform:audio-output-write
+                        output
+                        (if (zerop drop)
+                            pcm
+                            (map 'vector (lambda (v) (subseq v drop count)) pcm))
+                        (- count drop))
+                       (incf (sound-written sound) (- count drop))))))))))
+
+(defun stop-sound (element)
+  (let ((sound (getf (node-plist element) :sound)))
+    (when sound
+      (remf (node-plist element) :sound)
+      (clairn/platform:close-audio-output (sound-output sound)))))
+
+(defun start-sound (element time gain)
+  "Play the sound of ELEMENT's media from TIME (seconds) at GAIN; NIL when
+it cannot be played (no sound, a codec Clairn does not decode, no output)."
+  (stop-sound element)
+  (let ((media (getf (node-plist element) :media)))
+    (when (and *play-sound* media (clairn/media:media-audio-codec media)
+               (plusp (length (clairn/media:media-audio-frames media))))
+      (let ((decoder (handler-case
+                         (clairn/media:make-audio-decoder (clairn/media:media-audio-codec media)
+                                                          (clairn/media:media-audio-private media))
+                       (error () nil))))
+        (when decoder
+          (let ((output (clairn/platform:open-audio-output
+                         (clairn/media:audio-decoder-rate decoder)
+                         (clairn/media:audio-decoder-channels decoder))))
+            (when output
+              (clairn/platform:set-audio-output-gain output gain)
+              (let ((sound (%make-sound
+                            :media media :decoder decoder :output output
+                            :rate (clairn/media:audio-decoder-rate decoder)
+                            ;; (from the packet before: a packet decoded first
+                            ;; gives no samples, only the overlap of the next)
+                            :next (max 0 (1- (sound-packet-before media time)))
+                            :start time)))
+                (setf (getf (node-plist element) :sound) sound)
+                (if (handler-case (progn (fill-sound sound) t) (error () nil))
+                    t
+                    (progn (stop-sound element) nil))))))))))
+
+(defun sound-position (sound)
+  "The position (seconds) of what the output of SOUND plays now; NIL when
+it has played all."
+  (let ((queued (clairn/platform:audio-output-queued (sound-output sound))))
+    (unless (and (zerop queued)
+                 (>= (sound-next sound) (length (clairn/media:media-audio-frames (sound-media sound)))))
+      (+ (sound-start sound) (/ (- (sound-written sound) queued) (sound-rate sound) 1d0)))))
+
+(defnative "mediaAudioStart" (node (time :num) (gain :num))
+  ;; play the sound from TIME at GAIN: -> true, or false when there is none
+  (let ((element (unwrap-node node)))
+    (and element (start-sound element time gain))))
+
+(defnative "mediaAudioPump" (node)
+  ;; queue more of the sound: -> the position it plays at, or -1 when it
+  ;; has played all (or failed)
+  (let* ((element (unwrap-node node))
+         (sound (and element (getf (node-plist element) :sound)))
+         (position (and sound
+                        (handler-case (progn (fill-sound sound) (sound-position sound))
+                          (error () nil)))))
+    (js-number (or position -1))))
+
+(defnative "mediaAudioGain" (node (gain :num))
+  (let* ((element (unwrap-node node))
+         (sound (and element (getf (node-plist element) :sound))))
+    (when sound
+      (clairn/platform:set-audio-output-gain (sound-output sound) gain))
+    :undefined))
+
+(defnative "mediaAudioStop" (node)
+  (let ((element (unwrap-node node)))
+    (when element (stop-sound element))
+    :undefined))
 
 ;;; ---- the frame to paint
 
