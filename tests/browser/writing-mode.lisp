@@ -588,3 +588,39 @@ sideways-lr scroll container.")
       ;; a press elsewhere in the box does not resize it
       (drag 100 10 50 25)
       (is-equal "0,0,205,69" (browser-js browser "r(a)")))))
+
+#-(and clysm (not clysm-native))
+(deftest the-pointer-takes-the-shape-of-what-is-under-it
+  ;; as Chrome's SelectCursor: the arrows of a resize handle's directions
+  ;; (se-resize, ns-resize for resize: vertical, sw-resize right to left);
+  ;; else the cursor property; auto: the I-beam on text and in a text
+  ;; control, the arrow elsewhere
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><meta charset=utf-8><body style='margin:0;font:16px sans-serif'>
+<textarea id=a>abc</textarea><br><textarea id=v style='resize:vertical'>abc</textarea><br><textarea id=r dir=rtl>abc</textarea>
+<div style='cursor:pointer;width:100px'>link</div><div style='width:300px;height:20px'>text</div><div style='cursor:vertical-text;height:20px'></div>"))
+        (shapes '()))
+    (let ((real (fdefinition 'clairn/platform:set-pointer-shape)))
+      (unwind-protect
+           (progn
+             (setf (fdefinition 'clairn/platform:set-pointer-shape)
+                   (lambda (shape) (push shape shapes)))
+             (flet ((shape-at (x y)
+                      (setf shapes '())
+                      (clairn/browser:browser-event
+                       browser (list :mouse-move x (+ +view-top+ y)))
+                      (first shapes)))
+               ;; (the textareas are 155x44 at y 0, 49 and 98)
+               (is-equal :se-resize (shape-at 148 37))
+               (is-equal :text (shape-at 50 20))
+               (is-equal :ns-resize (shape-at 148 86))
+               (is-equal :sw-resize (shape-at 6 135))
+               (is-equal :pointer (shape-at 10 155))
+               (is-equal :text (shape-at 10 175))
+               (is-equal :default (shape-at 200 175))
+               (is-equal :text (shape-at 200 195))
+               ;; (holding the handle keeps the shape it has)
+               (clairn/browser:browser-event browser (list :mouse-down 148 (+ +view-top+ 37) 1))
+               (is-equal nil (shape-at 160 50))
+               (clairn/browser:browser-event browser (list :mouse-up 160 (+ +view-top+ 50) 1))))
+        (setf (fdefinition 'clairn/platform:set-pointer-shape) real)))))
