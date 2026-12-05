@@ -553,7 +553,8 @@ its origin, used when WORKER has none."
 (defun cache-fresh-until (headers)
   "Until when (a universal time) a response with HEADERS is fresh in the HTTP
 cache by its Cache-Control max-age, or NIL."
-  (let* ((control (cdr (assoc "cache-control" headers :test #'string-equal)))
+  (let* ((control (cdr (assoc "cache-control" headers
+                              :test (lambda (name key) (string= name (ascii-downcase key))))))
          (at (and control (search "max-age=" (ascii-downcase control))))
          (seconds (and at (parse-integer control :start (+ at 8) :junk-allowed t))))
     (and seconds (plusp seconds) (+ (get-universal-time) seconds))))
