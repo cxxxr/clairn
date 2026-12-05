@@ -1411,9 +1411,11 @@ as shows the caret, and no further than the end of the text.  Its scroll positio
 (defun control-line-rows (element raw from to)
   "The rows (the lines as drawn) that show the characters FROM to TO of
 RAW, one line of the text that the form control ELEMENT shows (without its
-line break), top first.  Each is a list (Y START END . PIECES): its top,
-the first and the last index of RAW on it, and its fragments, each a list
-(BOX FRAG FX MAP), FX the x it is drawn from (unscrolled page coordinates)."
+line break), the first first.  Each is a list (Y START END . PIECES): its
+start across the lines (the top of a horizontal row; see
+FRAG-LINE-EXTENT), the first and the last index of RAW on it, and its
+fragments, each a list (BOX FRAG FX MAP), FX where it is drawn from along
+the line (unscrolled page coordinates)."
   (let ((rows '()))
     (when (and (element-box element) (< from to))
       (do-boxes (box (element-box element))
@@ -1422,32 +1424,35 @@ the first and the last index of RAW on it, and its fragments, each a list
             (multiple-value-bind (ox oy) (text-box-origin box 0d0 0d0)
               (dolist (frag (box-fragments box))
                 (when (eq (frag-kind frag) :text)
-                  (let ((start (aref map (frag-start frag)))
-                        (end (aref map (frag-end frag)))
-                        (y (+ oy (frag-y frag)))
-                        (piece (list box frag (+ ox (frag-x frag)) map)))
-                    (when (and (< start to) (> end from))
-                      (let ((row (find-if (lambda (r) (< (abs (- (first r) y)) 0.5d0)) rows))
-                            (start (max start from))
-                            (end (min end to)))
-                        (if row
-                            (setf (second row) (min (second row) start)
-                                  (third row) (max (third row) end)
-                                  (cdddr row) (append (cdddr row) (list piece)))
-                            (push (list y start end piece) rows))))))))))))
+                  (multiple-value-bind (y cross-end fx)
+                      (multiple-value-call #'frag-line-extent box (frag-page-rect frag ox oy))
+                    (declare (ignore cross-end))
+                    (let ((start (aref map (frag-start frag)))
+                          (end (aref map (frag-end frag)))
+                          (piece (list box frag fx map)))
+                      (when (and (< start to) (> end from))
+                        (let ((row (find-if (lambda (r) (< (abs (- (first r) y)) 0.5d0)) rows))
+                              (start (max start from))
+                              (end (min end to)))
+                          (if row
+                              (setf (second row) (min (second row) start)
+                                    (third row) (max (third row) end)
+                                    (cdddr row) (append (cdddr row) (list piece)))
+                              (push (list y start end piece) rows)))))))))))))
     (sort rows #'< :key #'first)))
 
 (defun row-index-at (row x)
-  "The index on ROW (one of CONTROL-LINE-ROWS) nearest to X."
+  "The index on ROW (one of CONTROL-LINE-ROWS) nearest to X along it."
   (destructuring-bind (y start end . pieces) row
     (declare (ignore y))
     (let ((best nil) (best-dx 0d0))
       (dolist (piece pieces)
         (destructuring-bind (box frag fx map) piece
-          (declare (ignore box map))
-          (let ((dx (cond ((< x fx) (- fx x))
-                          ((> x (+ fx (frag-width frag))) (- x (+ fx (frag-width frag))))
-                          (t 0d0))))
+          (declare (ignore map))
+          (let* ((size (frag-inline-size box frag))
+                 (dx (cond ((< x fx) (- fx x))
+                           ((> x (+ fx size)) (- x (+ fx size)))
+                           (t 0d0))))
             (when (or (null best) (< dx best-dx))
               (setf best piece best-dx dx)))))
       (destructuring-bind (box frag fx map) best
@@ -1473,12 +1478,12 @@ wraps there).  NIL when the control shows no text."
                  (let* ((row (nth k rows))
                         (to (row-index-at row x)))
                    (values to x (and (< k (1- (length rows))) (= to (third row)))))))
-        (let* ((x (or goal-x (first caret)))
+        (let* ((x (or goal-x (nth-value 1 (control-caret-axes element caret))))
                (start (line-start index))
                (end (line-end index))
                (rows (control-line-rows element raw start end))
                ;; the row of the caret
-               (k (nearest-row rows (second caret))))
+               (k (nearest-row rows (control-caret-axes element caret))))
           (ecase direction
             (:up
              (cond ((and k (plusp k)) (at-row rows (1- k) x))
@@ -1511,10 +1516,21 @@ there).  NIL when the control shows no text."
              (start (if newline (1+ newline) 0))
              (end (or (position #\Newline raw :start index) n))
              (rows (control-line-rows element raw start end))
-             (k (nearest-row rows (second caret))))
+             (k (nearest-row rows (control-caret-axes element caret))))
         (cond ((null k) (values (if (eq direction :home) start end) nil))
               ((eq direction :home) (values (second (nth k rows)) nil))
               (t (values (third (nth k rows)) (< k (1- (length rows))))))))))
+
+(defun control-caret-axes (element caret)
+  "The caret CARET (x y w h, see CONTROL-CARET-RECT) of the form control
+ELEMENT on the axes of its lines (see FRAG-LINE-EXTENT): its start across
+the lines and its place along them."
+  (destructuring-bind (x y w h) caret
+    (declare (ignore h))
+    (let ((style (box-style (element-box element))))
+      (cond ((not (vertical-style-p style)) (values y x))
+            ((vertical-rl-style-p style) (values (- (+ x w)) y))
+            (t (values x y))))))
 
 (defun nearest-row (rows y)
   "The position in ROWS (lists whose first is their top) of the one whose

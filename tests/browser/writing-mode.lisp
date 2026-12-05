@@ -402,3 +402,23 @@ in the tests below).")
       (is-equal "5" (browser-js browser "u.selectionStart"))
       (click 125 50)
       (is-equal "11" (browser-js browser "u.selectionStart")))))
+
+#-(and clysm (not clysm-native))
+(deftest arrow-keys-in-vertical-text-fields
+  ;; as Chrome (the values of Chrome): in a vertical text field Up and
+  ;; Down go along the column and Left and Right to the column before or
+  ;; after (vertical-rl: Left to the next one), Home and End to the ends of
+  ;; the column (a textarea of 4 characters a column)
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><meta charset=utf-8><body style='margin:8px'>
+<style>input, textarea { font: 16px monospace }</style>
+<input id=i style='writing-mode:vertical-rl' value=abcdefgh><textarea id=t style='writing-mode:vertical-rl;height:60px'>abcdefghijkl&#10;mnop</textarea><textarea id=u style='writing-mode:vertical-lr'>abcdef&#10;ghij</textarea>")))
+    (flet ((keys (id from &rest keys)
+             (browser-js browser (format nil "~A.focus(); ~:*~A.setSelectionRange(~D, ~:*~D)" id from))
+             (format nil "~{~A~^ ~}"
+                     (loop for key in keys
+                           collect (progn (press-key browser key)
+                                          (browser-js browser (format nil "~A.selectionStart" id)))))))
+      (is-equal "4 3 2 8 0" (keys "i" 3 :down :up :up :left :right))
+      (is-equal "9 15 9 10 12 7" (keys "t" 2 :left :left :right :down :end :home))
+      (is-equal "9 2 3" (keys "u" 2 :right :left :down)))))

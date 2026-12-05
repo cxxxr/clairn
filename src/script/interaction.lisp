@@ -83,7 +83,7 @@
   ;; navigation.lisp, editing.lisp, composition.lisp (which import them from here).
   (:export #:block-element-p #:delete-edit-selection #:edit-host-input #:edit-selection
            #:editing-host-p #:editing-key #:editing-type #:find-editing-host #:finish-composition
-           #:focus-editing-host #:insert-text-at-caret #:leaf-after #:leaf-before
+           #:focus-editing-host #:insert-text-at-caret #:leaf-after #:leaf-before #:logical-arrow
            #:navigation-traverse #:navigation-traverse-commit #:placeholder-br-p
            #:set-edit-selection #:user-cancel-composition #:user-commit-composition
            #:window-composition))
@@ -2454,7 +2454,7 @@ True when the page took the key (the window should not use it)."
                              (move-radio target (member key '(:left :up))))
                         (setf handled t))
                        ((and target (text-control-p target))
-                        (move-text-caret target key :shift shift :ctrl ctrl)
+                        (move-text-caret target (logical-arrow target key) :shift shift :ctrl ctrl)
                         (setf handled t))))
                 (:space
                  (cond ((and target (text-control-p target))
