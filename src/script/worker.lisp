@@ -1428,8 +1428,20 @@ controls, or ALL of them."
         (let ((url (current-url window)))
           (when (and url (not (stringp url))
                      (eq (matching-registration (clairn/url:url-string url)) reg))
-            (set-window-controller window worker t))))
+            (set-window-controller window worker t)
+            (claim-dedicated-workers window worker))))
       t)))
+
+(defun claim-dedicated-workers (window worker)
+  "The dedicated workers of WINDOW (and theirs, also those of blob: URLs),
+which it just claimed, are clients that the service WORKER controls now:
+as Chrome, their fetches go to it."
+  (dolist (w (wdata :workers window))
+    (let ((global (and (not (worker-shared w)) (not (service-worker-p w))
+                       (not (worker-terminated w)) (worker-window w))))
+      (when (and global (not (window-closed global)))
+        (setf (wdata :controller global) worker)
+        (claim-dedicated-workers global worker)))))
 
 ;;; WindowClient.navigate(), focus() and clients.openWindow().  focus()
 ;;; and openWindow() need the service worker to be allowed to interact
