@@ -30,7 +30,7 @@
   ;; The variables that the methods DEFINTERFACE makes bind (%THIS, %ARGS)
   ;; and the marker of the rest of the arguments in its parameter lists.
   (:export #:%args #:%this #:&args #:check-brand)
-  (:export #:*accessing-window* #:*calling-window* #:*element-interface-function* #:*entry-window*
+  (:export #:*accessing-window* #:*agent-windows* #:*calling-window* #:*element-interface-function* #:*entry-window*
            #:*iface-types* #:*ifaces* #:*method-window* #:*reported-exceptions* #:*script-entries*
            #:add-member #:arg #:arm-watchdog #:call-helper #:call-reporting #:console-output
            #:definterface #:describe-exception #:dict-bool #:dict-get #:dom-throw #:iface
@@ -625,6 +625,12 @@ be called inside (see JS-ENTRY)."
 
 (defvar *draining-frames* nil)
 
+(defvar *agent-windows* (lambda (window) (declare (ignore window)) '())
+  "A function: WINDOW -> windows of other pages whose scripts share its event
+loop (its opener's: clairn/script/context sets it).  HTML: the windows of
+an agent share one microtask queue; a promise of the opener that a task of
+WINDOW resolves runs its reactions at that task's checkpoint.")
+
 (defun queue-window (window)
   "The window whose realm holds the microtask queue of WINDOW: the top
 window of its page (see MAKE-WINDOW)."
@@ -653,7 +659,8 @@ removed frame) queued meanwhile."
     (let ((*draining-frames* t))
       (loop repeat 1000
             for found = nil
-            do (dolist (w (page-windows window))
+            do (dolist (w (append (page-windows window)
+                                  (mapcan #'page-windows (funcall *agent-windows* window))))
                  (when (and (not (window-closed w))
                             (clairn/js/types::realm-microtasks-head (window-realm w))
                             (not (wdata :in-checkpoint w)))

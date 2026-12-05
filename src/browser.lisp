@@ -23,7 +23,8 @@
                 #:browser-cancel-press #:browser-closed-p #:browser-discard #:browser-dragging-p
                 #:browser-draw #:browser-draw-page #:browser-error #:browser-event
                 #:browser-forward #:browser-height #:browser-hover #:browser-live-animations
-                #:browser-name #:browser-navigate #:browser-navigate-soon #:browser-page
+                #:browser-name #:browser-navigate #:browser-navigate-opened #:browser-navigate-soon
+                #:browser-page
                 #:browser-page-event #:browser-pending-p #:browser-record-frames #:browser-reload
                 #:browser-resize #:browser-run-loop #:browser-run-ready #:browser-script-command
                 #:browser-script-context #:browser-scripting #:browser-scroll-x #:browser-scroll-y
@@ -46,7 +47,8 @@
            #:browser-cancel-press #:browser-closed-p #:browser-discard #:browser-document
            #:browser-dragging-p #:browser-draw #:browser-draw-page #:browser-embedder
            #:browser-error #:browser-event #:browser-forward #:browser-height #:browser-hover
-           #:browser-live-animations #:browser-name #:browser-navigate #:browser-navigate-soon
+           #:browser-live-animations #:browser-name #:browser-navigate #:browser-navigate-opened
+           #:browser-navigate-soon
            #:browser-page #:browser-page-event #:browser-pending-p #:browser-record-frames
            #:browser-reload #:browser-resize #:browser-run-loop #:browser-run-ready
            #:browser-script-command #:browser-script-context #:browser-scripting #:browser-scroll-x

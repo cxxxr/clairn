@@ -11,7 +11,7 @@
   (:import-from :clairn/browser
                 #:make-browser #:make-embedder #:browser-width #:browser-height
                 #:browser-scripting #:browser-live-animations #:browser-navigate
-                #:browser-navigate-soon #:browser-url #:browser-script-context #:browser-discard
+                #:browser-navigate-opened #:browser-url #:browser-script-context #:browser-discard
                 #:browser-name #:browser-closed-p #:browser-back #:browser-forward)
   (:import-from :clairn-app/zoom #:url-zoom #:zoom-key-command)
   (:import-from :clairn-app/downloads #:save-to-downloads)
@@ -148,12 +148,7 @@ script that opened it may use at once), then goes to URL."
                           append (list k v))))
     (setf (clairn/script:context-name context) name
           (clairn/script:context-opener context) opener)
-    (cond ((not (browser-scripting browser))
-           (apply #'browser-navigate browser url :referrer referrer request))
-          (t
-           (browser-navigate browser "about:blank")
-           (unless (string= url "about:blank")
-             (apply #'browser-navigate-soon browser url :replace t :referrer referrer request))))
+    (apply #'browser-navigate-opened browser url :referrer referrer request)
     new))
 
 (defun close-tab (tab)

@@ -81,8 +81,8 @@
   (:export #:custom-element-registry #:decode-script #:fetch-through-service-worker
            #:make-client-id
            #:focus-fragment-target #:load-document-with-scripts #:load-module #:navigation-commit
-           #:navigation-fire #:navigation-init #:navigation-pending-state #:navigation-reload
-           #:navigation-request-init #:navigation-traverse-away #:navigation-url-update
+           #:navigation-fire #:navigation-init #:navigation-not-initial #:navigation-pending-state
+           #:navigation-reload #:navigation-request-init #:navigation-traverse-away #:navigation-url-update
            #:notify-popstate #:resolve-module-specifier #:run-javascript-url
            #:reset-initial-controller #:service-worker-client-gone #:service-worker-for-navigation
            #:service-workers-registered-p #:set-initial-controller
@@ -431,6 +431,13 @@ link or form that navigates: *NAVIGATION-SOURCE*."
 (if replace :replace :push)
                         resolved event-keys)
                  :continue)
+         (when (and (string= (clairn/url:url-scheme url) "file")
+                    (eql 0 (search "http" (window-origin source))))
+           ;; as Chrome: a document of the web does not load a file (not
+           ;; allowed to load a local resource); the navigation is dropped
+           ;; and that of the Navigation API aborted
+           (queue-task (lambda () (when (wdata :nav-history window) (call-helper "navStop"))))
+           (return-from navigate-to nil))
          (fire-beforeunload window)
          (navigation-pending-state window)
          ;; (HTML: the referrer is the URL of the document that navigates,
@@ -1686,6 +1693,10 @@ after the script whatever it gives."
              (let ((document (window-document window)))
                (with-window (window)
                  (document-open document)
+                 ;; (HTML: the document that the string makes is not the
+                 ;; initial about:blank; as Chrome, its entry is not either)
+                 (remf (node-plist document) :initial-about-blank)
+                 (navigation-not-initial window)
                  (when (window-parser window)
                    (document-write document (list (lisp-string result)) nil)
                    (document-close document)))))
@@ -1727,6 +1738,18 @@ FINAL has none (a reload of page.html#foo stays at #foo)."
           ((and fragment (not (find #\# final))) (concat final "#" fragment))
           (t final))))
 
+(defun show-frame-about-blank (element parent url initial)
+  "The iframe ELEMENT of the window PARENT shows a new about:blank document
+(at URL, or about:blank when NIL; INITIAL: its initial about:blank)."
+  (let ((document (build-html-document nil)))
+    (setf (document-url document) (if url (clairn/url:copy-url url) (clairn/url:parse-url "about:blank"))
+          (getf (node-plist document) :fallback-base) (document-base (window-document parent))
+          (getf (node-plist document) :creator-origin) (window-origin parent)
+          (getf (node-plist document) :creator-key) (window-origin-key parent)
+          (getf (node-plist document) :creator-document) (origin-domain-document parent))
+    (when initial (setf (getf (node-plist document) :initial-about-blank) t))
+    (setf (window-ready-state (make-frame-window element document)) "complete")))
+
 (defun load-frame-url (element url-string &optional initial history request)
   "Navigate the iframe ELEMENT of the current window to URL-STRING.
 INITIAL: the iframe was just inserted; then about:blank fires the load
@@ -1748,19 +1771,23 @@ a plist, :method, :body and :content-type of a form submission, :reload
                 ((eq history :push) :push)
                 (t :replace)))
     (cond
+      ((and (getf request :reload) url
+            (string= (clairn/url:url-scheme url) "about")
+            (string= (clairn/url:url-path-string url) "blank"))
+       ;; (a reload of about:blank: as Chrome, the document goes on until
+       ;; a task, not at once; WPT reload-initial-about-blank)
+       (queue-task
+        (lambda ()
+          (when (and (not (window-closed parent))
+                     (= generation (getf (node-plist element) :frame-generation 0)))
+            (show-frame-about-blank element parent url nil)
+            (fire-frame-load element)))))
       ((or (null url) (string= url-string "")
            ;; (HTML: matches about:blank, also with a query or a fragment,
            ;; which the document keeps: about:blank?foo)
            (and (string= (clairn/url:url-scheme url) "about")
                 (string= (clairn/url:url-path-string url) "blank")))
-       (let ((document (build-html-document nil)))
-         (setf (document-url document) (if url (clairn/url:copy-url url) (clairn/url:parse-url "about:blank"))
-               (getf (node-plist document) :fallback-base) (document-base (window-document parent))
-               (getf (node-plist document) :creator-origin) (window-origin parent)
-               (getf (node-plist document) :creator-key) (window-origin-key parent)
-               (getf (node-plist document) :creator-document) (origin-domain-document parent))
-         (when initial (setf (getf (node-plist document) :initial-about-blank) t))
-         (setf (window-ready-state (make-frame-window element document)) "complete"))
+       (show-frame-about-blank element parent url initial)
        (if initial
            (fire-frame-load element)
            (queue-task (lambda () (fire-frame-load element)))))

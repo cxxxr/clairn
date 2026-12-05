@@ -26,8 +26,8 @@
                 #:navigation-origin-changed #:window-origin #:window-origin-key)
   (:import-from :clairn/script/origin #:current-url)
   (:import-from :clairn/script/window #:*navigation-api-state* #:defnative #:navigation-commit
-                #:navigation-fire #:navigation-init #:navigation-pending-state #:navigation-reload
-                #:fire-beforeunload #:scroll-position
+                #:navigation-fire #:navigation-init #:navigation-not-initial
+                #:navigation-pending-state #:navigation-reload #:fire-beforeunload #:scroll-position
                 #:navigation-traverse-away #:navigation-url-update #:scroll-to-fragment #:window-unloading-p
                 #:set-current-url #:url-rewritable-p #:window-nav-entry)
   (:import-from :clairn/script/interaction #:navigation-focus-reset #:navigation-traverse
@@ -267,6 +267,12 @@ makes: that navigation.navigate() or reload() gave, or none."
   (let ((history (wdata :nav-history window)))
     (when history
       (setf (nav-history-pending-state history) (navigation-api-state :undefined)))))
+
+(defun navigation-not-initial (window)
+  "The document of WINDOW, which was the initial about:blank, is no longer
+\(a javascript: URL gave it its content): its entry is not initial."
+  (let ((entry (window-nav-entry window)))
+    (when entry (setf (nav-entry-initial entry) nil))))
 
 (defun navigation-commit (window kind &optional push keep-state)
   "A same-document navigation KIND of WINDOW commits: its entries change
