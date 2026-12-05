@@ -24,8 +24,8 @@ function listen(w) { w.onmessage = e => log.push(typeof e.data === 'string' ? e.
 
 (deftest worker-global-scope
   (js-all *worker-page*
-    "var w = listen(mk(\"onmessage = e => postMessage({echo: e.data.n * 2, self: self === globalThis, win: typeof window, doc: typeof document, imp: typeof importScripts, scope: self instanceof WorkerGlobalScope, ded: self instanceof DedicatedWorkerGlobalScope, tag: Object.prototype.toString.call(self), et: self instanceof EventTarget, loc: location.protocol + (location instanceof WorkerLocation), nav: typeof navigator.userAgent, name: self.name, kinds: [typeof setTimeout, typeof fetch, typeof TextEncoder, typeof URL, typeof console.log, typeof structuredClone, typeof addEventListener, typeof close, typeof Worker].join()})\", {name: 'nm'})); w.postMessage({n: 21}); log.length" "0"
-    "log.join()" "{\"echo\":42,\"self\":true,\"win\":\"undefined\",\"doc\":\"undefined\",\"imp\":\"function\",\"scope\":true,\"ded\":true,\"tag\":\"[object DedicatedWorkerGlobalScope]\",\"et\":true,\"loc\":\"blob:true\",\"nav\":\"string\",\"name\":\"nm\",\"kinds\":\"function,function,function,function,function,function,function,function,function\"}"
+    "var w = listen(mk(\"onmessage = e => postMessage({echo: e.data.n * 2, self: self === globalThis, win: typeof window, doc: typeof document, imp: typeof importScripts, scope: self instanceof WorkerGlobalScope, ded: self instanceof DedicatedWorkerGlobalScope, tag: Object.prototype.toString.call(self), et: self instanceof EventTarget, loc: location.protocol + (location instanceof WorkerLocation), nav: typeof navigator.userAgent, name: self.name, kinds: [typeof setTimeout, typeof fetch, typeof TextEncoder, typeof URL, typeof console.log, typeof structuredClone, typeof addEventListener, typeof close, typeof Worker].join(), own: [self.hasOwnProperty('fetch'), self.hasOwnProperty('postMessage'), WorkerGlobalScope.prototype.hasOwnProperty('setTimeout')].join()})\", {name: 'nm'})); w.postMessage({n: 21}); log.length" "0"
+    "log.join()" "{\"echo\":42,\"self\":true,\"win\":\"undefined\",\"doc\":\"undefined\",\"imp\":\"function\",\"scope\":true,\"ded\":true,\"tag\":\"[object DedicatedWorkerGlobalScope]\",\"et\":true,\"loc\":\"blob:true\",\"nav\":\"string\",\"name\":\"nm\",\"kinds\":\"function,function,function,function,function,function,function,function,function\",\"own\":\"false,true,true\"}"
     "typeof window + typeof document + (globalThis === window)" "objectobjecttrue"))
 
 (deftest worker-messages
@@ -631,3 +631,28 @@ c.register('w/plain.js', {scope: './w/x%2Fy'}).then(...put('slash'));
 c.register('w/plain.js', {scope: 'ftp://example.com/a/w/'}).then(...put('ftp')); 'x'"))
         (is-equal "ftp TypeError,other SecurityError,plain SecurityError,slash TypeError,sw https://example.com/a/"
                   (run "log.sort().join()"))))))
+
+(deftest service-worker-posts-to-itself-while-its-script-runs
+  ;; as Chrome: a message that the service worker posts to itself while its
+  ;; script runs the first time (before it is a version of the registration)
+  ;; comes once the script has run, with the service worker as its source.
+  ;; The members of WorkerGlobalScope and WindowOrWorkerGlobalScope are on
+  ;; WorkerGlobalScope.prototype, not on the global
+  (setf *sw-files*
+        '(("/a/sw.js" "text/javascript"
+           "var got = [];
+addEventListener('message', e => {
+  if (e.data === 'self') got.push('self ' + (e.source === serviceWorker));
+  else e.ports[0].postMessage(got.join());
+});
+serviceWorker.postMessage('self');
+const proto = Object.getPrototypeOf(Object.getPrototypeOf(self));
+got.push(['fetch', 'setTimeout', 'self', 'location', 'importScripts', 'atob']
+  .map(n => self.hasOwnProperty(n) + ' ' + proto.hasOwnProperty(n)).join(' '));
+got.push(proto === WorkerGlobalScope.prototype, self.hasOwnProperty('skipWaiting'), typeof setTimeout);")))
+  (with-service-workers ()
+    (let ((page (files-window)))
+      (flet ((run (source) (js page source)))
+        (is-equal "x" (run "var log = []; navigator.serviceWorker.register('sw.js').then(r => { var w = r.installing || r.waiting || r.active; var mc = new MessageChannel(); mc.port1.onmessage = e => log.push(e.data); w.postMessage('ask', [mc.port2]); }); 'x'"))
+        (is-equal "false true false true false true false true false true false true,true,true,function,self true"
+                  (run "log.join()"))))))
