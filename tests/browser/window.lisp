@@ -2801,6 +2801,24 @@ String(n)"))))
     (is-equal "first" (browser-js browser "document.body.textContent"))))
 
 #-(and clysm (not clysm-native))
+(deftest a-removed-frame-leaves-its-entries-to-no-frame
+  ;; HTML (destroy a child navigable): the entries of a frame that was
+  ;; removed do not take the frame put in its place anywhere; back from
+  ;; that frame's own entry goes to its first document
+  (let ((browser (open-test-browser "<iframe id=f src='data:text/html,<p>A'></iframe>")))
+    (browser-js browser "f.src = 'data:text/html,<p>B'; 1")
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "B" (frame-js browser "f" "document.body.textContent"))
+    (browser-js browser "f.remove(); var g = document.createElement('iframe'); g.id = 'g'; g.src = 'data:text/html,<p>C'; document.body.append(g); 1")
+    (clairn/browser::browser-run-loop browser)
+    (browser-js browser "g.src = 'data:text/html,<p>D'; 1")
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "D" (frame-js browser "g" "document.body.textContent"))
+    (clairn/browser:browser-back browser)
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "C" (frame-js browser "g" "document.body.textContent"))))
+
+#-(and clysm (not clysm-native))
 (deftest the-first-blank-document-of-a-frame-navigates
   ;; as Chrome (#277): location.href set on the about:blank that a frame
   ;; has before its src loads navigates the frame; a relative URL is
@@ -4555,3 +4573,27 @@ var v = window.open('https://b.test/c.html'); v.onload = () => L.push('c'); 'x'"
       (clairn/browser:browser-wait browser 200)
       (is-equal "b" (browser-js browser "L.join()"))
       (is (requests-for log "https://b.test/c.html")))))
+
+#-(and clysm (not clysm-native))
+(deftest going-back-to-a-frame-form-submission-posts-it-again
+  ;; HTML: the entry of a document that a form posted keeps its request;
+  ;; back or forward to it in a frame sends the POST again
+  (with-fake-sites (log `(("https://a.test/p.html" "text/html" "<iframe id=f src=f.html></iframe>")
+                          ("https://a.test/f.html" "text/html"
+                           "<form method=post action=q.html><input name=n value=v></form>")
+                          ("https://a.test/q.html" "text/html" "<p>q")
+                          ("https://a.test/o.html" "text/html" "<p>o")))
+    (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600
+                                                :scripting t)))
+      (clairn/browser:browser-navigate browser "https://a.test/p.html")
+      (clairn/browser::browser-run-loop browser)
+      (frame-js browser "f" "document.forms[0].submit(); 1")
+      (clairn/browser::browser-run-loop browser)
+      (is-equal "q" (frame-js browser "f" "document.body.textContent"))
+      (browser-js browser "f.src = 'o.html'; 1")
+      (clairn/browser::browser-run-loop browser)
+      (is-equal "o" (frame-js browser "f" "document.body.textContent"))
+      (clairn/browser:browser-back browser)
+      (clairn/browser::browser-run-loop browser)
+      (is-equal "q" (frame-js browser "f" "document.body.textContent"))
+      (is-equal '("POST" "POST") (mapcar #'second (requests-for log "https://a.test/q.html"))))))

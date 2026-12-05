@@ -2556,7 +2556,7 @@ const fields = [[\"mode\", request.mode], [\"destination\", request.destination]
 if (request.mode === \"navigate\" && request._site) fields.push([\"_site\", request._site]);
 if (request.mode === \"navigate\" && request._origin) fields.push([\"_origin\", request._origin]);
 if (request.mode === \"navigate\" && request._dest) fields.push([\"_dest\", request._dest]);
-if (request._stream) readAllBytes(request._stream).then((bytes) => $host.fetch(request.url, request.method, request.headers._list, bytes, false, done, fields), reject);
+if (request._stream) { fields.push([\"_streamBody\", \"true\"]); readAllBytes(request._stream).then((bytes) => $host.fetch(request.url, request.method, request.headers._list, bytes, false, done, fields), reject); }
 else $host.fetch(request.url, request.method, request.headers._list, request._bytes, false, done, fields);
 });
 });
@@ -2638,9 +2638,17 @@ bytes = b;
 if (type && !this._headers.some((p) => p[0].toLowerCase() === \"content-type\")) this._headers.push([\"Content-Type\", type]);
 }
 const generation = this._generation;
+const u = this.upload;
+const uploading = this._async && bytes !== null && (!!u._listened || xhrEvents.some((t) => typeof u[\"on\" + t] === \"function\"));
 const finish = (r) => {
 if (generation !== this._generation) return;
+if (uploading && r && r[6]) {
+const p = { lengthComputable: true, loaded: bytes.length, total: bytes.length };
+fire(u, \"progress\", p, G.ProgressEvent); fire(u, \"load\", p, G.ProgressEvent); fire(u, \"loadend\", p, G.ProgressEvent);
+if (generation !== this._generation) return;
+}
 if (!r) {
+if (uploading) { fire(u, \"error\", {}, G.ProgressEvent); fire(u, \"loadend\", {}, G.ProgressEvent); }
 this._sent = false; this.readyState = 4; this.status = 0;
 fire(this, \"readystatechange\");
 fire(this, \"error\", {}, G.ProgressEvent); fire(this, \"loadend\", {}, G.ProgressEvent);
@@ -2654,11 +2662,11 @@ this._sent = false; this.readyState = 4; fire(this, \"readystatechange\");
 fire(this, \"load\", p, G.ProgressEvent); fire(this, \"loadend\", p, G.ProgressEvent);
 };
 if (this._url.startsWith(\"blob:\")) { const r = blobResult(this._url); if (this._async) $host.queueTask(() => finish(r)); else finish(r); return; }
-const u = this.upload;
 const fields = [[\"mode\", \"cors\"], [\"credentials\", this._withCredentials ? \"include\" : \"same-origin\"],
 [\"forcePreflight\", String(bytes !== null && (!!u._listened || xhrEvents.some((t) => typeof u[\"on\" + t] === \"function\")))]];
 if (this._async) {
 fire(this, \"loadstart\", {}, G.ProgressEvent);
+if (uploading) fire(u, \"loadstart\", { lengthComputable: true, loaded: 0, total: bytes.length }, G.ProgressEvent);
 if (this.timeout > 0) G.setTimeout(() => { if (generation === this._generation && this.readyState !== 4) { this._generation++; this.readyState = 4; fire(this, \"readystatechange\"); fire(this, \"timeout\", {}, G.ProgressEvent); fire(this, \"loadend\", {}, G.ProgressEvent); } }, this.timeout);
 $host.fetch(this._url, this._method, this._headers, bytes, false, finish, fields);
 } else {
@@ -3141,12 +3149,15 @@ helpers.serviceWorkerFetch = (id, url, method, headers, body, mode, destination,
 const respond = (r) => $host.serviceWorkerRespond(id, r);
 let request;
 try {
-request = new Request(url, { method, headers, body: body === null || method === \"GET\" || method === \"HEAD\" ? undefined : body });
+const streamed = (init || []).some((p) => p[0] === \"_streamBody\");
+const b = body === null || method === \"GET\" || method === \"HEAD\" ? undefined : body;
+request = new Request(url, { method, headers, body: b !== undefined && streamed ? bytesStream(b) : b });
 } catch (e) { respond(undefined); return; }
 request.mode = mode; request.destination = destination;
 request.referrer = referrer;
 if (mode === \"navigate\") request.redirect = \"manual\";
 for (const [k, v] of init || []) {
+if (k === \"_streamBody\") continue;
 if (k === \"keepalive\" || k === \"isReloadNavigation\" || k === \"isHistoryNavigation\") request[k] = v === \"true\";
 else request[k] = v;
 }
@@ -3167,6 +3178,14 @@ event._preload.catch(noop);
 extend(event, () => {
 const responded = event._responded;
 if (!responded) {
+if (!event.defaultPrevented && request._stream) {
+if (request._stream._disturbed || request._stream.locked) {
+event._settleHandled[0]();
+respond(null);
+return;
+}
+request._stream.cancel().catch(noop);
+}
 if (event.defaultPrevented) event._settleHandled[1](new DOMException(\"The fetch event was canceled.\", \"NetworkError\"));
 else event._settleHandled[0]();
 respond(event.defaultPrevented ? null : undefined);
@@ -3380,8 +3399,65 @@ close() { this.readyState = 3; }
 }
 for (const [k, v] of [[\"CONNECTING\", 0], [\"OPEN\", 1], [\"CLOSING\", 2], [\"CLOSED\", 3]]) { WebSocket[k] = v; WebSocket.prototype[k] = v; }
 handlers(WebSocket, [\"open\", \"message\", \"error\", \"close\"]);
+const asciiLower = (s) => s.replace(/[A-Z]/g, (c) => String.fromCharCode(c.charCodeAt(0) + 32));
 class EventSource extends EventTarget {
-constructor(url) { super(); this.url = String(url); this.readyState = 2; this.withCredentials = false; $host.queueTask(() => fire(this, \"error\")); }
+constructor(url, init = {}) {
+super();
+const resolved = $host.resolveURL(String(url));
+if (resolved === null) throw new DOMException(\"Failed to construct 'EventSource': Cannot open an EventSource to '\" + url + \"'. The URL is invalid.\", \"SyntaxError\");
+this.url = resolved;
+this.withCredentials = !!(init && init.withCredentials);
+this.readyState = 0;
+this._lastId = \"\"; this._retry = 3000;
+this._connect();
+}
+_connect() {
+const headers = [[\"Accept\", \"text/event-stream\"], [\"Cache-Control\", \"no-cache\"]];
+if (this._lastId !== \"\") headers.push([\"Last-Event-ID\", this._lastId]);
+const fields = [[\"mode\", \"cors\"], [\"credentials\", this.withCredentials ? \"include\" : \"same-origin\"],
+[\"cache\", \"no-store\"], [\"destination\", \"\"]];
+$host.fetch(this.url, \"GET\", headers, null, false, (r) => this._response(r), fields);
+}
+_response(r) {
+if (this.readyState === 2) return;
+if (!r) { this._reconnect(); return; }
+const type = (r[2].find((p) => asciiLower(p[0]) === \"content-type\") || [, \"\"])[1];
+if (r[0] !== 200 || asciiLower(type.split(\";\")[0].trim()) !== \"text/event-stream\") {
+this.readyState = 2; fire(this, \"error\"); return;
+}
+this.readyState = 1; fire(this, \"open\");
+this._parse($host.decodeText(r[3], \"utf-8\"));
+if (this.readyState !== 2) this._reconnect();
+}
+_reconnect() {
+this.readyState = 0; fire(this, \"error\");
+if (this.readyState !== 0) return;
+G.setTimeout(() => { if (this.readyState === 0) this._connect(); }, this._retry);
+}
+_parse(text) {
+const origin = new URL(this.url).origin;
+let data = \"\", type = \"\";
+for (const line of text.replace(/^\\uFEFF/, \"\").split(/\\r\\n|\\r|\\n/)) {
+if (this.readyState === 2) return;
+if (line === \"\") {
+if (data !== \"\") {
+const event = new G.MessageEvent(type || \"message\", { data: data.endsWith(\"\\n\") ? data.slice(0, -1) : data, origin, lastEventId: this._lastId });
+this.dispatchEvent(event);
+}
+data = \"\"; type = \"\";
+continue;
+}
+if (line[0] === \":\") continue;
+const colon = line.indexOf(\":\");
+const field = colon < 0 ? line : line.slice(0, colon);
+let value = colon < 0 ? \"\" : line.slice(colon + 1);
+if (value[0] === \" \") value = value.slice(1);
+if (field === \"event\") type = value;
+else if (field === \"data\") data += value + \"\\n\";
+else if (field === \"id\") { if (!value.includes(\"\\0\")) this._lastId = value; }
+else if (field === \"retry\") { if (/^[0-9]+$/.test(value)) this._retry = Number(value); }
+}
+}
 close() { this.readyState = 2; }
 }
 for (const [k, v] of [[\"CONNECTING\", 0], [\"OPEN\", 1], [\"CLOSED\", 2]]) { EventSource[k] = v; EventSource.prototype[k] = v; }

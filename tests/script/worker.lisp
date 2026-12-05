@@ -266,6 +266,9 @@ CONTROLLED: its navigation went through the service worker of its scope."
                            (cond ((search "/sw.js" url)
                                   (reply 200 script "text/javascript"))
                                  ((search "/net.txt" url) (reply 200 "net"))
+                                 ((search "/events" url)
+                                  (reply 200 (format nil ": c~%id: 7~%data: a~%data: b~%~%event: e~%data:c~%~%retry: 0~%")
+                                         "text/event-stream"))
                                  ;; (a redirect out of the scope /a/)
                                  ((search "/a/away" url)
                                   (reply 302 "" "text/plain"
@@ -656,3 +659,53 @@ got.push(proto === WorkerGlobalScope.prototype, self.hasOwnProperty('skipWaiting
         (is-equal "x" (run "var log = []; navigator.serviceWorker.register('sw.js').then(r => { var w = r.installing || r.waiting || r.active; var mc = new MessageChannel(); mc.port1.onmessage = e => log.push(e.data); w.postMessage('ask', [mc.port2]); }); 'x'"))
         (is-equal "false true false true false true false true false true false true,true,true,function,self true"
                   (run "log.join()"))))))
+
+(deftest service-worker-network-fallback-of-a-request-body
+  ;; as Chrome: a ReadableStream body is a stream in the fetch event too; a
+  ;; worker that read it and gave no response leaves a network error, else
+  ;; the body goes to the network and the worker's request is canceled
+  ;; (clone() throws).  The upload events of XMLHttpRequest come when the
+  ;; body goes to the network, none when the worker answers
+  (let ((clairn/script/worker::*service-worker-registrations* '())
+        (clairn/script/worker::*service-workers-loaded-from* nil)
+        (clairn/net:*profile-directory* nil)
+        (clairn/script:*console-to-stderr* nil)
+        (first (fetch-sw-window
+                :script "self.addEventListener('install', () => skipWaiting());
+self.addEventListener('activate', e => e.waitUntil(clients.claim()));
+self.got = [];
+self.addEventListener('fetch', e => {
+  const q = new URL(e.request.url).search;
+  if (q === '?use') e.request.text();
+  else if (q === '?later') setTimeout(() => { try { e.request.clone(); self.got.push('cloned'); } catch (x) { self.got.push(x.name); } }, 0);
+  else if (q === '?sw') e.respondWith(new Response('from sw'));
+});
+self.addEventListener('message', e => e.ports[0].postMessage(self.got.join()));")))
+    (is-equal "x" (js first "navigator.serviceWorker.register('sw.js'); 'x'"))
+    (let ((page (fetch-sw-window :controlled t
+                                 :script "")))
+      (flet ((run (source) (js page source)))
+        (is-equal "x" (run "var log = []; var body = () => new ReadableStream({start(c) { c.enqueue(new TextEncoder().encode('b')); c.close(); }});
+for (const q of ['use', 'later', 'none']) fetch('net.txt?' + q, {method: 'POST', body: body(), duplex: 'half'}).then(r => r.text()).then(t => log.push(q + ':' + t), e => log.push(q + ':' + e.name)); 'x'"))
+        (is-equal "later:net|none:net|use:TypeError" (run "log.sort().join('|')"))
+        (is-equal "x" (run "log = []; var mc = new MessageChannel(); mc.port1.onmessage = e => log.push(e.data); navigator.serviceWorker.controller.postMessage('', [mc.port2]); 'x'"))
+        (is-equal "TypeError" (run "log.join()"))
+        (is-equal "x" (run "log = []; for (const q of ['sw', 'none']) { const x = new XMLHttpRequest(); x.open('POST', 'net.txt?' + q); for (const t of ['loadstart', 'progress', 'load', 'loadend']) x.upload.addEventListener(t, () => log.push(q + ' ' + t)); x.onload = () => log.push(q + ' ' + x.responseText); x.send('body'); } 'x'"))
+        (is-equal "none load|none loadend|none loadstart|none net|none progress|sw from sw|sw loadstart"
+                  (run "log.sort().join('|')"))))))
+
+(deftest event-source-dispatches-the-events-of-the-stream
+  ;; HTML server-sent events: data lines join with a newline, the event
+  ;; field names the event, id is the last event ID; the end of the
+  ;; response is an error and the connection is made again (retry: 0)
+  ;; with Last-Event-ID, until close()
+  (let ((page (fetch-sw-window :script "")))
+    (is-equal "x" (js page "var log = []; var es = new EventSource('events');
+es.onopen = () => log.push('open ' + es.readyState);
+es.onmessage = e => log.push(e.data.replace('\\n', '+') + ' ' + e.lastEventId + ' ' + e.origin);
+es.addEventListener('e', e => log.push('e ' + e.data));
+es.onerror = () => { log.push('error ' + es.readyState); if (log.length > 5) es.close(); }; 'x'"))
+    (is-equal "open 1|a+b 7 https://example.com|e c|error 0|open 1|a+b 7 https://example.com|e c|error 0"
+              (js page "log.slice(0, 8).join('|')"))
+    (is-equal "2 false" (js page "es.readyState + ' ' + es.withCredentials"))
+    (is-equal "SyntaxError" (js page "try { new EventSource('http://[x'); } catch (e) { e.name }"))))

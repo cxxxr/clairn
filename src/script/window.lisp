@@ -6,6 +6,7 @@
   (:import-from :clairn/script/host #:%make-window #:*window* #:default-frame-response #:host
                 #:host-alert #:host-animation-frame #:host-confirm #:host-device-pixel-ratio
                 #:host-fetch #:host-frame-entry #:host-frame-history #:host-frame-host
+                #:host-frame-removed
                 #:host-frame-response #:host-history-go #:host-history-go-to #:host-history-length
                 #:host-history-push #:host-navigate #:host-prompt #:host-reveal
                 #:host-scroll-position #:host-title-changed #:host-user-agent #:host-viewport-size
@@ -1359,6 +1360,19 @@ of DOCUMENT (APPLY-DOCUMENT-POLICIES)."
                                       (unless (window-closed parent)
                                         (apply (host-frame-history (window-host parent))
                                                arguments)))
+          (host-frame-removed host) (let ((own (host-frame-removed host)))
+                                      ;; (the history entries of a frame of
+                                      ;; the frame are those of the page: the
+                                      ;; top window is told, found by a loop)
+                                      (lambda (frame-element)
+                                        (funcall own frame-element)
+                                        (let ((top parent))
+                                          (loop for up = (wdata :parent-window top)
+                                                while (and up (not (window-closed up)))
+                                                do (setf top up))
+                                          (unless (window-closed top)
+                                            (funcall (host-frame-removed (window-host top))
+                                                     frame-element)))))
           (host-frame-entry host) (lambda (path)
                                     (unless (window-closed parent)
                                       (funcall (host-frame-entry (window-host parent)) path)))
@@ -1450,7 +1464,10 @@ it was OLD, that of the initial about:blank)."
                    (wdata :history-state window) (second traversal)
                    ;; (its frames go to their entries too: FRAME-ENTRY-TO-RESTORE)
                    (wdata :history-restoring window) t))
-            (t (setf (getf (node-plist element) :frame-key) (list :document))))
+            ;; (with the request of a form submission, which going back
+            ;; or forward to the entry sends again)
+            (t (setf (getf (node-plist element) :frame-key)
+                     (list :document (getf (node-plist element) :frame-request)))))
       ;; its entry of the Navigation API (the navigable is the iframe)
       (let ((kind (getf (node-plist element) :nav-load))
             (target (and traversal
@@ -1765,6 +1782,8 @@ a plist, :method, :body and :content-type of a form submission, :reload
                             (incf (getf (node-plist element) :frame-generation 0)))))
     ;; how the document goes into the entries of the Navigation API
     ;; (NAVIGATION-INIT, as the frame's window is made)
+    ;; (that of a form submission: FETCH-FRAME-DOCUMENT's)
+    (remf (node-plist element) :frame-request)
     (setf (getf (node-plist element) :nav-load)
           (cond ((getf request :traverse) :traverse)
                 ((getf request :reload) :reload)
@@ -2140,7 +2159,17 @@ document, with its state.  Nothing when the frame is gone."
              ;; before the navigate event of the traversal)
              (fire-beforeunload window)
              (navigation-traverse-away window nav)
-             (with-window (parent) (load-frame-url element url nil nil '(:traverse t))))))))
+             (let ((posted (second key)))
+               (with-window (parent)
+                 (load-frame-url element url nil nil
+                                 (append
+                                  ;; (HTML: the entry's POST resource is sent again)
+                                  (and posted (string= (first posted) url)
+                                       (list :method (second posted) :body (third posted)
+                                             :content-type (cdr (assoc "Content-Type"
+                                                                       (fourth posted)
+                                                                       :test #'string=))))
+                                  '(:traverse t))))))))))
 
 (defun frame-connected (element)
   (unless (getf (node-plist element) :frame-started)
