@@ -22,7 +22,7 @@
   (:import-from :clairn/layout/stacking #:box-clips-p #:box-hit-extent #:box-paint-children
                 #:fragment-layer #:layer-3d-chain #:layer-box #:layer-placement #:layered-box-p
                 #:piece-of-box-p #:point-in-polygon-p #:stacking-context-p #:stacking-layers)
-  (:import-from :clairn/css #:+clip+ #:+direction+ #:+float+ #:+overflow-x+ #:+overflow-y+ #:+pointer-events+
+  (:import-from :clairn/css #:+clip+ #:+direction+ #:+float+ #:+letter-spacing+ #:+overflow-x+ #:+overflow-y+ #:+pointer-events+
                 #:+position+ #:+scroll-margin-bottom+ #:+scroll-margin-left+
                 #:+scroll-margin-right+ #:+scroll-margin-top+ #:+scroll-padding-bottom+
                 #:+scroll-padding-left+ #:+scroll-padding-right+ #:+scroll-padding-top+
@@ -1010,11 +1010,22 @@ fragments run down, the first character at the top."
   "The length of the text fragment FRAG of BOX along its line."
   (if (vertical-text-p box) (frag-height frag) (frag-width frag)))
 
+(defun frag-letter-spacing (box frag i)
+  "The letter-spacing of the box BOX after the characters of its text
+fragment FRAG before the character I."
+  (let ((spacing (px (sref (box-style box) +letter-spacing+) 0d0)))
+    (if (zerop spacing)
+        0d0
+        (* spacing (- (min i (frag-end frag)) (frag-start frag))))))
+
 (defun frag-char-offset (box frag i)
   "Where the character I of the text fragment FRAG of BOX starts, from the
 start of FRAG along its line (down in a vertical line)."
   (let ((style (box-style box)) (start (frag-start frag)) (end (frag-end frag)))
-    (cond ((not (vertical-text-p box)) (frag-char-x frag (box-text box) i))
+    (cond ((not (vertical-text-p box))
+           (if (< i end)
+               (+ (frag-char-x frag (box-text box) i) (frag-letter-spacing box frag i))
+               (frag-char-x frag (box-text box) i)))
           ((<= i start) 0d0)
           ((>= i end) (frag-height frag))
           ((or (eq (sref style +text-orientation+) :upright)
@@ -1027,6 +1038,7 @@ start of FRAG along its line (down in a vertical line)."
            (let* ((font (frag-font frag)) (text (box-text box))
                   (a (char-code (char text (1- i)))) (b (char-code (char text i))))
              (+ (vertical-text-width font text start i)
+                (frag-letter-spacing box frag i)
                 (if (and (< a #x590) (< b #x590))
                     (pair-kerning font (char text (1- i)) (char text i))
                     0d0))))
@@ -1045,7 +1057,8 @@ one); with *CHAR-UNDER-POINT*, that of the character drawn there."
              (loop for i from start below end
                    do (let ((right (+ fx (if vertical
                                              (frag-char-offset box frag (1+ i))
-                                             (clairn/platform:text-width font text start (1+ i))))))
+                                             (+ (clairn/platform:text-width font text start (1+ i))
+                                                (frag-letter-spacing box frag (1+ i)))))))
                         ;; (as Chrome, a point just on the middle of a
                         ;; character is before it)
                         (when (if *char-under-point*
@@ -1828,10 +1841,11 @@ end of the line and the start of the next one, as Chrome gives."
                       rects)
                 (push (list (+ ox (frag-x frag)
                                (if (< at (frag-end frag))
-                                   (frag-char-x frag text at)
+                                   (frag-char-offset box frag at)
                                    (if (frag-font frag)
-                                       (clairn/platform:text-width
-                                        (frag-font frag) text (frag-start frag) at)
+                                       (+ (clairn/platform:text-width
+                                           (frag-font frag) text (frag-start frag) at)
+                                          (frag-letter-spacing box frag at))
                                        0d0)))
                             (+ oy (frag-y frag)) 0d0 (frag-height frag))
                       rects))))))

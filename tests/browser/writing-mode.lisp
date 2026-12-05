@@ -278,3 +278,19 @@ and a scroll container of six.")
     (is-equal "48,0 0,20|32,40|0,60|18,130 -2,82"
               (browser-js browser "[['j',3],['p',2],['p',3],['v',3]].map(([id,o])=>{const r=document.createRange(); r.setStart(document.getElementById(id).firstChild,o); r.collapse(true);
 return [...r.getClientRects()].map(q=>[q.left,q.top+2].map(Math.round).join(',')).join(' ')}).join('|')"))))
+
+#-(and clysm (not clysm-native))
+(deftest hit-testing-counts-letter-spacing
+  ;; the places of the characters (where a point hits, where a collapsed
+  ;; range is) count letter-spacing, down a vertical line (the turned
+  ;; characters and the upright ones) and along a horizontal one
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><html lang=ja><body style='margin:0;font:16px/20px sans-serif'>
+<div id=v style='writing-mode:vertical-rl;height:400px;letter-spacing:10px'>あいabcう</div>
+<div id=h style='letter-spacing:10px;position:absolute;left:200px;top:0'>あいabc</div>")))
+    (is-equal "26 52 71|226 252 271|1 2 3|1 2 3"
+              (browser-js browser "const pos = (id, o) => { const r = document.createRange(); r.setStart(document.getElementById(id).firstChild, o); r.collapse(true); return r.getClientRects()[0]; };
+const v = document.getElementById('v').getBoundingClientRect();
+[[1,2,3].map(o => Math.round(pos('v', o).top)).join(' '), [1,2,3].map(o => Math.round(pos('h', o).left)).join(' '),
+ [30,45,80].map(y => document.caretPositionFromPoint(v.left + v.width / 2, y).offset).join(' '),
+ [230,245,280].map(x => document.caretPositionFromPoint(x, 10).offset).join(' ')].join('|')"))))
