@@ -8,7 +8,7 @@
                 #:response #:make-response #:response-status #:response-reason #:response-headers
                 #:response-body #:response-url #:response-type #:response-header #:response-headers-all
                 #:http-error #:serialize-request #:parse-response #:http-request
-                #:*user-agent* #:*accept-language*)
+                #:*user-agent* #:*accept-language* #:*body-receiver*)
   (:import-from :clairn/net/profile
                 #:*profile-directory* #:profile-directory #:directory-name
                 #:register-profile-part #:profile-changed #:save-profile
@@ -29,7 +29,7 @@
            #:http-error #:serialize-request #:parse-response
            #:http-request #:fetch #:fetch-text #:decode-document
            #:prescan-meta-charset #:content-type-charset #:content-type-mime
-           #:*user-agent* #:*accept-language* #:*cookie-jar* #:clear-cookies
+           #:*user-agent* #:*accept-language* #:*body-receiver* #:*cookie-jar* #:clear-cookies
            #:response-encoding #:cookie-header-for #:store-cookie
            #:*fetch-hook* #:data-url-response #:request-referrer #:request-headers
            #:cross-site-p #:frame-site-for-cookies #:same-site-p #:registrable-domain

@@ -32,9 +32,35 @@
         (replace result chunk :start1 pos)
         (incf pos (length chunk))))))
 
-(defun exchange (host port tls request)
+(defun read-available-octets (stream buffer)
+  "Wait for an octet of STREAM, then read those that came with it, at most
+the length of BUFFER; how many (0: the end of the stream)."
+  (let ((first (read-byte stream nil :eof)))
+    (if (eq first :eof)
+        0
+        (let ((n 1))
+          (setf (aref buffer 0) first)
+          (loop while (and (< n (length buffer)) (listen stream))
+                do (let ((b (read-byte stream nil :eof)))
+                     (when (eq b :eof) (return))
+                     (setf (aref buffer n) b)
+                     (incf n)))
+          n))))
+
+(defun receive-octets (stream receive)
+  "Give RECEIVE each part of STREAM as it arrives, until the end of the
+stream or until RECEIVE returns NIL."
+  (let ((buffer (make-octets 16384)))
+    (loop
+      (let ((n (read-available-octets stream buffer)))
+        (when (or (zerop n) (not (funcall receive (subseq buffer 0 n))))
+          (return nil))))))
+
+(defun exchange (host port tls request &optional receive)
   "Connect to HOST:PORT (with TLS if TLS), send the octets REQUEST and
-return every octet the server sends until it closes the connection."
+return every octet the server sends until it closes the connection.
+RECEIVE: a function that gets instead each part as it arrives (octets),
+and returns NIL to close the connection; EXCHANGE then returns NIL."
   (handler-case
       (let ((address (let ((entry (sb-bsd-sockets:get-host-by-name host)))
                         (sb-bsd-sockets:host-ent-address entry)))
@@ -70,7 +96,9 @@ return every octet the server sends until it closes the connection."
                      (error () nil)))
                  (write-sequence request stream)
                  (finish-output stream)
-                 (handler-case (read-all-octets stream)
+                 (handler-case (if receive
+                                   (receive-octets stream receive)
+                                   (read-all-octets stream))
                    ;; servers that drop the connection without close_notify
                    (cl+ssl::ssl-error-syscall () (make-octets 0)))))
           (handler-case (sb-bsd-sockets:socket-close socket) (error () nil))))

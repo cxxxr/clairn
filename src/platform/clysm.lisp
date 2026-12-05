@@ -46,15 +46,62 @@ the Electron shell)."
   s.on('error', (e) => chunks.length ? resolve(new Uint8Array(Buffer.concat(chunks))) : reject(e));
 })"))))
 
-(defun exchange (host port tls request)
+(defvar *connect-function* nil)
+
+(defun connect-function ()
+  "A function (module host port tls bytes) that connects and sends BYTES:
+an object whose next() is a promise of the next part that the server
+sends (null at the end), and whose close() closes the connection."
+  (or *connect-function*
+      (setf *connect-function*
+            (js:eval "(mod, host, port, tls, bytes) => {
+  const parts = []; let wake = null; let done = false; let failure = null; let got = false;
+  const s = tls
+    ? mod.connect({host, port, servername: host, ALPNProtocols: ['http/1.1']})
+    : mod.connect({host, port});
+  const poke = () => { if (wake) { const w = wake; wake = null; w(); } };
+  s.setTimeout(12000, () => s.destroy(new Error('timeout')));
+  s.on(tls ? 'secureConnect' : 'connect', () => s.write(bytes));
+  s.on('data', (c) => { got = true; parts.push(c); poke(); });
+  s.on('end', () => { done = true; poke(); });
+  s.on('close', () => { done = true; poke(); });
+  s.on('error', (e) => { if (!got) failure = e; done = true; poke(); });
+  return {
+    next: () => new Promise((resolve, reject) => {
+      const take = () => {
+        if (parts.length) resolve(new Uint8Array(Buffer.concat(parts.splice(0))));
+        else if (failure) reject(failure);
+        else if (done) resolve(null);
+        else wake = take;
+      };
+      take();
+    }),
+    close: () => s.destroy(),
+  };
+}"))))
+
+(defun exchange (host port tls request &optional receive)
   "Connect to HOST:PORT (with TLS if TLS), send the octets REQUEST and
-return every octet the server sends until it closes the connection."
+return every octet the server sends until it closes the connection.
+RECEIVE: a function that gets instead each part as it arrives (octets),
+and returns NIL to close the connection; EXCHANGE then returns NIL."
   (handler-case
-      (js:to-octets
-       (js:await (js:funcall (exchange-function)
-                             (node-module (if tls "node:tls" "node:net"))
-                             host port (if tls t nil)
-                             (js:from-octets request))))
+      (if receive
+          (let ((connection (js:funcall (connect-function)
+                                        (node-module (if tls "node:tls" "node:net"))
+                                        host port (if tls t nil)
+                                        (js:from-octets request))))
+            (loop
+              (let ((part (js:await (js:call connection "next"))))
+                (unless (and part (js:js-value-p part)
+                             (funcall receive (js:to-octets part)))
+                  (js:call connection "close")
+                  (return nil)))))
+          (js:to-octets
+           (js:await (js:funcall (exchange-function)
+                                 (node-module (if tls "node:tls" "node:net"))
+                                 host port (if tls t nil)
+                                 (js:from-octets request)))))
     (js:js-error (e)
       (error 'network-error
              :message (format nil "~A:~D: ~A" host port (js:js-error-message e))))))

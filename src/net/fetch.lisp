@@ -9,7 +9,7 @@
   (:import-from :clairn/net/http
                 #:response #:make-response #:response-status #:response-body #:response-url
                 #:response-header #:response-headers #:response-headers-all #:response-type
-                #:http-error #:http-request)
+                #:http-error #:http-request #:*body-receiver* #:copy-response)
   (:import-from :clairn/net/profile
                 #:profile-changed #:profile-directory #:read-records #:register-profile-part
                 #:write-records)
@@ -1039,6 +1039,8 @@ request.  REFERRER-POLICY: the Referrer Policy of the request (NIL: the
 default); REFERER-FROM: the referrer of the request when it is not
 REFERRER (a URL, or :NONE for no Referer; :CLIENT: REFERRER).  Its response has a RESPONSE-TYPE and the headers of the filtered
 response.  A network error signals an HTTP-ERROR."
+  ;; (*BODY-RECEIVER*: the body of the final response may come a part at a
+  ;; time; not those of redirects, of preflights ... FETCH-1)
   (clairn/stages:with-stage (:fetch)
     (fetch-1 url method
              (if (or (null mode) (assoc "Sec-Fetch-Mode" headers :test #'ascii-equal))
@@ -1076,7 +1078,12 @@ response.  A network error signals an HTTP-ERROR."
          (tainting :basic)
          (redirected nil)
          ;; (the Authorization of the credentials of the URL, after a 401)
-         (url-authorization nil))
+         (url-authorization nil)
+         ;; (the caller's *BODY-RECEIVER*: only the request whose response
+         ;; is the final one gives it the response)
+         (receiver *body-receiver*)
+         (*body-receiver* nil)
+         (streamed nil))
     (loop
       (when *fetch-hook* (funcall *fetch-hook* (url-string url)))
       (when mode
@@ -1147,11 +1154,35 @@ response.  A network error signals an HTTP-ERROR."
                               (fetch-metadata-headers fetch-dest fetch-mode fetch-site
                                                       fetch-user)))))
              (referer (cdr (assoc "Referer" request-headers :test #'ascii-equal)))
-             (response (funcall (or *http-transport* #'http-request)
-                                url :method method :headers request-headers :body body))
+             (response
+               (let ((*body-receiver*
+                       (and receiver
+                            (lambda (head)
+                              (setf (response-url head) url)
+                              (let ((status (response-status head)))
+                                ;; (not a response that FETCH goes on from)
+                                (unless (or (and (response-header head "location")
+                                                 (member status '(301 302 303 307 308))
+                                                 (not (eq redirect :manual)))
+                                            (= status 401)
+                                            (and (eq tainting :cors)
+                                                 (not (cors-check head cors-origin
+                                                                  (eq credentials :include)))))
+                                  (when include
+                                    (dolist (set-cookie (response-headers-all head "set-cookie"))
+                                      (store-cookie url set-cookie
+                                                    :site-for-cookies site-for-cookies)))
+                                  (setf streamed t)
+                                  (funcall receiver
+                                           (if mode
+                                               (filtered-response (copy-response head) tainting
+                                                                  (eq credentials :include))
+                                               head))))))))
+                 (funcall (or *http-transport* #'http-request)
+                          url :method method :headers request-headers :body body)))
              (status (response-status response)))
         (setf (response-url response) url)
-        (when include
+        (when (and include (not streamed))
           (dolist (set-cookie (response-headers-all response "set-cookie"))
             (store-cookie url set-cookie :site-for-cookies site-for-cookies)))
         (when (and (eq tainting :cors)

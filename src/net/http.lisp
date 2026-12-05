@@ -11,7 +11,8 @@
   (:export #:response #:make-response #:response-status #:response-reason #:response-headers
            #:response-body #:response-url #:response-type #:response-header
            #:response-headers-all #:http-error #:serialize-request #:parse-response #:http-request
-           #:*user-agent* #:*accept-language* #:*host-resolver-rules* #:map-host))
+           #:*user-agent* #:*accept-language* #:*host-resolver-rules* #:map-host
+           #:*body-receiver* #:copy-response))
 (in-package :clairn/net/http)
 
 (define-condition http-error (error)
@@ -246,10 +247,137 @@
                        *host-resolver-rules*)))
     (if rule (cdr rule) host)))
 
+;;; ---- a body that comes a part at a time
+
+(defvar *body-receiver* nil
+  "NIL, or a function that HTTP-REQUEST gives the RESPONSE as soon as its
+head is read (with no body).  When the function returns a function, that
+one gets each part of the body (octets, decoded) as it arrives and NIL at
+the end, and returns NIL to stop reading (the connection is closed); the
+response that HTTP-REQUEST returns then has no body.  When it returns NIL,
+the body is read whole as without it.")
+
+(defun body-decoder (response sink)
+  "A function that gets the octets of the body of RESPONSE as they come
+off the connection (NIL: the connection ended) and gives SINK the body
+they make (Transfer-Encoding, Content-Length, Content-Encoding).  It
+returns NIL once SINK is done (the end of the body, or SINK said so)."
+  (let* ((status (response-status response))
+         (transfer (response-header response "transfer-encoding"))
+         (chunked (and transfer (search "chunked" (ascii-downcase transfer))))
+         (left (let ((v (response-header response "content-length")))
+                 (and v (not chunked) (parse-decimal v))))
+         (coding (let ((v (response-header response "content-encoding")))
+                   (and v (ascii-downcase (strip-ascii-whitespace v)))))
+         (decompressor (cond ((member coding '("gzip" "x-gzip") :test #'equal)
+                              (clairn/compress:make-decompressor :gzip))
+                             ((equal coding "br") (clairn/compress:make-decompressor :brotli))
+                             ((equal coding "deflate") :deflate)))
+         (pending (make-octets 0))     ; chunked: what is not a whole piece yet
+         (chunk-left nil)              ; chunked: the octets left of the chunk, NIL: a size line
+         (finished nil))
+    (labels ((finish ()
+               (unless finished
+                 (setf finished t)
+                 (when (and decompressor (not (eq decompressor :deflate)))
+                   (let ((out (clairn/compress:decompressor-feed
+                               decompressor (make-octets 0) :last t)))
+                     (when (plusp (length out)) (funcall sink out))))
+                 (funcall sink nil))
+               nil)
+             (give (octets)
+               ;; (decoded; T while SINK wants more)
+               (when (eq decompressor :deflate)
+                 ;; (zlib-wrapped by the specification, raw from some servers)
+                 (setf decompressor
+                       (clairn/compress:make-decompressor
+                        (if (and (>= (length octets) 2)
+                                 (= (logand (aref octets 0) #x0F) 8)
+                                 (zerop (mod (+ (* 256 (aref octets 0)) (aref octets 1)) 31)))
+                            :zlib :deflate))))
+               (let ((out (if decompressor
+                              (clairn/compress:decompressor-feed decompressor octets)
+                              octets)))
+                 (or (zerop (length out))
+                     (funcall sink out)
+                     (progn (setf finished t) nil))))
+             (dechunk (octets)
+               (let ((data (concatenate 'octets pending octets)) (pos 0))
+                 (loop
+                   (cond ((null chunk-left)
+                          (let ((eol (find-crlf data pos (length data))))
+                            (unless eol (return))
+                            (let ((size 0) (i pos))
+                              (loop while (and (< i eol)
+                                               (hex-digit-value (code-char (aref data i))))
+                                    do (setf size (+ (* size 16)
+                                                     (hex-digit-value (code-char (aref data i)))))
+                                       (incf i))
+                              (setf pos (+ eol 2))
+                              (when (zerop size)
+                                (return-from dechunk (finish)))
+                              (setf chunk-left size))))
+                         ((zerop chunk-left)
+                          ;; (the CR LF after the data of a chunk)
+                          (when (> (+ pos 2) (length data)) (return))
+                          (setf pos (+ pos 2) chunk-left nil))
+                         (t
+                          (let ((end (min (length data) (+ pos chunk-left))))
+                            (when (= end pos) (return))
+                            (unless (give (subseq data pos end))
+                              (return-from dechunk nil))
+                            (decf chunk-left (- end pos))
+                            (setf pos end)))))
+                 (setf pending (subseq data pos))
+                 t)))
+      (lambda (octets)
+        (cond (finished nil)
+              ((null octets) (finish))
+              ((or (= status 204) (= status 304) (< status 200)) (finish))
+              (chunked (dechunk octets))
+              (left
+               (let ((part (if (> (length octets) left) (subseq octets 0 left) octets)))
+                 (decf left (length part))
+                 (cond ((not (give part)) nil)
+                       ((zerop left) (finish))
+                       (t t))))
+              (t (give octets)))))))
+
+(defun stream-response (host port tls request head-only)
+  "Exchange REQUEST, giving *BODY-RECEIVER* the head of the response and,
+if it wants it, the body a part at a time; the RESPONSE."
+  (let ((receiver *body-receiver*)
+        (data (make-octets 0))         ; what came before the end of the head
+        (response nil)
+        (decoder nil))                 ; the body goes to it (BODY-DECODER)
+    (flet ((receive (octets)
+             (cond
+               (decoder (funcall decoder octets))
+               (response (setf data (concatenate 'octets data octets)) t)
+               (t
+                (setf data (concatenate 'octets data octets))
+                (let ((head-end (search-octets #(13 10 13 10) data)))
+                  (if (null head-end)
+                      t
+                      (let ((head (parse-response (subseq data 0 (+ head-end 4)) :head-only t))
+                            (rest (subseq data (+ head-end 4))))
+                        (setf response head)
+                        (let ((sink (and (not head-only) (funcall receiver head))))
+                          (cond (sink (setf decoder (body-decoder head sink) data nil)
+                                      (or (zerop (length rest)) (funcall decoder rest)))
+                                (t t))))))))))
+      (handler-case (clairn/platform:exchange host port tls request #'receive)
+        (error (e)
+          ;; (a connection that ends badly after the head: the end of the body)
+          (unless decoder (error e))))
+      (cond (decoder (funcall decoder nil) response)
+            (t (parse-response data :head-only head-only))))))
+
 ;;; ---- one request
 
 (defun http-request (url &key (method "GET") headers body)
-  "Send one request for URL (a URL struct); the RESPONSE."
+  "Send one request for URL (a URL struct); the RESPONSE.  With
+*BODY-RECEIVER*, the body may come a part at a time (STREAM-RESPONSE)."
   (let ((scheme (url-scheme url)))
     (unless (or (string= scheme "http") (string= scheme "https"))
       (http-error "cannot fetch a ~A: URL" scheme))
@@ -260,6 +388,11 @@
            (request (serialize-request method url :headers headers :body body))
            (response
              (flet ((attempt ()
+                      (when *body-receiver*
+                        (return-from attempt
+                          (stream-response (map-host host) (url-effective-port url)
+                                           (string= scheme "https") request
+                                           (string= method "HEAD"))))
                       (let* ((cache (and (cache-directory) (string= method "GET") (null body)
                                          (cache-file-name (url-string url :fragment nil))))
                              (cached (and cache (probe-file cache)

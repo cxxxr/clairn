@@ -11,7 +11,7 @@
   (:use :cl :clairn/util)
   (:import-from :clairn/platform)
   (:export #:event-loop #:make-event-loop #:*loop* #:set-timer #:clear-timer
-           #:start-async #:post-task #:run-ready #:run-until-idle #:run-for #:loop-busy-p
+           #:start-async #:post-from-async #:post-task #:run-ready #:run-until-idle #:run-for #:loop-busy-p
            #:next-delay #:loop-in-flight #:loop-after-task #:event-loop-frozen
            #:add-background-loop #:remove-background-loop))
 
@@ -75,6 +75,15 @@ WEAK: RUN-UNTIL-IDLE does not wait for it.  Returns the timer's id."
   (clairn/platform:schedule-tick 0)
   nil)
 
+(defun run-posted (loop function)
+  "Run FUNCTION, posted to the main flow, as a task of LOOP."
+  (if (event-loop-frozen loop)
+      ;; the page is in the back/forward cache: when it is shown again
+      (setf (event-loop-tasks loop) (append (event-loop-tasks loop) (list function)))
+      (let ((*loop* loop))
+        (funcall function)
+        (when (event-loop-after-task loop) (funcall (event-loop-after-task loop))))))
+
 (defun start-async (loop function callback)
   "Call FUNCTION away from the main flow (it may use the network, not the
 page); then CALLBACK is called with its values in the main flow."
@@ -84,14 +93,13 @@ page); then CALLBACK is called with its values in the main flow."
    (lambda (&rest values)
      ;; (posted: RUN-READY of whatever loop is current calls this)
      (decf (event-loop-in-flight loop))
-     (if (event-loop-frozen loop)
-         ;; the page is in the back/forward cache: when it is shown again
-         (setf (event-loop-tasks loop)
-               (append (event-loop-tasks loop) (list (lambda () (apply callback values)))))
-         (let ((*loop* loop))
-           (apply callback values)
-           (when (event-loop-after-task loop) (funcall (event-loop-after-task loop)))))))
+     (run-posted loop (lambda () (apply callback values)))))
   nil)
+
+(defun post-from-async (loop function)
+  "From the work of START-ASYNC, before it ends: have FUNCTION called in the
+main flow as a task of LOOP (after what was posted before it)."
+  (clairn/platform:post (lambda () (run-posted loop function))))
 
 (defun run-task (loop function)
   (let ((*loop* loop))
