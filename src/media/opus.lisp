@@ -16,7 +16,7 @@
                 #:celt-start #:celt-end #:celt-stream-channels #:+celt-window+)
   (:import-from :clairn/media/opus-silk #:make-silk-decoder #:silk-reset #:silk-decode)
   (:export #:make-opus-decoder #:opus-decode-packet #:opus-decoder-channels
-           #:opus-decoder-pre-skip #:opus-packet-samples))
+           #:opus-decoder-pre-skip #:opus-decoder-reset #:opus-packet-samples))
 (in-package :clairn/media/opus)
 
 (deftype floats () '(simple-array single-float (*)))
@@ -28,6 +28,7 @@
   (channels 1)
   (pre-skip 0)
   (skip 0)                              ; samples still to drop
+  (primed t)                            ; NIL: the next packet only primes
   (gain 1f0)
   celt silk
   (prev-mode nil)                       ; :silk, :hybrid, :celt or nil
@@ -239,6 +240,22 @@ channel, from 0); the samples per channel (opus_decode_frame)."
           (opus-decoder-prev-redundancy dec) (and redundancy (not celt-to-silk)))
     frame-size))
 
+;;; After a seek the decoder starts again from silence, and its first
+;;; packet's samples are not yet those of the stream (the predictions of
+;;; SILK and CELT's energies have no history): that packet is decoded but
+;;; gives none, as Vorbis's first packet after a seek does.
+
+(defun opus-decoder-reset (dec)
+  "Forget the packets before (a seek): the next packet only primes the
+decoder and gives no samples."
+  (celt-reset (opus-decoder-celt dec))
+  (silk-reset (opus-decoder-silk dec))
+  (setf (opus-decoder-prev-mode dec) nil
+        (opus-decoder-prev-redundancy dec) nil
+        (opus-decoder-skip dec) 0
+        (opus-decoder-primed dec) nil)
+  dec)
+
 (defun opus-decode-packet (dec octets &optional (start 0) (end (length octets)))
   "Decode the packet from START to END of OCTETS; a vector of a
 (simple-array single-float (*)) per channel, and the samples per channel.
@@ -259,6 +276,9 @@ no octets is taken for a lost one and becomes silence."
     (let ((gain (opus-decoder-gain dec)))
       (unless (= gain 1f0)
         (loop for v across out do (dotimes (i total) (setf (aref v i) (* gain (aref v i)))))))
+    (unless (opus-decoder-primed dec)
+      (setf (opus-decoder-primed dec) t
+            (opus-decoder-skip dec) total))
     (let ((skip (min total (opus-decoder-skip dec))))
       (decf (opus-decoder-skip dec) skip)
       (values (if (= skip 0) out (map 'vector (lambda (v) (subseq v skip)) out))

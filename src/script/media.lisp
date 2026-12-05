@@ -238,6 +238,9 @@ it cannot be played (no sound, a codec Clairn does not decode, no output)."
                             ;; gives no samples, only the overlap of the next)
                             :next (max 0 (1- (sound-packet-before media time)))
                             :start time)))
+                ;; from a packet after the first: as after a seek (Opus
+                ;; would otherwise drop its pre-skip from that packet)
+                (when (plusp (sound-next sound)) (clairn/media:audio-decoder-reset decoder))
                 (setf (getf (node-plist element) :sound) sound)
                 (if (handler-case (progn (fill-sound sound) t) (error () nil))
                     t

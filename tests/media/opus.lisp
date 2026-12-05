@@ -12,7 +12,13 @@
   (:use :cl :clairn/util :clairn/test)
   (:import-from :clairn/platform #:read-file-octets)
   (:import-from :clairn/media/opus
-                #:make-opus-decoder #:opus-decode-packet #:opus-packet-samples))
+                #:make-opus-decoder #:opus-decode-packet #:opus-packet-samples)
+  (:import-from :clairn/media #:audio-decode-packet #:audio-decoder-channels
+                #:audio-decoder-rate #:audio-decoder-reset #:frame-offset #:frame-size
+                #:frame-time #:make-audio-decoder #:media-audio-codec #:media-audio-data
+                #:media-audio-frames #:media-audio-private #:media-data #:media-duration)
+  (:import-from :clairn/media/container #:media-error)
+  (:import-from :clairn-tests/media/demux #:media-file))
 (in-package :clairn-tests/media/opus)
 
 (defun u16 (octets i)
@@ -112,3 +118,78 @@ signal-to-noise ratio in dB."
   (is (= 1920 (opus-packet-samples #(#x0A 1 1 2 3))))
   (is (= 2880 (opus-packet-samples #(#x0B #xC3 2 1 2 0 0 0 0 0 0))))
   (is (= 360 (opus-packet-samples #(#x83 3 1 2 3)))))
+
+;;; ---- in files, through the audio decoders' interface
+;;;
+;;; opus-hybrid-stereo.opus (Ogg) and .webm hold the packets of
+;;; opus-hybrid-fb-stereo.bin (scripts/gen-opus-media-files.py makes them).
+
+(defun decode-media (media &key (from 0) reset)
+  "The samples of MEDIA's audio from its packet FROM on (after a reset when
+RESET), each channel a vector in units of 1/32768, and the decoder."
+  (let* ((decoder (make-audio-decoder (media-audio-codec media) (media-audio-private media)))
+         (data (or (media-audio-data media) (media-data media)))
+         (frames (media-audio-frames media))
+         (out (coerce (loop repeat (audio-decoder-channels decoder)
+                            collect (make-array 0 :adjustable t :fill-pointer 0))
+                      'vector)))
+    (when reset (audio-decoder-reset decoder))
+    (loop for i from from below (length frames)
+          for frame = (aref frames i)
+          do (multiple-value-bind (channels count)
+                 (audio-decode-packet decoder data (frame-offset frame)
+                                      (+ (frame-offset frame) (frame-size frame)))
+               (loop for c across channels for v across out
+                     do (dotimes (k count) (vector-push-extend (* 32768 (aref c k)) v)))))
+    (values out decoder)))
+
+(defun largest-difference (a b &key (offset 0))
+  "The largest difference of the samples of A and those of B from OFFSET on."
+  (loop for x across a for y across b
+        maximize (loop for i from 0 below (min (length x) (- (length y) offset))
+                       maximize (abs (- (round (aref x i)) (round (aref y (+ i offset))))))))
+
+(defun check-opus-file (name)
+  (let ((m (media-file name))
+        (reference (nth-value 1 (decode-file "opus-hybrid-fb-stereo.bin"))))
+    (is-equal :opus (media-audio-codec m))
+    (is-equal 11 (length (media-audio-frames m)))
+    (multiple-value-bind (pcm decoder) (decode-media m)
+      (is-equal '(48000 2) (list (audio-decoder-rate decoder) (audio-decoder-channels decoder)))
+      (is-equal (length (aref reference 0)) (length (aref pcm 0)))
+      (is (<= (largest-difference pcm reference) 2)))
+    ;; 11 packets of 20 ms, less the pre-skip
+    (is (< (abs (- (media-duration m) (/ (- (* 11 960) 312) 48000d0))) 1d-3))))
+
+(deftest opus-ogg-file
+  (check-opus-file "opus-hybrid-stereo.opus"))
+
+(deftest opus-webm-file
+  (check-opus-file "opus-hybrid-stereo.webm"))
+
+(deftest opus-packet-times
+  ;; a packet's time is that of its first sample after the pre-skip
+  (let ((frames (media-audio-frames (media-file "opus-hybrid-stereo.opus"))))
+    (is-equal 0d0 (frame-time (aref frames 0)))
+    (loop for k from 1 below 11
+          do (is (< (abs (- (frame-time (aref frames k)) (/ (- (* k 960) 312) 48000d0))) 1d-9)))))
+
+(deftest opus-reset-starts-again
+  ;; after a reset the next packet only primes the decoder; the samples
+  ;; after it are those of the packets after it, not to the bit (the
+  ;; predictions of SILK and of CELT's energies start again from nothing,
+  ;; as in libopus) but nearer with each packet: here (in units of 1/32768,
+  ;; peaks of 15000) 2569 in the first packet, 182, 84, 68 and 42 after
+  (let* ((m (media-file "opus-hybrid-stereo.opus"))
+         (whole (decode-media m))
+         (later (decode-media m :from 5 :reset t))
+         (offset (- (* 6 960) 312)))
+    ;; packet 5 gave none: packet 6 starts at 6 * 960 - 312 of the whole
+    (is-equal (- (length (aref whole 0)) offset) (length (aref later 0)))
+    (is (< (largest-difference later whole :offset offset) 4000))
+    (let ((rest (map 'vector (lambda (v) (subseq v 960)) later)))
+      (is (< (largest-difference rest whole :offset (+ offset 960)) 300)))))
+
+(deftest opus-bad-head
+  (dolist (head (list nil (make-octets 19 7)))
+    (is (handler-case (progn (make-audio-decoder :opus head) nil) (media-error () t)))))
