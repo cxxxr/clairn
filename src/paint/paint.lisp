@@ -880,13 +880,24 @@ dark scheme)."
                    (- (+ y0 (* (- y1 y0) (/ i steps))) (/ pen 2))
                    pen pen color))))
 
-(defun paint-select-arrow (x y w h color)
-  "The arrow of a drop-down select whose border box is X, Y, W, H: a
-chevron 9.5px from its right edge (as Chrome draws it)."
-  (let ((cx (+ x w -9.5d0)) (cy (+ y (/ h 2))))
-    (when (> w 12)
-      (stroke-line (- cx 3.5d0) (- cy 2d0) cx (+ cy 1.5d0) 1.8d0 color)
-      (stroke-line cx (+ cy 1.5d0) (+ cx 3.5d0) (- cy 2d0) 1.8d0 color))))
+(defun paint-select-arrow (x y w h color &optional (writing-mode :horizontal-tb))
+  "The arrow of a drop-down select whose border box is X, Y, W, H: as
+Chrome draws it, a chevron 9.5px from the end of its line (its right edge;
+in a vertical WRITING-MODE its bottom edge, in sideways-lr its top edge)
+that points to where the lines go (down; left in vertical-rl and
+sideways-rl, right in vertical-lr and sideways-lr)."
+  (if (eq writing-mode :horizontal-tb)
+      (let ((cx (+ x w -9.5d0)) (cy (+ y (/ h 2))))
+        (when (> w 12)
+          (stroke-line (- cx 3.5d0) (- cy 2d0) cx (+ cy 1.5d0) 1.8d0 color)
+          (stroke-line cx (+ cy 1.5d0) (+ cx 3.5d0) (- cy 2d0) 1.8d0 color)))
+      (let ((cx (+ x (/ w 2)))
+            (cy (if (eq writing-mode :sideways-lr) (+ y 9.5d0) (+ y h -9.5d0)))
+            ;; (1 when it points right)
+            (k (if (member writing-mode '(:vertical-rl :sideways-rl)) -1 1)))
+        (when (> h 12)
+          (stroke-line (- cx (* k 2d0)) (- cy 3.5d0) (+ cx (* k 1.5d0)) cy 1.8d0 color)
+          (stroke-line (+ cx (* k 1.5d0)) cy (- cx (* k 2d0)) (+ cy 3.5d0) 1.8d0 color)))))
 
 (defun paint-date-icon (box type x y color)
   "The calendar (or for a time, the clock) at the end of the content box
@@ -1109,7 +1120,7 @@ of a color input, the bars of progress and meter."
         ((html-named element "progress" "meter")
          (paint-bar element style x y w h))
         ((and (html-named element "select") (not (listbox-rows element)))
-         (paint-select-arrow x y w h (sref style +color+)))))))
+         (paint-select-arrow x y w h (sref style +color+) (sref style +writing-mode+)))))))
 
 (defun paint-listbox-option (box x y)
   "A selected option of a list box is drawn on gray (Chrome's selection

@@ -502,3 +502,23 @@ sideways-lr scroll container.")
                         (loop for key in '(:up :down :down :right :left :home :end)
                               collect (progn (press-key browser key)
                                              (browser-js browser "String(getSelection().focusOffset)"))))))))
+
+#-(and clysm (not clysm-native))
+(deftest buttons-and-selects-are-laid-out-down
+  ;; a button and a drop-down list in a vertical writing mode are laid out
+  ;; down their column (the sizes of Chrome); the arrow of the list is at
+  ;; the end of its line and points to where the lines go
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><meta charset=utf-8><body style='margin:0;font:16px sans-serif'>
+<button id=b style='writing-mode:vertical-rl'>Push me</button><select id=v style='writing-mode:vertical-rl'><option>One</option></select><select id=l style='writing-mode:vertical-lr'><option>One</option></select>
+<script>function r(e) { const q = e.getBoundingClientRect(); return [q.left, q.top, q.width, q.height].map(Math.round).join(','); }</script>")))
+    (is-equal "0,0,21,69 21,13,19,48 40,13,19,48" (browser-js browser "[r(b), r(v), r(l)].join(' ')"))
+    (flet ((dark-columns (x0 y)
+             ;; the columns of the dark pixels of row Y of the list at X0
+             (loop for x from (+ x0 2) below (+ x0 17)
+                   when (< (logand (window-pixel browser x y) #xFF) #x80) collect (- x x0))))
+      ;; (the middle of the arrow is 9.5px above the bottom, y 51.5)
+      (let ((middle (dark-columns 21 51)) (above (dark-columns 21 48)))
+        (is (and middle above (< (first middle) (first above)))))
+      (let ((middle (dark-columns 40 51)) (above (dark-columns 40 48)))
+        (is (and middle above (> (car (last middle)) (car (last above)))))))))

@@ -175,6 +175,11 @@ of its element), else the length."
 
 (defun compute-intrinsic-widths (box)
   "Min-content and max-content widths of the content box of BOX."
+  ;; (a drop-down list or a date input: the width its contents gave it,
+  ;; along its inline axis)
+  (let ((width (getf (box-plist box) :control-width)))
+    (when width
+      (return-from compute-intrinsic-widths (values width width))))
   (let ((natural (control-natural-size box)))
     (when natural
       (return-from compute-intrinsic-widths (values natural natural))))

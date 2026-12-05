@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<html lang="ja"><head><meta charset="utf-8"><style>
+body { margin: 8px; font: 16px sans-serif; }
+</style></head><body>
+<!-- buttons and selects in a vertical writing mode are laid out down
+     their column, in a horizontal line and in a vertical one -->
+<button style="writing-mode: vertical-rl">Push me</button>
+<button style="writing-mode: vertical-lr">ボタン</button>
+<select style="writing-mode: vertical-rl"><option>One</option><option>Second</option></select>
+<select style="writing-mode: vertical-lr"><option>選択肢</option></select>
+<select style="writing-mode: sideways-lr"><option>One</option></select>
+<input type="button" value="Input btn" style="writing-mode: vertical-rl">
+<input type="submit" style="writing-mode: sideways-lr">
+<select size="3" style="writing-mode: vertical-rl"><option>Alpha</option><option>Beta</option><option>Gamma</option></select>
+<button style="writing-mode: vertical-rl; height: 120px">Tall</button>
+<div style="writing-mode: vertical-rl; height: 150px; border: 1px solid">text <button>in</button> text <select><option>Opt</option></select> end</div>
+</body></html>

@@ -371,10 +371,7 @@ container in a vertical writing mode whose container is horizontal."
   (and (not *in-vertical-layout*)
        (member (box-kind box) '(:block :inline-block :list-item :flex :inline-flex
                                  :grid :inline-grid :table :inline-table))
-       (vertical-style-p (box-style box))
-       (let ((node (box-node box)))
-         (not (and node (null (box-pseudo box))
-                   (html-element-named node "select" "button"))))))
+       (vertical-style-p (box-style box))))
 
 (defun nested-root-p (box)
   "True when BOX is a box in a horizontal writing mode in the vertical

@@ -938,10 +938,15 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
     (cond
       ((or (nested-root-p box)
            (and *in-vertical-layout* (null (box-pseudo box))
-                (getf (box-plist box) :field-size)))
-       ;; a horizontal writing mode, or a text field or a textarea, in a
-       ;; vertical line: its middle on the central baseline of the line
-       ;; (as Chrome)
+                (or (getf (box-plist box) :field-size)
+                    (html-element-named (box-node box) "button" "select")
+                    (and (html-element-named (box-node box) "input")
+                         (member (control-input-type (box-node box))
+                                 '("button" "submit" "reset")
+                                 :test #'string=)))))
+       ;; a horizontal writing mode, or a form control (a text field, a
+       ;; textarea, a button, a select), in a vertical line: its middle on
+       ;; the central baseline of the line (as Chrome)
        (let ((font (style-font (box-style (box-parent box)))))
          (+ margin-top (/ (box-height box) 2)
             (/ (- (clairn/platform:font-ascent font) (clairn/platform:font-descent font)) 2))))
@@ -968,8 +973,12 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
             (last-baseline-of box))
        (+ margin-top (last-baseline-of box)))
       ((and (eq (box-kind box) :inline-block) (null (box-pseudo box))
-            (html-element-named (box-node box) "button"))
-       ;; as Chrome: a button with no line sits on the bottom of its content box
+            (or (html-element-named (box-node box) "button")
+                (and (html-element-named (box-node box) "input")
+                     (member (control-input-type (box-node box)) '("button" "submit" "reset")
+                             :test #'string=))))
+       ;; as Chrome: a button with no line (here, or vertical in a
+       ;; horizontal line) sits on the bottom of its content box
        (+ margin-top (- (box-height box) (box-border-bottom box) (box-padding-bottom box))))
       ((and (member (box-kind box) '(:inline-table :inline-flex :inline-grid))
             (box-baseline box))

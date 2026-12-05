@@ -125,12 +125,14 @@ textarea { font-family: monospace; white-space: pre-wrap; overflow-wrap: break-w
            overflow: auto }
 select { background-color: buttonface; border: 1px solid light-dark(#767676, #858585);
          white-space: pre;
-         cursor: default; border-radius: 0; padding: 1px 0 1px 4px; overflow: hidden;
+         cursor: default; border-radius: 0; padding-block: 1px; padding-inline: 4px 0;
+         overflow: hidden;
          box-sizing: border-box }
 button, input[type=button i], input[type=submit i], input[type=reset i],
 input[type=file i]::file-selector-button {
   background-color: buttonface; color: buttontext; border: 2px outset buttonborder;
-  padding: 1px 6px; text-align: center; cursor: default; box-sizing: border-box }
+  padding-block: 1px; padding-inline: 6px; text-align: center; cursor: default;
+  box-sizing: border-box }
 /* (the label of an input button is kept as written; a <button> inherits white-space) */
 input[type=button i], input[type=submit i], input[type=reset i] { white-space: pre }
 input[type=checkbox i], input[type=radio i] {
@@ -155,7 +157,7 @@ progress { display: inline-block; box-sizing: border-box; width: 10em; height: 1
            vertical-align: -0.2em }
 meter { display: inline-block; box-sizing: border-box; width: 5em; height: 1em;
         vertical-align: -0.2em }
-option { white-space: nowrap; padding: 0 2px 1px; min-height: 1.2em }
+option { white-space: nowrap; padding-block: 0 1px; padding-inline: 2px; min-block-size: 1.2em }
 /* disabled controls (Chrome's colors) */
 input:disabled, textarea:disabled {
   color: light-dark(#545454, #aaa);
