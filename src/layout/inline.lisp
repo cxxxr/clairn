@@ -933,9 +933,12 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
   "Distance from the top margin edge of the atomic inline BOX to its baseline."
   (let ((margin-top (box-margin-top box)))
     (cond
-      ((nested-root-p box)
-       ;; a horizontal writing mode in a vertical line: its middle on the
-       ;; central baseline of the line (as Chrome)
+      ((or (nested-root-p box)
+           (and *in-vertical-layout* (null (box-pseudo box))
+                (getf (box-plist box) :field-size)))
+       ;; a horizontal writing mode, or a text field or a textarea, in a
+       ;; vertical line: its middle on the central baseline of the line
+       ;; (as Chrome)
        (let ((font (style-font (box-style (box-parent box)))))
          (+ margin-top (/ (box-height box) 2)
             (/ (- (clairn/platform:font-ascent font) (clairn/platform:font-descent font)) 2))))

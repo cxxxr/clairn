@@ -114,7 +114,7 @@ input, select, button, textarea {
   text-align: start; margin: 0; cursor: text }
 input, select, button, textarea, progress, meter { appearance: auto }
 input, textarea { background-color: field; border: 2px inset light-dark(#767676, #858585);
-                  padding: 1px 2px }
+                  padding-block: 1px; padding-inline: 2px }
 input::placeholder, textarea::placeholder { color: #757575 }
 input[type=search i] { box-sizing: border-box }
 input:not([type]), input[type=text i], input[type=search i], input[type=email i],
@@ -311,7 +311,8 @@ without them (other than the elements below) has no hints.")
 
 (defun presentational-hints (element)
   "A list of (PROP . specified-value) for the presentational attributes of
-ELEMENT."
+ELEMENT; ((:logical PROP) . specified-value) for PROP of horizontal-tb put
+on the side of the element's writing mode."
   (unless (eq (clairn/dom:element-namespace element) :html)
     (return-from presentational-hints
       (let ((hints '()))
@@ -558,10 +559,10 @@ ELEMENT."
       (when (is "pre")
         (when (attr "wrap") (add "white-space" :pre-wrap) (add "text-wrap-mode" :wrap)))
       (when (is "textarea")
-        ;; rows give the height: lines (the width of cols characters is
-        ;; an intrinsic width, in the layout)
+        ;; rows give the block size: lines (the inline size of cols
+        ;; characters is an intrinsic width, in the layout)
         (let ((rows (or (and (attr "rows") (parse-integer (attr "rows") :junk-allowed t)) 2)))
-          (add "height" (make-dim (max 1 rows) :lh))))
+          (push (cons (list :logical (find-prop "height")) (make-dim (max 1 rows) :lh)) hints)))
       ;; (the width of a text input comes from its size attribute and its
       ;; font: an intrinsic width, in the layout)
       )

@@ -20,7 +20,7 @@
   (:import-from :clairn/script/interaction #:block-element-p #:caret-step #:delete-edit-selection
                 #:edit-host-input #:edit-selection #:editing-host-p #:editing-key #:editing-type
                 #:find-editing-host #:fire-input-event #:focus-editing-host #:insert-text-at-caret
-                #:leaf-after #:leaf-before #:placeholder-br-p #:replace-selection #:set-caret
+                #:leaf-after #:leaf-before #:logical-arrow #:placeholder-br-p #:replace-selection #:set-caret
                 #:set-edit-selection #:text-control-p #:word-end-after #:word-start-before)
   (:import-from :clairn/dom #:append-child #:child-count #:children #:clone-node #:connected-p
                 #:contains-p #:do-descendants #:document #:element #:element-local-name #:element-p
@@ -913,10 +913,11 @@ the edit, and input.  TRANSFER: their dataTransfer."
   t)
 
 (defun logical-arrow (host key)
-  "The arrow KEY as it moves the caret in the editing host HOST, as in a
-horizontal line: in a vertical writing mode (as Chrome), Up and Down go
-along the line (as Left and Right) and Left and Right go to the line
-before or after (vertical-rl: Left to the next one, as Down)."
+  "The arrow KEY as it moves the caret in the editing host or the text
+control HOST, as in a horizontal line: in a vertical writing mode (as
+Chrome), Up and Down go along the line (as Left and Right) and Left and
+Right go to the line before or after (vertical-rl: Left to the next one,
+as Down)."
   (funcall (host-flush-layout (window-host *window*)))
   (let* ((style (element-style host))
          (mode (and style (svref style clairn/css:+writing-mode+))))

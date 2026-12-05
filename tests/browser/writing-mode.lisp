@@ -359,3 +359,81 @@ const v = document.getElementById('v').getBoundingClientRect();
       (compose "g")
       (is-equal '(#xFFFFFF 0 #xFFFFFF)
                 (loop for x from 216 to 218 collect (window-pixel browser x 100))))))
+
+#-(and clysm (not clysm-native))
+(defparameter *vertical-fields-page*
+  "<!DOCTYPE html><meta charset=utf-8><html lang=ja><body style='margin:8px;font:16px sans-serif'>
+<style>input, textarea { font: 16px monospace }</style>
+<input id=i style='writing-mode:vertical-rl' value=abcdefgh><textarea id=t style='writing-mode:vertical-rl'>abcdef&#10;ghij</textarea><textarea id=u style='writing-mode:vertical-lr'>abcdef&#10;ghij</textarea>"
+  "A vertical text field and two vertical textareas (the values of Chrome
+in the tests below).")
+
+#-(and clysm (not clysm-native))
+(deftest vertical-text-fields-are-laid-out-down
+  ;; as Chrome: a vertical text field is as high as its size characters
+  ;; and as wide as a line; a vertical textarea as high as its cols and as
+  ;; wide as its rows; on a horizontal line they sit on their bottom edges
+  (let ((browser (open-test-browser *vertical-fields-page*)))
+    (is-equal '(8 21 30 169) (element-rect browser "i"))
+    (is-equal '(38 8 54 182) (element-rect browser "t"))
+    (is-equal '(92 8 54 182) (element-rect browser "u"))))
+
+#-(and clysm (not clysm-native))
+(deftest caret-and-clicks-in-vertical-text-fields
+  ;; as Chrome: a click goes to the character nearest along the column of
+  ;; the line it is on; the caret lies across the column, 1px high
+  (let ((browser (open-test-browser *vertical-fields-page*)))
+    (flet ((click (x y)
+             (dolist (event (list (list :mouse-move x (+ y +view-top+))
+                                  (list :mouse-down x (+ y +view-top+) 1 1)
+                                  (list :mouse-up x (+ y +view-top+) 1 1)))
+               (clairn/browser:browser-event browser event))
+             (clairn/browser::browser-run-loop browser)))
+      (click 22 60)
+      (is-equal "4" (browser-js browser "i.selectionStart"))
+      ;; the caret: across the column from 12 to 34, at y 57
+      (is-equal '(#xFFFFFF 0 #xFFFFFF)
+                (loop for y from 56 to 58 collect (window-pixel browser 33 y)))
+      (click 75 50)
+      (is-equal "5" (browser-js browser "t.selectionStart"))
+      (click 48 50)
+      (is-equal "11" (browser-js browser "t.selectionStart"))
+      (click 100 50)
+      (is-equal "5" (browser-js browser "u.selectionStart"))
+      (click 125 50)
+      (is-equal "11" (browser-js browser "u.selectionStart")))))
+
+#-(and clysm (not clysm-native))
+(deftest arrow-keys-in-vertical-text-fields
+  ;; as Chrome (the values of Chrome): in a vertical text field Up and
+  ;; Down go along the column and Left and Right to the column before or
+  ;; after (vertical-rl: Left to the next one), Home and End to the ends of
+  ;; the column (a textarea of 4 characters a column)
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><meta charset=utf-8><body style='margin:8px'>
+<style>input, textarea { font: 16px monospace }</style>
+<input id=i style='writing-mode:vertical-rl' value=abcdefgh><textarea id=t style='writing-mode:vertical-rl;height:60px'>abcdefghijkl&#10;mnop</textarea><textarea id=u style='writing-mode:vertical-lr'>abcdef&#10;ghij</textarea>")))
+    (flet ((keys (id from &rest keys)
+             (browser-js browser (format nil "~A.focus(); ~:*~A.setSelectionRange(~D, ~:*~D)" id from))
+             (format nil "~{~A~^ ~}"
+                     (loop for key in keys
+                           collect (progn (press-key browser key)
+                                          (browser-js browser (format nil "~A.selectionStart" id)))))))
+      (is-equal "4 3 2 8 0" (keys "i" 3 :down :up :up :left :right))
+      (is-equal "9 15 9 10 12 7" (keys "t" 2 :left :left :right :down :end :home))
+      (is-equal "9 2 3" (keys "u" 2 :right :left :down)))))
+
+#-(and clysm (not clysm-native))
+(deftest caret-of-an-empty-horizontal-editing-host
+  ;; as Chrome: an empty editing host is a line high (40px here) and its
+  ;; caret, as high as the font (ascent and descent), is in the middle of
+  ;; the line; margins still collapse through the host (10px after it)
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><body style='margin:0;font:16px sans-serif'>
+<p style='margin:0 0 10px'>x</p><div id=f contenteditable style='outline:none;line-height:40px'></div><p id=n style='margin:10px 0 0'>y</p>")))
+    (is-equal "[40,50]" (browser-js browser "JSON.stringify([f.offsetHeight, n.offsetTop - f.offsetTop])"))
+    (browser-js browser "f.focus()")
+    (let* ((top (read-from-string (browser-js browser "f.offsetTop")))
+           (caret (loop for y from top below (+ top 40)
+                        when (/= #xFFFFFF (window-pixel browser 0 y)) collect (- y top))))
+      (is (and caret (<= 7 (first caret) 9) (<= 30 (car (last caret)) 32))))))
