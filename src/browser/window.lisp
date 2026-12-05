@@ -17,7 +17,8 @@
                 #:page-scroll-x #:page-scroll-y #:page-style-dirty #:page-url #:page-width
                 #:page-window #:paint-page #:refresh-scroll-states #:resolve-url #:restyle-page
                 #:schedule-animation-tick)
-  (:import-from :clairn/browser/scripting #:*frame-restore* #:*load-history-position*
+  (:import-from :clairn/browser/scripting #:*frame-restore* #:*initial-about-blank*
+                #:*load-history-position*
                 #:*restore-form-state* #:animation-tick-due-p #:attach-scriptless-window
                 #:frame-page #:note-content-visibility-change #:note-layout-dirty #:note-time
                 #:page-dirty-p #:page-errors #:page-eval #:page-invalidate #:page-timings
@@ -41,7 +42,8 @@
            #:browser-cancel-press #:browser-closed-p #:browser-discard #:browser-dragging-p
            #:browser-draw #:browser-draw-page #:browser-error #:browser-event #:browser-forward
            #:browser-height #:browser-history #:browser-hover #:browser-index
-           #:browser-live-animations #:browser-name #:browser-navigate #:browser-navigate-soon
+           #:browser-live-animations #:browser-name #:browser-navigate #:browser-navigate-opened
+           #:browser-navigate-soon
            #:browser-page #:browser-page-event #:browser-pending-p #:browser-record-frames
            #:browser-reload #:browser-resize #:browser-run-loop #:browser-run-ready
            #:browser-script-command #:browser-script-context #:browser-scripting #:browser-scroll-x
@@ -79,6 +81,7 @@
   (select-frame nil)         ; the page of the frame pressed last (its selection is drawn), or NIL
   (live-animations nil)      ; true in a window: animations move (else they are shown as they end)
   (pending nil)              ; what scripts asked for: (:navigate url . keys) or (:go delta ...)
+  (after-traversal '())      ; traversals asked for during one (AFTER-TRAVERSAL)
   (scrolled nil)             ; true: a script scrolled the page since it was last drawn
   (user-scrolls '())         ; the smooth scrolls of the user going on (USER-SCROLL)
   (cached '())               ; the pages left that history entries keep (the back/forward cache)
@@ -303,41 +306,54 @@ position changed."
                             ;; HTML: the traversals are queued and done in
                             ;; order, each from where the one before went
                             ;; (BROWSER-GO-QUEUED)
-                            (if (eq (first (browser-pending browser)) :go)
-                                (setf (browser-pending browser)
-                                      (append (browser-pending browser) (list delta)))
-                                (setf (browser-pending browser)
-                                      (list :go (traversal-target browser delta))))
-                            (clairn/platform:schedule-tick 0))
+                            (after-traversal
+                             browser
+                             (lambda ()
+                               (if (eq (first (browser-pending browser)) :go)
+                                   (setf (browser-pending browser)
+                                         (append (browser-pending browser) (list delta)))
+                                   (setf (browser-pending browser)
+                                         (list :go (traversal-target browser delta))))
+                               (clairn/platform:schedule-tick 0))))
               ;; navigation.traverseTo(): to the entry NAV of the page or
               ;; of a frame (false when there is none)
               :history-go-to (lambda (nav &optional allowed canceled)
                                ;; (CANCELED: called when the navigate event
                                ;; of the page cancels it, BROWSER-GO-QUEUED)
                                (let ((index (nav-entry-index browser page nav)))
-                                 (cond ((null index) nil)
-                                       ((and allowed
-                                             (not (traversal-allowed-p browser index allowed)))
-                                        :forbidden)
-                                       ((traversal-pending-p browser)
-                                        ;; (behind the traversals queued: the
-                                        ;; entry nearest the one they reach)
-                                        (setf (browser-pending browser)
-                                              (append (browser-pending browser)
-                                                      (list (cons (lambda ()
-                                                                    (let ((index (nav-entry-index
-                                                                                  browser page nav)))
-                                                                      (and index
-                                                                           (- index (browser-index browser)))))
-                                                                  canceled))))
-                                        t)
-                                       (t
-                                        (setf (browser-pending browser)
-                                              (list :go (cons (traversal-target
-                                                               browser (- index (browser-index browser)))
-                                                              canceled)))
-                                        (clairn/platform:schedule-tick 0)
-                                        t))))
+                                 (labels ((distance ()
+                                            ;; (from where the traversals
+                                            ;; before went; none when they
+                                            ;; reached its entry)
+                                            (let ((index (nav-entry-index browser page nav)))
+                                              (and index (- index (browser-index browser)))))
+                                          (queue-behind ()
+                                            (setf (browser-pending browser)
+                                                  (append (if (traversal-pending-p browser)
+                                                              (browser-pending browser)
+                                                              (list :go))
+                                                          (list (cons #'distance canceled))))
+                                            (clairn/platform:schedule-tick 0)))
+                                   (cond ((null index) nil)
+                                         ((and allowed
+                                               (not (traversal-allowed-p browser index allowed)))
+                                          :forbidden)
+                                         ;; (asked while a traversal is done:
+                                         ;; once it is)
+                                         ((traversal-going-p browser)
+                                          (after-traversal browser #'queue-behind)
+                                          t)
+                                         ;; (behind the traversals queued)
+                                         ((traversal-pending-p browser)
+                                          (queue-behind)
+                                          t)
+                                         (t
+                                          (setf (browser-pending browser)
+                                                (list :go (cons (traversal-target
+                                                                 browser (- index (browser-index browser)))
+                                                                canceled)))
+                                          (clairn/platform:schedule-tick 0)
+                                          t)))))
               ;; a frame of the page got a file to save
               :download (lambda (response suggested)
                           (request-download browser response suggested))
@@ -1125,6 +1141,24 @@ scripts of its pages stop."
 
 ;;; ---- browsing contexts without a window
 
+(defun browser-navigate-opened (browser url &rest request)
+  "BROWSER, a browsing context that a page just opened (REQUEST: the keys of
+BROWSER-NAVIGATE), goes to URL.  As Chrome, with scripts it first has its
+initial about:blank document, which the page that opened it may use at
+once, then goes to URL; HTML (the window open steps): a URL that matches
+about:blank (about:blank#foo) is that of the initial document."
+  (let* ((parsed (clairn/url:parse-url url))
+         (blank (and parsed
+                     (string= (clairn/url:url-scheme parsed) "about")
+                     (string= (clairn/url:url-path-string parsed) "blank"))))
+    (cond ((not (browser-scripting browser))
+           (apply #'browser-navigate browser url request))
+          (t
+           (let ((*initial-about-blank* t))
+             (browser-navigate browser (if blank url "about:blank")))
+           (unless blank
+             (apply #'browser-navigate-soon browser url :replace t request))))))
+
 (defun make-headless-embedder ()
   "An embedder for runs without a window (the tools of the core, the
 tests, scripts/wpt-run): the browsing contexts that the pages open
@@ -1153,13 +1187,7 @@ that opened it may use at once), then goes to its URL."
                  (setf (clairn/script:context-name context) name
                        (clairn/script:context-opener context) opener
                        (clairn/script:context-by-script context) t)
-                 (cond ((not (browser-scripting new))
-                        (apply #'browser-navigate new url :referrer referrer request))
-                       (t
-                        (browser-navigate new "about:blank")
-                        (unless (string= url "about:blank")
-                          (apply #'browser-navigate-soon new url :replace t
-                                 :referrer referrer request))))
+                 (apply #'browser-navigate-opened new url :referrer referrer request)
                  new)))
       (setf embedder
             (make-embedder
@@ -1317,11 +1345,38 @@ pushState removed is not gone to.  (A delta of 0, a reload, stays.)"
               (and i (- i (browser-index browser))))))
         delta)))
 
+(defvar *traversal-going* nil
+  "While BROWSER-GO-QUEUED goes through the entries of a browser: a cons of
+the browser and the functions of the traversals that its scripts asked for
+meanwhile (in its navigate, popstate or pagehide events).")
+
+(defun traversal-going-p (browser)
+  (and *traversal-going* (eq (car *traversal-going*) browser)))
+
+(defun after-traversal (browser function)
+  "Call FUNCTION, which queues a traversal that the scripts of BROWSER asked
+for, now; or, during a traversal of BROWSER, at the next BROWSER-SETTLE,
+after the tasks that the traversal queued and those of the other contexts
+(as Chrome, whose browser process does them: the hashchange of the one
+before comes first; WPT navigate-history-traversal-during-onnavigate)."
+  (if (traversal-going-p browser)
+      (push function (cdr *traversal-going*))
+      (funcall function)))
+
 (defun browser-go-queued (browser deltas)
   "history.go of each of DELTAS, in order.  HTML: a traversal that the
 document which asked for it no longer shows does nothing; as Chrome, once
 one leaves the document, the rest are dropped (WPT traverse_the_history_2;
 fragments of one document all go, the-history-interface/004)."
+  (let ((asked (let ((*traversal-going* (list browser)))
+                 (browser-go-queued-1 browser deltas)
+                 (cdr *traversal-going*))))
+    (when asked
+      (setf (browser-after-traversal browser)
+            (append (browser-after-traversal browser) (reverse asked)))
+      (clairn/platform:schedule-tick 0))))
+
+(defun browser-go-queued-1 (browser deltas)
   (let ((page (browser-page browser)))
     (dolist (delta deltas)
       (unless (eq (browser-page browser) page) (return))
@@ -1341,6 +1396,7 @@ fragments of one document all go, the-history-interface/004)."
   "After scripts ran: do what they asked for (a navigation) and bring the
 page up to date.  True when the window has to be drawn again."
   (let ((changed nil))
+    (mapc #'funcall (shiftf (browser-after-traversal browser) '()))
     (loop repeat 4
           do (let ((pending (browser-pending browser)))
                (unless pending (return))
@@ -1390,7 +1446,9 @@ one that a script opened loads)."
         do (dolist (context (cons browser (remove browser (related-contexts browser))))
              (when (member context (related-contexts browser))
                (context-run-loop context max-ms)))
-           (unless (some #'browser-pending (related-contexts browser)) (return)))
+           (unless (some (lambda (b) (or (browser-pending b) (browser-after-traversal b)))
+                         (related-contexts browser))
+             (return)))
   browser)
 
 (defun traversal-pending-p (browser)

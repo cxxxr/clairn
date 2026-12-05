@@ -87,6 +87,37 @@ addEventListener('popstate', () => log.push('popstate'));
               (browser-js browser "[navigation.currentEntry.index, name(location.href)].join(' ')"))))
 
 #-(and clysm (not clysm-native))
+(deftest navigation-api-popstate-of-an-intercepted-traversal-is-a-task
+  ;; as Chrome (WPT intercept-popstate-no-handler): popstate of a traversal
+  ;; that a navigate listener intercepted comes from a task, after its
+  ;; finished promise fulfills; without intercept() at once
+  (with-navigation-browser (browser `(("https://a.test/p.html" "text/html" ,*navigation-log-script*)))
+    (browser-js browser "navigation.addEventListener('navigate', e => { if (e.navigationType === 'traverse' && e.destination.getState() === 'i') e.intercept({handler() { log.push('h') }}); }); navigation.navigate('#a', {state: 'i'}); history.pushState(null, '', '#b'); 1")
+    (clairn/browser::browser-run-loop browser)
+    (navigation-log browser)
+    (browser-js browser "navigation.back().finished.then(() => log.push('finished')); 1")
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "navigate traverse p.html#a true, change traverse p.html#b, h"
+              (navigation-log browser))
+    (clairn/browser::browser-run-loop browser)
+    (clairn/browser::browser-run-loop browser)
+    (is (clairn/util:string-prefix-p "popstate" (navigation-log browser)))
+    (browser-js browser "navigation.forward().finished.then(() => log.push('finished')); 1")
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "navigate traverse p.html#b true, change traverse p.html#a, popstate, success, finished"
+              (navigation-log browser))))
+
+#-(and clysm (not clysm-native))
+(deftest navigation-api-a-web-document-does-not-load-a-file
+  ;; as Chrome (WPT navigate-file-url): a document of the web does not go
+  ;; to a file: URL; the promises of navigate() reject with AbortError
+  (with-navigation-browser (browser `(("https://a.test/p.html" "text/html" "<p>p</p>")))
+    (browser-js browser "window.log = []; const r = navigation.navigate('file:///etc/hosts'); r.committed.catch(e => log.push('c ' + e.name)); r.finished.catch(e => log.push('f ' + e.name)); 1")
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "c AbortError,f AbortError" (browser-js browser "log.join()"))
+    (is-equal "https://a.test/p.html" (clairn/browser:browser-url browser))))
+
+#-(and clysm (not clysm-native))
 (deftest navigation-api-entries-of-other-documents
   ;; a new document of the same origin keeps the entries before it; its
   ;; activation tells how it came; one of another origin starts again

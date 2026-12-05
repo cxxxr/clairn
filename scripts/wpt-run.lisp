@@ -64,14 +64,14 @@ table that testharness.js later fills).")
     return new Promise(function (resolve, reject) {
       element.scrollIntoView({ block: 'center', inline: 'center' });
       var r = element.getClientRects()[0] || element.getBoundingClientRect();
-      var x = r.left + r.width / 2, y = r.top + r.height / 2;
+      var x = r.left + r.width / 2, y = r.top + r.height / 2, local = [x, y];
       for (var w = element.ownerDocument.defaultView; w && w !== w.parent; w = w.parent) {
         var f = w.frameElement;
         if (!f) break;
         var fr = f.getBoundingClientRect();
         x += fr.left + f.clientLeft; y += fr.top + f.clientTop;
       }
-      queue.push({ element: element, click: [x, y], resolve: resolve, reject: reject });
+      queue.push({ element: element, click: [x, y], local: local, resolve: resolve, reject: reject });
     });
   };
 })();
@@ -87,7 +87,15 @@ table that testharness.js later fills).")
 
 (defun run-actions (window browser)
   "Do the actions that testdriver-vendor.js asked for (send_keys, click) in
-WINDOW, the top window of BROWSER."
+WINDOW, the top window of BROWSER, and in its frames (a cross-origin one
+too: test_driver.bless in a frame whose test context is its parent)."
+  (dolist (w (clairn/script/binding::page-windows window))
+    (unless (clairn/script/host::window-closed w)
+      (run-window-actions w (eq w window) browser))))
+
+(defun run-window-actions (window top browser)
+  "RUN-ACTIONS in WINDOW (TOP: the top window of BROWSER, which the runner
+clicks as the user does; a frame is clicked at the element itself)."
   (loop
     (when (clairn/script/host::window-closed window) (return))
     (let ((element (clairn/script/binding::unwrap-node
@@ -97,15 +105,20 @@ WINDOW, the top window of BROWSER."
       (when (string= (clairn/script:window-eval-string
                       window "window.__wptActions[0].click ? 'click' : ''")
                      "click")
-        ;; (the press and the release of the main button, as the user)
-        (let ((x (clairn/script:window-eval window "window.__wptActions[0].click[0]"))
-              (y (+ (clairn/script:window-eval window "window.__wptActions[0].click[1]")
-                    (clairn/browser/window::browser-view-top browser))))
-          (clairn/script:window-eval window "window.__wptActions.__clicking = window.__wptActions.shift()")
-          (clairn/browser/window::browser-mouse-down browser x y 1 1)
-          (clairn/browser/window::browser-mouse-up browser x y 1)
-          (unless (clairn/script/host::window-closed window)
-            (clairn/script:window-eval window "window.__wptActions.__clicking.resolve()")))
+        (clairn/script:window-eval window "window.__wptActions.__clicking = window.__wptActions.shift()")
+        (if top
+            ;; (the press and the release of the main button, as the user)
+            (let ((x (clairn/script:window-eval window "window.__wptActions.__clicking.click[0]"))
+                  (y (+ (clairn/script:window-eval window "window.__wptActions.__clicking.click[1]")
+                        (clairn/browser/window::browser-view-top browser))))
+              (clairn/browser/window::browser-mouse-down browser x y 1 1)
+              (clairn/browser/window::browser-mouse-up browser x y 1))
+            (clairn/script:user-click
+             window element
+             (clairn/script:window-eval window "window.__wptActions.__clicking.local[0]")
+             (clairn/script:window-eval window "window.__wptActions.__clicking.local[1]")))
+        (unless (clairn/script/host::window-closed window)
+          (clairn/script:window-eval window "window.__wptActions.__clicking.resolve()"))
         (return))
       (let ((keys (clairn/script:window-eval-string window "window.__wptActions[0].keys")))
         (unless (eq (clairn/script:focused-element window) element)
