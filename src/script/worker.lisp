@@ -238,7 +238,8 @@ that calls its callback with ARGS (Lisp strings become JavaScript strings)."
 (defun deliver-to-worker (worker data ports &optional (type "message") source)
   "A task of the worker: the message event (or TYPE) of its global, with a
 copy of DATA (cloned in the page) made in the worker's realm.  SOURCE: the
-CLIENT-INFO of the window that posted to a service worker."
+CLIENT-INFO of the window that posted to a service worker, or
+\(:service-worker WORKER-INFO origin) when a service worker posted."
   (let ((window (worker-window worker)))
     (queue-task
      (lambda ()
@@ -252,16 +253,23 @@ CLIENT-INFO of the window that posted to a service worker."
                (fire-event window "messageerror" :iface "MessageEvent")
                (let* ((received (js-array-to-vector received))
                       (ports (svref received 1)))
-                 (if source
+                 (cond
+                   ((and source (eq (first source) :service-worker))
+                     ;; (an ExtendableMessageEvent from a service worker,
+                     ;; whose source is a ServiceWorker)
+                     (call-helper "serviceWorkerMessageEvent" (svref received 0) ports
+                                  (info-js (second source)) (js-string (third source)) t))
+                   (source
                      ;; (an ExtendableMessageEvent, whose source is a Client)
                      (call-helper "serviceWorkerMessageEvent" (svref received 0) ports
-                                  (client-info-js source) (js-string (sixth source)))
+                                  (client-info-js source) (js-string (sixth source))))
+                   (t
                      (fire-event window type :iface "MessageEvent"
                                              :fields (list* "data" (svref received 0)
                                                             "ports" ports
                                                             (and (string= type "connect")
                                                                  (list "source"
-                                                                       (property ports "0")))))))))))
+                                                                       (property ports "0"))))))))))))
      window)))
 
 (defun exception-text (value)
@@ -538,6 +546,12 @@ with KIND and ARGS (strings, numbers, :null, or the lists of WORKER-INFO)."
                                    args)))
                   (car watcher)))))
 
+(defun registration-snapshot-js (reg)
+  "The versions of REG and its update via cache mode, in the realm of
+*WINDOW*, as NOTIFY-REGISTRATION gives them."
+  (js-list (append (mapcar #'info-js (registration-snapshot reg))
+                   (list (js-string (registration-update-via-cache reg))))))
+
 (defun notify-registration (reg)
   "The windows that follow REG are told its versions and their states, and
 its update via cache mode."
@@ -743,7 +757,7 @@ third argument, true) when it starts installing."
            (when done (funcall done nil nil t))
            (notify-registration reg)
            (with-window ((worker-window worker))
-             (js-entry (call-helper "serviceWorkerInstall"))))
+             (js-entry (call-helper "serviceWorkerInstall" (registration-snapshot-js reg)))))
           (t
            ;; a script that throws is not installed
            (setf (registration-update-via-cache reg) old-mode)
@@ -793,7 +807,7 @@ when it called skipWaiting(), or when the active one controls no window
           (set-window-controller client waiting))
         (notify-registration reg)
         (with-window ((worker-window waiting))
-          (js-entry (call-helper "serviceWorkerActivate")))))))
+          (js-entry (call-helper "serviceWorkerActivate" (registration-snapshot-js reg))))))))
 
 (defun set-window-controller (window worker &optional always)
   "WORKER now controls WINDOW (its controllerchange event, when WINDOW had
@@ -951,7 +965,11 @@ DONE in WINDOW with the kind and the status of the failure (or null), and
       (let ((ports (if (js-object-p ports) (js-array-to-list ports) '())))
         (ensure-service-worker-running worker (window-host *window*))
         (if (worker-started worker)
-            (deliver-to-worker worker data ports "message" (client-info *window*))
+            (deliver-to-worker worker data ports "message"
+                               (let ((from (this-service-worker)))
+                                 (if from
+                                     (list :service-worker (worker-info from) (window-origin))
+                                     (client-info *window*))))
             (push (cons data ports) (worker-pending worker))))))
   :undefined)
 
@@ -968,6 +986,10 @@ DONE in WINDOW with the kind and the status of the failure (or null), and
 (defun this-service-worker ()
   (let ((worker (wdata :worker)))
     (and worker (service-worker-p worker) (not (worker-terminated worker)) worker)))
+
+(defnative "serviceWorkerSelf" ()
+  ;; -> [id, url, state] of this service worker, or null
+  (info-js (worker-info (this-service-worker))))
 
 (defnative "serviceWorkerBusy" ((delta :int))
   ;; this service worker started (1) or finished (-1) an event that may

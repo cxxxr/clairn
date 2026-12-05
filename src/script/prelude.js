@@ -3301,8 +3301,8 @@
       }
       def("ExtendableMessageEvent", ExtendableMessageEvent);
       // a message posted by the client INFO
-      helpers.serviceWorkerMessageEvent = (data, ports, info, origin) => {
-        const event = new ExtendableMessageEvent("message", { data, ports, origin, source: makeClient(info) });
+      helpers.serviceWorkerMessageEvent = (data, ports, info, origin, fromWorker) => {
+        const event = new ExtendableMessageEvent("message", { data, ports, origin, source: fromWorker ? swObject(info) : makeClient(info) });
         // (a version waiting to activate waits for its waitUntil())
         $host.serviceWorkerBusy(1);
         const finished = () => $host.serviceWorkerBusy(-1);
@@ -3423,11 +3423,23 @@
           }, fail);
         }).catch(noop);
       };
-      const registration = { scope, installing: null, waiting: null, active: null, updateViaCache: "imports",
-                             navigationPreload: new NavigationPreloadManager(preloadToken, scope),
-                             update: () => Promise.resolve(registration), unregister: () => Promise.resolve(false),
-                             showNotification: () => Promise.reject(new TypeError("No notification permission has been granted for this origin.")),
-                             getNotifications: () => Promise.resolve([]), addEventListener: noop, removeEventListener: noop };
+      // (self.registration follows the registration from now on: its
+      // versions while the script first runs are not shown; self.serviceWorker
+      // is this version, "parsed" until its state changes)
+      const registration = swRegistration(scope);
+      const selfInfo = $host.serviceWorkerSelf();
+      const serviceWorker = selfInfo ? swObject([selfInfo[0], selfInfo[1], "parsed"]) : null;
+      if (serviceWorker) serviceWorker._fresh = false;
+      // (the changes come in tasks, after the events that showVersions
+      // showed them for: those older than what this realm shows are dropped)
+      const swRank = ["parsed", "installing", "installed", "activating", "activated", "redundant"];
+      const stale = (info) => info && swObjects.has(info[0]) && swRank.indexOf(swObjects.get(info[0])._state) > swRank.indexOf(info[2]);
+      const now = $host.serviceWorkerWatch(scope, (kind, a, b, c, mode) => {
+        if (kind === "update" && (stale(a) || stale(b) || stale(c))) return;
+        registration._onState(kind, a, b, c, mode);
+      });
+      // (the versions before this one)
+      if (now) swStateChanged(registration, "update", now[0], now[1], now[2], now[3]);
       // the clients (src/script/worker.lisp): the windows of the origin,
       // each [id, url, frameType, focused, visibilityState]
       const clientToken = {};
@@ -3518,10 +3530,25 @@
       const skipWaiting = () => { $host.serviceWorkerSkipWaiting(); return Promise.resolve(); };
       for (const [name, value] of [["registration", registration], ["clients", clients], ["skipWaiting", skipWaiting]])
         Object.defineProperty(G, name, { value, writable: true, configurable: true, enumerable: true });
-      helpers.serviceWorkerInstall = () => {
+      Object.defineProperty(ServiceWorkerGlobalScope.prototype, "serviceWorker", { get() { return serviceWorker; }, configurable: true, enumerable: true });
+      // (SNAP: the versions of the registration now, which self.registration
+      // shows before the event; the first one shows this version installing
+      // with the updatefound event)
+      const showVersions = (snap) => {
+        if (!snap) return;
+        if (serviceWorker && serviceWorker._state === "parsed") { serviceWorker._state = "installing"; serviceWorker._fresh = true; }
+        // (installed before activating, when the task that shows it has not come yet)
+        const info = (sw) => sw ? [sw._id, sw._url, sw._state] : null;
+        if (serviceWorker && serviceWorker._state === "installing" && snap[2] && snap[2][0] === serviceWorker._id)
+          swStateChanged(registration, "update", null, [serviceWorker._id, serviceWorker._url, "installed"], info(registration.active), snap[3]);
+        swStateChanged(registration, "update", ...snap);
+      };
+      helpers.serviceWorkerInstall = (snap) => {
+        showVersions(snap);
         extend(new ExtendableEvent("install")).then(() => $host.serviceWorkerInstalled(true), () => $host.serviceWorkerInstalled(false));
       };
-      helpers.serviceWorkerActivate = () => {
+      helpers.serviceWorkerActivate = (snap) => {
+        showVersions(snap);
         extend(new ExtendableEvent("activate")).then(() => $host.serviceWorkerActivated(), () => $host.serviceWorkerActivated());
       };
     } else if (shared) {
