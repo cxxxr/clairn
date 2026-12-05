@@ -6,7 +6,7 @@
   (:import-from :clairn/dom)
   (:import-from :clairn/css/syntax #:parse-css-float #:component-values-from-string #:split-on-ws)
   (:import-from :clairn/css/selector #:dir-attribute-state #:element-directionality)
-  (:import-from :clairn/css/values #:make-dim #:make-pct #:color #:make-color #:keyword-of
+  (:import-from :clairn/css/values #:make-pct #:color #:make-color #:keyword-of
                 #:*named-colors* #:parse-hex-color #:resolve-css-url)
   (:import-from :clairn/css/properties #:prop-name #:find-prop #:p-font-family #:parse-longhand
                 #:parse-property-value)
