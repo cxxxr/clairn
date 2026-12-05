@@ -3647,7 +3647,7 @@
         get id() { return this._info[0]; }
         get url() { return this._info[1]; }
         get frameType() { return this._info[2]; }
-        get type() { return "window"; }
+        get type() { return this._info[5]; }
         postMessage(message, transfer) {
           const [data, ports] = prepareMessage(message, transferList(transfer, "Client"));
           $host.serviceWorkerClientPost(this._info[0], data, ports);
@@ -3692,7 +3692,7 @@
           G.setTimeout(poll, 0);
         });
       };
-      const makeClient = (info) => { const c = new WindowClient(clientToken); c._info = info; return c; };
+      const makeClient = (info) => { const c = info[5] === "window" ? new WindowClient(clientToken) : new Client(clientToken); c._info = info; return c; };
       helpers.serviceWorkerClient = makeClient;
       class Clients {
         constructor(token) { if (token !== clientToken) illegal(); }
@@ -3705,7 +3705,7 @@
           const o = options === undefined || options === null ? {} : options;
           const type = o.type === undefined ? "window" : String(o.type);
           if (!["window", "worker", "sharedworker", "all"].includes(type)) return Promise.reject(new TypeError("Failed to execute 'matchAll' on 'Clients': The provided value '" + type + "' is not a valid enum value of type ClientType."));
-          const infos = type === "window" || type === "all" ? $host.serviceWorkerClients(!!o.includeUncontrolled) : [];
+          const infos = $host.serviceWorkerClients(!!o.includeUncontrolled, type);
           return new Promise((resolve) => $host.queueTask(() => resolve(infos.map(makeClient))));
         }
         claim() {

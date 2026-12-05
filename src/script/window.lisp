@@ -76,7 +76,7 @@
            #:*prelude-function* #:defnative #:form-encode #:frame-at-path #:frame-loaded
            #:fire-beforeunload #:frame-path #:freeze-window #:make-window #:restore-frame-entries
            #:scroll-position #:scroll-to-fragment #:window-unloading-p
-           #:set-current-url #:thaw-window #:traverse-frame #:unload-window #:url-rewritable-p
+           #:set-current-url #:creation-url #:thaw-window #:traverse-frame #:unload-window #:url-rewritable-p
            #:window-eval #:window-eval-string)
   ;; Forward declarations: this file uses these first; their definitions are in
   ;; observers.lisp, loader.lisp, worker.lisp, interaction.lisp, navigation.lisp (which import them from here).
@@ -257,6 +257,15 @@ for an opaque origin, the document that has it (EQUAL compares them)."
                          (and origin (string/= origin "null") origin)))
                       (t document)))))))
 
+(defun creation-url (&optional (window *window*))
+  "The creation URL of the environment of WINDOW (HTML): the URL its
+document had before pushState or a fragment changed it (SET-CURRENT-URL),
+else CURRENT-URL."
+  (let ((kept (getf (node-plist (window-document window)) :creation-url)))
+    (cond ((null kept) (current-url window))
+          ((eq kept :none) nil)
+          (t kept))))
+
 (defun current-url-string ()
   (let ((url (current-url)))
     (cond ((null url) "about:blank")
@@ -264,9 +273,13 @@ for an opaque origin, the document that has it (EQUAL compares them)."
           (t (clairn/url:url-string url)))))
 
 (defun set-current-url (url-string)
-  "The URL of the document changes without loading (pushState, a fragment)."
-  (let ((url (clairn/url:parse-url url-string)))
+  "The URL of the document changes without loading (pushState, a fragment).
+The URL it had before is kept as its creation URL (CREATION-URL)."
+  (let ((url (clairn/url:parse-url url-string))
+        (document (window-document *window*)))
     (when url
+      (unless (getf (node-plist document) :creation-url)
+        (setf (getf (node-plist document) :creation-url) (or (current-url) :none)))
       (setf (window-url *window*) url
             (document-url (window-document *window*)) url))))
 
