@@ -94,6 +94,10 @@ its navigable (a new one when NIL): KIND (:push, :replace, :reload,
          (entry nil))
     (cond ((null old) (setf kind :push))
           ((nav-entry-initial old) (setf kind :replace))
+          ;; (a reload redirected to another origin: the document does
+          ;; not get the key, the id or the state of the entry)
+          ((and (eq kind :reload) (not (equal (nav-entry-origin old) origin)))
+           (setf kind :replace state :undefined))
           ((and (eq kind :traverse) (not (and target (find target v)))) (setf kind :replace))
           ((null kind) (setf kind :replace)))
     (flet ((new-entry (key)
