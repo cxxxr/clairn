@@ -3926,8 +3926,9 @@
       : kind === "scope" ? status
       : status !== null && status !== undefined ? "A bad HTTP response code (" + status + ") was received when fetching the script."
       : "An unknown error occurred when fetching the script.";
+  // (as Chrome: a script behind a redirect is a SecurityError too)
   const swError = (what, kind, status) =>
-    kind === "mimeerror" || kind === "scope" ? new DOMException(what + swFailure(kind, status), "SecurityError") : new TypeError(what + swFailure(kind, status));
+    kind === "mimeerror" || kind === "scope" || kind === "redirect" ? new DOMException(what + swFailure(kind, status), "SecurityError") : new TypeError(what + swFailure(kind, status));
   // the ServiceWorker objects of this window, by the id of the worker
   const swObjects = new Map();
   const swObject = (info) => {

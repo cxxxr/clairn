@@ -557,9 +557,16 @@ self.addEventListener('message', e => e.source.postMessage(e.source.id));")
     "var r = indexedDB.open('w-closed', 1); r.onupgradeneeded = e => log.push('upgrade ' + e.oldVersion + ' ' + r.result.objectStoreNames.length); r.onsuccess = () => { log.push('open'); r.result.close() }; 'x'" "x"
     "log.join()" "ran,upgrade 0 0,open"))
 
+(defun js-all-last (window &rest sources)
+  "Run SOURCES in WINDOW, one after another: the value of the last."
+  (let (value)
+    (dolist (source sources value)
+      (setf value (js window source)))))
+
 (defvar *sw-files* '()
-  "The files of FILES-WINDOW's network: (path type text [headers]), TEXT a
-string or a function of no arguments that gives it, HEADERS more headers.")
+  "The files of FILES-WINDOW's network: (path type text [headers [final]]),
+TEXT a string or a function of no arguments that gives it, HEADERS more
+headers, FINAL the URL that a redirect ended at.")
 
 (defun files-window (&key controlled (url "https://example.com/a/page.html"))
   "A window of URL whose network serves *SW-FILES* (others are 404);
@@ -577,7 +584,7 @@ CONTROLLED: its navigation went through the service worker of its scope."
                                          (fourth file))
                                    (map '(vector (unsigned-byte 8)) #'char-code
                                         (if (functionp text) (funcall text) text))
-                                   url)))))
+                                   (or (fifth file) url))))))
          (window (let ((clairn/script:*navigation-controller*
                          (and controlled (clairn/script:service-worker-for-navigation url))))
                    (clairn/script:make-window document :host host))))
@@ -737,6 +744,15 @@ got.push(proto === WorkerGlobalScope.prototype, self.hasOwnProperty('skipWaiting
         (is-equal "x" (run "var log = []; navigator.serviceWorker.register('sw.js').then(r => { var w = r.installing || r.waiting || r.active; var mc = new MessageChannel(); mc.port1.onmessage = e => log.push(e.data); w.postMessage('ask', [mc.port2]); }); 'x'"))
         (is-equal "false true false true false true false true false true false true,true,true,function,self true"
                   (run "log.join()"))))))
+
+(deftest service-worker-script-behind-a-redirect
+  ;; as Chrome: a script that a redirect gave is a SecurityError
+  (setf *sw-files* '(("/a/moved.js" "text/javascript" "" nil "https://example.com/a/sw.js")))
+  (with-service-workers ()
+    (is-equal "SecurityError"
+              (js-all-last (files-window)
+                           "var log = []; navigator.serviceWorker.register('moved.js').catch(e => log.push(e.name)); 'x'"
+                           "log.join()"))))
 
 (deftest service-worker-network-fallback-of-a-request-body
   ;; as Chrome: a ReadableStream body is a stream in the fetch event too; a

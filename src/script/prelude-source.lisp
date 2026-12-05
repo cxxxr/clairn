@@ -3652,7 +3652,7 @@ kind === \"evalerror\" ? \"ServiceWorker script evaluation failed\"
 : status !== null && status !== undefined ? \"A bad HTTP response code (\" + status + \") was received when fetching the script.\"
 : \"An unknown error occurred when fetching the script.\";
 const swError = (what, kind, status) =>
-kind === \"mimeerror\" || kind === \"scope\" ? new DOMException(what + swFailure(kind, status), \"SecurityError\") : new TypeError(what + swFailure(kind, status));
+kind === \"mimeerror\" || kind === \"scope\" || kind === \"redirect\" ? new DOMException(what + swFailure(kind, status), \"SecurityError\") : new TypeError(what + swFailure(kind, status));
 const swObjects = new Map();
 const swObject = (info) => {
 if (!info) return null;
