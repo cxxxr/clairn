@@ -202,11 +202,13 @@ t.onload = () => log.push('load'); t.onerror = () => log.push('error');
     (is-equal '(("https://example.com/good.vtt" nil :same-origin)
                 ("https://example.com/bad.vtt" nil :same-origin))
               (funcall requests))
-    ;; addTextTrack and VTTCue
+    ;; addTextTrack (an addtrack event follows) and VTTCue
     (is-equal "2 hidden 1 x TypeError TypeError"
-              (js w "var a = v.addTextTrack('metadata'); a.addCue(new VTTCue(0, 1, 'x'));
+              (js w "var added = []; v.textTracks.onaddtrack = (ev) => added.push(ev instanceof TrackEvent && ev.track === v.textTracks[1]);
+var a = v.addTextTrack('metadata'); a.addCue(new VTTCue(0, 1, 'x'));
 var e1, e2; try { v.addTextTrack('bogus'); } catch (x) { e1 = x.name; } try { new TextTrack(); } catch (x) { e2 = x.name; }
-[v.textTracks.length, a.mode, a.cues.length, a.cues[0].text, e1, e2].join(' ')"))))
+[v.textTracks.length, a.mode, a.cues.length, a.cues[0].text, e1, e2].join(' ')"))
+    (is-equal "true" (js w "added.join()"))))
 
 (deftest media-data-come-in-ranges
   ;; a server that answers 206 with a part is asked for the rest

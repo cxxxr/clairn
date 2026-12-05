@@ -4943,6 +4943,9 @@
   // Ogg, MP3, WAV) and keeps them on the element; $host.mediaShow tells
   // paint the frame to show.  No sound is played: an audio track plays
   // silently with the clock.
+  // (the text tracks, below: a media element waits for those that load
+  // before it has its metadata)
+  const textTrackWait = { pending: () => false, wait: (e, f) => f() };
   if (G.HTMLMediaElement) {
     const MP = G.HTMLMediaElement.prototype;
     const mediaNames = ["MEDIA_ERR_ABORTED", "MEDIA_ERR_NETWORK", "MEDIA_ERR_DECODE", "MEDIA_ERR_SRC_NOT_SUPPORTED"];
@@ -5183,6 +5186,11 @@
     // the data are here: the metadata, then (all the data being here) the
     // states up to HAVE_ENOUGH_DATA
     const loaded = (e, s, info) => {
+      if (textTrackWait.pending(e)) {
+        const g = s.gen;
+        textTrackWait.wait(e, () => { if (g === s.gen) loaded(e, s, info); });
+        return;
+      }
       s.duration = info[0] < 0 ? Infinity : info[0];
       s.hasVideo = !!info[3];
       s.hasAudio = !!info[4];
@@ -5226,7 +5234,7 @@
     // the Content-Range of a response: [first, last, complete length or
     // null], or null
     const contentRange = (r) => {
-      const h = r[2].find(([name]) => name.toLowerCase() === "content-range");
+      const h = r[2].find(([name]) => asciiLower(name) === "content-range");
       const m = h && /^bytes[ \t]+(\d+)-(\d+)\/(\d+|\*)$/.exec(h[1].trim());
       return m && Number(m[2]) >= Number(m[1]) ? [Number(m[1]), Number(m[2]), m[3] === "*" ? null : Number(m[3])] : null;
     };
@@ -5765,7 +5773,7 @@
     const kindOf = (e) => {
       const v = e.getAttribute("kind");
       if (v === null) return "subtitles";
-      const k = v.toLowerCase();
+      const k = asciiLower(v);
       return kinds.includes(k) ? k : "metadata";
     };
     const elementTracks = new WeakMap();
@@ -5870,7 +5878,7 @@
     // make a CORS one is in the same-origin mode)
     const trackRequestFields = (media) => {
       const c = media.getAttribute("crossorigin");
-      const v = c === null ? null : c.toLowerCase();
+      const v = c === null ? null : asciiLower(c);
       return [["mode", c === null ? "same-origin" : "cors"], ["destination", "track"],
               ["credentials", c === null || v === "use-credentials" ? "include" : "same-origin"]];
     };
@@ -5891,6 +5899,7 @@
           if (g !== d.gen) return;
           if (cues) { for (const c of cues) addCue(t, c); d.readiness = 2; fire(e, "load"); }
           else { d.readiness = 3; fire(e, "error"); }
+          tracksSettled(media);
         };
         if (url === null) { $host.queueTask(() => finish(null)); return; }
         const fields = trackRequestFields(media);
@@ -5902,6 +5911,22 @@
           }, fields);
         });
       });
+    };
+    // the media element's pending text tracks: those that load
+    const waiting = new WeakMap();
+    textTrackWait.pending = (media) => tracksOf(media).some((t) => {
+      const d = trackData.get(t);
+      return d.element && d.running && d.readiness < 2 && d.media() === media;
+    });
+    textTrackWait.wait = (media, f) => {
+      if (!waiting.has(media)) waiting.set(media, []);
+      waiting.get(media).push(f);
+    };
+    const tracksSettled = (media) => {
+      const list = waiting.get(media);
+      if (!list || textTrackWait.pending(media)) return;
+      waiting.delete(media);
+      for (const f of list) f();
     };
     // (from the DOM: src/script/node.lisp and media.lisp)
     helpers.trackSrcChanged = (e) => {
