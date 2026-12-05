@@ -142,11 +142,15 @@ nothing, so that a window works without a browser."
   (editable-row-edge (lambda (host node offset upstream direction)
                        (declare (ignore host node offset upstream direction))
                        nil))
-  ;; (url-string &key replace method body content-type download referrer) : go to
+  ;; (url-string &key replace method body content-type download referrer
+  ;; referrer-policy) : go to
   ;; another page; DOWNLOAD (the download attribute of a link): save the
-  ;; file instead; REFERRER: the URL of the document that navigates
-  (navigate (lambda (url &key replace method body content-type download referrer)
-              (declare (ignore url replace method body content-type download referrer))))
+  ;; file instead; REFERRER: the URL of the document that navigates and
+  ;; REFERRER-POLICY its Referrer Policy
+  (navigate (lambda (url &key replace method body content-type download referrer
+                         referrer-policy)
+              (declare (ignore url replace method body content-type download referrer
+                               referrer-policy))))
   ;; (url-string replace) : pushState / replaceState changed the URL
   ;; (url-string replace state) : pushState / replaceState / a fragment changed the URL
   (history-push (lambda (url replace state) (declare (ignore url replace state))))
