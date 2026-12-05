@@ -806,7 +806,7 @@ report() with the request (method, headers, GET, POST, body, cookie)."
                (list (cons "access-control-expose-headers" (param get "ACEHeaders"))))))
 
 (defun sw-redirect (url headers &key &allow-other-keys)
-  "service-workers/service-worker/resources/redirect.py: a redirect
+  "service-workers/service-worker/resources/redirect.py (and scope1/): a redirect
 (?Status=, 302) to ?Redirect=, with the Access-Control-* of the query."
   (declare (ignore headers))
   (let ((get (query-parameters (url-query url))))
@@ -1636,6 +1636,16 @@ UUID."
                                       "%HEADERS%" (request-headers-json headers))
                          "%UUID%" (random-uuid)))))
 
+(defun redirect-webworker (url headers &key &allow-other-keys)
+  "worker_interception_redirect_webworker.py (also in scope2/ and subdir/):
+worker-interception-redirect-webworker.js with %GREETING_TEXT% replaced by
+?greeting=."
+  (declare (ignore headers))
+  (values 200 '(("content-type" . "text/javascript"))
+          (replace-all (read-test-file (sw-resource "worker-interception-redirect-webworker.js"))
+                       "%GREETING_TEXT%"
+                       (or (param (query-parameters (url-query url)) "greeting") ""))))
+
 (defun echo-cookie-worker (url headers &key &allow-other-keys)
   "echo-cookie-worker.py: a script that answers a message with the cookies
 of its request (a new script on each request for a ?key=)."
@@ -1840,8 +1850,174 @@ loads first, ?startOn= the event that starts it, ?status=)."
                          "some text to download"))
                 (t (values 400 '() "")))))))
 
+;;; ---- fetch/metadata/resources: the Fetch Metadata that requests carry
+
+(defun fetch-metadata-json (headers)
+  "{dest, mode, site, user}: the Sec-Fetch-* of HEADERS (\"\" when not sent)."
+  (json-object (mapcar (lambda (name)
+                         (cons name (or (header-value headers (concat "sec-fetch-" name)) "")))
+                       '("dest" "mode" "site" "user"))))
+
+(defun request-parameter (url body name)
+  "The query parameter NAME of URL, else that of the form BODY."
+  (or (param (query-parameters (url-query url)) name)
+      (let ((text (body-string body)))
+        (and (plusp (length text)) (param (query-parameters text) name)))))
+
+(defparameter +record-no-cache+
+  '(("access-control-allow-origin" . "*")
+    ("cache-control" . "no-cache, no-store, must-revalidate")
+    ("pragma" . "no-cache") ("expires" . "0")))
+
+(defun record-headers (url headers &key (method "GET") body &allow-other-keys)
+  "fetch/metadata/resources/record-headers.py: keep the headers of the
+request (a JSON object of lists of values) under ?key= (the first one
+only), or with ?retrieve give them (taken away; 204 when none); ?mime= and
+?body= make the response, ?requireOPTIONS records only a preflight."
+  (let ((get (query-parameters (url-query url)))
+        (key (concat "record-headers:" (or (request-parameter url body "key") ""))))
+    (cond ((assoc "retrieve" get :test #'string=)
+           (let ((recorded (stash-take key)))
+             (if recorded (values 200 '() recorded) (values 204 '() ""))))
+          ((and (assoc "requireOPTIONS" get :test #'string=) (string/= method "OPTIONS"))
+           (values 200 '() ""))
+          (t
+           (multiple-value-bind (value found) (gethash key *stash*)
+             (declare (ignore value))
+             (unless found
+               (let ((names (remove-duplicates (mapcar (lambda (h) (ascii-downcase (car h)))
+                                                       headers)
+                                               :test #'string= :from-end t)))
+                 (stash-put key
+                            (json-object
+                             (mapcar (lambda (name)
+                                       (cons name
+                                             (cons :json
+                                                   (format nil "[~{~A~^, ~}]"
+                                                           (loop for (n . v) in headers
+                                                                 when (ascii-equal n name)
+                                                                   collect (json-string v))))))
+                                     names))))))
+           (values 200 (append +record-no-cache+
+                               (let ((mime (param get "mime")))
+                                 (and mime (list (cons "content-type" mime)))))
+                   (or (request-parameter url body "body") ""))))))
+
+(defun record-header (url headers &key body &allow-other-keys)
+  "fetch/metadata/resources/record-header.py: keep the Fetch Metadata of
+the request under ?file=, or with ?retrieve give it (taken away); the
+response is of the kind the name of the file starts with (image, style,
+script ...)."
+  (let* ((get (query-parameters (url-query url)))
+         (file (or (request-parameter url body "file") ""))
+         (key (concat "record-header:" file)))
+    (if (assoc "retrieve" get :test #'string=)
+        (values 200 '(("connection" . "close"))
+                (or (stash-take key) "No header has been recorded"))
+        (progn
+          (unless (nth-value 1 (gethash key *stash*))
+            (stash-put key (fetch-metadata-json headers)))
+          (flet ((answer (type body)
+                   (values 200 (append +record-no-cache+ (list (cons "content-type" type)))
+                           body)))
+            (cond ((or (string-prefix-p "image" file) (string-prefix-p "redirect" file))
+                   (answer "image/png" (base64-decode +png-image+)))
+                  ((string-prefix-p "serviceworker" file) (answer "application/javascript" ""))
+                  ((string-prefix-p "track" file) (answer "text/vtt" "WEBVTT"))
+                  ((string-prefix-p "sharedworker" file)
+                   (answer "application/javascript"
+                           (read-test-file "fetch/metadata/resources/sharedWorker.js")))
+                  ((string-prefix-p "font" file) (answer "application/x-font-ttf" ""))
+                  ((string-prefix-p "audio" file) (answer "audio/mpeg" ""))
+                  ((string-prefix-p "video" file) (answer "video/mp4" ""))
+                  ((string-prefix-p "style" file) (answer "text/css" "div { }"))
+                  ((or (string-prefix-p "embed" file) (string-prefix-p "object" file))
+                   (answer "text/html" "<html>EMBED!</html>"))
+                  ((string-prefix-p "text" file) (answer "text/plain" ""))
+                  ((string-prefix-p "worker" file)
+                   (answer "application/javascript" "self.postMessage('loaded');"))
+                  ((string-prefix-p "worklet" file) (answer "application/javascript" ""))
+                  ((string-prefix-p "script" file) (answer "application/javascript" "void 0;"))
+                  (t (values 200 +record-no-cache+ ""))))))))
+
+(defun echo-as-json (url headers &key (method "GET") &allow-other-keys)
+  "fetch/metadata/resources/echo-as-json.py: the Fetch Metadata of the
+request as JSON, for a CORS request too (a preflight passes when its
+Sec-Fetch-Mode is cors)."
+  (declare (ignore url))
+  (let ((out (append '(("content-type" . "application/json")
+                       ("access-control-allow-credentials" . "true"))
+                     (let ((origin (header-value headers "origin")))
+                       (and origin (list (cons "access-control-allow-origin" origin)))))))
+    (cond ((string/= method "OPTIONS") (values 200 out (fetch-metadata-json headers)))
+          ((equal (header-value headers "sec-fetch-mode") "cors")
+           (values 200 (append out '(("access-control-allow-methods" . "*")
+                                     ("access-control-allow-headers" . "*")))
+                   ""))
+          (t (values 403 '() "")))))
+
+(defun echo-as-script (url headers &key &allow-other-keys)
+  "fetch/metadata/resources/echo-as-script.py: var header = {Fetch Metadata};"
+  (declare (ignore url))
+  (values 200 '(("content-type" . "text/javascript"))
+          (format nil "var header = ~A;" (fetch-metadata-json headers))))
+
+(defun post-to-owner (url headers &key &allow-other-keys)
+  "fetch/metadata/resources/post-to-owner.py: a page that posts the Fetch
+Metadata of its request to its opener and its top window."
+  (declare (ignore url))
+  (values 200 '(("content-type" . "text/html")
+                ("cache-control" . "no-cache, no-store, must-revalidate"))
+          (format nil "<!DOCTYPE html>
+<script>
+  var data = ~A;
+  if (window.opener)
+    window.opener.postMessage(data, \"*\");
+  if (window.top != window)
+    window.top.postMessage(data, \"*\");
+</script>" (fetch-metadata-json headers))))
+
+(defun json-string-list (text)
+  "The strings of the JSON array of strings TEXT (a backslash quotes the character after it)."
+  (let ((out '()) (i 0) (n (length text)))
+    (loop
+      (let ((start (position #\" text :start i)))
+        (unless start (return (nreverse out)))
+        (let ((s (make-string-output-stream)) (j (1+ start)))
+          (loop while (and (< j n) (char/= (char text j) #\"))
+                do (if (and (char= (char text j) #\\) (< (1+ j) n))
+                       (progn (write-char (char text (1+ j)) s) (incf j 2))
+                       (progn (write-char (char text j) s) (incf j))))
+          (push (get-output-stream-string s) out)
+          (setf i (1+ j)))))))
+
+(defun redirect-stashed (url headers &key body &allow-other-keys)
+  "fetch/metadata/resources/redirect-stashed.py: a redirect through the
+list of URLs of ?location= (a JSON array), the next ones kept in the stash
+(the redirects after have no query)."
+  (declare (ignore headers))
+  (let* ((key "fetch-metadata-stashed-redirect")
+         (raw (request-parameter url body "location"))
+         (locations (if raw
+                        (progn (stash-take key) (json-string-list raw))
+                        (stash-take key)))
+         (out '(("content-type" . "text/plain")
+                ("cache-control" . "no-cache, no-store, must-revalidate")
+                ("pragma" . "no-cache"))))
+    (if (null locations)
+        (values 400 out "Missing stashed redirect location")
+        (progn
+          (when (rest locations) (stash-put key (rest locations)))
+          (values 302 (append out (list (cons "location" (first locations)))) "")))))
+
 (defparameter +handlers+
   (list (cons "common/redirect.py" #'redirect)
+        (cons "fetch/metadata/resources/record-headers.py" #'record-headers)
+        (cons "fetch/metadata/resources/record-header.py" #'record-header)
+        (cons "fetch/metadata/resources/echo-as-json.py" #'echo-as-json)
+        (cons "fetch/metadata/resources/echo-as-script.py" #'echo-as-script)
+        (cons "fetch/metadata/resources/post-to-owner.py" #'post-to-owner)
+        (cons "fetch/metadata/resources/redirect-stashed.py" #'redirect-stashed)
         (cons "fetch/api/resources/stash-put.py" #'stash-put-handler)
         (cons "fetch/api/resources/stash-take.py" #'stash-take-handler)
         (cons "fetch/api/resources/echo-content.py" #'echo-content)
@@ -1858,6 +2034,7 @@ loads first, ?startOn= the event that starts it, ?status=)."
         (cons "service-workers/service-worker/resources/fetch-access-control.py"
               #'fetch-access-control)
         (cons "service-workers/service-worker/resources/redirect.py" #'sw-redirect)
+        (cons "service-workers/service-worker/resources/scope1/redirect.py" #'sw-redirect)
         (cons "service-workers/service-worker/resources/echo-content.py" #'echo-content)
         (cons (sw-resource "mime-type-worker.py") #'mime-type-worker)
         (cons (sw-resource "import-mime-type-worker.py") #'import-mime-type-worker)
@@ -1882,6 +2059,13 @@ addEventListener('activate', event => { event.waitUntil(self.clients.claim()); }
         (cons (sw-resource "malformed-worker.py") #'malformed-worker)
         (cons (sw-resource "import-scripts-get.py") #'import-scripts-get)
         (cons (sw-resource "import-scripts-echo.py") #'import-scripts-get)
+        (cons (sw-resource "scope2/import-scripts-echo.py") #'import-scripts-get)
+        (cons (sw-resource "subdir/import-scripts-echo.py") #'import-scripts-get)
+        (cons (sw-resource "worker_interception_redirect_webworker.py") #'redirect-webworker)
+        (cons (sw-resource "scope2/worker_interception_redirect_webworker.py")
+              #'redirect-webworker)
+        (cons (sw-resource "subdir/worker_interception_redirect_webworker.py")
+              #'redirect-webworker)
         (cons (sw-resource "import-scripts-version.py") #'import-scripts-version)
         (cons (sw-resource "request-headers.py") #'request-headers)
         (cons (sw-resource "test-request-headers-worker.py")

@@ -51,7 +51,7 @@
                 #:window-client-id #:worker-terminated)
   (:import-from :clairn/script/observers #:registration)
   (:import-from :clairn/dom #:document #:document-url #:make-document #:text)
-  (:import-from :clairn/js #:catching-js-exceptions #:delete-property #:evaluate #:js-array-to-list
+  (:import-from :clairn/js #:catching-js-exceptions #:delete-property #:evaluate #:evaluate-module #:js-array-to-list
                 #:js-array-to-vector #:js-number #:js-object-p #:js-string #:lisp-string
                 #:module-loader #:property #:value-to-boolean)
   (:import-from :clairn/loop)
@@ -88,7 +88,8 @@
   (skip-waiting nil)         ; skipWaiting() was called
   (controlled '())           ; the windows it controls
   (fresh-until nil)          ; until when its script is fresh in the HTTP cache
-  (imports '()))             ; the scripts it imported: (url text . fresh-until)
+  (imports '())              ; the scripts it imported: (url text . fresh-until)
+  (busy 0))                  ; its message events not finished (their waitUntil())
 
 (defparameter *worker-hidden-globals*
   '("document" "location" "history" "localStorage" "sessionStorage" "customElements"
@@ -181,15 +182,22 @@ URL: that of its script."
       (js-entry (call-helper "workerScope" (js-string url) (js-string (worker-kind worker))
                              (if (service-worker-p worker)
                                  (js-string (third (worker-shared worker)))
-                                 :undefined))))
+                                 :undefined)
+                             (eq (worker-type worker) :module))))
     window))
 
-(defun start-worker (worker source url)
+(defun start-worker (worker source url &optional controller client-id)
   "Run SOURCE, the script of WORKER fetched from URL, in a new worker
-global; then the messages that the page posted meanwhile."
+global; then the messages that the page posted meanwhile.  CONTROLLER:
+the service worker that controls the worker global; CLIENT-ID: its id as
+a client (that of the fetch of its script)."
   (unless (or (worker-terminated worker) (window-closed (worker-parent worker)))
     (let ((window (make-worker-window worker url)))
       (setf (worker-window worker) window)
+      (when controller
+        (setf (wdata :controller window) controller))
+      (when client-id
+        (setf (wdata :client-id window) client-id))
       (with-window (window)
         (if (eq (worker-type worker) :module)
             (run-module-script source url)
@@ -283,20 +291,49 @@ its global did not cancel: the error event of the Worker object."
 or undefined) and start it."
   (let ((parent (worker-parent worker)))
     (if (nullish source)
-        (let ((fetch (host-fetch (window-host parent))))
-          (clairn/loop:start-async
-           (window-loop parent)
-           (lambda () (funcall fetch url :cache t
-                               :referrer (document-url (window-document parent))
-                               :destination :script))
-           (lambda (&optional status reason headers body final &rest more)
-             (declare (ignore reason more))
-             (unless (or (window-closed parent) (worker-terminated worker))
-               (if (and status (< status 400) body)
-                   (start-worker worker (decode-script body headers nil) (or final url))
-                   (worker-load-failed worker "loaderror" status))))))
+        (let ((fetch (host-fetch (window-host parent)))
+              (client-id (make-client-id)))
+          ;; the script's request goes to the service worker whose scope
+          ;; its URL is under, and again after a redirect that a service
+          ;; worker answered with (one from the network is followed there);
+          ;; the last service worker that saw it controls the worker
+          (labels ((from (url last hops)
+                     (let ((controller (service-worker-for-navigation url)))
+                       (fetch-through-service-worker
+                        parent url
+                        (lambda () (funcall fetch url :cache t
+                                            :referrer (document-url (window-document parent))
+                                            :destination :script))
+                        (lambda (&optional status reason headers body final type)
+                          (declare (ignore reason))
+                          (let ((location (and type controller status (<= 300 status 399)
+                                               (cdr (assoc "location" headers
+                                                           :test (lambda (name key)
+                                                                   (string= name (ascii-downcase key))))))))
+                            (cond ((or (window-closed parent) (worker-terminated worker)))
+                                  ((and location (< hops 20))
+                                   (from (handler-case
+                                             (clairn/url:url-string
+                                              (clairn/url:parse-url
+                                               location (clairn/url:parse-url url)))
+                                           (error () location))
+                                         controller (1+ hops)))
+                                  ((and status (< status 400) body)
+                                   (start-worker worker (decode-script body headers nil)
+                                                 (or final url) (or controller last)
+                                                 client-id))
+                                  (t (worker-load-failed worker "loaderror" status)))))
+                        :mode "same-origin"
+                        :destination (if (worker-shared worker) "sharedworker" "worker")
+                        :worker controller :resulting-client-id client-id))))
+            (from url nil 0)))
         (let ((text (str source)))
-          (queue-task (lambda () (start-worker worker text url)) parent)))))
+          ;; (a worker of a blob: URL has the controller of its page)
+          (queue-task (lambda ()
+                        (start-worker worker text url
+                                      (and (null (worker-shared worker))
+                                           (wdata :controller parent))))
+                      parent)))))
 
 (defun live-worker-p (worker)
   "WORKER runs, and on the event loop of this window (a page of another
@@ -413,11 +450,12 @@ running) the first time they are looked at."
                                                    *service-workers-header*)
                         (error () nil)))
         (when (>= (length record) 4)
-          (destructuring-bind (origin scope url source &rest more) record
+          (destructuring-bind (origin scope url source &optional type &rest more) record
             (declare (ignore more))
             (unless (find-registration origin scope)
               (let* ((reg (make-sw-registration :origin origin :scope scope))
-                     (worker (make-service-worker reg url source)))
+                     (worker (make-service-worker reg url source nil
+                                                  (if (equal type "module") :module :classic))))
                 (setf (worker-state worker) "activated"
                       (registration-active reg) worker)
                 (setf *service-worker-registrations*
@@ -430,7 +468,8 @@ running) the first time they are looked at."
          for active = (registration-active reg)
          when (and active (not (registration-removed reg)) (worker-source active))
            collect (list (registration-origin reg) (registration-scope reg)
-                         (worker-url active) (worker-source active)))))
+                         (worker-url active) (worker-source active)
+                         (if (eq (worker-type active) :module) "module" "classic")))))
 
 (clairn/net:register-profile-part "service-workers" 'save-service-workers)
 
@@ -456,8 +495,9 @@ running) the first time they are looked at."
           (setf best reg))))
     best))
 
-(defun make-service-worker (reg url source &optional host)
+(defun make-service-worker (reg url source &optional host (type :classic))
   (make-worker :id (incf *service-worker-count*) :url url :source source :host host
+               :type type
                :registration reg
                :shared (list :service (registration-origin reg) (registration-scope reg))))
 
@@ -529,14 +569,32 @@ script.  True when the script ran without throwing."
               (unless (window-closed window)
                 (with-window (window) (microtask-checkpoint window)))))
       (with-window (window)
-        (js-entry (catching-js-exceptions ((evaluate (worker-source worker)
-                                                     :name (worker-url worker)))
-                    (lambda (e) (setf ok nil) (report-exception e) :undefined))))
+        (js-entry (catching-js-exceptions ((if (eq (worker-type worker) :module)
+                                               (multiple-value-bind (namespace pending)
+                                                   (evaluate-module (worker-source worker)
+                                                                    :name (worker-url worker))
+                                                 ;; (a service worker may not await at its
+                                                 ;; top level)
+                                                 (when pending (setf ok nil))
+                                                 namespace)
+                                               (evaluate (worker-source worker)
+                                                         :name (worker-url worker))))
+                    (lambda (e) (setf ok nil) (report-exception e) :undefined)))
+        (when (eq (worker-type worker) :module)
+          (note-imported-modules worker)))
       (setf (worker-started worker) t)
       (dolist (message (reverse (worker-pending worker)))
         (deliver-to-worker worker (car message) (cdr message)))
       (setf (worker-pending worker) '())
       ok)))
+
+(defun note-imported-modules (worker)
+  "The modules that the module script of WORKER imported (statically) are
+its imported scripts, for the byte check of its updates."
+  (dolist (module (reverse (wdata :module-sources)))
+    (unless (assoc (car module) (worker-imports worker) :test #'string=)
+      (setf (worker-imports worker)
+            (append (worker-imports worker) (list (list (car module) (cdr module))))))))
 
 (defun ensure-service-worker-running (worker &optional host)
   "WORKER (an active version) runs: its script runs again when it has no
@@ -577,15 +635,19 @@ fetched again (with FETCH, which blocks)."
                        (and status (< status 400) body
                             (not (equal (decode-script body headers nil) text)))))))
 
-(defun fetch-service-worker-script (reg url host loop &optional done (mode (registration-update-via-cache reg)))
+(defun fetch-service-worker-script (reg url host loop &optional done (mode (registration-update-via-cache reg))
+                                                                 type)
   "The update job of REG: fetch its script URL; when it differs from that
 of the newest version (or a script it imported does), a new version
 installs.  MODE: the update via cache mode of the job, which REG takes
-when the script is fetched.  DONE (when given) is called with NIL, or with
-the kind and the status of the failure."
+when the script is fetched.  TYPE: :classic or :module (by default that
+of the newest version).  DONE (when given) is called with NIL, or with the
+kind and the status of the failure."
   (let* ((fetch (host-fetch host))
          (newest (newest-version reg))
-         (same (and newest (string= (worker-url newest) url))))
+         (type (or type (if newest (worker-type newest) :classic)))
+         (same (and newest (string= (worker-url newest) url)
+                    (eq (worker-type newest) type))))
     (clairn/loop:start-async
      loop
      (lambda ()
@@ -594,7 +656,8 @@ the kind and the status of the failure."
            (values 200 "OK" '(("content-type" . "text/javascript")) :cached url
                    (imports-changed-p newest mode fetch))
            (multiple-value-bind (status reason headers body final)
-               (funcall fetch url :destination :script)
+               (funcall fetch url :destination :serviceworker :mode :same-origin
+                                  :origin (registration-origin reg))
              (values status reason headers body final
                      (and same (< (or status 500) 400) body
                           (imports-changed-p newest mode fetch))))))
@@ -621,6 +684,7 @@ the kind and the status of the failure."
                               (decode-script body headers nil)))
                   (newest (newest-version reg)))
               (cond ((and newest (string= (worker-url newest) url)
+                          (eq (worker-type newest) type)
                           (equal (worker-source newest) source)
                           (not imports-changed))
                      (setf (registration-update-via-cache reg) mode)
@@ -630,13 +694,14 @@ the kind and the status of the failure."
                                                (if (eq body :cached)
                                                    (worker-fresh-until newest)
                                                    (cache-fresh-until headers))
-                                               mode)))))))))))
+                                               mode type)))))))))))
 
-(defun install-service-worker (reg url source host &optional done fresh-until mode)
-  "A new version of REG with the script SOURCE: it runs, then its install
-event.  DONE: as for FETCH-SERVICE-WORKER-SCRIPT, called (with a third
-argument, true) when it starts installing."
-  (let ((worker (make-service-worker reg url source host))
+(defun install-service-worker (reg url source host &optional done fresh-until mode
+                                                             (type :classic))
+  "A new version of REG with the script SOURCE (of TYPE): it runs, then its
+install event.  DONE: as for FETCH-SERVICE-WORKER-SCRIPT, called (with a
+third argument, true) when it starts installing."
+  (let ((worker (make-service-worker reg url source host type))
         (old-mode (registration-update-via-cache reg)))
     (setf (worker-fresh-until worker) fresh-until)
     ;; (its script imports scripts by the MODE of the job)
@@ -679,10 +744,13 @@ argument, true) when it starts installing."
 
 (defun try-activate (reg)
   "The waiting version of REG becomes active when there is no active one,
-when it called skipWaiting(), or when the active one controls no window."
+when it called skipWaiting(), or when the active one controls no window
+(and the active one has finished its message events)."
   (let ((waiting (registration-waiting reg))
         (active (registration-active reg)))
     (when (and waiting (not (registration-removed reg))
+               ;; (the active version finishes its events first)
+               (not (and active (plusp (worker-busy active))))
                (or (null active) (worker-skip-waiting waiting)
                    (null (live-controlled active))))
       (let ((clients (and active (live-controlled active))))
@@ -763,8 +831,10 @@ DONE in WINDOW with the kind and the status of the failure (or null), and
                                   (if installing (js-number 1) :null)))
                 window)))
 
-(defnative "serviceWorkerRegister" ((url :str) (scope :str) (callback :fn) (mode :str) (done :fn))
-  ;; register the script URL for SCOPE with the update via cache MODE;
+(defnative "serviceWorkerRegister" ((url :str) (scope :str) (callback :fn) (mode :str) (type :str)
+                                    (done :fn))
+  ;; register the script URL (of TYPE, "classic" or "module") for SCOPE
+  ;; with the update via cache MODE;
   ;; CALLBACK follows the registration, DONE gets the result of the job
   ;; (as for serviceWorkerUpdate)
   (note-service-worker-client)
@@ -774,13 +844,15 @@ DONE in WINDOW with the kind and the status of the failure (or null), and
                     (setf *service-worker-registrations*
                           (append *service-worker-registrations* (list new)))
                     new)))
-         (newest (newest-version reg)))
+         (newest (newest-version reg))
+         (type (if (string= type "module") :module :classic)))
     (watch-registration reg callback)
     (if (and newest (string= (worker-url newest) url)
+             (eq (worker-type newest) type)
              (string= mode (registration-update-via-cache reg)))
         (funcall (job-callback window done) nil nil)
         (fetch-service-worker-script reg url (window-host window) (window-loop window)
-                                     (job-callback window done) mode)))
+                                     (job-callback window done) mode type)))
   :undefined)
 
 (defnative "serviceWorkerWatch" ((scope :str) (callback :fn))
@@ -865,6 +937,17 @@ DONE in WINDOW with the kind and the status of the failure (or null), and
 (defun this-service-worker ()
   (let ((worker (wdata :worker)))
     (and worker (service-worker-p worker) (not (worker-terminated worker)) worker)))
+
+(defnative "serviceWorkerBusy" ((delta :int))
+  ;; this service worker started (1) or finished (-1) an event that may
+  ;; keep it busy; a waiting version may activate once it is not
+  (let ((worker (this-service-worker)))
+    (when worker
+      (setf (worker-busy worker) (max 0 (+ (worker-busy worker) delta)))
+      (when (and (zerop (worker-busy worker)) (worker-registration worker)
+                 (eq (registration-active (worker-registration worker)) worker))
+        (try-activate (worker-registration worker)))))
+  :undefined)
 
 (defnative "serviceWorkerInstalled" (ok)
   (let ((worker (this-service-worker)))
@@ -1031,6 +1114,17 @@ values are strings, \"true\" for a boolean that is)."
                (string= method "GET"))
       (setf init (append init (list (cons "navigationPreload"
                                           (registration-preload-header reg)))))))
+  ;; (Fetch Metadata is not seen by the service worker: what the request
+  ;; had so far goes with it hidden, for a fetch of it that passes it on)
+  (let ((site (cdr (assoc "Sec-Fetch-Site" headers :test #'ascii-equal)))
+        (origin (cdr (assoc "Origin" headers :test #'ascii-equal))))
+    (setf headers (remove-if (lambda (h)
+                               (or (string-prefix-p "sec-fetch-" (ascii-downcase (car h)))
+                                   (ascii-equal (car h) "Origin")))
+                             headers)
+          init (append init
+                       (and site (list (cons "_site" site)))
+                       (and origin (list (cons "_origin" origin))))))
   (let ((id (incf *fetch-event-count*))
         (window (worker-window worker)))
     (push (cons id callback) *fetch-event-callbacks*)

@@ -84,6 +84,19 @@ ELEMENT, or NIL."
 
 ;;; ---- image sources
 
+(defun image-source-clean-p (value)
+  "Whether drawing the image source VALUE keeps a canvas origin-clean (HTML):
+not an image that its response tainted, nor a canvas that is not."
+  (let ((node (unwrap-node value)))
+    (not (and node (element-p node)
+              (or (getf (node-plist node) :image-tainted)
+                  (getf (node-plist node) :canvas-tainted))))))
+
+(defun check-origin-clean (element)
+  "Throws a SecurityError when the canvas ELEMENT is not origin-clean."
+  (when (and (element-p element) (getf (node-plist element) :canvas-tainted))
+    (dom-throw "SecurityError" "The canvas has been tainted by cross-origin data")))
+
 (defun image-source-pixels (value)
   "The premultiplied pixels of the image source VALUE: octets, width and
 height; NIL when it has nothing to draw yet.  Throws for what is not an
@@ -663,6 +676,9 @@ RangeError) when they are wrong."
       (unless (member n '(3 5 9))
         (js-type-error "drawImage: ~D arguments" n))
       (multiple-value-bind (data iw ih) (image-source-pixels image)
+        (when (and data (not (image-source-clean-p image))
+                   (element-p (clairn/canvas:context-owner c)))
+          (setf (getf (node-plist (clairn/canvas:context-owner c)) :canvas-tainted) t))
         (when data
           (let ((v (map 'list #'finite (subseq args 1))))
             (unless (some #'null v)
@@ -682,6 +698,7 @@ RangeError) when they are wrong."
         (call-helper "makeImageData" (clairn/js:make-uint8-array (make-octets (* 4 w h)))
                      w h))))
   (:method "getImageData" :any (c sx sy sw sh)
+    (check-origin-clean (clairn/canvas:context-owner c))
     (let ((x (int sx)) (y (int sy)) (w (int sw)) (h (int sh)))
       (when (or (zerop w) (zerop h))
         (dom-throw "IndexSizeError" "The size is 0"))
@@ -757,11 +774,13 @@ RangeError) when they are wrong."
         (context-object e)
         :null))
   (:method "toDataURL" :str (e &rest ignore)
+    (check-origin-clean e)
     (if (canvas-empty-size-p e)
         "data:,"
         (concat "data:image/png;base64," (clairn/canvas:base64-encode (canvas-png e)))))
   (:method "toBlob" :void (e callback &rest ignore)
     (unless (callable-p callback) (js-type-error "toBlob: the callback is not a function"))
+    (check-origin-clean e)
     (let ((blob (if (canvas-empty-size-p e)
                     :null
                     (call-helper "makeBlob" (clairn/js:make-uint8-array (canvas-png e))

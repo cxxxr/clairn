@@ -10,7 +10,8 @@
   (:use :cl :clairn/util)
   (:import-from :clairn/browser/loader #:*base-url-cache* #:*document-referrer* #:*image-cache*
                 #:*log-fetches* #:*page-context* #:*svg-css-engine* #:*trace-partial-layout*
-                #:cached-image #:collect-stylesheets #:controlled-response #:document-base-url
+                #:cached-image #:collect-stylesheets #:controlled-response #:cors-request-mode
+                #:document-base-url
                 #:document-site-for-cookies #:download-response #:download-response-filename
                 #:download-response-response #:element-image-url #:ensure-animation-hook
                 #:no-content-response
@@ -1654,18 +1655,57 @@ size over its density (of a srcset candidate)."
         (multiple-value-bind (response handled)
             (controlled-response (page-document page) url "image" :element element)
           (when handled
+            ;; (HTML: an opaque response taints the canvases it is drawn on)
+            (setf (getf (clairn/dom:node-plist element) :image-tainted)
+                  (and response (equal (clairn/net:response-type response) "opaque")))
             (fetch-image url :response response)
             (return-from load-element-image (finish)))))
-      (if (or (null url) (gethash url *image-cache*) (null (page-loop page)))
-          (finish)
-          (clairn/loop:start-async (page-loop page)
-                                   (lambda ()
-                                     (fetch-resource url :referrer (page-url page)
-                                                         :site-for-cookies (document-site-for-cookies
-                                                                            (page-document page))
-                                                         :destination :image)
-                                     nil)
-                                   #'finish)))))
+      (flet ((checked (&rest ignore)
+               (declare (ignore ignore))
+               (if (eq (image-cors-check page element url) :fail)
+                   (funcall callback url nil nil)
+                   (finish))))
+        (if (or (null url) (gethash url *image-cache*) (null (page-loop page)))
+            (checked)
+            (clairn/loop:start-async (page-loop page)
+                                     (lambda ()
+                                       (fetch-resource url :referrer (page-url page)
+                                                           :site-for-cookies (document-site-for-cookies
+                                                                              (page-document page))
+                                                           :destination :image)
+                                       nil)
+                                     #'checked))))))
+
+(defun image-cors-check (page element url)
+  "For the image URL of the img ELEMENT of PAGE (not answered by a service
+worker): :FAIL when its crossorigin attribute asks for CORS and the response
+of another origin fails the CORS check (a network error; the response is
+fetched before, in the cache); else it notes on
+ELEMENT whether the image taints the canvases it is drawn on (one of
+another origin fetched without CORS)."
+  (let* ((parsed (and url (clairn/url:parse-url url)))
+         (origin (let ((page-url (page-url page)))
+                   (if (or (null page-url) (stringp page-url))
+                       "null"
+                       (clairn/url:url-origin page-url))))
+         (other (and parsed (member (clairn/url:url-scheme parsed) '("http" "https")
+                                    :test #'string=)
+                     (string/= (clairn/url:url-origin parsed) origin))))
+    (setf (getf (clairn/dom:node-plist element) :image-tainted) nil)
+    (multiple-value-bind (mode credentials) (cors-request-mode element)
+      (cond ((not other) nil)
+            ((string= mode "no-cors")
+             (setf (getf (clairn/dom:node-plist element) :image-tainted) t)
+             nil)
+            (t
+             (let ((response (fetch-resource url :referrer (page-url page)
+                                                 :site-for-cookies (document-site-for-cookies
+                                                                    (page-document page))
+                                                 :destination :image)))
+               (if (and response
+                        (clairn/net:cors-check response origin (string= credentials "include")))
+                   nil
+                   :fail)))))))
 
 (defvar *restore-form-state* nil
   "While a page loads from its history entry: the state of its form

@@ -603,6 +603,51 @@
     (is-equal nil (origin "https://other.org/i.png" :destination :image))
     (is-equal nil (origin "https://other.org/" :method "GET"))))
 
+(deftest fetch-metadata-headers
+  (let* ((log (list '()))
+         (*cookie-jar* '())
+         (*http-transport*
+           (fake-transport '(("https://a.example/to-c" 307 ("location" . "https://c.org/r"))
+                             ("https://c.org/r" 307 ("location" . "https://a.example/end"))
+                             ("http://a.example/plain" 200))
+                           log)))
+    (flet ((metadata (url name)
+             (logged-header log url name)))
+      ;; a navigation that the user started
+      (fetch "https://a.example/page")
+      (is-equal "document" (metadata "https://a.example/page" "Sec-Fetch-Dest"))
+      (is-equal "navigate" (metadata "https://a.example/page" "Sec-Fetch-Mode"))
+      (is-equal "none" (metadata "https://a.example/page" "Sec-Fetch-Site"))
+      (is-equal "?1" (metadata "https://a.example/page" "Sec-Fetch-User"))
+      ;; an image of a page of the same site, and a fetch() to another site
+      (fetch "https://img.a.example/i.png" :referrer "https://a.example/page"
+                                           :destination :image)
+      (is-equal "image" (metadata "https://img.a.example/i.png" "Sec-Fetch-Dest"))
+      (is-equal "no-cors" (metadata "https://img.a.example/i.png" "Sec-Fetch-Mode"))
+      (is-equal "same-site" (metadata "https://img.a.example/i.png" "Sec-Fetch-Site"))
+      (is-equal nil (metadata "https://img.a.example/i.png" "Sec-Fetch-User"))
+      (fetch "https://b.org/api" :referrer "https://a.example/page" :destination :empty
+                                 :mode :no-cors :origin "https://a.example")
+      (is-equal "empty" (metadata "https://b.org/api" "Sec-Fetch-Dest"))
+      (is-equal "no-cors" (metadata "https://b.org/api" "Sec-Fetch-Mode"))
+      (is-equal "cross-site" (metadata "https://b.org/api" "Sec-Fetch-Site"))
+      ;; the widest at each redirect: back at a.example through c.org
+      (fetch "https://a.example/to-c" :referrer "https://a.example/page" :method "POST"
+                                      :body (make-octets 0))
+      (is-equal "same-origin" (metadata "https://a.example/to-c" "Sec-Fetch-Site"))
+      (is-equal "cross-site" (metadata "https://a.example/end" "Sec-Fetch-Site"))
+      ;; (and the origin is tainted)
+      (is-equal "https://a.example" (metadata "https://a.example/to-c" "Origin"))
+      (is-equal "null" (metadata "https://a.example/end" "Origin"))
+      ;; what the caller gives: the request so far
+      (fetch "https://a.example/next" :referrer "https://a.example/page" :destination :iframe
+                                      :headers '(("Sec-Fetch-Site" . "same-site")))
+      (is-equal "same-site" (metadata "https://a.example/next" "Sec-Fetch-Site"))
+      (is-equal "iframe" (metadata "https://a.example/next" "Sec-Fetch-Dest"))
+      ;; none to a URL that is not potentially trustworthy
+      (fetch "http://a.example/plain")
+      (is-equal nil (metadata "http://a.example/plain" "Sec-Fetch-Mode")))))
+
 ;;; blob: URLs (File API, the blob URL store)
 
 (deftest blob-url-store
