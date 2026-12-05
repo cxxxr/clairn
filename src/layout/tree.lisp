@@ -18,7 +18,8 @@
                 #:+state-focus+ #:+white-space+ #:+width+ #:+writing-mode+ #:container-known-axes
                 #:container-size-type #:css-url-p #:css-url-resolution #:css-url-string
                 #:engine-anonymous-styles #:engine-scripting #:initial-style #:make-color
-                #:pseudo-may-have-content-p #:pseudo-style #:vertical-writing-mode-p)
+                #:principal-writing-mode #:pseudo-may-have-content-p #:pseudo-style
+                #:vertical-writing-mode-p)
   (:import-from :clairn/dom #:child-elements #:children #:do-descendants #:document-element
                 #:document-fragment-host #:document-fragment-p #:element-box #:element-local-name
                 #:element-namespace #:element-p #:element-state #:element-style
@@ -867,10 +868,33 @@ is checked once, not by each of the special cases.)"
        (not (clairn/native-element:native-element-p element))
        (not (clairn/dom:name-member (element-local-name element) *build-special-names*))))
 
+(defun used-style (element)
+  "The style that the box of ELEMENT is laid out with: its computed style,
+but for the root element, the writing-mode and direction of the principal
+writing mode (PRINCIPAL-WRITING-MODE: those of body)."
+  (let ((style (element-style element)))
+    (if (and style (clairn/dom:document-p (node-parent element)))
+        (multiple-value-bind (mode direction) (principal-writing-mode element)
+          (if (and (eq mode (sref style +writing-mode+)) (eq direction (sref style +direction+)))
+              style
+              ;; (kept while they stay: the anonymous styles are cached
+              ;; by their parent style)
+              (let ((kept (getf (node-plist element) :used-style)))
+                (if (and kept (eq (first kept) style) (eq (second kept) mode)
+                         (eq (third kept) direction))
+                    (fourth kept)
+                    (let ((copy (copy-seq style)))
+                      (setf (svref copy +writing-mode+) mode
+                            (svref copy +direction+) direction
+                            (getf (node-plist element) :used-style)
+                            (list style mode direction copy))
+                      copy)))))
+        style)))
+
 (defun build-element (parent element)
   "Make the box of ELEMENT (if it has one) with its descendants and add it
 to PARENT."
-  (let ((style (element-style element))
+  (let ((style (used-style element))
         (plain (plain-build-element-p element)))
     (setf (element-box element) nil)
     (when (and style (not (eq (sref style +display+) :none))
@@ -1072,7 +1096,7 @@ root element.  Called by LAYOUT-DOCUMENT, which binds the engine."
   (let* ((root (clairn/dom:document-element document))
          (viewport (make-box :viewport nil
                              (if (and root (element-style root))
-                                 (anonymous-style (element-style root))
+                                 (anonymous-style (used-style root))
                                  (initial-style)))))
     ;; the elements that get no box this time (display: none and what is
     ;; inside it) must not keep the box of an earlier layout

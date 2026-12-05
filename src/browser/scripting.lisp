@@ -1719,19 +1719,25 @@ INLINE ones in the scroll container (or root element) NODE: in a vertical
 writing mode the block axis is across, from the right in vertical-rl; the
 inline axis goes from the right in a horizontal rtl one, and up in a
 vertical one where it starts at the bottom."
-  (let* ((style (and node (clairn/dom:element-p node) (clairn/dom:element-style node)))
-         (mode (and style (svref style clairn/css:+writing-mode+)))
-         (rtl (and style (eq (svref style clairn/css:+direction+) :rtl))))
-    (flet ((flip (alignment)
-             (case alignment (:start :end) (:end :start) (t alignment))))
-      (cond ((not (and mode (clairn/css:vertical-writing-mode-p mode)))
-             (values (if rtl (flip inline) inline) block))
-            ;; (the inline axis starts at the top in sideways-lr when rtl,
-            ;; otherwise when ltr: as LOGICAL-EDGE in css/container.lisp)
-            (t (let ((down (if (eq (eq mode :sideways-lr) rtl) inline (flip inline))))
-                 (if (member mode '(:vertical-lr :sideways-lr))
-                     (values block down)
-                     (values (flip block) down))))))))
+  (multiple-value-bind (mode direction)
+      (let ((style (and node (clairn/dom:element-p node) (clairn/dom:element-style node))))
+        (cond ((null style) (values nil nil))
+              ;; (the page: the principal writing mode)
+              ((clairn/dom:document-p (clairn/dom:node-parent node))
+               (clairn/css:principal-writing-mode node))
+              (t (values (svref style clairn/css:+writing-mode+)
+                         (svref style clairn/css:+direction+)))))
+    (let ((rtl (eq direction :rtl)))
+      (flet ((flip (alignment)
+               (case alignment (:start :end) (:end :start) (t alignment))))
+        (cond ((not (and mode (clairn/css:vertical-writing-mode-p mode)))
+               (values (if rtl (flip inline) inline) block))
+              ;; (the inline axis starts at the top in sideways-lr when rtl,
+              ;; otherwise when ltr: as LOGICAL-EDGE in css/container.lisp)
+              (t (let ((down (if (eq (eq mode :sideways-lr) rtl) inline (flip inline))))
+                   (if (member mode '(:vertical-lr :sideways-lr))
+                       (values block down)
+                       (values (flip block) down)))))))))
 
 (defun reveal-element (page element &key (block :if-needed) (inline :if-needed) scroll-to
                                           (behavior :instant) rect smooth-to)

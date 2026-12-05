@@ -305,16 +305,15 @@ X, Y (as far as it goes)."
   (let ((*window* window))
     (multiple-value-bind (max-x max-y min-x)
         (if (eq target :viewport)
-            (let* ((root (document-element (window-document window)))
-                   (style (and root (element-style root))))
+            (let ((root (document-element (window-document window))))
               (multiple-value-bind (w h) (viewport-size)
                 (if root
                     (let ((across (max 0 (- (metric root :scroll-width) w))))
                       ;; (a vertical-rl or rtl page is scrolled from its
                       ;; right edge)
-                      (if (and style (clairn/css:scrolls-from-the-right-p
-                                      (svref style clairn/css:+writing-mode+)
-                                      (svref style clairn/css:+direction+)))
+                      (if (and (element-style root)
+                               (multiple-value-call #'clairn/css:scrolls-from-the-right-p
+                                 (clairn/css:principal-writing-mode root)))
                           (values 0 (max 0 (- (metric root :scroll-height) h)) (- across))
                           (values across (max 0 (- (metric root :scroll-height) h)) 0)))
                     (values 0 0 0))))

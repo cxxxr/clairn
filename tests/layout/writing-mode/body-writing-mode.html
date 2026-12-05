@@ -1,0 +1,16 @@
+<!DOCTYPE html>
+<!-- The writing mode of body is the principal one (#316): the root is
+     laid out in it (put at the right of the initial containing block in
+     vertical-rl), though its computed writing-mode stays horizontal-tb. -->
+<html lang="ja"><meta charset="utf-8">
+<style>
+  html { width: 400px; }
+  body { margin: 0; writing-mode: vertical-rl; font: 16px/20px sans-serif; }
+  p { margin: 0 0 0 10px; height: 100px; }
+</style>
+<body>
+<p>一二三四五六七八九十</p>
+<p>あいうえお</p>
+<div style="writing-mode: horizontal-tb; width: 50px">ab</div>
+</body>
+</html>

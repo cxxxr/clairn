@@ -178,6 +178,26 @@ and a scroll container of six.")
     (is-equal "0" (browser-js browser "String(scrollX)"))))
 
 #-(and clysm (not clysm-native))
+(deftest body-direction-is-that-of-the-page
+  ;; the root is laid out in the writing mode and direction of body (the
+  ;; principal writing mode), and the page with it, as Chrome
+  (let ((browser (open-test-browser
+                  ;; (*RTL-PAGE* with dir=rtl on body instead of html)
+                  (let* ((page (subseq *rtl-page* (length "<!DOCTYPE html><html dir=rtl>")))
+                         (body (+ (search "<body>" page) (length "<body"))))
+                    (concatenate 'string "<!DOCTYPE html><html>" (subseq page 0 body)
+                                 " dir=rtl" (subseq page body))))))
+    (is-equal "ltr 0 1200 700 -400"
+              (browser-js browser "[getComputedStyle(document.documentElement).direction, scrollX, document.documentElement.scrollWidth, a.getBoundingClientRect().left, l.getBoundingClientRect().left].join(' ')"))
+    (is-equal "-150 -400 -200 -300"
+              (browser-js browser "[(scrollTo(-150,0), scrollX), (scrollTo(0,0), l.scrollIntoView({inline:'start'}), scrollX), (scrollTo(0,0), j.scrollIntoView({inline:'end'}), scrollX), (scrollTo(0,0), k.scrollIntoView({inline:'nearest'}), scrollX)].join(' ')")))
+  ;; body's writing mode: the root (300px wide) is put at the right
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><html style='width:300px'><body style='margin:0;writing-mode:vertical-rl'><div style='width:2000px;height:10px'></div>")))
+    (is-equal "horizontal-tb 500 300 564 -1200 2000 -500"
+              (browser-js browser "(() => { const h = document.documentElement.getBoundingClientRect(), b = document.body.getBoundingClientRect(); return [getComputedStyle(document.documentElement).writingMode, h.left, h.width, h.height, b.left, document.scrollingElement.scrollWidth, (scrollTo(-500,0), scrollX)].join(' ') })()"))))
+
+#-(and clysm (not clysm-native))
 (deftest rtl-scroll-containers-scroll-from-the-right
   ;; an rtl scroll container is scrolled from its right edge (scrollLeft 0)
   ;; to the left (negative), as Chrome

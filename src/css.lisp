@@ -144,7 +144,7 @@
                 #:*minimum-logical-font-size* #:color-scheme-dark-p #:update-container-sizes
                 #:update-container-scroll-states #:style-display #:style-none-p #:used-color
                 #:timeline-offset-px #:computed-value-string #:property-value-string
-                #:author-declarations)
+                #:author-declarations #:principal-writing-mode)
   (:import-from :clairn/css/animation #:+forever+ #:apply-easing #:easing-from-string
                 #:note-logical-pairs #:keyframes-rule-name #:keyframe-key-percentages
                 #:keyframe-rule-percentages #:keyframe-rule-key-text #:set-keyframe-rule-key
@@ -295,7 +295,8 @@
            #:font-face-rules #:keyframes-rules #:initial-style #:*minimum-logical-font-size*
            #:color-scheme-dark-p #:update-container-sizes #:update-container-scroll-states
            #:style-display #:style-none-p #:used-color #:timeline-offset-px
-           #:computed-value-string #:property-value-string #:author-declarations #:+forever+
+           #:computed-value-string #:property-value-string #:author-declarations
+           #:principal-writing-mode #:+forever+
            #:apply-easing #:easing-from-string #:note-logical-pairs #:keyframes-rule-name
            #:keyframe-key-percentages #:keyframe-rule-percentages #:keyframe-rule-key-text
            #:set-keyframe-rule-key #:keyframes-rule-p #:keyframe-rule-p #:keyframe-rules
