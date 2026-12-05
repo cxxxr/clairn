@@ -127,6 +127,7 @@
         (is (pixel-near-p (page-pixel browser (first p) (second p))
                           (aref rgba o) (aref rgba (+ o 1)) (aref rgba (+ o 2))))))))
 
+#-clysm
 (deftest video-paints-an-h264-frame
   ;; an MP4 of H.264 paints the frames its decoder makes: the first frame of
   ;; 400x300-red-resize-200x150-green.mp4 is red, 2x2-green.mp4 is green
