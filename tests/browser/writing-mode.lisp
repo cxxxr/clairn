@@ -437,3 +437,108 @@ in the tests below).")
            (caret (loop for y from top below (+ top 40)
                         when (/= #xFFFFFF (window-pixel browser 0 y)) collect (- y top))))
       (is (and caret (<= 7 (first caret) 9) (<= 30 (car (last caret)) 32))))))
+
+(defparameter *sideways-page*
+  "<!DOCTYPE html><html lang=en><meta charset=utf-8><body style='margin:0;font:16px/20px sans-serif'>
+<div id=lr style='writing-mode:sideways-lr;height:100px'><span id=a>abcde fghij klmno</span></div>
+<div id=s style='writing-mode:sideways-lr;width:200px;height:200px;overflow:auto;position:absolute;left:300px;top:0'><div id=t style='width:50px;height:1000px'></div></div>
+<div id=rl style='writing-mode:sideways-rl;height:100px;position:absolute;left:150px;top:0'><span id=b>abcde fghij</span></div>
+<script>
+function rects(id, s, e) { const r = document.createRange(); const n = document.getElementById(id).firstChild; r.setStart(n, s); r.setEnd(n, e); return [...r.getClientRects()].map(q => [q.left, q.top, q.width, q.height].map(Math.round).join(',')).join(' '); }
+function at(x, y) { const p = document.caretPositionFromPoint(x, y); return p.offsetNode.parentNode.id + p.offset; }
+</script>"
+  "Three lines in sideways-lr (from x 0 to the right, each going up from
+y 100), two in sideways-rl (from x 190 to the left, going down) and a
+sideways-lr scroll container.")
+
+#-(and clysm (not clysm-native))
+(deftest sideways-lr-text-goes-up-the-columns
+  ;; sideways-lr: the lines go up, from the left to the right; the
+  ;; rectangles, the hit tests and the scroll from the bottom are those of
+  ;; Chrome
+  (let ((browser (open-test-browser *sideways-page*)))
+    (is-equal "-2,73,24,27 -2,27,24,54 -2,100,24,0 148,9,24,28"
+              (browser-js browser "[rects('a', 0, 3), rects('a', 2, 9), rects('a', 0, 0), rects('b', 1, 4)].join(' ')"))
+    (is-equal "a1 a4 a15 b1 b3"
+              (browser-js browser "[at(10, 95), at(10, 60), at(30, 70), at(160, 10), at(160, 30)].join(' ')"))
+    ;; its scroll container is scrolled from its bottom edge up
+    (is-equal "0 1000 -800 -100 0"
+              (browser-js browser "[s.scrollTop, s.scrollHeight, t.getBoundingClientRect().top, (s.scrollTop=-100, s.scrollTop), (s.scrollTop=50, s.scrollTop)].join(' ')"))))
+
+#-(and clysm (not clysm-native))
+(deftest caret-and-keys-in-sideways-text-fields
+  ;; as Chrome (its values): in sideways-lr Up goes to the end of the line
+  ;; and Down to its start, Left and Right across the lines; a click past
+  ;; the end of a line goes before its line break
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><meta charset=utf-8><body style='margin:8px'>
+<style>input, textarea { font: 16px monospace }</style>
+<input id=i style='writing-mode:sideways-lr' value=abcdefgh><textarea id=t style='writing-mode:sideways-lr;height:60px'>abcdefghijkl&#10;mnop</textarea><textarea id=u style='writing-mode:sideways-rl'>abcdef&#10;ghij</textarea>
+<div id=e contenteditable style='writing-mode:sideways-lr;height:64px;width:200px;font:16px/20px monospace'>abcd efgh ijkl mnop</div>")))
+    (flet ((keys (id from &rest keys)
+             (browser-js browser (format nil "~A.focus(); ~:*~A.setSelectionRange(~D, ~:*~D)" id from))
+             (format nil "~{~A~^ ~}"
+                     (loop for key in keys
+                           collect (progn (press-key browser key)
+                                          (browser-js browser (format nil "~A.selectionStart" id))))))
+           (click (x y)
+             (dolist (event (list (list :mouse-move x (+ y +view-top+))
+                                  (list :mouse-down x (+ y +view-top+) 1 1)
+                                  (list :mouse-up x (+ y +view-top+) 1 1)))
+               (clairn/browser:browser-event browser event))
+             (clairn/browser::browser-run-loop browser)
+             (browser-js browser "document.activeElement.id + document.activeElement.selectionStart")))
+      (is-equal "2 3 4 0 8" (keys "i" 3 :down :up :up :left :right))
+      (is-equal "0 0 9 8 12 7" (keys "t" 2 :left :left :right :down :end :home))
+      (is-equal "0 9 10" (keys "u" 2 :right :left :down))
+      (is-equal "i8 t5 t1 t12 t8 u7 u0"
+                (format nil "~{~A~^ ~}"
+                        (loop for (x y) in '((22 24) (45 144) (45 179) (70 144) (70 179) (100 14) (125 14))
+                              collect (click x y))))
+      ;; the editing host: four characters a line
+      (browser-js browser "e.focus(); getSelection().collapse(e.firstChild, 2)")
+      (is-equal "3 2 1 6 1 0 5"
+                (format nil "~{~A~^ ~}"
+                        (loop for key in '(:up :down :down :right :left :home :end)
+                              collect (progn (press-key browser key)
+                                             (browser-js browser "String(getSelection().focusOffset)"))))))))
+
+#-(and clysm (not clysm-native))
+(deftest buttons-and-selects-are-laid-out-down
+  ;; a button and a drop-down list in a vertical writing mode are laid out
+  ;; down their column (the sizes of Chrome); the arrow of the list is at
+  ;; the end of its line and points to where the lines go
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><meta charset=utf-8><body style='margin:0;font:16px sans-serif'>
+<button id=b style='writing-mode:vertical-rl'>Push me</button><select id=v style='writing-mode:vertical-rl'><option>One</option></select><select id=l style='writing-mode:vertical-lr'><option>One</option></select>
+<script>function r(e) { const q = e.getBoundingClientRect(); return [q.left, q.top, q.width, q.height].map(Math.round).join(','); }</script>")))
+    (is-equal "0,0,21,69 21,13,19,48 40,13,19,48" (browser-js browser "[r(b), r(v), r(l)].join(' ')"))
+    (flet ((dark-columns (x0 y)
+             ;; the columns of the dark pixels of row Y of the list at X0
+             (loop for x from (+ x0 2) below (+ x0 17)
+                   when (< (logand (window-pixel browser x y) #xFF) #x80) collect (- x x0))))
+      ;; (the middle of the arrow is 9.5px above the bottom, y 51.5)
+      (let ((middle (dark-columns 21 51)) (above (dark-columns 21 48)))
+        (is (and middle above (< (first middle) (first above)))))
+      (let ((middle (dark-columns 40 51)) (above (dark-columns 40 48)))
+        (is (and middle above (> (car (last middle)) (car (last above)))))))))
+
+#-(and clysm (not clysm-native))
+(deftest textareas-show-a-resize-handle
+  ;; a textarea (resize: both in the UA sheet) and a box with resize and an
+  ;; overflow that clips have the handle of Chrome in the bottom right
+  ;; corner of their padding box: two diagonal lines of gray pixels; none
+  ;; with resize: none
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><meta charset=utf-8><body style='margin:0;font:16px sans-serif'>
+<textarea id=a>abc</textarea><br><textarea id=n style='resize:none'>abc</textarea><br><div id=d style='resize:both;overflow:auto;width:60px;height:30px;border:1px solid'>div</div>
+<script>function r(e) { const q = e.getBoundingClientRect(); return [q.left, q.top, q.width, q.height].map(Math.round).join(','); }</script>")))
+    (is-equal "0,0,155,44 0,49,155,44 0,98,62,32"
+              (browser-js browser "[r(a), r(n), r(d)].join(' ')"))
+    (flet ((dark-p (x y) (< (logand (window-pixel browser x y) #xFF) #x80)))
+      ;; (the inner corner of the textarea at 154, 43: the long line from
+      ;; 151, 34 down to the left, the short one from 151, 38)
+      (is (and (dark-p 151 34) (dark-p 145 40) (dark-p 151 38) (dark-p 149 40)))
+      (is (not (dark-p 150 34)))
+      (is (not (or (dark-p 151 83) (dark-p 145 89))))
+      (is (and (dark-p 58 120) (dark-p 52 126))))))

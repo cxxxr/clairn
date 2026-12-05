@@ -1006,6 +1006,20 @@ fragments run down, the first character at the top."
   (let ((container (box-container box)))
     (and container (vertical-style-p (box-style container)))))
 
+(defun up-text-p (box)
+  "True when the text box BOX is in a vertical line that goes up
+(sideways-lr): its fragments run up, the first character at the bottom."
+  (and (vertical-text-p box)
+       (eq (sref (box-style (box-container box)) +writing-mode+) :sideways-lr)))
+
+(defun sideways-text-p (box)
+  "True when every character of the text box BOX in a vertical line is
+turned, as on a horizontal line (sideways-rl, sideways-lr)."
+  (and (vertical-text-p box)
+       (member (sref (box-style (box-container box)) +writing-mode+)
+               '(:sideways-rl :sideways-lr))
+       t))
+
 (defun frag-inline-size (box frag)
   "The length of the text fragment FRAG of BOX along its line."
   (if (vertical-text-p box) (frag-height frag) (frag-width frag)))
@@ -1028,6 +1042,8 @@ start of FRAG along its line (down in a vertical line)."
                (frag-char-x frag (box-text box) i)))
           ((<= i start) 0d0)
           ((>= i end) (frag-height frag))
+          ((sideways-text-p box)
+           (+ (frag-char-x frag (box-text box) i) (frag-letter-spacing box frag i)))
           ((or (eq (sref style +text-orientation+) :upright)
                (eq (sref style +text-combine-upright+) :all))
            ;; (each character 1em, as the layout: the fragment shared evenly)
@@ -1043,6 +1059,14 @@ start of FRAG along its line (down in a vertical line)."
                     (pair-kerning font (char text (1- i)) (char text i))
                     0d0))))
           (t 0d0))))
+
+(defun frag-char-down (box frag i)
+  "Where the caret before the character I of the text fragment FRAG of BOX,
+in a vertical line, is from the top of FRAG (from its bottom up in
+sideways-lr)."
+  (if (up-text-p box)
+      (- (frag-height frag) (frag-char-offset box frag i))
+      (frag-char-offset box frag i)))
 
 (defun frag-offset-at (box frag x fx)
   "The index in BOX-TEXT nearest to X in the text fragment FRAG that starts
@@ -1072,10 +1096,12 @@ one); with *CHAR-UNDER-POINT*, that of the character drawn there."
   "The place of the text fragment of BOX drawn at FX, FY (FW wide, FH
 high) on the axes of its line: the start and the end across the lines
 (their order: in vertical-rl the coordinate is negated so that it grows
-from line to line, as the y of horizontal lines) and along the line."
+from line to line, as the y of horizontal lines) and along the line (in
+sideways-lr negated: it goes up)."
   (cond ((not (vertical-text-p box)) (values fy (+ fy fh) fx (+ fx fw)))
         ((vertical-rl-style-p (box-style (box-container box)))
          (values (- (+ fx fw)) (- fx) fy (+ fy fh)))
+        ((up-text-p box) (values fx (+ fx fw) (- (+ fy fh)) (- fy)))
         (t (values fx (+ fx fw) fy (+ fy fh)))))
 
 (defun point-line-axes (box x y)
@@ -1083,6 +1109,7 @@ from line to line, as the y of horizontal lines) and along the line."
 across the lines and along them."
   (cond ((not (vertical-text-p box)) (values y x))
         ((vertical-rl-style-p (box-style (box-container box))) (values (- x) y))
+        ((up-text-p box) (values x (- y)))
         (t (values x y))))
 
 (defun text-position-at (viewport x y &key (scroll-x 0d0) (scroll-y 0d0))
@@ -1206,7 +1233,9 @@ the text that the text BOX shows; MAP is its TEXT-OFFSET-MAP.  BASELINES:
                   (when lead (decf left (frag-inline-size box lead)))))
               ;; (in a vertical line: the part from LEFT to RIGHT down the column)
               (push (if vertical
-                        (list* (+ ox (frag-x frag)) (+ oy (frag-y frag) left)
+                        (list* (+ ox (frag-x frag))
+                               (+ oy (frag-y frag)
+                                  (if (up-text-p box) (- (frag-height frag) right) left))
                                (frag-width frag) (- right left)
                                ;; (no baseline across a column: the line
                                ;; under a composition is not turned yet)
@@ -1277,10 +1306,15 @@ the user presses there.  NIL when the control shows no text."
                         (setf best frag best-box box best-fx along-start
                               best-dy dy best-dx dx))))))))))
       (when best
-        (min (length raw)
-             (aref (text-offset-map best-box raw)
-                   (frag-offset-at best-box best (nth-value 1 (point-line-axes best-box x y))
-                                   best-fx)))))))
+        (let ((map (text-offset-map best-box raw))
+              (at (frag-offset-at best-box best (nth-value 1 (point-line-axes best-box x y))
+                                  best-fx)))
+          (min (length raw)
+               ;; (at the end of the fragment: just after its last
+               ;; character, not after the line break that follows it)
+               (if (and (= at (frag-end best)) (> at (frag-start best)))
+                   (1+ (aref map (1- at)))
+                   (aref map at))))))))
 
 ;;; ---- the caret of a text control
 
@@ -1321,7 +1355,7 @@ y in a vertical line) and the fragment, relative to the box's container
               (return-from control-caret-place
                 (values box
                         (if (vertical-text-p box)
-                            (+ (frag-y frag) (frag-char-offset box frag at))
+                            (+ (frag-y frag) (frag-char-down box frag at))
                             (+ (frag-x frag)
                                (if (and font (> at (frag-start frag)))
                                    (clairn/platform:text-width font (box-text box)
@@ -1365,7 +1399,12 @@ after it).  NIL when the control shows no text."
                     (list (+ ox (frag-x frag)
                              (* lines pitch
                                 (if (vertical-rl-style-p (box-style container)) -1 1)))
-                          (+ oy (if (zerop lines) x (box-content-y container)))
+                          (+ oy (cond ((zerop lines) x)
+                                      ;; (an empty line: at its start)
+                                      ((up-text-p box)
+                                       (+ (box-content-y container)
+                                          (box-content-height container)))
+                                      (t (box-content-y container))))
                           (frag-width frag) 1d0))
                   (let ((pitch (let ((line (find-if (lambda (l)
                                                       (<= (line-y l) (frag-y frag)
@@ -1530,6 +1569,7 @@ the lines and its place along them."
     (let ((style (box-style (element-box element))))
       (cond ((not (vertical-style-p style)) (values y x))
             ((vertical-rl-style-p style) (values (- (+ x w)) y))
+            ((eq (sref style +writing-mode+) :sideways-lr) (values x (- y)))
             (t (values x y))))))
 
 (defun nearest-row (rows y)
@@ -1655,7 +1695,7 @@ drawn."
              ;; (in a vertical line: a line 1px high across the column)
              (destructuring-bind (box frag map x y) chosen
                (declare (ignore map))
-               (list x (+ y (frag-char-offset box frag (nth (position chosen pieces) ats)))
+               (list x (+ y (frag-char-down box frag (nth (position chosen pieces) ats)))
                      (frag-width frag) 1d0))
              (list (piece-x-at chosen (nth (position chosen pieces) ats)) (fifth chosen)
                    1d0 (frag-height (second chosen))))))
@@ -1663,7 +1703,10 @@ drawn."
        (let* ((piece (if (eql offset 0) (first pieces) (car (last pieces))))
               (frag (second piece)))
          (if (vertical-text-p (first piece))
-             (list (fourth piece) (if (eql offset 0) (fifth piece) (+ (fifth piece) (frag-height frag)))
+             (list (fourth piece)
+                   (if (eq (eql offset 0) (not (up-text-p (first piece))))
+                       (fifth piece)
+                       (+ (fifth piece) (frag-height frag)))
                    (frag-width frag) 1d0)
              (list (if (eql offset 0) (fourth piece) (+ (fourth piece) (frag-width frag)))
                    (fifth piece) 1d0 (frag-height frag)))))
@@ -1687,7 +1730,12 @@ drawn."
                                  (- (+ (box-content-x box) (box-content-width box))
                                     (/ (font-line-height style font) 2))
                                  (+ (box-content-x box) (/ (font-line-height style font) 2)))))
-                 (list (+ x (- middle (/ size 2))) (+ y (box-content-y box)) size 1d0))
+                 (list (+ x (- middle (/ size 2)))
+                       ;; (at the bottom in sideways-lr, where the line goes up)
+                       (+ y (if (eq (sref style +writing-mode+) :sideways-lr)
+                                (+ (box-content-y box) (box-content-height box) -1d0)
+                                (box-content-y box)))
+                       size 1d0))
                ;; (in the middle of its line, as Chrome)
                (list (+ x (box-content-x box))
                      (+ y (box-content-y box) (/ (- (font-line-height style font) size) 2))
@@ -1791,9 +1839,10 @@ belongs to the end of the row."
         (let ((dx (cond ((< x fx) (- fx x)) ((> x fend) (- x fend)) (t 0d0))))
           (when (or (null best) (< dx best-dx))
             (setf best piece best-dx dx)))))
-    (destructuring-bind (box frag map px py) best
+    (destructuring-bind (box frag map &rest place) best
+      (declare (ignore place))
       (if map
-          (let ((at (frag-offset-at box frag x (if (vertical-text-p box) py px))))
+          (let ((at (frag-offset-at box frag x (nth-value 2 (piece-extent best)))))
             (if (and (= at (frag-end frag)) (eq best (car (last pieces))))
                 (row-end-place rows k (box-node box) (aref map at))
                 (values (box-node box) (aref map at) nil)))
@@ -1915,7 +1964,7 @@ end of the line and the start of the next one, as Chrome gives."
             (if (vertical-text-p box)
                 ;; (in a vertical line: across the column, of no height)
                 (push (list (+ ox (frag-x frag))
-                            (+ oy (frag-y frag) (frag-char-offset box frag at))
+                            (+ oy (frag-y frag) (frag-char-down box frag at))
                             (frag-width frag) 0d0)
                       rects)
                 (push (list (+ ox (frag-x frag)

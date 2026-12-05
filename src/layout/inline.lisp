@@ -459,6 +459,9 @@ white space as its white-space property says."
          ;; in a vertical line (VERTICAL.LISP): text-orientation: upright
          ;; advances each character 1em; text-combine-upright: all sets
          ;; the whole text in 1em
+         ;; (sideways-rl, sideways-lr: every character turned, as on a
+         ;; horizontal line)
+         (sideways (eq (sref style +text-orientation+) :sideways))
          (vertical-advance
            (cond ((eq (sref style +text-combine-upright+) :vertical-all) :combine)
                  ((eq (sref style +text-orientation+) :vertical-upright)
@@ -499,7 +502,7 @@ white space as its white-space property says."
                                    (- (* (- end part-start) (+ vertical-advance letter-spacing))
                                       (if trim (* 0.5d0 vertical-advance) 0d0)))
                                   (t
-                                   (+ (if *in-vertical-layout*
+                                   (+ (if (and *in-vertical-layout* (not sideways))
                                           (vertical-text-width font out part-start end)
                                           (clairn/platform:text-width font out part-start end))
                                    (* letter-spacing (- end part-start))
@@ -507,7 +510,7 @@ white space as its white-space property says."
                                    ;; that the parts are split between (kana;
                                    ;; not down a vertical line)
                                    (if (and next (zerop letter-spacing) (not trim)
-                                            (not (and *in-vertical-layout*
+                                            (not (and *in-vertical-layout* (not sideways)
                                                       (or (cjk-char-p (char-code next))
                                                           (cjk-char-p
                                                            (char-code (char out (1- end))))))))
@@ -935,10 +938,15 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
     (cond
       ((or (nested-root-p box)
            (and *in-vertical-layout* (null (box-pseudo box))
-                (getf (box-plist box) :field-size)))
-       ;; a horizontal writing mode, or a text field or a textarea, in a
-       ;; vertical line: its middle on the central baseline of the line
-       ;; (as Chrome)
+                (or (getf (box-plist box) :field-size)
+                    (html-element-named (box-node box) "button" "select")
+                    (and (html-element-named (box-node box) "input")
+                         (member (control-input-type (box-node box))
+                                 '("button" "submit" "reset")
+                                 :test #'string=)))))
+       ;; a horizontal writing mode, or a form control (a text field, a
+       ;; textarea, a button, a select), in a vertical line: its middle on
+       ;; the central baseline of the line (as Chrome)
        (let ((font (style-font (box-style (box-parent box)))))
          (+ margin-top (/ (box-height box) 2)
             (/ (- (clairn/platform:font-ascent font) (clairn/platform:font-descent font)) 2))))
@@ -965,8 +973,12 @@ plist (:BIDI-LEVEL) when the lines need reordering.  Returns SEGMENTS."
             (last-baseline-of box))
        (+ margin-top (last-baseline-of box)))
       ((and (eq (box-kind box) :inline-block) (null (box-pseudo box))
-            (html-element-named (box-node box) "button"))
-       ;; as Chrome: a button with no line sits on the bottom of its content box
+            (or (html-element-named (box-node box) "button")
+                (and (html-element-named (box-node box) "input")
+                     (member (control-input-type (box-node box)) '("button" "submit" "reset")
+                             :test #'string=))))
+       ;; as Chrome: a button with no line (here, or vertical in a
+       ;; horizontal line) sits on the bottom of its content box
        (+ margin-top (- (box-height box) (box-border-bottom box) (box-padding-bottom box))))
       ((and (member (box-kind box) '(:inline-table :inline-flex :inline-grid))
             (box-baseline box))

@@ -1026,7 +1026,8 @@ to PARENT."
                                    (date-input-width element (style-font style)
                                                      (sref style +font-size+)))))
                     (setf (box-min-content box) width
-                          (box-max-content box) width)))
+                          (box-max-content box) width
+                          (getf (box-plist box) :control-width) width)))
                 (when (html-element-named element "select")
                   ;; as wide as its widest option, with room for the arrow
                   (let ((font (style-font style)) (widest 0d0))
@@ -1044,7 +1045,8 @@ to PARENT."
                     ;; (Chrome's 48.00009 of three 16px ideographs is 49)
                     (let ((width (+ (fceiling (- widest 1d-7)) 16d0)))
                       (setf (box-min-content box) width
-                            (box-max-content box) width)))))
+                            (box-max-content box) width
+                            (getf (box-plist box) :control-width) width)))))
                ((not contents))
                (t
                 (let ((rows (and (not plain) (listbox-rows element))))

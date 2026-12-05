@@ -1,0 +1,20 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><style>
+body { margin: 8px; font: 16px sans-serif; }
+.v { border: 2px solid #036; padding: 4px 6px 8px 10px; margin: 5px 7px 9px 11px; }
+.lr { writing-mode: sideways-lr; }
+.rl { writing-mode: sideways-rl; }
+</style></head><body>
+<div class="v lr" id="a"><p>First paragraph</p><p>Second <b>bold</b> one</p></div>
+<div class="v lr" id="b" style="height: 100px"><p>A longer text that wraps in a short column</p></div>
+<div class="v lr" id="c" style="width: 80px; height: 60px"><div style="margin-block-start: 10px">child</div></div>
+<div class="v lr" id="d" style="text-align: center; height: 150px">center</div>
+<div class="v lr" id="e" style="position: relative; height: 120px">
+  <div style="position: absolute; top: 5px; right: 7px; width: 20px; height: 30px; background: red"></div>
+  <ul><li>one</li><li>two</li></ul>
+</div>
+<div class="v lr" id="f" style="height: 120px"><span style="display: inline-block; width: 30px; height: 20px; background: green"></span> x<img style="width: 10px; height: 25px"></div>
+<div class="v rl" id="g"><p>Sideways rl</p><p>日本語 too</p></div>
+<div class="v lr" id="h"><p>日本語 and latin</p></div>
+<p>after <span class="v lr" style="display: inline-block; margin: 0">in line</span> text</p>
+</body></html>
