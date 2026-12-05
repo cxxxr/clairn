@@ -614,8 +614,10 @@ signals AAC-ERROR when the stream is not one it can decode."
   "Decode the raw_data_block in OCTETS from START to END: a vector of the
 channels' samples, (simple-array single-float (1024)) each, and the number
 of samples."
-  (let* ((data (if (typep octets 'octets) octets (coerce octets 'octets)))
-         (b (make-bits data (* 8 start) (* 8 end)))
+  ;; a copy of the packet, so that the positions in bits stay small (clysm's
+  ;; fixnums have 31 bits; a packet far into a file would not fit)
+  (let* ((data (coerce (subseq octets start end) 'octets))
+         (b (make-bits data 0 (* 8 (length data))))
          (index (audio-config-sample-index (aac-decoder-config decoder)))
          (channels (aac-decoder-channels decoder))
          (outputs (make-array channels))
