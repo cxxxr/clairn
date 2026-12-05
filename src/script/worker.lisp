@@ -328,10 +328,11 @@ or undefined) and start it."
                         :worker controller :resulting-client-id client-id))))
             (from url nil 0)))
         (let ((text (str source)))
-          ;; (a worker of a blob: URL has the controller of its page)
+          ;; (a worker of a blob: URL has the controller of the page that
+          ;; makes it)
           (queue-task (lambda ()
                         (start-worker worker text url
-                                      (and (null (worker-shared worker))
+                                      (and (string-prefix-p "blob:" (str url))
                                            (wdata :controller parent))))
                       parent)))))
 
@@ -1049,13 +1050,19 @@ https: URL), or NIL."
 
 (defun set-initial-controller (window parent)
   "The controller of the new WINDOW (MAKE-WINDOW, not a worker)."
-  (let ((worker (if (eq *navigation-controller* :none)
-                    (and parent
-                         (let ((url (document-url (window-document window))))
-                           (or (null url) (stringp url)
-                               (string= (clairn/url:url-scheme url) "about")))
-                         (wdata :controller parent))
-                    *navigation-controller*)))
+  (let* ((url (document-url (window-document window)))
+         (scheme (and url (not (stringp url)) (clairn/url:url-scheme url)))
+         (worker (cond ((and (eq *navigation-controller* :none)
+                             (or (null url) (stringp url) (string= scheme "about")))
+                        (and parent (wdata :controller parent)))
+                       ;; (a document of a blob: URL of the origin of its
+                       ;; parent has the controller of its parent)
+                       ((and (member *navigation-controller* '(:none nil))
+                             (equal scheme "blob") parent
+                             (equal (window-origin window) (window-origin parent)))
+                        (wdata :controller parent))
+                       ((eq *navigation-controller* :none) nil)
+                       (t *navigation-controller*))))
     (setf (wdata :client-order window) (incf *service-worker-client-count*))
     ;; only the windows of origins with registrations, and those that use
     ;; navigator.serviceWorker (NOTE-SERVICE-WORKER-CLIENT): the list holds

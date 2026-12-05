@@ -2174,7 +2174,15 @@ const from = input instanceof Request || (input !== null && typeof input === \"o
 this.url = from ? from.url : $host.resolveURL(String(input));
 if (this.url === null) throw new TypeError(\"Failed to parse URL from \" + input);
 if (!from && /^[a-z][a-z0-9+.-]*:\\/\\/[^\\/?#]*@/i.test(this.url)) throw new TypeError(\"Failed to construct 'Request': Request cannot be constructed from a URL that includes credentials: \" + input);
-this.method = String(init.method || (from ? from.method : \"GET\")).toUpperCase();
+if (init.method !== undefined) {
+const m = String(init.method), up = m.toUpperCase();
+if (!/^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$/.test(m)) throw new TypeError(\"Failed to construct 'Request': '\" + m + \"' is not a valid HTTP method.\");
+if (up === \"CONNECT\" || up === \"TRACE\" || up === \"TRACK\") throw new TypeError(\"Failed to construct 'Request': '\" + m + \"' HTTP method is unsupported.\");
+this.method = [\"DELETE\", \"GET\", \"HEAD\", \"OPTIONS\", \"POST\", \"PUT\"].includes(up) ? up : m;
+} else this.method = from ? from.method : \"GET\";
+if ((this.method === \"GET\" || this.method === \"HEAD\")
+&& ((init.body !== undefined && init.body !== null) || (from && (from._bytes != null || from._stream))))
+throw new TypeError(\"Failed to construct 'Request': Request with GET/HEAD method cannot have body.\");
 this.headers = new Headers(init.headers || (from ? from.headers : undefined));
 this.credentials = init.credentials || (from ? from.credentials : \"same-origin\");
 this.mode = init.mode || (from ? from.mode : \"cors\");
@@ -3043,7 +3051,7 @@ class WorkerGlobalScope extends EventTarget {
 constructor() { throw new TypeError(\"Illegal constructor\"); }
 }
 def(\"WorkerGlobalScope\", WorkerGlobalScope);
-delete navigator.serviceWorker;
+if (kind === \"service\") delete navigator.serviceWorker;
 if (kind === \"service\") {
 class ServiceWorkerGlobalScope extends WorkerGlobalScope {}
 handlers(ServiceWorkerGlobalScope, [\"install\", \"activate\", \"fetch\", \"push\", \"sync\", \"notificationclick\", \"notificationclose\"]);
