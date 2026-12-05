@@ -150,6 +150,19 @@
         (is (pixel-near-p (page-pixel browser (first p) (second p))
                           (aref rgba o) (aref rgba (+ o 1)) (aref rgba (+ o 2))))))))
 
+#-clysm
+(deftest video-paints-an-h264-frame
+  ;; an MP4 of H.264 paints the frames its decoder makes: the first frame of
+  ;; 400x300-red-resize-200x150-green.mp4 is red, 2x2-green.mp4 is green
+  (let ((browser (open-test-browser
+                  (format nil "<style>body { margin: 0 } video { display: block }</style>
+<video id=a src='~A'></video><video id=b src='~A' width=100 height=100></video>"
+                          (media-data-url "400x300-red-resize-200x150-green.mp4" "video/mp4")
+                          (media-data-url "2x2-green.mp4" "video/mp4")))))
+    (clairn/browser::browser-run-loop browser)
+    (is (pixel-near-p (page-pixel browser 200 150) 255 0 0))
+    (is (pixel-near-p (page-pixel browser 50 350) 0 128 0))))
+
 (defun av1-ivf-pixel (index x y)
   "The colour (r g b) of the pixel X, Y of the frame INDEX of
 av1-inter-170x126.ivf, which av1-170x126.webm holds, as the decoder makes it."

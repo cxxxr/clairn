@@ -72,7 +72,8 @@
                "clairn-tests/media/av1-mvpred"
                "clairn-tests/media/av1-postfilter"
                "clairn-tests/media/av1-inter"
-               "clairn-tests/media/av1-cdfsel"))
+               "clairn-tests/media/av1-cdfsel"
+               "clairn-tests/media/h264"))
 
 (defsystem "clairn/crypto-tests"
   :depends-on ("clairn/crypto"

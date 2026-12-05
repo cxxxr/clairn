@@ -154,6 +154,7 @@ decoder; the RGBA octets, width and height of the last, or NIL."
                  (funcall (case (clairn/media:media-video-codec media)
                             (:vp9 #'clairn/media:vp9-decode-frame)
                             (:av1 #'clairn/media:av1-decode-frame)
+                            (:avc #'clairn/media:h264-decode-frame)
                             (t #'clairn/media:vp8-decode-frame))
                           decoder data :start (clairn/media:frame-offset frame)
                                        :end (+ (clairn/media:frame-offset frame)
@@ -177,6 +178,8 @@ from the key frame before it (or on from the frame decoded last)."
                   (cons (case (clairn/media:media-video-codec media)
                           (:vp9 (clairn/media:make-vp9-decoder))
                           (:av1 (clairn/media:make-av1-decoder))
+                          (:avc (clairn/media:make-h264-decoder
+                                 (clairn/media:media-codec-private media)))
                           (t (clairn/media:make-vp8-decoder)))
                         nil))
             (decode-video-frames media start index))))))
@@ -187,7 +190,7 @@ shows (at its current position), or NIL (the poster frame shows, or the
 frames are not decoded)."
   (let* ((plist (node-plist element))
          (media (getf plist :media)))
-    (when (and media (member (clairn/media:media-video-codec media) '(:vp8 :vp9 :av1))
+    (when (and media (member (clairn/media:media-video-codec media) '(:vp8 :vp9 :av1 :avc))
                (or (not (getf plist :show-poster t))
                    (null (get-attribute element "poster"))))
       (let ((index (clairn/media:frame-index-at media (getf plist :media-time 0d0)))
