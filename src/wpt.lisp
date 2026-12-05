@@ -1806,6 +1806,20 @@ there (?header) or not there (?no-header); a script importing ?import=."
       (values 200 '() "BODY")
       (values 400 '() "NO BODY")))
 
+(defun sandboxed-iframe (url headers &key &allow-other-keys)
+  "sandboxed-iframe-fetch-event-iframe.py: sample.js for ?test, else
+sandboxed-iframe-fetch-event-iframe.html, sandboxed by the
+Content-Security-Policy of ?sandbox=."
+  (declare (ignore headers))
+  (let ((get (query-parameters (url-query url))))
+    (if (query-has-p get "test")
+        (values 200 '(("content-type" . "text/html")) (read-test-file (sw-resource "sample.js")))
+        (values 200 (list* '("content-type" . "text/html")
+                           (and (query-has-p get "sandbox")
+                                (list (cons "content-security-policy"
+                                            (format nil "sandbox ~A" (param get "sandbox"))))))
+                (read-test-file (sw-resource "sandboxed-iframe-fetch-event-iframe.html"))))))
+
 (defun success (url headers &key &allow-other-keys)
   "success.py: a JSON success with the Access-Control-Allow-Origin of
 ?ACAOrigin=."
@@ -2141,6 +2155,7 @@ addEventListener('activate', event => { event.waitUntil(self.clients.claim()); }
         (cons (sw-resource "service-worker-header.py") #'service-worker-header)
         (cons (sw-resource "fetch-with-body-worker.py") #'fetch-with-body-worker)
         (cons (sw-resource "success.py") #'success)
+        (cons (sw-resource "sandboxed-iframe-fetch-event-iframe.py") #'sandboxed-iframe)
         (cons (sw-resource "navigation-headers-server.py") #'navigation-headers-server)
         (cons "service-workers/service-worker/navigation-preload/resources/redirect-scope.py"
               #'preload-redirect-scope)

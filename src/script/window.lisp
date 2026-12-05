@@ -1887,7 +1887,10 @@ answers it, and the reserved client goes when the origin changes."
                           own
                           (document-referrer-policy (window-document parent))))))
         (manual (service-workers-registered-p))
-        (controller (service-worker-for-navigation url-string)))
+        ;; (as Chrome: a frame sandboxed into an opaque origin is no
+        ;; client of a service worker, nor does one see its navigation)
+        (controller (and (not (member :origin (frame-creation-sandbox-flags element parent)))
+                         (service-worker-for-navigation url-string))))
     (setf headers (with-fetch-site (if (assoc "Origin" headers :test #'ascii-equal)
                                        headers
                                        (cons (cons "Origin" (frame-request-origin parent request
@@ -1948,7 +1951,11 @@ answers it, and the reserved client goes when the origin changes."
                              status response-headers response-body (or final url-string))
                   (case kind
                     (:document
-                     (let ((*navigation-controller* controller)
+                     (let ((*navigation-controller*
+                             ;; (nor is one whose response sandboxes it so)
+                             (if (member :origin (csp-sandbox-flags response-headers))
+                                 nil
+                                 controller))
                            (*navigation-client-id* client-id))
                        ;; (document.referrer: the Referer the request sent)
                        (setf (getf (node-plist element) :frame-referrer)
