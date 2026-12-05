@@ -832,6 +832,26 @@ window.parent.postMessage({id: event.data.id, result: location.href}, '*');~%};~
 
 ;;; xhr/resources (the CORS tests)
 
+(defun js-quote (string)
+  "STRING with its backslashes and single quotes escaped (inside '...')."
+  (with-output-to-string (out)
+    (loop for c across string
+          do (when (member c '(#\\ #\')) (write-char #\\ out))
+             (write-char c out))))
+
+(defun navigation-headers-server (url headers &key &allow-other-keys)
+  "service-workers/service-worker/resources/navigation-headers-server.py: a
+page that posts its request's Origin, Referer and Sec-Fetch-* to its parent
+when loaded."
+  (declare (ignore url))
+  (flet ((value (name) (js-quote (or (header-value headers name) "not set"))))
+    (values 200 (list (cons "content-type" "text/html"))
+            (format nil "<script>~%self.addEventListener('load', evt => {~%  ~
+self.parent.postMessage({ origin: '~A', referer: '~A', 'sec-fetch-site': '~A', ~
+'sec-fetch-mode': '~A', 'sec-fetch-dest': '~A' });~%});~%</script>"
+                    (value "origin") (value "referer") (value "sec-fetch-site")
+                    (value "sec-fetch-mode") (value "sec-fetch-dest")))))
+
 (defun allow-origin (headers &optional credentials)
   "Access-Control-Allow-Origin with the Origin of the request (none when it
 has none), and Access-Control-Allow-Credentials: true when CREDENTIALS."
@@ -1839,6 +1859,7 @@ addEventListener('activate', event => { event.waitUntil(self.clients.claim()); }
         (cons (sw-resource "service-worker-header.py") #'service-worker-header)
         (cons (sw-resource "fetch-with-body-worker.py") #'fetch-with-body-worker)
         (cons (sw-resource "success.py") #'success)
+        (cons (sw-resource "navigation-headers-server.py") #'navigation-headers-server)
         (cons "service-workers/service-worker/resources/navigation-redirect-scope1.py"
               #'sw-navigation-redirect)
         (cons "service-workers/service-worker/resources/navigation-redirect-scope2.py"

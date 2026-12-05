@@ -383,6 +383,8 @@ loop does not share it)."
   installing waiting active
   (watchers '())             ; (window . callback)
   (update-via-cache "imports") ; "imports", "all" or "none"
+  (preload nil)              ; navigation preload enabled
+  (preload-header "true")    ; the value of Service-Worker-Navigation-Preload
   (removed nil))             ; unregistered
 
 (defvar *service-worker-registrations* '())
@@ -801,6 +803,27 @@ DONE in WINDOW with the kind and the status of the failure (or null), and
                              (not (registration-removed reg)))
                      collect (js-string (registration-scope reg))))))
 
+(defnative "serviceWorkerSetPreload" ((scope :str) (what :str) (value :str))
+  ;; the navigation preload of the registration of SCOPE: WHAT is "enable",
+  ;; "disable" or "setHeaderValue" (to VALUE).  -> "ok", or "inactive" (no
+  ;; active worker) or "gone"
+  (let ((reg (window-registration scope)))
+    (js-string
+     (cond ((null reg) "gone")
+           ((null (registration-active reg)) "inactive")
+           ((string= what "setHeaderValue")
+            (setf (registration-preload-header reg) value)
+            "ok")
+           (t (setf (registration-preload reg) (string= what "enable"))
+              "ok")))))
+
+(defnative "serviceWorkerPreloadState" ((scope :str))
+  ;; -> [enabled, header value] of the registration of SCOPE, or null
+  (let ((reg (window-registration scope)))
+    (if reg
+        (js-list (list (registration-preload reg) (js-string (registration-preload-header reg))))
+        :null)))
+
 (defnative "serviceWorkerUnregister" ((scope :str))
   (let ((reg (window-registration scope)))
     (cond (reg (unregister-service-worker reg) t)
@@ -1000,6 +1023,14 @@ values are strings, \"true\" for a boolean that is)."
   (service-worker-host-for worker)
   (unless (ensure-service-worker-running worker)
     (return-from dispatch-fetch-event (funcall callback :fallback)))
+  ;; (Service Workers: a navigation by GET whose registration has
+  ;; navigation preload enabled is also sent to the network, with the
+  ;; header value: the preloadResponse of the event)
+  (let ((reg (worker-registration worker)))
+    (when (and reg (registration-preload reg) (string= mode "navigate")
+               (string= method "GET"))
+      (setf init (append init (list (cons "navigationPreload"
+                                          (registration-preload-header reg)))))))
   (let ((id (incf *fetch-event-count*))
         (window (worker-window worker)))
     (push (cons id callback) *fetch-event-callbacks*)
@@ -1156,19 +1187,28 @@ history)."
 which the fetch event sees.")
 
 (defun service-worker-navigation-response (worker url &key (method "GET") headers body
-                                                         reload history (resulting-client-id ""))
+                                                         reload history (resulting-client-id "")
+                                                         referrer referrer-policy)
   "The response of the service WORKER to the navigation to URL (a
 clairn/net response), NIL when it leaves it to the network (or does not
 answer in time).  Signals an error when it gives a network error.  RELOAD
-and HISTORY: as for NAVIGATION-REQUEST-INIT."
+and HISTORY: as for NAVIGATION-REQUEST-INIT.  REFERRER: the referrer of the
+request (a string, after its REFERRER-POLICY), NIL for none."
   (let ((result (service-worker-response-now worker url :method method
                                                         :headers (append headers
                                                                          *document-accept*)
                                                         :body body :mode "navigate"
                                                         :destination "document"
                                                         :resulting-client-id resulting-client-id
-                                                        :init (navigation-request-init
-                                                               :reload reload :history history))))
+                                                        :referrer (or referrer "")
+                                                        :init (append
+                                                               (and referrer-policy
+                                                                    (string/= referrer-policy "")
+                                                                    (list (cons "referrerPolicy"
+                                                                                referrer-policy)))
+                                                               (navigation-request-init
+                                                                :reload reload
+                                                                :history history)))))
     (cond ((eq result :fallback) nil)
           ((null result) (error "The service worker gave a network error for ~A" url))
           (t (destructuring-bind (status reason headers body final &rest more) result

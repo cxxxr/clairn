@@ -573,23 +573,37 @@ when METHOD is not GET or the store does not have the URL."
 (defun as-url (url)
   (if (stringp url) (parse-url url) url))
 
-(defun request-referrer (from to)
+(defun request-referrer (from to &optional policy)
   "The Referer header of a request for the URL TO from a document (or style
-sheet) at the URL FROM, under the default Referrer Policy
-strict-origin-when-cross-origin: the whole URL to the same origin, the
-origin to another, nothing from https to http.  NIL when none is sent."
+sheet) at the URL FROM, under the Referrer Policy POLICY (a string; NIL or
+\"\" for the default, strict-origin-when-cross-origin: the whole URL to the
+same origin, the origin to another, nothing from https to http).  NIL when
+none is sent."
   (let* ((from (and from (as-url from)))
          (to (as-url to))
          (scheme (and from (url-scheme from))))
-    (cond ((not (member scheme '("http" "https") :test #'string=)) nil)
-          ((and (potentially-trustworthy-url-p from)
-                (not (potentially-trustworthy-url-p to)))
-           nil)
-          ((string= (url-origin from) (url-origin to))
-           (let ((url (copy-url from)))
-             (setf (url-username url) "" (url-password url) "")
-             (url-string url :fragment nil)))
-          (t (concat (url-origin from) "/")))))
+    (if (not (member scheme '("http" "https") :test #'string=))
+        nil
+        (let ((same (string= (url-origin from) (url-origin to)))
+              (downgrade (and (potentially-trustworthy-url-p from)
+                              (not (potentially-trustworthy-url-p to))))
+              (full (let ((url (copy-url from)))
+                      (setf (url-username url) "" (url-password url) "")
+                      (url-string url :fragment nil)))
+              (origin (concat (url-origin from) "/"))
+              (policy (if (or (null policy) (string= policy ""))
+                          "strict-origin-when-cross-origin"
+                          policy)))
+          (cond ((string= policy "no-referrer") nil)
+                ((string= policy "unsafe-url") full)
+                ((string= policy "origin") origin)
+                ((string= policy "same-origin") (and same full))
+                ((string= policy "origin-when-cross-origin") (if same full origin))
+                ((string= policy "strict-origin") (and (not downgrade) origin))
+                ((string= policy "no-referrer-when-downgrade") (and (not downgrade) full))
+                (downgrade nil)
+                (same full)
+                (t origin))))))
 
 (defparameter *accept-headers*
   ;; as Chrome (AVIF left out: it is not decoded)
@@ -602,7 +616,7 @@ origin to another, nothing from https to http.  NIL when none is sent."
 
 (defun request-headers (url &key (method "GET") headers referrer (destination :document)
                                 tainted-origin (referer-from referrer) origin
-                                (cors (eq destination :empty)))
+                                (cors (eq destination :empty)) referrer-policy)
   "The headers of a request for URL: HEADERS, then Accept (unless HEADERS
 have one), Referer and Origin.  REFERRER is the URL of the document that
 makes the request (NIL for one that the user typed).  DESTINATION is
@@ -614,12 +628,13 @@ REFERER-FROM: the URL that Referer is made from, when it is not REFERRER
 (after redirects: the Referer of the request before), or :NONE.  ORIGIN:
 the serialized origin of the client when it is not that of REFERRER
 (\"null\" is sent then).  CORS: the request is in the cors mode (Origin goes
-to another origin even by GET); by default, one for :empty."
+to another origin even by GET); by default, one for :empty.
+REFERRER-POLICY: the Referrer Policy of the request (NIL: the default)."
   (let* ((url (as-url url))
          (client (and referrer (as-url referrer)))
          (client-origin (or origin (and client (url-origin client))))
          (referer (and referer-from (not (eq referer-from :none))
-                       (request-referrer referer-from url)))
+                       (request-referrer referer-from url referrer-policy)))
          (origin
            (and client-origin (or origin (string/= client-origin "null"))
                 (cond ((and cors
@@ -629,8 +644,9 @@ to another origin even by GET); by default, one for :empty."
                       ;; (Fetch) a request that is neither GET nor HEAD: its
                       ;; origin, "null" where the policy sends no referrer
                       ((eq destination :empty) client-origin)
-                      ((and client (potentially-trustworthy-url-p client)
-                            (not (potentially-trustworthy-url-p url)))
+                      ((and client (member (url-scheme client) '("http" "https")
+                                           :test #'string=)
+                            (null (request-referrer client url referrer-policy)))
                        "null")
                       (t client-origin)))))
     (when (and origin tainted-origin) (setf origin "null"))
@@ -779,7 +795,8 @@ Fetch normalizes compare without case."
       (ascii-equal allowed method)
       (string= allowed method)))
 
-(defun cors-preflight (url method headers origin include referrer referer-from force)
+(defun cors-preflight (url method headers origin include referrer referer-from force
+                      &optional referrer-policy)
   "Fetch: the CORS-preflight fetch for a request of METHOD with the author
 HEADERS to URL from ORIGIN, unless the preflight cache answers for it.
 INCLUDE: the request includes credentials.  FORCE: one is sent even for a
@@ -802,6 +819,7 @@ HTTP-ERROR when the preflight fails."
                        (remove "Accept"
                                (request-headers url :method "OPTIONS" :referrer referrer
                                                     :referer-from referer-from :origin origin
+                                                    :referrer-policy referrer-policy
                                                     :destination :empty :cors t)
                                :key #'car :test #'ascii-equal)))
              (response (progn
@@ -873,7 +891,7 @@ or :opaque; INCLUDE: the request included credentials)."
 (defun fetch (url &key (method "GET") headers body (max-redirects 20) referrer
                         site-for-cookies initiator (destination :document)
                         mode (credentials :same-origin) (redirect :follow) origin
-                        force-preflight)
+                        force-preflight referrer-policy (referer-from :client))
   "Fetch URL (a string or URL), following redirects.  The final RESPONSE.
 REFERRER (a URL or string) is the document that makes the request, and
 DESTINATION what it is for (see REQUEST-HEADERS): they give Referer, Origin
@@ -887,15 +905,18 @@ ORIGIN (the serialized origin of the client) makes a request of fetch() or
 XMLHttpRequest: CREDENTIALS (:omit, :same-origin or :include) says when
 cookies are sent and stored, REDIRECT (:follow, :error or :manual) what a
 redirect does, and FORCE-PREFLIGHT sends a preflight even for a simple
-request.  Its response has a RESPONSE-TYPE and the headers of the filtered
+request.  REFERRER-POLICY: the Referrer Policy of the request (NIL: the
+default); REFERER-FROM: the referrer of the request when it is not
+REFERRER (a URL, or :NONE for no Referer; :CLIENT: REFERRER).  Its response has a RESPONSE-TYPE and the headers of the filtered
 response.  A network error signals an HTTP-ERROR."
   (clairn/stages:with-stage (:fetch)
     (fetch-1 url method headers body max-redirects referrer site-for-cookies initiator
-             destination (and origin mode) credentials redirect origin force-preflight)))
+             destination (and origin mode) credentials redirect origin force-preflight
+             referrer-policy referer-from)))
 
 (defun fetch-1 (url method headers body max-redirects referrer site-for-cookies initiator
                 destination &optional mode (credentials :same-origin) (redirect :follow)
-                              origin force-preflight)
+                              origin force-preflight referrer-policy (first-referer :client))
   (let* ((url (if (stringp url)
                   (or (parse-url url) (http-error "invalid URL ~S" url))
                   url))
@@ -903,7 +924,9 @@ response.  A network error signals an HTTP-ERROR."
          (client-origin (or origin (and referrer (url-origin referrer))))
          ;; (Fetch) the referrer of the request: at each redirect, what the
          ;; Referer of the request before was (an origin stays an origin)
-         (referer-from referrer)
+         (referer-from (cond ((eq first-referer :client) referrer)
+                             ((eq first-referer :none) :none)
+                             (t (as-url first-referer))))
          (tainted nil)
          ;; (Fetch) the response tainting of a request with a MODE
          (tainting :basic)
@@ -950,10 +973,11 @@ response.  A network error signals an HTTP-ERROR."
                (progn
                  (when (eq tainting :cors)
                    (cors-preflight url method headers cors-origin (eq credentials :include)
-                                   referrer referer-from force-preflight))
+                                   referrer referer-from force-preflight referrer-policy))
                  (append (request-headers url :method method :headers headers
                                               :referrer referrer
                                               :referer-from referer-from
+                                              :referrer-policy referrer-policy
                                               :destination destination
                                               :tainted-origin tainted
                                               :origin (and mode client-origin)

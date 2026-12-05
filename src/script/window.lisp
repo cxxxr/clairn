@@ -437,6 +437,7 @@ link or form that navigates: *NAVIGATION-SOURCE*."
          ;; as it is now: after its pushState)
          (apply (host-navigate (window-host window)) resolved :replace replace
                 :referrer (document-url (window-document source))
+                :referrer-policy (document-referrer-policy (window-document source))
                 request))))))
 
 (defun fire-beforeunload (window)
@@ -1303,7 +1304,7 @@ of DOCUMENT (APPLY-DOCUMENT-POLICIES)."
     ;; keeps (HOST-FRAME-HISTORY); it has no title of its own
     (setf (host-navigate host)
           (lambda (url &rest keys &key download replace reload method body content-type
-                                      referrer
+                                      referrer referrer-policy
                    &allow-other-keys)
             (unless (window-closed parent)
               (cond
@@ -1334,7 +1335,8 @@ of DOCUMENT (APPLY-DOCUMENT-POLICIES)."
                                      :reload t))
                               (reload (list :reload t)))
                         ;; (the document that navigates is the referrer)
-                        (and referrer (list :referrer referrer))))))))))
+                        (and referrer (list :referrer referrer
+                                            :referrer-policy referrer-policy))))))))))
           (host-history-push host) (lambda (url replace state)
                                      (let ((window (getf (node-plist element) :content-window)))
                                        (when (and window (eq (window-host window) host))
@@ -1804,6 +1806,15 @@ answers it, and the reserved client goes when the origin changes."
         ;; (HTML: the document that started the navigation; the parent,
         ;; whose src it is, unless a document asked: REQUEST's :referrer)
         (referrer (or (getf request :referrer) (document-url (window-document parent))))
+        ;; (Referrer Policy: that of the document that navigates; for the
+        ;; parent, the referrerpolicy of the iframe first)
+        (policy (if (getf request :referrer)
+                    (or (getf request :referrer-policy) "")
+                    (let ((own (or (getf (node-plist element) :frame-referrer-policy)
+                                   (frame-referrer-policy element) "")))
+                      (if (string/= own "")
+                          own
+                          (document-referrer-policy (window-document parent))))))
         (manual (service-workers-registered-p))
         (controller (service-worker-for-navigation url-string)))
     (fetch-through-service-worker
@@ -1813,7 +1824,7 @@ answers it, and the reserved client goes when the origin changes."
      ;; the top level, and forbidden without a Referer)
      (lambda () (funcall fetch url-string :cache (and (not manual) (string= method "GET"))
                                           :headers headers :method method :body body
-                                          :referrer referrer
+                                          :referrer referrer :referrer-policy policy
                                           :destination :iframe
                                           :redirect (if manual :manual :follow)))
      (lambda (&optional status reason response-headers response-body final &rest more)
@@ -1856,7 +1867,8 @@ answers it, and the reserved client goes when the origin changes."
                            (*navigation-client-id* client-id))
                        ;; (document.referrer: the Referer the request sent)
                        (setf (getf (node-plist element) :frame-referrer)
-                             (clairn/net:request-referrer referrer (or final url-string)))
+                             (clairn/net:request-referrer referrer (or final url-string)
+                                                          policy))
                        (load-frame-document
                         element html
                         (or (handler-case (clairn/url:parse-url
@@ -1875,9 +1887,16 @@ answers it, and the reserved client goes when the origin changes."
                   (fire-frame-load element)))))))
      :headers headers :method method :body body :mode "navigate" :destination "iframe"
      :worker controller :resulting-client-id (if controller client-id "")
-     :init (cons '("redirect" . "manual")
-                 (navigation-request-init :reload (getf request :reload)
-                                          :history (getf request :traverse))))))
+     :init (list* '("redirect" . "manual")
+                  (cons "referrer" (or (and referrer
+                                            (clairn/net:request-referrer referrer url-string
+                                                                         policy))
+                                       ""))
+                  (cons "referrerPolicy" (if (string= policy "")
+                                             "strict-origin-when-cross-origin"
+                                             policy))
+                  (navigation-request-init :reload (getf request :reload)
+                                           :history (getf request :traverse))))))
 
 (defun default-frame-response (headers body)
   "The FRAME-RESPONSE of a host without a browser: an HTML (or XML)

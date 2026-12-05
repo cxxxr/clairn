@@ -2175,7 +2175,8 @@ this.credentials = init.credentials || (from ? from.credentials : \"same-origin\
 this.mode = init.mode || (from ? from.mode : \"cors\");
 this.cache = init.cache || (from ? from.cache : \"default\");
 this.redirect = init.redirect || (from ? from.redirect : \"follow\");
-this.referrer = from ? from.referrer : \"about:client\";
+const initEmpty = Object.keys(init).length === 0;
+this.referrer = from && initEmpty ? from.referrer : \"about:client\";
 if (init.referrer !== undefined) {
 const r = String(init.referrer);
 if (r === \"\") this.referrer = \"\";
@@ -2185,7 +2186,7 @@ if (parsed === null) throw new TypeError(\"Failed to construct 'Request': Referr
 this.referrer = parsed === \"about:client\" || new URL(parsed).origin !== G.origin ? \"about:client\" : parsed;
 }
 }
-this.referrerPolicy = init.referrerPolicy !== undefined ? String(init.referrerPolicy) : from ? from.referrerPolicy : \"\";
+this.referrerPolicy = init.referrerPolicy !== undefined ? String(init.referrerPolicy) : from && initEmpty ? from.referrerPolicy : \"\";
 this.integrity = init.integrity !== undefined ? String(init.integrity) : from ? from.integrity : \"\";
 this.keepalive = init.keepalive !== undefined ? !!init.keepalive : from ? from.keepalive : false;
 this.signal = init.signal || (from ? from.signal : new G.AbortController().signal);
@@ -2425,6 +2426,7 @@ return e ? [200, \"OK\", [[\"content-type\", e[0]], [\"content-length\", String(
 const sameOriginURL = (url) => {
 try { return new G.URL(url).origin === G.location.origin; } catch (e) { return true; }
 };
+const requestPolicy = (request) => request.referrerPolicy || $host.documentReferrerPolicy() || \"strict-origin-when-cross-origin\";
 const requestReferrer = (request) => {
 let source = request.referrer;
 if (source === \"\") return \"\";
@@ -2436,7 +2438,7 @@ from.username = \"\"; from.password = \"\"; from.hash = \"\";
 const full = from.href.split(\"#\")[0], origin = from.origin + \"/\";
 const same = from.origin === to.origin;
 const downgrade = from.protocol === \"https:\" && to.protocol === \"http:\";
-switch (request.referrerPolicy || \"strict-origin-when-cross-origin\") {
+switch (requestPolicy(request)) {
 case \"no-referrer\": return \"\";
 case \"unsafe-url\": return full;
 case \"origin\": return origin;
@@ -2514,7 +2516,7 @@ if (request.url.startsWith(\"blob:\")) { $host.queueTask(() => done(blobResult(r
 const fields = [[\"mode\", request.mode], [\"destination\", request.destination], [\"cache\", request.cache],
 [\"credentials\", request.credentials], [\"redirect\", request.redirect],
 [\"integrity\", request.integrity], [\"keepalive\", String(request.keepalive)],
-[\"referrerPolicy\", request.referrerPolicy || \"strict-origin-when-cross-origin\"],
+[\"referrerPolicy\", requestPolicy(request)],
 [\"referrer\", requestReferrer(request)]];
 if (request._stream) readAllBytes(request._stream).then((bytes) => $host.fetch(request.url, request.method, request.headers._list, bytes, false, done, fields), reject);
 else $host.fetch(request.url, request.method, request.headers._list, request._bytes, false, done, fields);
@@ -2985,6 +2987,30 @@ $host.sharedWorkerConnect(resolved, source, type, opts.name === undefined ? \"\"
 get port() { return this._port; }
 }
 handlers(SharedWorker, [\"error\"]);
+const preloadToken = {};
+class NavigationPreloadManager {
+constructor(token, scope) { if (token !== preloadToken) throw new TypeError(\"Illegal constructor\"); this._scope = scope; }
+_set(what, value) {
+const kind = $host.serviceWorkerSetPreload(this._scope, what, value);
+if (kind === \"inactive\") return Promise.reject(new DOMException(\"Failed to execute '\" + what + \"' on 'NavigationPreloadManager': The registration does not have an active worker.\", \"InvalidStateError\"));
+if (kind === \"gone\") return Promise.reject(new DOMException(\"Failed to execute '\" + what + \"' on 'NavigationPreloadManager': The registration does not exist.\", \"InvalidStateError\"));
+return Promise.resolve(undefined);
+}
+enable() { return this._set(\"enable\", \"\"); }
+disable() { return this._set(\"disable\", \"\"); }
+setHeaderValue(value) {
+if (arguments.length === 0) return Promise.reject(new TypeError(\"Failed to execute 'setHeaderValue' on 'NavigationPreloadManager': 1 argument required, but only 0 present.\"));
+const s = String(value);
+if (/[^\\x00-\\xff]/.test(s)) return Promise.reject(new TypeError(\"Failed to execute 'setHeaderValue' on 'NavigationPreloadManager': Value is not a valid ByteString.\"));
+if (/[\\0\\r\\n]/.test(s) || /^[ \\t]|[ \\t]$/.test(s)) return Promise.reject(new TypeError(\"Failed to execute 'setHeaderValue' on 'NavigationPreloadManager': The string provided cannot be used as a header value.\"));
+return this._set(\"setHeaderValue\", s);
+}
+getState() {
+const s = $host.serviceWorkerPreloadState(this._scope);
+return Promise.resolve(s ? { enabled: s[0], headerValue: s[1] } : { enabled: false, headerValue: \"true\" });
+}
+}
+def(\"NavigationPreloadManager\", NavigationPreloadManager);
 helpers.workerScope = (href, kind, scope) => {
 const shared = kind !== \"dedicated\";
 class WorkerGlobalScope extends EventTarget {
@@ -3053,7 +3079,7 @@ get request() { return this._request; }
 get clientId() { return this._clientId; }
 get resultingClientId() { return this._resultingClientId; }
 get replacesClientId() { return \"\"; }
-get preloadResponse() { return Promise.resolve(undefined); }
+get preloadResponse() { return this._preload || (this._preload = Promise.resolve(undefined)); }
 get handled() { return this._handled; }
 respondWith(r) {
 if (!this._dispatching) throw new DOMException(\"Failed to execute 'respondWith' on 'FetchEvent': The event handler is already finished.\", \"InvalidStateError\");
@@ -3080,6 +3106,17 @@ else request[k] = v;
 }
 if (!request.referrerPolicy) request.referrerPolicy = \"strict-origin-when-cross-origin\";
 const event = new FetchEvent(\"fetch\",{ request, clientId, resultingClientId, cancelable: true });
+const preload = (init || []).find((p) => p[0] === \"navigationPreload\");
+if (preload) {
+let r;
+try {
+r = new Request(url, { headers: [...headers, [\"Service-Worker-Navigation-Preload\", preload[1]]], mode: \"same-origin\",
+credentials: \"include\", redirect: \"manual\", referrerPolicy: request.referrerPolicy });
+r.referrer = referrer;
+} catch (e) { r = null; }
+event._preload = r ? G.fetch(r) : Promise.resolve(undefined);
+event._preload.catch(noop);
+}
 extend(event, () => {
 const responded = event._responded;
 if (!responded) {
@@ -3112,6 +3149,7 @@ respond([r.status, r.statusText, r.headers._list, new Uint8Array(buffer), r.url,
 }).catch(noop);
 };
 const registration = { scope, installing: null, waiting: null, active: null, updateViaCache: \"imports\",
+navigationPreload: new NavigationPreloadManager(preloadToken, scope),
 update: () => Promise.resolve(registration), unregister: () => Promise.resolve(false),
 showNotification: () => Promise.reject(new TypeError(\"No notification permission has been granted for this origin.\")),
 getNotifications: () => Promise.resolve([]), addEventListener: noop, removeEventListener: noop };
@@ -3295,7 +3333,7 @@ super();
 this._scope = scope; this._pending = [];
 this.installing = null; this.waiting = null; this.active = null;
 this.updateViaCache = \"imports\";
-this.navigationPreload = { enable: () => Promise.resolve(), disable: () => Promise.resolve(), setHeaderValue: () => Promise.resolve(), getState: () => Promise.resolve({ enabled: false, headerValue: \"true\" }) };
+this.navigationPreload = new NavigationPreloadManager(preloadToken, scope);
 this._onState = (kind, a, b, c, mode) => swStateChanged(this, kind, a, b, c, mode);
 }
 get scope() { return this._scope; }

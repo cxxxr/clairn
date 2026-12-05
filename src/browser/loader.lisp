@@ -1016,7 +1016,7 @@ document had (document.referrer), or NIL.")
 has followed.")
 
 (defun load-page (url &key (width 1280) (height 720) scripting method body content-type
-                          download referrer reload history)
+                          download referrer referrer-policy reload history)
   "Fetch URL and make a PAGE of it: the document parsed and styled.  With
 SCRIPTING its scripts run (see scripting.lisp); the caller then drives the
 event loop of the page (RUN-PAGE-LOOP, or the ticks of the window).
@@ -1024,7 +1024,8 @@ Signals DOWNLOAD-RESPONSE when the response is a file to save, or when
 DOWNLOAD (a link's download attribute: T or a file name) says so, and
 NO-CONTENT-RESPONSE when it is a 204 or 205.
 REFERRER: the URL of the page that navigates (a link, a form, a script),
-NIL for a URL that the user gave.  RELOAD: the navigation reloads the page;
+NIL for a URL that the user gave; REFERRER-POLICY: the referrer policy of
+that page.  RELOAD: the navigation reloads the page;
 HISTORY: it goes to an entry of the session history (what the fetch event
 of a service worker sees)."
   ;; pages that run scripts are fetched the way scripts see the browser
@@ -1047,17 +1048,24 @@ of a service worker sees)."
                           :headers (and content-type
                                         (list (cons "Content-Type" content-type)))
                           :reload reload :history history
+                          :referrer (and referrer
+                                         (clairn/net:request-referrer
+                                          referrer url referrer-policy))
+                          :referrer-policy referrer-policy
                           :resulting-client-id clairn/script:*navigation-client-id*))
                     (if (or body (and method (string/= method "GET")))
                         (clairn/net:fetch url :method method :body body :referrer referrer
                                               :initiator referrer
+                                              :referrer-policy referrer-policy
                                               :headers (and content-type
                                                             (list (cons "Content-Type"
                                                                         content-type))))
-                        (clairn/net:fetch url :referrer referrer :initiator referrer))))
+                        (clairn/net:fetch url :referrer referrer :initiator referrer
+                                              :referrer-policy referrer-policy))))
          (final (clairn/net:response-url response))
          (*document-referrer* (and referrer final
-                                   (clairn/net:request-referrer referrer final))))
+                                   (clairn/net:request-referrer referrer final
+                                                                referrer-policy))))
     ;; (a redirect that the service worker gave, an opaqueredirect
     ;; response: the navigation goes on to its Location)
     (let ((location (clairn/net:response-header response "location"))
@@ -1072,7 +1080,8 @@ of a service worker sees)."
               (load-page next :width width :height height :scripting scripting
                               :method (and keep method) :body (and keep body)
                               :content-type (and keep content-type) :download download
-                              :referrer referrer :reload reload :history history))))))
+                              :referrer referrer :referrer-policy referrer-policy
+                              :reload reload :history history))))))
     ;; (HTML: a 204 or 205 response is no document; the navigation ends)
     (when (member (clairn/net:response-status response) '(204 205))
       (error 'no-content-response :status (clairn/net:response-status response)))
