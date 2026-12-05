@@ -45,7 +45,8 @@
                 #:navigate-to #:open-window-from-script #:origin-domain-document #:sandboxed-p
                 #:user-activation-p #:window-context #:window-origin #:window-origin-key)
   (:import-from :clairn/script/origin #:apply-document-policies #:current-url
-                #:csp-sandbox-flags #:document-referrer-policy #:frame-creation-sandbox-flags #:frame-sandbox-attribute-flags #:origin-keyed-p)
+                #:csp-sandbox-flags #:document-referrer-policy #:frame-creation-sandbox-flags #:frame-sandbox-attribute-flags #:origin-keyed-p
+                #:same-agent-cluster-p)
   (:import-from :clairn/dom #:connected-p #:document #:document-content-type
                 #:document-mutation-hook #:document-p #:document-url #:element #:element-local-name
                 #:element-namespace #:element-p #:escape-html-text #:find-element #:find-elements
@@ -920,8 +921,12 @@ NIL for one that is not given."
                     (when (or (null target) (string= target (window-origin w)))
                       (let* ((failed nil)
                              (received (catching-js-exceptions
-                                           ((call-helper "receiveMessage" (svref prepared 0)
-                                                         (svref prepared 1)))
+                                           ;; (HTML: a WebAssembly.Module does not
+                                           ;; go to another agent cluster)
+                                           ((let ((clairn/js:*structured-clone-for-storage*
+                                                    (not (same-agent-cluster-p source w))))
+                                              (call-helper "receiveMessage" (svref prepared 0)
+                                                           (svref prepared 1))))
                                          (lambda (e) (declare (ignore e)) (setf failed t)))))
                         (if failed
                             (fire-event w "messageerror" :iface "MessageEvent"
