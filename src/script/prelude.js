@@ -6293,6 +6293,16 @@
       if (ongoingEvent) { abortOngoing(theNav()); return; }
       if (crossDocument) { $host.navStopLoad(); abortCrossDocument(theNav()); }
     };
+    // the traversal to KEY that traverseTo() asked for was canceled by the
+    // navigate event of the top-level document (navigation.lisp,
+    // TRAVERSAL-CANCELED): its promises are rejected, from a task
+    helpers.navTraverseCanceled = (key) => {
+      const tracker = traverseTrackers.get(key);
+      if (!tracker) return;
+      traverseTrackers.delete(key);
+      const error = new DOMException("Navigation was aborted", "AbortError");
+      $host.queueTask(() => rejectFinished(tracker, error));
+    };
     // the document is left for another and kept (the back/forward cache):
     // the navigation that left it is over (its promises never settle)
     helpers.navLeft = () => { crossDocument = null; };

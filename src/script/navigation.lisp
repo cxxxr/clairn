@@ -541,10 +541,21 @@ navigable of the iframe ELEMENT (another navigable pushed one)."
     (when target
       (when again (setf (wdata :nav-traverse-again window) (aref v target)))
       (let* ((go-to (host-history-go-to (window-host window)))
-             (done (and go-to (funcall go-to (aref v target) (traversal-allowed window)))))
+             (done (and go-to (funcall go-to (aref v target) (traversal-allowed window)
+                                       (traversal-canceled window key)))))
         (cond ((eq done :forbidden) :forbidden)
               (done t)
               (t (funcall (host-history-go (window-host window)) (- target i)) t))))))
+
+(defun traversal-canceled (window key)
+  "What is done when the traversal to KEY that WINDOW asked for is canceled
+by the navigate event of another document (the top-level one, which a
+traversal of a frame moves too): the promises of traverseTo() are rejected."
+  (lambda ()
+    (unless (window-closed window)
+      (with-window (window)
+        (handler-case (call-helper "navTraverseCanceled" (js-string key))
+          (js-condition (c) (report-js-condition c)))))))
 
 (defun traversal-allowed (window)
   "For a traversal that WINDOW asks for, NIL when its document is not

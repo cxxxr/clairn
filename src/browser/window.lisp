@@ -311,7 +311,9 @@ position changed."
                             (clairn/platform:schedule-tick 0))
               ;; navigation.traverseTo(): to the entry NAV of the page or
               ;; of a frame (false when there is none)
-              :history-go-to (lambda (nav &optional allowed)
+              :history-go-to (lambda (nav &optional allowed canceled)
+                               ;; (CANCELED: called when the navigate event
+                               ;; of the page cancels it, BROWSER-GO-QUEUED)
                                (let ((index (nav-entry-index browser page nav)))
                                  (cond ((null index) nil)
                                        ((and allowed
@@ -322,15 +324,19 @@ position changed."
                                         ;; entry nearest the one they reach)
                                         (setf (browser-pending browser)
                                               (append (browser-pending browser)
-                                                      (list (lambda ()
-                                                              (let ((index (nav-entry-index
-                                                                            browser page nav)))
-                                                                (and index
-                                                                     (- index (browser-index browser))))))))
+                                                      (list (cons (lambda ()
+                                                                    (let ((index (nav-entry-index
+                                                                                  browser page nav)))
+                                                                      (and index
+                                                                           (- index (browser-index browser)))))
+                                                                  canceled))))
                                         t)
                                        (t
-                                        (funcall (getf (page-hooks page) :history-go)
-                                                 (- index (browser-index browser)))
+                                        (setf (browser-pending browser)
+                                              (list :go (cons (traversal-target
+                                                               browser (- index (browser-index browser)))
+                                                              canceled)))
+                                        (clairn/platform:schedule-tick 0)
                                         t))))
               ;; a frame of the page got a file to save
               :download (lambda (response suggested)
@@ -1318,12 +1324,17 @@ fragments of one document all go, the-history-interface/004)."
   (let ((page (browser-page browser)))
     (dolist (delta deltas)
       (unless (eq (browser-page browser) page) (return))
-      (if (functionp delta)
-          ;; (navigation.traverseTo(): its distance once the ones before
-          ;; are done; none when they reached its entry)
-          (let ((d (funcall delta)))
-            (when (and d (/= d 0)) (browser-go browser d)))
-          (browser-go browser delta)))))
+      (let ((canceled (and (consp delta) (cdr delta)))
+            (delta (if (consp delta) (car delta) delta)))
+        (if (functionp delta)
+            ;; (navigation.traverseTo(): its distance once the ones before
+            ;; are done; none when they reached its entry)
+            (let ((d (funcall delta)))
+              (when (and d (/= d 0) (not (browser-go browser d)) canceled)
+                ;; (the navigate event of the page canceled it)
+                (funcall canceled)))
+            (when (and (not (browser-go browser delta)) canceled (/= delta 0))
+              (funcall canceled)))))))
 
 (defun browser-settle (browser)
   "After scripts ran: do what they asked for (a navigation) and bring the

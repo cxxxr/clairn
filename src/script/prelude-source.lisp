@@ -5890,6 +5890,13 @@ helpers.navStop = () => {
 if (ongoingEvent) { abortOngoing(theNav()); return; }
 if (crossDocument) { $host.navStopLoad(); abortCrossDocument(theNav()); }
 };
+helpers.navTraverseCanceled = (key) => {
+const tracker = traverseTrackers.get(key);
+if (!tracker) return;
+traverseTrackers.delete(key);
+const error = new DOMException(\"Navigation was aborted\", \"AbortError\");
+$host.queueTask(() => rejectFinished(tracker, error));
+};
 helpers.navLeft = () => { crossDocument = null; };
 helpers.navDetached = () => {
 const nav = theNav();
