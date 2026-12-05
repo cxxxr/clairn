@@ -1040,6 +1040,11 @@ response.  A network error signals an HTTP-ERROR."
                          referer-from (cond ((null referrer) nil)
                                             (referer (or (parse-url referer) :none))
                                             (t :none)))))
+                ;; (Fetch: the manual mode filters a redirect status even
+                ;; without a Location)
+                ((and mode (eq redirect :manual) (member status '(301 302 303 307 308)))
+                 (setf (response-type response) "opaqueredirect")
+                 (return response))
                 (mode (return (filtered-response response tainting
                                                  (eq credentials :include))))
                 (t (return response))))))))

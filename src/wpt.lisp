@@ -852,6 +852,48 @@ self.parent.postMessage({ origin: '~A', referer: '~A', 'sec-fetch-site': '~A', ~
                     (value "origin") (value "referer") (value "sec-fetch-site")
                     (value "sec-fetch-mode") (value "sec-fetch-dest")))))
 
+(defun preload-redirect-scope (url headers &key &allow-other-keys)
+  "service-workers/service-worker/navigation-preload/resources/redirect-scope.py:
+OK for ?base, else the redirect of ?type= (normal, no-location,
+no-location-with-body, redirect-to-scope{,2,3})."
+  (declare (ignore headers))
+  (let* ((get (query-parameters (url-query url)))
+         (type (param get "type"))
+         (custom '("custom-header" . "hello")))
+    (flet ((to (location &rest more)
+             (values 302 (cons (cons "location" location) more) "")))
+      (cond ((param get "base") (values 200 '(("content-type" . "text/html")) "OK"))
+            ((equal type "normal") (to "redirect-redirected.html" custom))
+            ((equal type "no-location")
+             (values 302 (list '("content-type" . "text/html") custom) ""))
+            ((equal type "no-location-with-body")
+             (values 302 (list '("content-type" . "text/html") custom) "<body>BODY</body>"))
+            ((equal type "redirect-to-scope") (to "redirect-scope.py?type=redirect-to-scope2"))
+            ((equal type "redirect-to-scope2") (to "redirect-scope.py?type=redirect-to-scope3"))
+            ((equal type "redirect-to-scope3") (to "redirect-redirected.html" custom))
+            (t (server-error))))))
+
+(defun preload-chunked-scope (url headers &key &allow-other-keys)
+  "navigation-preload/resources/chunked-encoding-scope.py: 0 to 9 (sent in
+chunks there; the transport of the handlers has no chunks)."
+  (declare (ignore url headers))
+  (values 200 '(("content-type" . "text/html; charset=UTF-8")) "0123456789"))
+
+(defun preload-request-headers-scope (url headers &key &allow-other-keys)
+  "navigation-preload/resources/request-headers-scope.py: the headers of the
+request as JSON, {NAME (upper case): [value, ...]}."
+  (declare (ignore url))
+  (let ((names (remove-duplicates (mapcar (lambda (h) (ascii-upcase (car h))) headers)
+                                  :test #'string= :from-end t)))
+    (values 200 '(("content-type" . "text/html"))
+            (format nil "{~{~A~^, ~}}"
+                    (mapcar (lambda (name)
+                              (format nil "~A: [~{~A~^, ~}]" (json-string name)
+                                      (loop for (n . v) in headers
+                                            when (string= (ascii-upcase n) name)
+                                              collect (json-string v))))
+                            names)))))
+
 (defun allow-origin (headers &optional credentials)
   "Access-Control-Allow-Origin with the Origin of the request (none when it
 has none), and Access-Control-Allow-Credentials: true when CREDENTIALS."
@@ -1860,6 +1902,12 @@ addEventListener('activate', event => { event.waitUntil(self.clients.claim()); }
         (cons (sw-resource "fetch-with-body-worker.py") #'fetch-with-body-worker)
         (cons (sw-resource "success.py") #'success)
         (cons (sw-resource "navigation-headers-server.py") #'navigation-headers-server)
+        (cons "service-workers/service-worker/navigation-preload/resources/redirect-scope.py"
+              #'preload-redirect-scope)
+        (cons "service-workers/service-worker/navigation-preload/resources/chunked-encoding-scope.py"
+              #'preload-chunked-scope)
+        (cons "service-workers/service-worker/navigation-preload/resources/request-headers-scope.py"
+              #'preload-request-headers-scope)
         (cons "service-workers/service-worker/resources/navigation-redirect-scope1.py"
               #'sw-navigation-redirect)
         (cons "service-workers/service-worker/resources/navigation-redirect-scope2.py"

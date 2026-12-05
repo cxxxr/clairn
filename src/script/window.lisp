@@ -1706,6 +1706,7 @@ after the script whatever it gives."
 
 (defparameter *frame-request-headers*
   '(("Sec-Fetch-Dest" . "iframe") ("Sec-Fetch-Mode" . "navigate")
+    ("Upgrade-Insecure-Requests" . "1")
     ;; (that of clairn/net for an iframe; the fetch event of a service
     ;; worker sees it)
     ("Accept" . "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"))
@@ -1783,6 +1784,28 @@ a plist, :method, :body and :content-type of a form submission, :reload
          (fetch-frame-document element parent generation url-string method body headers
                                request history (make-client-id) 0))))))
 
+(defun with-fetch-site (headers initiator-origin url)
+  "HEADERS with Sec-Fetch-Site (Fetch Metadata) for a request of a document
+of INITIATOR-ORIGIN for URL: same-origin, same-site or cross-site, the
+widest of it and what HEADERS had (the request before a redirect).  Only
+to an https URL."
+  (let* ((order '("same-origin" "same-site" "cross-site"))
+         (target (clairn/url:parse-url url))
+         (from (and (string/= initiator-origin "null")
+                    (clairn/url:parse-url initiator-origin)))
+         (site (cond ((or (null target) (null from)) "cross-site")
+                     ((string= initiator-origin (clairn/url:url-origin target)) "same-origin")
+                     ((clairn/net:same-site-p from target) "same-site")
+                     (t "cross-site")))
+         (before (cdr (assoc "Sec-Fetch-Site" headers :test #'ascii-equal)))
+         (rest (remove "Sec-Fetch-Site" headers :key #'car :test #'ascii-equal)))
+    (when (and before (> (or (position before order :test #'string=) 0)
+                         (position site order :test #'string=)))
+      (setf site before))
+    (if (and target (string= (clairn/url:url-scheme target) "https"))
+        (cons (cons "Sec-Fetch-Site" site) rest)
+        rest)))
+
 (defun redirected-request (status method body headers)
   "Fetch (HTTP-redirect fetch): the method, body and headers of the request
 that follows a redirect of STATUS of a request of METHOD: GET without a
@@ -1817,6 +1840,14 @@ answers it, and the reserved client goes when the origin changes."
                           (document-referrer-policy (window-document parent))))))
         (manual (service-workers-registered-p))
         (controller (service-worker-for-navigation url-string)))
+    (setf headers (with-fetch-site headers
+                                   (if (getf request :referrer)
+                                       (let ((from (if (stringp referrer)
+                                                       (clairn/url:parse-url referrer)
+                                                       referrer)))
+                                         (if from (clairn/url:url-origin from) "null"))
+                                       (window-origin parent))
+                                   url-string))
     (fetch-through-service-worker
      parent url-string
      ;; (Fetch) the destination and the referrer of the request: servers

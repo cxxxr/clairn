@@ -435,6 +435,13 @@
   const Event = G.Event;
   const handlers = (C, types) => $host.setHandlers(C.prototype, types);
   const fire = (target, type, init, EventClass) => target.dispatchEvent(new (EventClass || Event)(type, init));
+  // a message event of the browser: its data is what was sent, also
+  // undefined (which the init dictionary of MessageEvent makes null)
+  const fireMessage = (target, init) => {
+    const event = new G.MessageEvent("message", init);
+    if (init.data === undefined) Object.defineProperty(event, "data", { get: () => undefined, configurable: true });
+    return target.dispatchEvent(event);
+  };
 
   const AbortSignal = G.AbortSignal;
 
@@ -2594,6 +2601,11 @@
       if (input instanceof Request && input._redirects) request._redirects = input._redirects;
       const signal = request.signal;
       if (signal && signal.aborted) { reject(signal.reason); return; }
+      // (Fetch, main fetch: a request in the same-origin mode to another
+      // origin is a network error, before a service worker sees it)
+      if (request.mode === "same-origin" && /^https?:/i.test(request.url) && !sameOriginURL(request.url)) {
+        reject(new TypeError("Failed to fetch")); return;
+      }
       let settled = false;
       const done = (r) => {
         if (settled) return;
@@ -2633,9 +2645,9 @@
           G.fetch(nextRequest).then((response) => { response.redirected = true; resolve(response); }, reject);
           return;
         }
-        // (a no-cors request that ends at another origin, or the opaque
-        // response of a service worker)
-        if (r[5] === "opaque" || (request.mode === "no-cors" && !sameOriginURL(r[4]))) {
+        // (a no-cors request that ends at another origin, but for the cors
+        // response of a service worker; or the opaque response of one)
+        if (r[5] === "opaque" || (request.mode === "no-cors" && r[5] !== "cors" && !sameOriginURL(r[4]))) {
           resolve(Response._opaque([r[0], r[1], r[2], r[3], r[4]]));
           return;
         }
@@ -2851,7 +2863,7 @@
     let r;
     try { r = helpers.receiveMessage(record.data, record.sent); }
     catch (e) { fire(port, "messageerror", { data: null, ports: [] }, G.MessageEvent); return; }
-    fire(port, "message", { data: r[0], ports: r[1] }, G.MessageEvent);
+    fireMessage(port, { data: r[0], ports: r[1] });
   };
   class MessagePort extends EventTarget {
     constructor() {
@@ -3139,7 +3151,7 @@
         if (kind === "message") {
           let r;
           try { r = helpers.receiveMessage(a, Array.from(b)); } catch (e) { fire(this, "messageerror", { data: null, ports: [] }, G.MessageEvent); return; }
-          fire(this, "message", { data: r[0], ports: r[1] }, G.MessageEvent);
+          fireMessage(this, { data: r[0], ports: r[1] });
         }
         else if (kind === "error") fire(this, "error", { message: a, filename: b, lineno: c, colno: d, error: null, cancelable: true }, G.ErrorEvent);
         else fire(this, "error");
@@ -3679,7 +3691,7 @@
   helpers.serviceWorkerMessage = (data, sent, info, origin) => {
     let r;
     try { r = helpers.receiveMessage(data, Array.from(sent)); } catch (e) { fire(swContainer, "messageerror", { data: null, ports: [], origin }, G.MessageEvent); return; }
-    fire(swContainer, "message", { data: r[0], ports: r[1], origin, source: swObject(info) }, G.MessageEvent);
+    fireMessage(swContainer, { data: r[0], ports: r[1], origin, source: swObject(info) });
   };
   class ServiceWorkerContainer extends EventTarget {
     constructor(token) {

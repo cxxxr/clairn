@@ -406,6 +406,11 @@ const EventTarget = G.EventTarget;
 const Event = G.Event;
 const handlers = (C, types) => $host.setHandlers(C.prototype, types);
 const fire = (target, type, init, EventClass) => target.dispatchEvent(new (EventClass || Event)(type, init));
+const fireMessage = (target, init) => {
+const event = new G.MessageEvent(\"message\", init);
+if (init.data === undefined) Object.defineProperty(event, \"data\", { get: () => undefined, configurable: true });
+return target.dispatchEvent(event);
+};
 const AbortSignal = G.AbortSignal;
 class URLSearchParams {
 constructor(init = \"\") {
@@ -2456,6 +2461,9 @@ try { request = new Request(input, init); } catch (e) { reject(e); return; }
 if (input instanceof Request && input._redirects) request._redirects = input._redirects;
 const signal = request.signal;
 if (signal && signal.aborted) { reject(signal.reason); return; }
+if (request.mode === \"same-origin\" && /^https?:/i.test(request.url) && !sameOriginURL(request.url)) {
+reject(new TypeError(\"Failed to fetch\")); return;
+}
 let settled = false;
 const done = (r) => {
 if (settled) return;
@@ -2492,7 +2500,7 @@ nextRequest._redirects = count;
 G.fetch(nextRequest).then((response) => { response.redirected = true; resolve(response); }, reject);
 return;
 }
-if (r[5] === \"opaque\" || (request.mode === \"no-cors\" && !sameOriginURL(r[4]))) {
+if (r[5] === \"opaque\" || (request.mode === \"no-cors\" && r[5] !== \"cors\" && !sameOriginURL(r[4]))) {
 resolve(Response._opaque([r[0], r[1], r[2], r[3], r[4]]));
 return;
 }
@@ -2690,7 +2698,7 @@ const receiveHere = (port, record) => {
 let r;
 try { r = helpers.receiveMessage(record.data, record.sent); }
 catch (e) { fire(port, \"messageerror\", { data: null, ports: [] }, G.MessageEvent); return; }
-fire(port, \"message\", { data: r[0], ports: r[1] }, G.MessageEvent);
+fireMessage(port, { data: r[0], ports: r[1] });
 };
 class MessagePort extends EventTarget {
 constructor() {
@@ -2949,7 +2957,7 @@ const onEvent = (kind, a, b, c, d) => {
 if (kind === \"message\") {
 let r;
 try { r = helpers.receiveMessage(a, Array.from(b)); } catch (e) { fire(this, \"messageerror\", { data: null, ports: [] }, G.MessageEvent); return; }
-fire(this, \"message\", { data: r[0], ports: r[1] }, G.MessageEvent);
+fireMessage(this, { data: r[0], ports: r[1] });
 }
 else if (kind === \"error\") fire(this, \"error\", { message: a, filename: b, lineno: c, colno: d, error: null, cancelable: true }, G.ErrorEvent);
 else fire(this, \"error\");
@@ -3441,7 +3449,7 @@ helpers.controllerChanged = () => fire(swContainer, \"controllerchange\");
 helpers.serviceWorkerMessage = (data, sent, info, origin) => {
 let r;
 try { r = helpers.receiveMessage(data, Array.from(sent)); } catch (e) { fire(swContainer, \"messageerror\", { data: null, ports: [], origin }, G.MessageEvent); return; }
-fire(swContainer, \"message\", { data: r[0], ports: r[1], origin, source: swObject(info) }, G.MessageEvent);
+fireMessage(swContainer, { data: r[0], ports: r[1], origin, source: swObject(info) });
 };
 class ServiceWorkerContainer extends EventTarget {
 constructor(token) {

@@ -1082,11 +1082,13 @@ values are strings, \"true\" for a boolean that is)."
 
 (defun usable-fetch-result (result mode &optional init)
   "RESULT (of a fetch event) as the request of MODE may use it: Fetch, an
-opaque response is a network error for a request that is not no-cors, and
+opaque response is a network error for a request that is not no-cors, a
+cors one for a request in the same-origin mode, and
 an opaqueredirect one for a request whose redirect mode (of INIT) is not
 manual."
   (cond ((not (consp result)) result)
         ((and (string= (sixth result) "opaque") (not (string= mode "no-cors"))) nil)
+        ((and (string= (sixth result) "cors") (string= mode "same-origin")) nil)
         ((and (string= (sixth result) "opaqueredirect")
               (not (equal (cdr (assoc "redirect" init :test #'string=)) "manual")))
          nil)
