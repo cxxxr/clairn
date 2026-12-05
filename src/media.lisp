@@ -5,15 +5,19 @@
   (:use)
   (:import-from :clairn/media/container
                 #:media #:media-p #:media-duration #:media-width #:media-height
-                #:media-video-codec #:media-audio-codec #:media-frames
+                #:media-video-codec #:media-audio-codec #:media-frames #:media-codec-private
                 #:media-data #:media-decoder
                 #:frame-time #:frame-key #:frame-offset #:frame-size #:frame-index-at)
   (:import-from :clairn/media/demux #:parse-media)
   (:import-from :clairn/media/vp8 #:make-vp8-decoder #:vp8-decode-frame #:vp8-key-frame-size
                 #:+vp8-max-pixels+)
+  (:import-from :clairn/media/h264 #:make-h264-decoder #:h264-decode-frame #:h264-take-output
+                #:h264-error #:+h264-max-pixels+)
   (:export #:media #:media-p #:media-duration #:media-width #:media-height
-           #:media-video-codec #:media-audio-codec #:media-frames
+           #:media-video-codec #:media-audio-codec #:media-frames #:media-codec-private
            #:media-data #:media-decoder
            #:frame-time #:frame-key #:frame-offset #:frame-size #:frame-index-at
            #:parse-media
-           #:make-vp8-decoder #:vp8-decode-frame #:vp8-key-frame-size #:+vp8-max-pixels+))
+           #:make-vp8-decoder #:vp8-decode-frame #:vp8-key-frame-size #:+vp8-max-pixels+
+           #:make-h264-decoder #:h264-decode-frame #:h264-take-output #:h264-error
+           #:+h264-max-pixels+))
