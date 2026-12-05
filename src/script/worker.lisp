@@ -77,7 +77,8 @@
   (clients '())              ; the (window . callback) connected to a shared or service worker
   (state "parsed")           ; of a service worker
   (pending '())              ; (data . ports) posted before the script ran, newest first
-                             ; (for a shared worker: (:connect . port))
+                             ; (for a shared worker: (:connect . port); for a service
+                             ; worker: (data ports source))
   (started nil)              ; the script has run: messages go to the worker
   (terminated nil)
   ;; of a service worker
@@ -601,8 +602,10 @@ script.  True when the script ran without throwing."
         (when (eq (worker-type worker) :module)
           (note-imported-modules worker)))
       (setf (worker-started worker) t)
+      ;; (the messages posted meanwhile: (data ports source))
       (dolist (message (reverse (worker-pending worker)))
-        (deliver-to-worker worker (car message) (cdr message)))
+        (apply #'deliver-to-worker worker (first message) (second message) "message"
+               (cddr message)))
       (setf (worker-pending worker) '())
       ok)))
 
@@ -960,17 +963,20 @@ DONE in WINDOW with the kind and the status of the failure (or null), and
   :undefined)
 
 (defnative "serviceWorkerPost" ((id :int) data ports)
-  (let ((worker (find-service-worker-by-id id)))
+  ;; (a service worker that runs its script for the first time is not yet a
+  ;; version of its registration: it may still post to itself)
+  (let* ((from (this-service-worker))
+         (worker (or (find-service-worker-by-id id)
+                     (and from (= (worker-id from) id) from))))
     (when (and worker (not (worker-terminated worker)))
-      (let ((ports (if (js-object-p ports) (js-array-to-list ports) '())))
+      (let ((ports (if (js-object-p ports) (js-array-to-list ports) '()))
+            (source (if from
+                        (list :service-worker (worker-info from) (window-origin))
+                        (client-info *window*))))
         (ensure-service-worker-running worker (window-host *window*))
         (if (worker-started worker)
-            (deliver-to-worker worker data ports "message"
-                               (let ((from (this-service-worker)))
-                                 (if from
-                                     (list :service-worker (worker-info from) (window-origin))
-                                     (client-info *window*))))
-            (push (cons data ports) (worker-pending worker))))))
+            (deliver-to-worker worker data ports "message" source)
+            (push (list data ports source) (worker-pending worker))))))
   :undefined)
 
 (defnative "serviceWorkerController" ()
