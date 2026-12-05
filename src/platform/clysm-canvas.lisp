@@ -25,7 +25,7 @@
                                         #:make-image #:make-image-from-rgba #:open-font
                                         #:open-window #:os-window #:os-window-p #:post-window-event
                                         #:raise-window #:register-web-font #:run-shell-command
-                                        #:run-window #:schedule-tick #:set-application-metadata
+                                        #:run-window #:schedule-tick #:events-pending-p #:set-application-metadata
                                         #:set-clipboard-text #:set-text-input-area
                                         #:set-window-class #:set-window-fullscreen #:set-window-icon
                                         #:set-window-minimum-size #:set-window-position
@@ -1305,6 +1305,11 @@ of the host, or NIL when it cannot be decoded (see LAZY-DECODED-IMAGE)."
 (defun schedule-tick (delay-ms)
   "Have the window's handler called with (:tick) in DELAY-MS (or earlier)."
   (when *tick-function* (funcall *tick-function* delay-ms)))
+
+(defun events-pending-p ()
+  "NIL: the page of the Electron shell gives the events one at a time,
+each drawn."
+  nil)
 
 (defun set-window-title (title &optional window)
   (declare (ignore window))

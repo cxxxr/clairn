@@ -34,7 +34,7 @@
            #:window-fullscreen-p #:set-window-fullscreen #:show-message-box
            #:set-application-metadata #:set-window-class #:clipboard-text #:set-clipboard-text
            #:set-text-input-area #:clear-text-composition #:run-async #:post #:take-posted
-           #:wait-for-posted #:schedule-tick #:run-shell-command)
+           #:wait-for-posted #:schedule-tick #:events-pending-p #:run-shell-command)
   ;; for the other files of src/platform/ (not exported by clairn/platform):
   ;; what the host files define and use from one another (the
   ;; definitions differ from host to host, or come in a later file)

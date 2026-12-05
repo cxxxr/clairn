@@ -54,7 +54,7 @@
                                         #:show-message-box #:set-application-metadata
                                         #:set-window-class #:clipboard-text #:set-clipboard-text
                                         #:set-text-input-area #:clear-text-composition #:run-async
-                                        #:post #:take-posted #:wait-for-posted #:schedule-tick
+                                        #:post #:take-posted #:wait-for-posted #:schedule-tick #:events-pending-p
                                         #:run-shell-command)
   (:import-from :clairn/platform/svg-colors)
   #+sbcl (:import-from :clairn/platform/sbcl)
@@ -92,4 +92,4 @@
            #:window-fullscreen-p #:set-window-fullscreen #:show-message-box
            #:set-application-metadata #:set-window-class #:clipboard-text #:set-clipboard-text
            #:set-text-input-area #:clear-text-composition #:run-async #:post #:take-posted
-           #:wait-for-posted #:schedule-tick #:run-shell-command))
+           #:wait-for-posted #:schedule-tick #:events-pending-p #:run-shell-command))
