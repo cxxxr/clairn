@@ -542,3 +542,49 @@ sideways-lr scroll container.")
       (is (not (dark-p 150 34)))
       (is (not (or (dark-p 151 83) (dark-p 145 89))))
       (is (and (dark-p 58 120) (dark-p 52 126))))))
+
+#-(and clysm (not clysm-native))
+(deftest drop-down-lists-look-like-chrome
+  ;; as Chrome: a drop-down list that the page does not decorate is white
+  ;; (not its buttonface background-color); one with a background keeps it;
+  ;; right to left, the arrow is at the left
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><meta charset=utf-8><body style='margin:0;font:16px sans-serif'>
+<div><select id=a style='display:block;width:100px'><option></select></div>
+<div><select id=b style='display:block;width:100px;background-color:yellow'><option>x</select></div>
+<div><select id=c style='display:block;width:100px' dir=rtl><option></select></div>
+<script>function r(e) { const q = e.getBoundingClientRect(); return [q.left, q.top, q.width, q.height].map(Math.round).join(','); }</script>")))
+    (is-equal "0,0,100,19 0,19,100,19 0,38,100,19" (browser-js browser "[r(a), r(b), r(c)].join(' ')"))
+    (is-equal #xFFFFFF (logand (window-pixel browser 50 9) #xFFFFFF))
+    (is-equal #xFFFF00 (logand (window-pixel browser 50 28) #xFFFFFF))
+    (flet ((dark-p (x y) (< (logand (window-pixel browser x y) #xFF) #x80)))
+      (is (loop for x from 4 below 16 thereis (dark-p x 47)))
+      (is (not (loop for x from 84 below 96 thereis (dark-p x 47))))
+      (is (loop for x from 84 below 96 thereis (dark-p x 9))))))
+
+#-(and clysm (not clysm-native))
+(deftest dragging-the-resize-handle-resizes-the-box
+  ;; as Chrome: the border box grows as much as the pointer moved, in the
+  ;; axes of resize, and the inline style gets the width and the height
+  ;; (155x44 dragged by 50, 25: "width: 199px; height: 63px;", 205x69); a
+  ;; mousedown canceled by the page does not begin it
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><meta charset=utf-8><body style='margin:0;font:16px sans-serif'>
+<textarea id=a>abc</textarea><br><textarea id=v style='resize:vertical'>abc</textarea><br><textarea id=c onmousedown='event.preventDefault()'>abc</textarea>
+<script>function r(e) { const q = e.getBoundingClientRect(); return [q.left, q.top, q.width, q.height].map(Math.round).join(','); }</script>")))
+    (flet ((drag (x y dx dy)
+             (let ((y (+ +view-top+ y)))
+               (clairn/browser:browser-event browser (list :mouse-down x y 1))
+               (clairn/browser:browser-event browser (list :mouse-move (+ x dx) (+ y dy)))
+               (clairn/browser:browser-event browser (list :mouse-up (+ x dx) (+ y dy) 1)))))
+      (drag 148 37 50 25)
+      (is-equal "width: 199px; height: 63px;|0,0,205,69"
+                (browser-js browser "a.getAttribute('style') + '|' + r(a)"))
+      ;; (v is now at 0, 74)
+      (drag 148 111 50 25)
+      (is-equal "resize: vertical; height: 63px;|0,74,155,69" (browser-js browser "v.getAttribute('style') + '|' + r(v)"))
+      (drag 148 185 50 25)
+      (is-equal "null" (browser-js browser "String(c.getAttribute('style'))"))
+      ;; a press elsewhere in the box does not resize it
+      (drag 100 10 50 25)
+      (is-equal "0,0,205,69" (browser-js browser "r(a)")))))

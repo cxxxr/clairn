@@ -38,7 +38,8 @@
   (:export #:computed-longhand #:computed-style-object #:computed-style-vector
            #:current-style-engine #:defer-lazy-image #:document-adopted-stylesheets
            #:element-stylesheet #:entries-to-text #:image-state #:make-style-decl
-           #:own-style-engine #:parse-entries #:reselect-images #:sheet-owner-p)
+           #:own-style-engine #:parse-entries #:reselect-images #:sheet-owner-p
+           #:style-set-property)
   ;; Forward declarations: this file uses these first; their definitions are in
   ;; window.lisp, loader.lisp (which import them from here).
   (:export #:finish-document-load #:frame-connected #:preload-module))

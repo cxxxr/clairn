@@ -29,7 +29,8 @@
                                         #:audio-output-queued #:set-audio-output-gain
                                         #:close-audio-output
                                         #:run-window #:schedule-tick #:set-application-metadata
-                                        #:set-clipboard-text #:set-text-input-area
+                                        #:set-clipboard-text #:set-pointer-shape
+                                        #:set-text-input-area
                                         #:set-window-class #:set-window-fullscreen #:set-window-icon
                                         #:set-window-minimum-size #:set-window-position
                                         #:set-window-size #:set-window-title #:show-file-dialog
@@ -1401,6 +1402,19 @@ back, 5 forward) for the DOM's (0 left, 1 middle, 2 right, 3 back, 4 forward)."
 (defun set-window-icon (octets &optional window)
   (declare (ignore octets window))
   nil)
+
+(defvar *pointer-shape* :default "The shape of the pointer now.")
+
+(defun set-pointer-shape (shape)
+  "Show the pointer with SHAPE (a keyword named as a value of the CSS
+cursor property): the cursor of the shell's canvas."
+  (let ((host (host)))
+    (when (and host (not (eq shape *pointer-shape*)))
+      (setf *pointer-shape* shape)
+      (let ((screen (js:get host "screen")))
+        (when (js:js-value-p screen)
+          (js:set (js:get screen "style") "cursor" (string-downcase (symbol-name shape)))))))
+  shape)
 
 (defun set-text-input-area (x y w h)
   "(the Electron shell: its page places the input method itself)"

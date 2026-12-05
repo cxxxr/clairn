@@ -13,7 +13,7 @@
                 #:content-box-width #:content-size #:distribute-auto-margins
                 #:element-scrollbar-gutter #:gutter-width #:has-inline-content-p #:horizontal-edges
                 #:nested-root-p #:orthogonal-root-p #:ratio-width #:resolve-edges #:vertical-edges)
-  (:import-from :clairn/css #:+aspect-ratio+ #:+border-left-width+ #:+border-right-width+
+  (:import-from :clairn/css #:+aspect-ratio+ #:+overflow-y+ #:+border-left-width+ #:+border-right-width+
                 #:+contain-intrinsic-height+ #:+contain-intrinsic-width+ #:+container-type+
                 #:+float+ #:+height+ #:+margin-left+ #:+margin-right+ #:+max-width+ #:+min-width+
                 #:+padding-left+ #:+padding-right+ #:+position+ #:+width+ #:aspect-ratio-number
@@ -223,8 +223,11 @@ of its element), else the length."
 (defun text-field-width (box)
   "The intrinsic content width of the text field or the textarea BOX."
   (if (getf (box-plist box) :field-area)
-      (clairn/platform:text-area-width (style-font (box-style box))
-                                       (getf (box-plist box) :field-size))
+      ;; (as Chrome: with the room of a scroll bar unless the overflow in
+      ;; the block direction is hidden)
+      (- (clairn/platform:text-area-width (style-font (box-style box))
+                                          (getf (box-plist box) :field-size))
+         (if (member (sref (box-style box) +overflow-y+) '(:hidden :clip)) 15d0 0d0))
       (clairn/platform:text-control-width (style-font (box-style box))
                                           (getf (box-plist box) :field-size))))
 
