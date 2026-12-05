@@ -153,3 +153,74 @@ var px = () => Array.from(x.getImageData(50, 50, 1, 1).data).join(':'); 'x'")
                 :image-tainted)
           t)
     (is-equal "SecurityError" (js w "x.drawImage(v, 0, 0); try { px(); 'no' } catch (e) { e.name }"))))
+
+;;; ---- text tracks and the ranges of a resource
+
+(defun served-window (html serve)
+  "A window at https://example.com/ for HTML whose requests SERVE answers:
+it gets the URL, the Range header and the mode, and returns status,
+headers and a string or octets.  -> the window and a function that gives
+the requests, (url range mode) each."
+  (let* ((document (clairn/dom:make-document :url (clairn/url:parse-url "https://example.com/")))
+         (requests '())
+         (host (clairn/script:make-host
+                :fetch (lambda (url &key headers mode &allow-other-keys)
+                         (let ((range (cdr (assoc "Range" headers :test #'string-equal))))
+                           (push (list url range mode) requests)
+                           (multiple-value-bind (status response-headers body)
+                               (funcall serve url range)
+                             (values status "" response-headers
+                                     (if (stringp body) (clairn/util:string-to-utf8 body) body)
+                                     url))))))
+         (window (clairn/script:make-window document :host host))
+         (clairn/script:*console-to-stderr* nil))
+    (clairn/script:load-document-with-scripts window html)
+    (clairn/loop:run-until-idle (clairn/script:window-loop window) :max-ms 2000)
+    (values window (lambda () (reverse requests)))))
+
+(deftest track-loads-its-webvtt-file
+  ;; the file is fetched (same-origin, the media element has no
+  ;; crossorigin) once the mode is not disabled, and again when src changes
+  (multiple-value-bind (w requests)
+      (served-window
+       "<!doctype html><body><video><track id=t kind=captions srclang=ja label=L></video></body>"
+       (lambda (url range)
+         (declare (ignore range))
+         (if (search "good" url)
+             (values 200 '(("content-type" . "text/vtt"))
+                     (format nil "WEBVTT~%~%1~%00:00:01.000 --> 00:00:02.500 align:start size:50%~%One~%~%00:00.000 --> 00:01.000~%Zero~%"))
+             (values 200 '(("content-type" . "text/vtt")) "not WebVTT"))))
+    (is-equal "0 captions ja L 1 true disabled null"
+              (js w "var log = []; var t = document.getElementById('t'), tt = t.track, v = t.parentNode;
+t.onload = () => log.push('load'); t.onerror = () => log.push('error');
+[t.readyState, tt.kind, tt.language, tt.label, v.textTracks.length, v.textTracks[0] === tt, tt.mode, String(tt.cues)].join(' ')"))
+    (js w "t.src = 'good.vtt'; tt.mode = 'hidden'; 'x'")
+    (is-equal "load 2 2 Zero,One 0,1 2.5 start 50 1"
+              (js w "var c = tt.cues; [log.join(), t.readyState, c.length, [c[0].text, c[1].text].join(), [c[0].startTime, c[1].startTime].join(), c[1].endTime, c[1].align, c[1].size, c.getCueById('1') === c[1] ? 1 : 0].join(' ')"))
+    (js w "t.src = 'bad.vtt'; 'x'")
+    (is-equal "load,error 3 0" (js w "[log.join(), t.readyState, tt.cues.length].join(' ')"))
+    (is-equal '(("https://example.com/good.vtt" nil :same-origin)
+                ("https://example.com/bad.vtt" nil :same-origin))
+              (funcall requests))
+    ;; addTextTrack and VTTCue
+    (is-equal "2 hidden 1 x TypeError TypeError"
+              (js w "var a = v.addTextTrack('metadata'); a.addCue(new VTTCue(0, 1, 'x'));
+var e1, e2; try { v.addTextTrack('bogus'); } catch (x) { e1 = x.name; } try { new TextTrack(); } catch (x) { e2 = x.name; }
+[v.textTracks.length, a.mode, a.cues.length, a.cues[0].text, e1, e2].join(' ')"))))
+
+(deftest media-data-come-in-ranges
+  ;; a server that answers 206 with a part is asked for the rest
+  (let ((data (clairn/platform:read-file-octets "tests/data/media/rgb100.webm")))
+    (multiple-value-bind (w requests)
+        (served-window
+         "<!doctype html><body></body>"
+         (lambda (url range)
+           (declare (ignore url))
+           (let ((start (if range (parse-integer range :start 6 :junk-allowed t) 0))
+                 (end (if range (1- (length data)) 9)))
+             (values 206 (list (cons "content-type" "video/webm")
+                               (cons "content-range" (format nil "bytes ~D-~D/~D" start end (length data))))
+                     (subseq data start (1+ end))))))
+      (js w "var v = document.createElement('video'); v.src = 'v.webm'; 'x'")
+      (is-equal "4 0.6 100" (js w "[v.readyState, v.duration, v.videoWidth].join(' ')"))
+      (is-equal '(nil "bytes=10-") (mapcar #'second (funcall requests))))))
