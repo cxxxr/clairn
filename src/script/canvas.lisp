@@ -93,6 +93,14 @@ not an image that its response tainted, nor a canvas that is not."
               (or (getf (node-plist node) :image-tainted)
                   (getf (node-plist node) :canvas-tainted))))))
 
+(defun taint-by-pattern (context style)
+  "HTML: a pattern that is not origin-clean set as the fill or stroke style
+of CONTEXT taints its canvas."
+  (when (and (clairn/canvas:canvas-pattern-p style)
+             (not (clairn/canvas:canvas-pattern-origin-clean style))
+             (element-p (clairn/canvas:context-owner context)))
+    (setf (getf (node-plist (clairn/canvas:context-owner context)) :canvas-tainted) t)))
+
 (defun check-origin-clean (element)
   "Throws a SecurityError when the canvas ELEMENT is not origin-clean."
   (when (and (element-p element) (getf (node-plist element) :canvas-tainted))
@@ -524,11 +532,15 @@ RangeError) when they are wrong."
   (:get "fillStyle" :any (c) (style-value (clairn/canvas:fill-style c)))
   (:set "fillStyle" (c value)
     (let ((style (style-from-value value)))
-      (when style (clairn/canvas:set-fill-style c style))))
+      (when style
+        (taint-by-pattern c style)
+        (clairn/canvas:set-fill-style c style))))
   (:get "strokeStyle" :any (c) (style-value (clairn/canvas:stroke-style c)))
   (:set "strokeStyle" (c value)
     (let ((style (style-from-value value)))
-      (when style (clairn/canvas:set-stroke-style c style))))
+      (when style
+        (taint-by-pattern c style)
+        (clairn/canvas:set-stroke-style c style))))
   (:get "font" :str (c) (clairn/canvas:context-font c))
   (:set "font" (c (value :str)) (clairn/canvas:set-context-font c value))
   (:get "globalCompositeOperation" :any (c)
@@ -613,6 +625,8 @@ RangeError) when they are wrong."
       (multiple-value-bind (data w h) (image-source-pixels image)
         (if data
             (let ((pattern (clairn/canvas:make-pattern (copy-seq data) w h repetition)))
+              (setf (clairn/canvas:canvas-pattern-origin-clean pattern)
+                    (image-source-clean-p image))
               (setf (clairn/canvas:canvas-pattern-js pattern) (make-wrapper "CanvasPattern" pattern)))
             :null))))
   (:method "setLineDash" :void (c segments)

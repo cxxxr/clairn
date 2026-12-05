@@ -16,6 +16,7 @@
   (:import-from :clairn/platform)
   (:export #:canvas-gradient-p #:canvas-gradient-js #:make-linear-gradient #:make-radial-gradient
            #:make-conic-gradient #:gradient-add-stop #:canvas-pattern-p #:canvas-pattern-js
+           #:canvas-pattern-origin-clean
            #:make-pattern #:pattern-set-transform #:style-string #:context #:make-context
            #:context-p #:context-bitmap #:context-owner #:reset-context #:set-context-filter
            #:set-letter-spacing #:set-word-spacing #:set-fill-style #:set-stroke-style
@@ -105,7 +106,9 @@
   data width height          ; premultiplied RGBA
   (repeat-x t) (repeat-y t)
   (transform (identity-transform))
-  (js nil))
+  (js nil)
+  ;; (HTML: false when made from an image that is not CORS-same-origin)
+  (origin-clean t))
 
 (defun make-pattern (data width height repetition)
   "createPattern: REPETITION repeat, repeat-x, repeat-y or no-repeat."

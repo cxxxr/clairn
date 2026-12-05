@@ -142,7 +142,10 @@ function clear() { x.reset(); }
     (is-equal "true" (js w "c.getContext('2d').drawImage(c, 0, 0); c.toDataURL().startsWith('data:image/png')"))
     (is-equal "SecurityError" (js w "b.getContext('2d').drawImage(a, 0, 0); try { b.toDataURL(); 'no' } catch (e) { e.name }"))
     ;; (a new size clears the bitmap, not the flag)
-    (is-equal "SecurityError" (js w "a.width = 8; try { a.toDataURL(); 'no' } catch (e) { e.name }"))))
+    (is-equal "SecurityError" (js w "a.width = 8; try { a.toDataURL(); 'no' } catch (e) { e.name }"))
+    ;; a pattern of it taints the canvas whose fill or stroke style it becomes
+    (is-equal "ok" (js w "var d = document.createElement('canvas'); var p = d.getContext('2d').createPattern(a, 'repeat'); d.toDataURL(); 'ok'"))
+    (is-equal "SecurityError" (js w "d.getContext('2d').strokeStyle = p; try { d.toDataURL(); 'no' } catch (e) { e.name }"))))
 
 (deftest canvas-image-data
   (js-all +canvas-page+

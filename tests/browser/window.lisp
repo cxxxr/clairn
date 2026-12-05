@@ -3462,8 +3462,9 @@ r.push(document.getAnimations().map(a => a.transitionProperty).join(' '), getCom
 
 (defun fake-site-transport (routes log)
   "A clairn/net:*http-transport* that answers from ROUTES, a list of
-(URL-string content-type body-string . headers), and pushes each request,
-(URL-string method . headers), on the car of LOG."
+(URL-string content-type body . headers), and pushes each request,
+(URL-string method . headers), on the car of LOG.  BODY is a string or
+octets; content-type :redirect redirects (302) to the URL BODY."
   (lambda (url &key (method "GET") headers body)
     (declare (ignore body))
     (let* ((key (clairn/url:url-string url :fragment nil))
@@ -3471,13 +3472,21 @@ r.push(document.getAnimations().map(a => a.transitionProperty).join(' '), getCom
       ;; (frames and scripts fetch in other threads at the same time)
       (clairn/platform:with-global-lock
         (push (list* key method headers) (car log)))
-      (if route
+      (cond
+        ((and route (eq (second route) :redirect))
+         (clairn/net:make-response :status 302 :reason "Found" :url url
+                                   :headers (list (cons "location" (third route)))
+                                   :body (clairn/util:make-octets 0)))
+        (route
           (clairn/net:make-response
            :status 200 :reason "OK" :url url
            :headers (list* (cons "content-type" (second route)) (cdddr route))
-           :body (clairn/util:string-to-utf8 (third route)))
+           :body (if (stringp (third route))
+                     (clairn/util:string-to-utf8 (third route))
+                     (third route))))
+        (t
           (clairn/net:make-response :status 404 :reason "Not Found" :url url
-                                    :body (clairn/util:make-octets 0))))))
+                                    :body (clairn/util:make-octets 0)))))))
 
 (defun requests-for (log url)
   "The requests for URL in LOG, the latest first."
@@ -3557,6 +3566,29 @@ self.addEventListener('fetch', e => {
           (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))
         (setf clairn/script/worker::*service-worker-registrations* (first saved)
               clairn/script/worker::*service-workers-loaded-from* (second saved))))))
+
+#-(and clysm (not clysm-native))
+(deftest images-of-another-origin-taint-canvases
+  ;; HTML: an image of another origin fetched without CORS, also one
+  ;; redirected there from the page's origin, taints the canvas it is drawn
+  ;; on, and so does a pattern of it set as a style
+  (let ((png (clairn/net/fetch::base64-decode
+              (map 'vector #'char-code
+                   "iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAAAXNSR0IArs4c6QAAAARnQU1BAACxjwv8YQUAAAAJcEhZcwAADsQAAA7EAZUrDhsAAAAhSURBVDhPY3wro/KfgQLABKXJBqMGjBoAAqMGDLwBDAwAEsoCTFWunmQAAAAASUVORK5CYII="))))
+    (with-fake-sites (log `(("https://a.test/p.html" "text/html"
+                             "<img id=s src=i.png><img id=o src='https://b.test/i.png'><img id=r src=r.png>")
+                            ("https://a.test/i.png" "image/png" ,png)
+                            ("https://b.test/i.png" "image/png" ,png)
+                            ("https://a.test/r.png" :redirect "https://b.test/i.png")))
+      (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600
+                                                  :scripting t)))
+        (clairn/browser:browser-navigate browser "https://a.test/p.html")
+        (clairn/browser::browser-run-loop browser)
+        (is-equal "clean tainted tainted clean tainted"
+                  (browser-js browser "function read(draw) { var c = document.createElement('canvas'); draw(c.getContext('2d')); try { c.toDataURL(); return 'clean' } catch (e) { return 'tainted' } }
+[...['s', 'o', 'r'].map(id => read(x => x.drawImage(document.getElementById(id), 0, 0))),
+ read(x => x.createPattern(document.getElementById('o'), 'repeat')),
+ read(x => { x.fillStyle = x.createPattern(document.getElementById('o'), 'repeat') })].join(' ')"))))))
 
 #-(and clysm (not clysm-native))
 (deftest urls-in-a-style-sheet-have-the-sheet-as-referrer

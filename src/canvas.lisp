@@ -19,6 +19,7 @@
                 #:set-stroke-style #:style-string #:make-linear-gradient #:make-radial-gradient
                 #:make-conic-gradient #:gradient-add-stop #:make-pattern #:pattern-set-transform
                 #:canvas-gradient-p #:canvas-pattern-p #:canvas-gradient-js #:canvas-pattern-js
+                #:canvas-pattern-origin-clean
                 #:line-width #:line-cap #:line-join #:miter-limit #:line-dash #:line-dash-offset
                 #:set-line-dash #:global-alpha #:composite-operation #:context-font
                 #:set-context-font #:text-align #:text-baseline #:text-direction #:shadow-blur
@@ -44,7 +45,7 @@
    #:fill-style #:stroke-style #:set-fill-style #:set-stroke-style
    #:style-string #:make-linear-gradient #:make-radial-gradient #:make-conic-gradient
    #:gradient-add-stop #:make-pattern #:pattern-set-transform #:canvas-gradient-p
-   #:canvas-pattern-p #:canvas-gradient-js #:canvas-pattern-js
+   #:canvas-pattern-p #:canvas-gradient-js #:canvas-pattern-js #:canvas-pattern-origin-clean
    #:line-width #:line-cap #:line-join #:miter-limit #:line-dash #:line-dash-offset
    #:set-line-dash #:global-alpha #:composite-operation #:context-font #:set-context-font
    #:text-align #:text-baseline #:text-direction #:shadow-blur #:shadow-color
