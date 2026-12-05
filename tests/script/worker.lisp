@@ -244,6 +244,8 @@ self.addEventListener('fetch', e => {
   else if (path.endsWith('/micro')) Promise.resolve().then(() => e.respondWith(new Response('in a microtask')));
   else if (path.endsWith('/err')) e.respondWith(Promise.reject(new Error('no')));
   else if (path.endsWith('/cancel')) e.preventDefault();
+  else if (path.endsWith('/redirected')) e.respondWith(Object.assign(new Response('moved'), {redirected: true}));
+  else if (path.endsWith('/gen')) e.respondWith(Response.redirect(new URL('net.txt', e.request.url).href));
   else if (path.endsWith('/proxy')) e.respondWith(fetch('net.txt').then(r => r.text()).then(t => new Response('proxied ' + t)));
   else if (path.endsWith('/frame.html')) e.respondWith(new Response('<p>framed ' + e.request.mode + ' ' + e.request.destination + ' ' + (e.resultingClientId === ''), {headers: {'content-type': 'text/html'}}));
   else if (path.endsWith('/client.html')) e.respondWith(new Response('<p>' + e.resultingClientId, {headers: {'content-type': 'text/html'}}));
@@ -299,6 +301,13 @@ CONTROLLED: its navigation went through the service worker of its scope."
         (is-equal "201 Made 1 https://example.com/a/hello from sw POST b cors true true" (run "log.join('|')"))
         (is-equal "x" (run "log = []; for (const p of ['net.txt', 'err', 'cancel', 'proxy']) fetch(p).then(r => r.text()).then(t => log.push(p + ':' + t), e => log.push(p + ':' + e.name)); 'x'"))
         (is-equal "cancel:TypeError|err:TypeError|net.txt:net|proxy:proxied net" (run "log.sort().join('|')"))
+        ;; a redirected response of the worker is a network error when the
+        ;; request does not follow redirects; a redirect that the worker
+        ;; makes is followed, given as opaqueredirect, or an error, as the
+        ;; redirect mode of the request says
+        (is-equal "x" (run "log = []; for (const [p, mode] of [['redirected', 'error'], ['redirected', 'follow'], ['gen', 'error'], ['gen', 'manual'], ['gen', 'follow']]) fetch(p, {redirect: mode}).then(r => r.type === 'opaqueredirect' ? r.type : r.text().then(t => p === 'gen' ? t + ' ' + r.redirected : t)).then(t => log.push(p + ' ' + mode + ':' + t), e => log.push(p + ' ' + mode + ':' + e.name)); 'x'"))
+        (is-equal "gen error:TypeError|gen follow:net true|gen manual:opaqueredirect|redirected error:TypeError|redirected follow:moved"
+                  (run "log.sort().join('|')"))
         (is-equal "x" (run "log = []; fetch('micro').then(r => r.text()).then(t => log.push(t)); var s = document.createElement('script'); s.src = 's.js'; document.body.append(s); 'x'"))
         (is-equal "in a microtask|script script no-cors" (run "log.sort().join('|')"))
         (is-equal "x" (run "log = []; var x = new XMLHttpRequest(); x.open('GET', 'hello'); x.onload = () => log.push(x.status + ' ' + x.responseText); x.send(); 'x'"))

@@ -610,7 +610,8 @@ the kind and the status of the failure."
            ((and final (string/= final url))
             (fail "redirect" nil))
            ((not (javascript-mime-type-p
-                  (cdr (assoc "content-type" headers :test #'string-equal))))
+                  (cdr (assoc "content-type" headers
+                              :test (lambda (name key) (string= name (ascii-downcase key)))))))
             (fail "mimeerror" nil))
            (t
             (let ((source (if (eq body :cached)
