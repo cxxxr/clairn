@@ -169,7 +169,7 @@ MEDIA has no video."
 (defnative "mediaCues" (node cues)
   ;; the cues to show over the video NODE now (as the prelude's
   ;; cueRendering makes them): kept for paint as (runs left width align
-  ;; placement line line-align region region-width lines anchor-x anchor-y
+  ;; placement line line-align vertical region region-width lines anchor-x anchor-y
   ;; viewport-x viewport-y scroll), the numbers double-floats, each run
   ;; (text color background bold italic underline ruby-text)
   (let ((element (unwrap-node node))

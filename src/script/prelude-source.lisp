@@ -5698,7 +5698,8 @@ r.scroll === \"up\" ? 1 : 0];
 }
 out.push([cueRuns(media, x, rules), start, size,
 left ? 0 : right ? 2 : 1, x.line === \"auto\" ? (x.snapToLines ? 0 : 2) : x.snapToLines ? 1 : 2,
-x.line === \"auto\" ? 100 : x.line, alignments.lineAlign.indexOf(x.lineAlign), ...where]);
+x.line === \"auto\" ? 100 : x.line, alignments.lineAlign.indexOf(x.lineAlign),
+x.vertical === \"rl\" ? 1 : x.vertical === \"lr\" ? 2 : 0, ...where]);
 }
 }
 $host.mediaCues(media, out);
