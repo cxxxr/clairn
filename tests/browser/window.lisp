@@ -29,7 +29,7 @@
   (:import-from :clairn/script/worker)
   (:import-from :clairn/url)
   (:import-from :clairn/util)
-  (:export #:*png-20x20* #:+view-top+ #:browser-js #:drawn-image-widths #:open-test-browser
+  (:export #:*png-20x20* #:+view-top+ #:browser-js #:drawn-image-widths #:open-test-browser #:press-key
           #:request-header #:requests-for #:svg-rect-url #:test-data-url #:window-pixel
           #:with-fake-sites)
   ;; Forward declarations: this file uses these first; their definitions are in

@@ -24,7 +24,7 @@
                 #:set-edit-selection #:text-control-p #:word-end-after #:word-start-before)
   (:import-from :clairn/dom #:append-child #:child-count #:children #:clone-node #:connected-p
                 #:contains-p #:do-descendants #:document #:element #:element-local-name #:element-p
-                #:get-attribute #:insert-before #:make-element #:make-text #:node #:node-document
+                #:element-style #:get-attribute #:insert-before #:make-element #:make-text #:node #:node-document
                 #:node-first-child #:node-index #:node-last-child #:node-next-sibling #:node-parent
                 #:node-previous-sibling #:remove-attribute #:remove-node #:text #:text-p)
   (:import-from :clairn/js #:host-object-data #:js-string #:lisp-string)
@@ -912,6 +912,24 @@ the edit, and input.  TRANSFER: their dataTransfer."
     (fire-input-event host "input" input-type data transfer))
   t)
 
+(defun logical-arrow (host key)
+  "The arrow KEY as it moves the caret in the editing host HOST, as in a
+horizontal line: in a vertical writing mode (as Chrome), Up and Down go
+along the line (as Left and Right) and Left and Right go to the line
+before or after (vertical-rl: Left to the next one, as Down)."
+  (funcall (host-flush-layout (window-host *window*)))
+  (let* ((style (element-style host))
+         (mode (and style (svref style clairn/css:+writing-mode+))))
+    (if (and mode (clairn/css:vertical-writing-mode-p mode)
+             (member key '(:left :right :up :down)))
+        (let ((lr (member mode '(:vertical-lr :sideways-lr))))
+          (ecase key
+            (:up :left)
+            (:down :right)
+            (:left (if lr :up :down))
+            (:right (if lr :down :up))))
+        key)))
+
 (defun editing-key (host key &key ctrl shift alt meta)
   "KEY in the editing host HOST.  True when it took it."
   (declare (ignore alt meta))
@@ -925,7 +943,7 @@ the edit, and input.  TRANSFER: their dataTransfer."
          (edit-host-input host "insertLineBreak" nil (lambda () (insert-line-break host)))
          (edit-host-input host "insertParagraph" nil (lambda () (insert-paragraph host)))))
     ((:left :right :home :end :up :down)
-     (move-edit-caret host key :shift shift :ctrl ctrl)
+     (move-edit-caret host (logical-arrow host key) :shift shift :ctrl ctrl)
      t)
     (:a (when ctrl
           (set-edit-selection host 0 host (child-count host))

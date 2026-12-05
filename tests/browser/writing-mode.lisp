@@ -5,7 +5,7 @@
 
 (defpackage :clairn-tests/browser/writing-mode
   (:use :cl :clairn/test)
-  (:import-from :clairn-tests/browser/window #:+view-top+ #:browser-js #:open-test-browser
+  (:import-from :clairn-tests/browser/window #:+view-top+ #:browser-js #:open-test-browser #:press-key
                 #:window-pixel)
   (:import-from :clairn/paint/paint)
   (:import-from :clairn/platform))
@@ -294,3 +294,47 @@ const v = document.getElementById('v').getBoundingClientRect();
 [[1,2,3].map(o => Math.round(pos('v', o).top)).join(' '), [1,2,3].map(o => Math.round(pos('h', o).left)).join(' '),
  [30,45,80].map(y => document.caretPositionFromPoint(v.left + v.width / 2, y).offset).join(' '),
  [230,245,280].map(x => document.caretPositionFromPoint(x, 10).offset).join(' ')].join('|')"))))
+
+#-(and clysm (not clysm-native))
+(deftest arrow-keys-in-a-vertical-editing-host
+  ;; as Chrome, in a vertical-rl editing host (four characters a line):
+  ;; Up and Down go along the line, Left to the next line and Right to the
+  ;; line before (from the first one: to the start, from the last one: to
+  ;; the end), Home and End to the ends of the line
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><html lang=ja><body style='margin:0;font:16px/20px sans-serif'>
+<div id=e contenteditable style='writing-mode:vertical-rl;height:64px;width:200px'>あいうえおかきくけこさしすせそ</div>
+<script>function at(o){getSelection().collapse(e.firstChild,o)} function sel(){const s=getSelection(); return s.anchorOffset+(s.isCollapsed?'':'-'+s.focusOffset)}</script>")))
+    (browser-js browser "e.focus()")
+    (flet ((keys (from &rest keys)
+             (browser-js browser (format nil "at(~D)" from))
+             (format nil "~{~A~^ ~}"
+                     (loop for key in keys
+                           collect (progn (if (consp key)
+                                              (press-key browser (first key) :shift t)
+                                              (press-key browser key))
+                                          (browser-js browser "sel()"))))))
+      (is-equal "6 5 4" (keys 5 :down :up :up))
+      (is-equal "9 13 9 5" (keys 5 :left :left :right :right))
+      (is-equal "4 8" (keys 6 :home :end))
+      (is-equal "15" (keys 13 :left))
+      (is-equal "0" (keys 1 :right))
+      (is-equal "5-9" (keys 5 '(:left))))))
+
+#-(and clysm (not clysm-native))
+(deftest caret-of-an-empty-vertical-editing-host
+  ;; as Chrome: the caret of an empty vertical editing host lies across the
+  ;; middle of its first line, at the top, on the right in vertical-rl
+  ;; (content 25 to 125: the line from 105 to 125) and on the left in
+  ;; vertical-lr; it is 1px high
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><html lang=ja><body style='margin:0;font:16px/20px sans-serif'>
+<div id=f contenteditable style='writing-mode:vertical-rl;height:64px;width:100px;outline:none;margin:20px;padding:5px'></div>
+<div id=g contenteditable style='writing-mode:vertical-lr;height:64px;width:100px;outline:none;margin:20px;padding:5px;position:absolute;left:200px;top:0'></div>")))
+    (browser-js browser "f.focus()")
+    (is (/= #xFFFFFF (window-pixel browser 115 25)))
+    (is-equal #xFFFFFF (window-pixel browser 115 26))
+    (is-equal #xFFFFFF (window-pixel browser 30 25))
+    (browser-js browser "g.focus()")
+    (is (/= #xFFFFFF (window-pixel browser 235 25)))
+    (is-equal #xFFFFFF (window-pixel browser 235 26))))

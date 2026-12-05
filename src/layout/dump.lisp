@@ -10,10 +10,10 @@
                 #:box-margin-right #:box-node #:box-padding-bottom #:box-padding-left
                 #:box-padding-right #:box-padding-top #:box-parent #:box-plist #:box-pseudo
                 #:box-scroll-offset #:box-style #:box-text #:box-width #:box-x #:box-y #:do-boxes
-                #:fixed-containing-block #:frag #:frag-baseline #:frag-box #:frag-end #:frag-font
-                #:frag-height #:frag-kind #:frag-start #:frag-text #:frag-width #:frag-x #:frag-y
-                #:inline-level-p #:line #:line-fragments #:line-height #:line-width #:line-x
-                #:line-y #:sref #:style-font)
+                #:fixed-containing-block #:font-line-height #:frag #:frag-baseline #:frag-box
+                #:frag-end #:frag-font #:frag-height #:frag-kind #:frag-start #:frag-text
+                #:frag-width #:frag-x #:frag-y #:inline-level-p #:line #:line-fragments
+                #:line-height #:line-width #:line-x #:line-y #:sref #:style-font)
   (:import-from :clairn/layout/sizing #:absolutely-positioned-p #:box-gutter #:pair-kerning #:px
                 #:scrolls-from-the-right-style-p #:vertical-rl-style-p #:vertical-style-p
                 #:vertical-text-width)
@@ -1627,15 +1627,34 @@ drawn."
        ;; an element without text (an empty editing host): at the start of
        ;; its content, as high as its font
        (let* ((box (element-box node))
-              (font (style-font (box-style box))))
+              (style (box-style box))
+              (font (style-font style))
+              (size (+ (clairn/platform:font-ascent font) (clairn/platform:font-descent font))))
          (multiple-value-bind (x y) (element-rect node :scroll-x scroll-x :scroll-y scroll-y)
-           (list (+ x (box-content-x box)) (+ y (box-content-y box)) 1d0
-                 (+ (clairn/platform:font-ascent font) (clairn/platform:font-descent font)))))))))
+           (if (vertical-style-p style)
+               ;; (in a vertical writing mode: across the middle of the
+               ;; first line, at the right in vertical-rl, as Chrome)
+               (let ((middle (if (vertical-rl-style-p style)
+                                 (- (+ (box-content-x box) (box-content-width box))
+                                    (/ (font-line-height style font) 2))
+                                 (+ (box-content-x box) (/ (font-line-height style font) 2)))))
+                 (list (+ x (- middle (/ size 2))) (+ y (box-content-y box)) size 1d0))
+               (list (+ x (box-content-x box)) (+ y (box-content-y box)) 1d0 size))))))))
+
+(defun piece-extent (piece)
+  "The place of PIECE (as CARET-PIECES gives them) on the axes of its
+line (see FRAG-LINE-EXTENT): the start and the end across the lines and
+along the line."
+  (destructuring-bind (box frag map x y) piece
+    (declare (ignore map))
+    (frag-line-extent box x y (frag-width frag) (frag-height frag))))
 
 (defun editable-rows (element)
   "The rows (the lines as drawn) of the text in the editing host ELEMENT,
-top first: lists (TOP BOTTOM PIECES), PIECES (as CARET-PIECES gives them)
-left first, of its text and its <br> elements."
+the first first (top in a horizontal line, right in vertical-rl): lists
+\(START END PIECES), START and END across the lines (see FRAG-LINE-EXTENT),
+PIECES (as CARET-PIECES gives them) in order along the line, of its text
+and its <br> elements."
   (let ((pieces '()) (rows '()))
     (when (element-box element)
       (do-boxes (box (element-box element))
@@ -1647,10 +1666,9 @@ left first, of its text and its <br> elements."
                 (when (eq (frag-kind frag) :text)
                   (push (list box frag map (+ ox (frag-x frag)) (+ oy (frag-y frag)))
                         pieces)))))))
-      (dolist (piece (sort pieces #'< :key #'fifth))
-        (let* ((top (fifth piece))
-               (bottom (+ top (frag-height (second piece))))
-               (middle (/ (+ top bottom) 2))
+      (dolist (piece (sort pieces #'< :key (lambda (p) (values (piece-extent p)))))
+        (multiple-value-bind (top bottom) (piece-extent piece)
+         (let* ((middle (/ (+ top bottom) 2))
                ;; (a piece is on a row when their middles are in each other)
                (row (find-if (lambda (r)
                                (or (<= (first r) middle (second r))
@@ -1660,14 +1678,22 @@ left first, of its text and its <br> elements."
               (setf (first row) (min (first row) top)
                     (second row) (max (second row) bottom)
                     (third row) (cons piece (third row)))
-              (push (list top bottom (list piece)) rows))))
+              (push (list top bottom (list piece)) rows)))))
       (dolist (row rows)
-        (setf (third row) (sort (third row) #'< :key #'fourth))))
+        (setf (third row) (sort (third row) #'<
+                                :key (lambda (p) (nth-value 2 (piece-extent p)))))))
     (sort rows #'< :key #'first)))
+
+(defun caret-line-axes (rows caret)
+  "The middle of the caret rectangle CARET on the axes of the lines of
+ROWS (see POINT-LINE-AXES): across the lines and along them."
+  (point-line-axes (first (first (third (first rows))))
+                   (+ (first caret) (/ (third caret) 2))
+                   (+ (second caret) (/ (fourth caret) 2))))
 
 (defun editable-caret-row (rows caret)
   "The position in ROWS of the row of the caret rectangle CARET."
-  (let ((middle (+ (second caret) (/ (fourth caret) 2)))
+  (let ((middle (caret-line-axes rows caret))
         (best nil) (best-d 0d0))
     (loop for row in rows
           for i from 0
@@ -1702,19 +1728,20 @@ value: true when the caret belongs to the end of the row."
       (values node offset nil)))
 
 (defun row-place-at (rows k x)
-  "The place of the caret on the row K of ROWS nearest to X: its node,
-the offset and true when it belongs to the end of the row."
+  "The place of the caret on the row K of ROWS nearest to X, along the
+line (the y in a vertical line): its node, the offset and true when it
+belongs to the end of the row."
   (let ((pieces (third (nth k rows)))
          (best nil) (best-dx 0d0))
     (dolist (piece pieces)
-      (let* ((fx (fourth piece)) (fw (frag-width (second piece)))
-             (dx (cond ((< x fx) (- fx x)) ((> x (+ fx fw)) (- x (+ fx fw))) (t 0d0))))
-        (when (or (null best) (< dx best-dx))
-          (setf best piece best-dx dx))))
-    (destructuring-bind (box frag map fx y) best
-      (declare (ignore y))
+      (multiple-value-bind (top bottom fx fend) (piece-extent piece)
+        (declare (ignore top bottom))
+        (let ((dx (cond ((< x fx) (- fx x)) ((> x fend) (- x fend)) (t 0d0))))
+          (when (or (null best) (< dx best-dx))
+            (setf best piece best-dx dx)))))
+    (destructuring-bind (box frag map px py) best
       (if map
-          (let ((at (frag-offset-at box frag x fx)))
+          (let ((at (frag-offset-at box frag x (if (vertical-text-p box) py px))))
             (if (and (= at (frag-end frag)) (eq best (car (last pieces))))
                 (row-end-place rows k (box-node box) (aref map at))
                 (values (box-node box) (aref map at) nil)))
@@ -1730,7 +1757,7 @@ the node is :start (:end).  NIL when the host shows no text."
   (let ((caret (editable-caret-rect node offset :upstream upstream))
         (rows (editable-rows element)))
     (when (and caret rows)
-      (let ((x (or goal-x (first caret)))
+      (let ((x (or goal-x (nth-value 1 (caret-line-axes rows caret))))
             (k (editable-caret-row rows caret)))
         (if (eq direction :up)
             (if (plusp k)
