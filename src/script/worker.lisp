@@ -1595,6 +1595,10 @@ a while (a notificationclick)."
           ((not (eq (wdata :controller window) worker))
            (js-string "This service worker is not the client's active service worker."))
           ((not (http-url-p url)) (js-string (format nil "Cannot navigate to URL: ~A" url)))
+          ;; (Mixed Content: a frame of a secure page goes to no http: URL)
+          ((and (wdata :frame-element window) (string-prefix-p "http:" url)
+                (string-prefix-p "https:" (window-url-string (top-window window))))
+           (js-string (format nil "Mixed Content: cannot navigate the frame to ~A" url)))
           (t
            (let* ((element (wdata :frame-element window))
                   (context (and (null element) (window-context window)))

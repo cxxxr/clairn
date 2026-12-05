@@ -4610,6 +4610,42 @@ self.addEventListener('message', e => clients.matchAll({includeUncontrolled: tru
         (setf clairn/script/worker::*service-worker-registrations* (first saved)
               clairn/script/worker::*service-workers-loaded-from* (second saved))))))
 
+#-clysm
+(deftest service-worker-navigates-no-frame-to-mixed-content
+  ;; Service Workers: WindowClient.navigate() of a frame of an https: page
+  ;; to an http: URL is Mixed Content and rejects with a TypeError; the
+  ;; frame stays
+  (with-fake-sites (log '(("https://a.test/o.html" "text/html"
+                           "<script>navigator.serviceWorker.register('sw.js')</script>")
+                          ("https://a.test/sw.js" "text/javascript"
+                           "self.addEventListener('install', e => skipWaiting());
+self.addEventListener('activate', e => e.waitUntil(clients.claim()));
+self.addEventListener('message', e => clients.get(e.source.id).then(c => c.navigate(e.data)).then(() => 'resolved', x => x.name).then(v => e.source.postMessage(v)));")
+                          ("https://a.test/f.html" "text/html" "<title>f</title>")
+                          ("http://b.test/g.html" "text/html" "<title>g</title>")))
+    (let ((saved (list clairn/script/worker::*service-worker-registrations*
+                       clairn/script/worker::*service-workers-loaded-from*)))
+      (setf clairn/script/worker::*service-worker-registrations* '()
+            clairn/script/worker::*service-workers-loaded-from* nil)
+      (unwind-protect
+           (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600
+                                                       :scripting t)))
+             (clairn/browser:browser-navigate browser "https://a.test/o.html")
+             (clairn/browser::browser-run-loop browser)
+             (clairn/browser:browser-wait browser 200)
+             (browser-js browser "var L = []; var f = document.createElement('iframe'); f.src = 'f.html'; document.body.append(f); 'x'")
+             (clairn/browser::browser-run-loop browser)
+             (clairn/browser:browser-wait browser 200)
+             (browser-js browser "var s = f.contentWindow.navigator.serviceWorker; s.onmessage = e => L.push(e.data); s.controller.postMessage('http://b.test/g.html'); 'x'")
+             (clairn/browser::browser-run-loop browser)
+             (clairn/browser:browser-wait browser 300)
+             (is-equal "TypeError f" (browser-js browser "L.join() + ' ' + f.contentDocument.title"))
+             (is (not (requests-for log "http://b.test/g.html"))))
+        (dolist (reg clairn/script/worker::*service-worker-registrations*)
+          (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))
+        (setf clairn/script/worker::*service-worker-registrations* (first saved)
+              clairn/script/worker::*service-workers-loaded-from* (second saved))))))
+
 #-(and clysm (not clysm-native))
 (deftest going-back-to-a-frame-form-submission-posts-it-again
   ;; HTML: the entry of a document that a form posted keeps its request;
