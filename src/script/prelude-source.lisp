@@ -3422,6 +3422,19 @@ if (entries.length > 2000) entries.splice(0, 1000);
 for (const o of perfObservers) if (o._types.has(e.entryType)) { o._pending.push(e); if (!o._scheduled) { o._scheduled = true; $host.queueTask(() => o._deliver()); } }
 return e;
 };
+class PerformanceNavigationTiming extends PerformanceEntry {}
+let navigationEntry = null;
+const withNavigation = () => {
+if (!navigationEntry) {
+const a = $host.navActivation();
+if (!a) return entries;
+const type = a[2] === \"reload\" ? \"reload\" : a[2] === \"traverse\" ? \"back_forward\" : \"navigate\";
+navigationEntry = new PerformanceNavigationTiming(String(G.location.href), \"navigation\", 0, 0);
+navigationEntry.type = type;
+navigationEntry.redirectCount = 0;
+}
+return [navigationEntry, ...entries];
+};
 const timeOrigin = $host.timeOrigin();
 const timing = { navigationStart: timeOrigin, fetchStart: timeOrigin, domainLookupStart: timeOrigin, domainLookupEnd: timeOrigin, connectStart: timeOrigin, connectEnd: timeOrigin, secureConnectionStart: timeOrigin, requestStart: timeOrigin, responseStart: timeOrigin, responseEnd: timeOrigin, domLoading: timeOrigin, domInteractive: 0, domContentLoadedEventStart: 0, domContentLoadedEventEnd: 0, domComplete: 0, loadEventStart: 0, loadEventEnd: 0, unloadEventStart: 0, unloadEventEnd: 0, redirectStart: 0, redirectEnd: 0 };
 class Performance extends EventTarget {
@@ -3443,9 +3456,9 @@ clearMarks(name) { for (let i = entries.length - 1; i >= 0; i--) if (entries[i].
 clearMeasures(name) { for (let i = entries.length - 1; i >= 0; i--) if (entries[i].entryType === \"measure\" && (name === undefined || entries[i].name === name)) entries.splice(i, 1); }
 clearResourceTimings() {}
 setResourceTimingBufferSize() {}
-getEntries() { return entries.slice(); }
-getEntriesByType(type) { return entries.filter((e) => e.entryType === type); }
-getEntriesByName(name, type) { return entries.filter((e) => e.name === name && (type === undefined || e.entryType === type)); }
+getEntries() { return withNavigation().slice(); }
+getEntriesByType(type) { return withNavigation().filter((e) => e.entryType === type); }
+getEntriesByName(name, type) { return withNavigation().filter((e) => e.name === name && (type === undefined || e.entryType === type)); }
 toJSON() { return { timeOrigin, timing }; }
 }
 handlers(Performance, [\"resourcetimingbufferfull\"]);
@@ -3460,6 +3473,7 @@ PerformanceObserver.supportedEntryTypes = [\"mark\", \"measure\"];
 def(\"Performance\", Performance);
 def(\"PerformanceEntry\", PerformanceEntry);
 def(\"PerformanceMark\", PerformanceEntry);
+def(\"PerformanceNavigationTiming\", PerformanceNavigationTiming);
 def(\"PerformanceMeasure\", PerformanceEntry);
 def(\"PerformanceObserver\", PerformanceObserver);
 def(\"performance\", new Performance());
