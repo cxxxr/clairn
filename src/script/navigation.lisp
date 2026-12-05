@@ -94,6 +94,10 @@ its navigable (a new one when NIL): KIND (:push, :replace, :reload,
          (entry nil))
     (cond ((null old) (setf kind :push))
           ((nav-entry-initial old) (setf kind :replace))
+          ;; (a reload redirected to another origin: the document does
+          ;; not get the key, the id or the state of the entry)
+          ((and (eq kind :reload) (not (equal (nav-entry-origin old) origin)))
+           (setf kind :replace state :undefined))
           ((and (eq kind :traverse) (not (and target (find target v)))) (setf kind :replace))
           ((null kind) (setf kind :replace)))
     (flet ((new-entry (key)
@@ -375,7 +379,9 @@ position data: not when the document was scrolled since now)."
   "The navigable of WINDOW goes to TARGET, an entry of another document:
 the navigate event (it cannot be canceled nor intercepted)."
   (when (and window target (not (window-closed window))
-             (not (eq target (window-nav-entry window))))
+             (not (eq target (window-nav-entry window)))
+             ;; (HTML: not to an entry of another origin)
+             (equal (nav-entry-origin target) (window-origin-key window)))
     (navigation-fire window :traverse (nav-entry-url target) :target target :cancelable nil)))
 
 (defun navigation-restored (window target)
@@ -541,10 +547,21 @@ navigable of the iframe ELEMENT (another navigable pushed one)."
     (when target
       (when again (setf (wdata :nav-traverse-again window) (aref v target)))
       (let* ((go-to (host-history-go-to (window-host window)))
-             (done (and go-to (funcall go-to (aref v target) (traversal-allowed window)))))
+             (done (and go-to (funcall go-to (aref v target) (traversal-allowed window)
+                                       (traversal-canceled window key)))))
         (cond ((eq done :forbidden) :forbidden)
               (done t)
               (t (funcall (host-history-go (window-host window)) (- target i)) t))))))
+
+(defun traversal-canceled (window key)
+  "What is done when the traversal to KEY that WINDOW asked for is canceled
+by the navigate event of another document (the top-level one, which a
+traversal of a frame moves too): the promises of traverseTo() are rejected."
+  (lambda ()
+    (unless (window-closed window)
+      (with-window (window)
+        (handler-case (call-helper "navTraverseCanceled" (js-string key))
+          (js-condition (c) (report-js-condition c)))))))
 
 (defun traversal-allowed (window)
   "For a traversal that WINDOW asks for, NIL when its document is not

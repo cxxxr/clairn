@@ -394,6 +394,10 @@ link or form that navigates: *NAVIGATION-SOURCE*."
                           :keep-state (eq *navigation-api-state* :none)
                           event-keys)
                    :continue)
+           ;; (a listener may have navigated meanwhile: the URL now is the
+           ;; old one of hashchange)
+           (setf old (current-url-string)
+                 same (string= old resolved))
            (cond (same (navigation-commit window :replace nil t))
                  (t
                   (set-current-url resolved)
@@ -405,7 +409,7 @@ link or form that navigates: *NAVIGATION-SOURCE*."
                   (navigation-commit window kind
                                      (lambda ()
                                        (funcall (host-history-push (window-host window))
-                                                resolved replace :null))
+                                                resolved (eq kind :replace) :null))
                                      t)
                   (fire-event window "popstate" :iface "PopStateEvent"
                                      :fields (list "state" :null))))
@@ -1338,10 +1342,10 @@ of DOCUMENT (APPLY-DOCUMENT-POLICIES)."
           (host-history-go host) (lambda (delta)
                                    (unless (window-closed parent)
                                      (funcall (host-history-go (window-host parent)) delta)))
-          (host-history-go-to host) (lambda (nav &optional allowed)
+          (host-history-go-to host) (lambda (nav &optional allowed canceled)
                                       (let ((go-to (host-history-go-to (window-host parent))))
                                         (and go-to (not (window-closed parent))
-                                             (funcall go-to nav allowed))))
+                                             (funcall go-to nav allowed canceled))))
           (host-frame-history host) (lambda (&rest arguments)
                                       (unless (window-closed parent)
                                         (apply (host-frame-history (window-host parent))
@@ -1393,7 +1397,7 @@ Navigation, its name, its custom elements)."
                    :load-event-finished :history-state :frame-entry :nav-load-entry
                    :nav-document-token :nav-activation :parser-running :parser-aborted
                    :blocking-scripts :deferred-scripts :async-scripts :ordered-scripts
-                   :script-created :load-waiting :images-delaying-load :frames-delaying-load
+                   :script-created :load-waiting :load-pending :images-delaying-load :frames-delaying-load
                    :unloading :unload-counter :hover :hover-stale :active-chain :focus-chain
                    :focus-hosts :focus-start :selection :selection-dirty :sheet-links
                    :lazy-images :scrolled-elements :opaque-elements :written-depth
@@ -2021,6 +2025,9 @@ document, with its state.  Nothing when the frame is gone."
              ;; (LOAD-FRAME-URL counts the generation up by one)
              (setf (getf (node-plist element) :frame-traversal)
                    (list key state (1+ (getf (node-plist element) :frame-generation 0)) nav))
+             ;; (HTML apply the history step: beforeunload is checked
+             ;; before the navigate event of the traversal)
+             (fire-beforeunload window)
              (navigation-traverse-away window nav)
              (with-window (parent) (load-frame-url element url nil nil '(:traverse t))))))))
 

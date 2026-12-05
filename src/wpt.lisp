@@ -689,6 +689,23 @@ request in x-request-* headers, its body as the body; ?cors allows CORS."
                             (cons "x-request-content-location" (h "Content-Location"))))
               (or body "")))))
 
+(defun redirect-on-second-visit (url headers &key &allow-other-keys)
+  "navigation-api/navigation-history-entry/resources/redirect-on-second-visit.py:
+a page the first time for ?key=, then a redirect to ?location=."
+  (declare (ignore headers))
+  (let* ((get (query-parameters (url-query url)))
+         (key (list :second-visit (or (param get "key") "")))
+         (visited (stash-take key)))
+    (stash-put key t)
+    (if visited
+        (values 302 (list (cons "location" (or (param get "location") ""))
+                          (cons "cache-control" "no-cache, no-store, must-revalidate")
+                          (cons "content-type" "text/html"))
+                "redirect_body")
+        (values 200 '(("cache-control" . "no-cache, no-store, must-revalidate")
+                      ("content-type" . "text/html"))
+                "<!doctype html><body>first visit</body>"))))
+
 (defun redirect-empty-location (url headers &key &allow-other-keys)
   "fetch/api/resources/redirect-empty-location.py: a redirect (?status=,
 302) with an empty Location."
@@ -1416,6 +1433,8 @@ loads first, ?startOn= the event that starts it, ?status=)."
         (cons "fetch/api/resources/inspect-headers.py" #'inspect-headers)
         (cons "fetch/api/resources/method.py" #'fetch-method)
         (cons "fetch/api/resources/redirect-empty-location.py" #'redirect-empty-location)
+        (cons "navigation-api/navigation-history-entry/resources/redirect-on-second-visit.py"
+              #'redirect-on-second-visit)
         (cons "service-workers/service-worker/resources/fetch-access-control.py"
               #'fetch-access-control)
         (cons "service-workers/service-worker/resources/redirect.py" #'sw-redirect)

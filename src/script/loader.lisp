@@ -382,6 +382,8 @@ MIME type of the text when it is an XML document (the XML parser reads
 it; the report of its first error goes in the document)."
   (with-window (window)
     (let ((document (window-document window)))
+      ;; (the load event is to come: FINISH-SCRIPT-CREATED-PARSER)
+      (setf (wdata :load-pending) t)
       (setf (module-loader (window-realm window)) #'load-module)
       (when encoding (setf (document-encoding document) encoding))
       (when prefetch
@@ -427,9 +429,14 @@ it; the report of its first error goes in the document)."
               (plusp (or (wdata :frames-delaying-load) 0)))
       (setf (wdata :load-waiting) t)
       (return-from finish-document-load nil))
+    ;; (document.open() made a parser that is not closed yet: the load
+    ;; event waits for document.close, FINISH-SCRIPT-CREATED-PARSER)
+    (when (and (wdata :script-created) (window-parser window))
+      (return-from finish-document-load nil))
     (unless (string= (window-ready-state window) "complete")
       ;; (the frames inserted from now on load their src: FRAME-ENTRY-TO-RESTORE)
       (setf (wdata :history-restoring) nil)
+      (setf (wdata :load-pending) nil)
       (set-ready-state window "complete")
       (call-helper "setTiming" (js-string "domComplete"))
       (call-helper "setTiming" (js-string "loadEventStart"))
@@ -690,7 +697,11 @@ interactive, DOMContentLoaded, and complete."
   (let ((document (window-document window)))
     (set-ready-state window "interactive")
     (fire-event document "DOMContentLoaded" :bubbles t)
-    (set-ready-state window "complete")))
+    (if (wdata :load-pending window)
+        ;; (opened before the load event of the document that the parser
+        ;; loaded: that comes now, FINISH-DOCUMENT-LOAD)
+        (queue-task (lambda () (finish-document-load window)))
+        (set-ready-state window "complete"))))
 
 (defun document-fully-active-p (window document)
   "HTML: DOCUMENT is the document of WINDOW, and WINDOW and the windows of

@@ -508,9 +508,15 @@ an unload in progress)."
       ;; the popup blocker
       ((not (consume-user-activation window)) :null)
       (t
-       (let ((context (open-in-new-context window (or url "about:blank")
-                                           :name (if (string= lower "_blank") "" target)
-                                           :noopener noopener :noreferrer noreferrer)))
+       ;; (a javascript: URL runs in the initial about:blank document of
+       ;; the new context, which has the origin of the opener: HTML)
+       (let* ((javascript (and url (> (length url) 11)
+                               (string= (ascii-downcase (subseq url 0 11)) "javascript:")))
+              (context (open-in-new-context window (if (or (null url) javascript) "about:blank" url)
+                                            :name (if (string= lower "_blank") "" target)
+                                            :noopener noopener :noreferrer noreferrer)))
+         (when (and context javascript (context-window context))
+           (navigate-window (context-window context) url))
          (cond ((null context) :null)
                (noopener :null)
                (t (setf (context-by-script context) t)
