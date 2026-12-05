@@ -88,6 +88,22 @@ signal-to-noise ratio in dB."
 (define-opus-test opus-hybrid-swb-60ms "opus-hybrid-swb-60ms.bin" 2 90)
 (define-opus-test opus-hybrid-fb-40ms-stereo "opus-hybrid-fb-40ms-stereo.bin" 2 90)
 
+(deftest opus-pre-skip-spans-packets
+  ;; The packets of 2.5 ms are 120 samples, so a pre-skip of 312 (set in the
+  ;; OpusHead here) takes the first two and 72 samples of the third.
+  (let* ((o (read-file-octets "tests/data/media/opus-celt-2.5ms.bin"))
+         (head-length (u16 o 0))
+         (head (subseq o 2 (+ 2 head-length)))
+         (pos (+ 4 head-length)))
+    (setf (aref head 10) (logand 312 255) (aref head 11) (ash 312 -8))
+    (let ((decoder (make-opus-decoder head)))
+      (dolist (expected '(0 0 48 120))
+        (let ((len (u16 o pos)))
+          (multiple-value-bind (channels n) (opus-decode-packet decoder o (+ pos 2) (+ pos 2 len))
+            (is (= expected n))
+            (is (= expected (length (aref channels 0)))))
+          (incf pos (+ 2 len)))))))
+
 (deftest opus-packet-framing
   ;; Code 3 with padding and frames of different sizes; the samples come from
   ;; the TOC and the frame count alone.

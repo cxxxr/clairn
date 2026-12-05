@@ -1,7 +1,8 @@
 ;;;; The tables of the SILK decoder of Opus (RFC 6716, section 4.2), from
 ;;;; the silk/tables_*.c, pitch_est_tables.c, table_LSF_cos.c and
-;;;; resampler_rom.c of libopus 1.5.2, made by a script.  Multi-dimensional
-;;;; C arrays are flattened in row order.  Do not edit by hand.
+;;;; resampler_rom.c of libopus 1.5.2, made by scripts/gen-opus-silk-data.py.
+;;;; Multi-dimensional C arrays are flattened in row order.  Do not edit by
+;;;; hand.
 
 (defpackage :clairn/media/opus-silk-data
   (:use :cl)

@@ -1,6 +1,6 @@
 ;;;; The tables of the CELT layer of Opus, taken from the reference decoder
 ;;;; (libopus 1.5.2: modes.c, static_modes_float.h, quant_bands.c, cwrs.c) by
-;;;; a script.  Do not edit by hand.
+;;;; scripts/gen-opus-celt-data.py.  Do not edit by hand.
 
 (defpackage :clairn/media/opus-celt-data
   (:use :cl)

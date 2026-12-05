@@ -19,7 +19,7 @@
 
 (defstruct (range-decoder (:constructor %make-range-decoder) (:conc-name rd-))
   (octets #() :type (simple-array (unsigned-byte 8) (*)))
-  (start 0 :type fixnum)                ; the first byte of the frame
+  (start 0 :type (integer 0))          ; the first byte of the frame
   (storage 0 :type fixnum)              ; the number of bytes of the frame
   (offs 0 :type fixnum)                 ; bytes read from the front
   (end-offs 0 :type fixnum)             ; bytes read from the back
