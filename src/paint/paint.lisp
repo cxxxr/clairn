@@ -92,7 +92,8 @@
   (:export #:*canvas-image* #:*frame-items* #:*image-at-scale* #:*image-for-url*
            #:*painted-indeterminate-progress* #:*progress-phase* #:*reuse-paint* #:*svg-image*
            #:*svg-mask* #:*video-image* #:canvas-background #:display-list-extents #:extents-damage
-           #:paint-box-image #:paint-document #:render-display-list #:scroll-layer-box-p))
+           #:paint-box-image #:paint-document #:render-display-list #:resizer-corner
+           #:resizer-left-p #:resizer-p #:scroll-layer-box-p #:scrollbar-track))
 (in-package :clairn/paint/paint)
 
 (defvar *items* nil "The display list being made (an adjustable vector).")
@@ -754,6 +755,8 @@ content (CSS: outlines are drawn last)."
              (paint-native-text-field box style x y w h))
             ((natively-drawn-button-p box)
              (paint-native-button box style x y w h))
+            ((natively-drawn-select-p box)
+             (paint-native-select box style x y w h))
             ((not (root-or-body-background-propagated-p box))
              (paint-background style x y w h
                               (+ x (box-border-left box)) (+ y (box-border-top box))
@@ -764,6 +767,7 @@ content (CSS: outlines are drawn last)."
           (paint-listbox-option box x y)
           (cond ((natively-drawn-text-field-p box))
                 ((natively-drawn-button-p box))
+                ((natively-drawn-select-p box))
                 ((or (getf (box-plist box) :collapsed-border)
                      (and (member (box-kind box) '(:table :inline-table))
                           (eq (sref style +border-collapse+) :collapse))))
@@ -846,6 +850,31 @@ colors are those that Chrome's pixels show over black and over white)."
             (list 2d0 2d0 2d0 2d0)
             (list (+ x 1) (+ y 1) (- w 2) (- h 2) (list 1d0 1d0 1d0 1d0))))))
 
+(defun natively-drawn-select-p (box)
+  "True for a drop-down list that the browser draws (the page does not
+set its border or background): Chrome paints the field's background, not
+the buttonface of its style, in a rectangle with rounded corners."
+  (let ((element (control-element box)))
+    (and element (html-named element "select")
+         (not (listbox-rows element))
+         (native-appearance-p (box-style box))
+         (eql (sref (box-style box) +-clairn-author-decorated+) 0))))
+
+(defun paint-native-select (box style x y w h)
+  "The look of NativeThemeBase::PaintMenuList: white (#3b3b3b in the dark
+scheme; a faint gray when disabled) in a rounded rectangle inside the line
+of the border color."
+  (when (and (> w 2) (> h 2))
+    (let ((disabled (clairn/dom:has-attribute (control-element box) "disabled")))
+      (emit :rrect x y w h
+            (cond ((dark-controls-p style) (gray 59))
+                  (disabled (make-color 239 239 239 0.3d0))
+                  (t (gray 255)))
+            (list 2d0 2d0 2d0 2d0))
+      (emit :ring x y w h (used-color style +border-top-color+)
+            (list 2d0 2d0 2d0 2d0)
+            (list (+ x 1) (+ y 1) (- w 2) (- h 2) (list 1d0 1d0 1d0 1d0))))))
+
 (defun gray (level) (make-color level level level 1d0))
 
 (defun dark-controls-p (style)
@@ -880,14 +909,15 @@ dark scheme)."
                    (- (+ y0 (* (- y1 y0) (/ i steps))) (/ pen 2))
                    pen pen color))))
 
-(defun paint-select-arrow (x y w h color &optional (writing-mode :horizontal-tb))
+(defun paint-select-arrow (x y w h color &optional (writing-mode :horizontal-tb) rtl)
   "The arrow of a drop-down select whose border box is X, Y, W, H: as
-Chrome draws it, a chevron 9.5px from the end of its line (its right edge;
+Chrome draws it, a chevron 9.5px from the end of its line (its right edge,
+the left one when RTL;
 in a vertical WRITING-MODE its bottom edge, in sideways-lr its top edge)
 that points to where the lines go (down; left in vertical-rl and
 sideways-rl, right in vertical-lr and sideways-lr)."
   (if (eq writing-mode :horizontal-tb)
-      (let ((cx (+ x w -9.5d0)) (cy (+ y (/ h 2))))
+      (let ((cx (if rtl (+ x 9.5d0) (+ x w -9.5d0))) (cy (+ y (/ h 2))))
         (when (> w 12)
           (stroke-line (- cx 3.5d0) (- cy 2d0) cx (+ cy 1.5d0) 1.8d0 color)
           (stroke-line cx (+ cy 1.5d0) (+ cx 3.5d0) (- cy 2d0) 1.8d0 color)))
@@ -1120,7 +1150,8 @@ of a color input, the bars of progress and meter."
         ((html-named element "progress" "meter")
          (paint-bar element style x y w h))
         ((and (html-named element "select") (not (listbox-rows element)))
-         (paint-select-arrow x y w h (sref style +color+) (sref style +writing-mode+)))))))
+         (paint-select-arrow x y w h (sref style +color+) (sref style +writing-mode+)
+                             (eq (sref style +direction+) :rtl)))))))
 
 (defun paint-listbox-option (box x y)
   "A selected option of a list box is drawn on gray (Chrome's selection
@@ -2211,6 +2242,14 @@ the border box of its container.)"
     (when scaled (emit scaled))
     (when fixed (emit :unfixed))))
 
+(defun scrollbar-track (box view)
+  "The length of the track of the thumb of the scroll container BOX whose
+view is VIEW px tall: the view, without the corner of the resize handle
+under it (as Chrome's scroll bar ends at the scroll corner)."
+  (if (and (resizer-p box) (not (resizer-left-p box)))
+      (max 0d0 (- view 15))
+      view))
+
 (defun scrollbar-thumb (box x y scroll-y)
   "The rectangle x, y, width, height of the thumb at the right edge of the
 scroll container BOX (border box at X, Y) scrolled down by SCROLL-Y (from
@@ -2221,32 +2260,58 @@ content is not taller than it."
     (let ((view (- (box-height box) (box-border-top box) (box-border-bottom box))))
       (when (and (> content-height (+ view 1)) (> view 20)
                  (member (sref (box-style box) +overflow-y+) '(:auto :scroll)))
-        (let* ((thumb (max 16d0 (* view (/ view content-height))))
+        (let* ((track (scrollbar-track box view))
+               (thumb (max 16d0 (* track (/ view content-height))))
                (top (+ y (box-border-top box)
-                       (* (- view thumb) (/ (- scroll-y (box-min-scroll-y box))
-                                            (- content-height view))))))
+                       (* (max 0d0 (- track thumb)) (/ (- scroll-y (box-min-scroll-y box))
+                                                        (- content-height view))))))
           (values (- (+ x (box-width box)) (box-border-right box) 7) top 5d0 thumb))))))
 
 (defun resizer-p (box)
   "True when the user can resize BOX (its resize property, with an
 overflow that clips)."
   (let ((style (box-style box)))
-    (and (not (eq (sref style +resize+) :none))
+    (and style
+         (not (eq (sref style +resize+) :none))
          (not (eq (box-kind box) :viewport))
          (member (sref style +overflow-x+) '(:hidden :auto :scroll))
          (> (box-width box) 12) (> (box-height box) 12))))
 
+(defun resizer-left-p (box)
+  "True when the resize handle of BOX is in its bottom left corner (as
+Chrome: where the scroll bar of a right-to-left box is)."
+  (let ((style (box-style box)))
+    (and (eq (sref style +direction+) :rtl)
+         (eq (sref style +writing-mode+) :horizontal-tb))))
+
+(defun resizer-corner (box)
+  "The square in which the user grabs the resize handle of BOX (when
+RESIZER-P): its left and top relative to the border box, and its size.  As
+Chrome, 15 px in the bottom right corner of the padding box (bottom left
+when RESIZER-LEFT-P)."
+  (values (if (resizer-left-p box)
+              (box-border-left box)
+              (- (box-width box) (box-border-right box) 15))
+          (- (box-height box) (box-border-bottom box) 15)
+          15))
+
 (defun paint-resizer (box x y)
   "The handle in the bottom right corner of the padding box of BOX (border
 box at X, Y) with which the user resizes it: as Chrome draws it, two
-diagonal lines of gray pixels, 7 and 3 px long."
+diagonal lines of gray pixels, 7 and 3 px long (mirrored in the bottom
+left corner when RESIZER-LEFT-P)."
   (let ((right (- (+ x (box-width box)) (box-border-right box)))
+        (left (+ x (box-border-left box)))
         (bottom (- (+ y (box-height box)) (box-border-bottom box)))
+        (mirror (resizer-left-p box))
         (color (gray 102)))
-    (dotimes (k 7)
-      (emit :rect (- right 3 k) (+ (- bottom 9) k) 1d0 1d0 color))
-    (dotimes (k 3)
-      (emit :rect (- right 3 k) (+ (- bottom 5) k) 1d0 1d0 color))))
+    (flet ((dot (dx dy)
+             ;; (DX px left of the corner, or right of it when mirrored)
+             (emit :rect (if mirror (+ left dx -1) (- right dx)) dy 1d0 1d0 color)))
+      (dotimes (k 7)
+        (dot (+ 3 k) (+ (- bottom 9) k)))
+      (dotimes (k 3)
+        (dot (+ 3 k) (+ (- bottom 5) k))))))
 
 (defparameter *thumb-color* (make-color 120 120 120 0.5d0))
 (defparameter *thumb-radii* (list 2.5d0 2.5d0 2.5d0 2.5d0))

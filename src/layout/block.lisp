@@ -590,6 +590,13 @@ editing host, a line height, else CONTENT-HEIGHT."
         (return-from one-line-control-height (font-line-height style (style-font style)))))
     (when (control-natural-size box)
       (return-from one-line-control-height (nth-value 1 (control-natural-size box))))
+    (when (and (null (box-pseudo box)) (getf (box-plist box) :field-area))
+      ;; a textarea: ROWS lines, and the room of a scroll bar when the
+      ;; overflow in the inline direction is scroll (as Chrome)
+      (let ((style (box-style box)))
+        (return-from one-line-control-height
+          (+ (* (getf (box-plist box) :field-area) (font-line-height style (style-font style)))
+             (if (eq (sref style +overflow-x+) :scroll) 15d0 0d0)))))
     (when (and (null (box-pseudo box)) (date-input-type node))
       ;; (as Chrome's ::-webkit-datetime-edit-fields-wrapper: 1px of padding
       ;; above and below the fields)

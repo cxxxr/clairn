@@ -73,7 +73,8 @@
                 #:user-drag-over #:user-drag-start #:user-draggable-at #:user-drop
                 #:user-drop-files #:user-drop-text #:user-element-drag-start #:user-focus-window
                 #:user-key #:user-mouse-down #:user-mouse-up #:user-point-in-control-selection-p
-                #:user-point-in-selection-p #:user-type-text #:user-wheel #:window-frame-element)
+                #:user-point-in-selection-p #:user-resize-element #:user-type-text #:user-wheel
+                #:window-frame-element)
   (:import-from :clairn/script/navigation #:make-nav-history #:navigation-frame-pruned
                 #:navigation-prune-forward
                 #:navigation-restored #:navigation-scroll-restorer #:window-nav-history)
@@ -129,7 +130,7 @@
            #:user-drop #:user-drop-files #:user-drop-text #:user-element-drag-start
            #:user-finish-composition #:user-focus-window #:user-key #:user-mouse-down
            #:user-mouse-up #:user-point-in-control-selection-p #:user-point-in-selection-p
-           #:user-select-all #:user-select-at #:user-select-in-editing-host #:user-select-none
+           #:user-resize-element #:user-select-all #:user-select-at #:user-select-in-editing-host #:user-select-none
            #:user-select-to #:user-type-text #:user-wheel #:window #:window-console-hook
            #:window-data #:window-document #:window-errors #:window-eval #:window-eval-string
            #:window-frame-element #:window-host #:window-loop #:window-nav-entry

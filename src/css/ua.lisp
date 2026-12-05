@@ -6,7 +6,7 @@
   (:import-from :clairn/dom)
   (:import-from :clairn/css/syntax #:parse-css-float #:component-values-from-string #:split-on-ws)
   (:import-from :clairn/css/selector #:dir-attribute-state #:element-directionality)
-  (:import-from :clairn/css/values #:make-dim #:make-pct #:color #:make-color #:keyword-of
+  (:import-from :clairn/css/values #:make-pct #:color #:make-color #:keyword-of
                 #:*named-colors* #:parse-hex-color #:resolve-css-url)
   (:import-from :clairn/css/properties #:prop-name #:find-prop #:p-font-family #:parse-longhand
                 #:parse-property-value)
@@ -560,11 +560,8 @@ on the side of the element's writing mode."
                             (and (member k '(:disc :circle :square :none)) k))))))))
       (when (is "pre")
         (when (attr "wrap") (add "white-space" :pre-wrap) (add "text-wrap-mode" :wrap)))
-      (when (is "textarea")
-        ;; rows give the block size: lines (the inline size of cols
-        ;; characters is an intrinsic width, in the layout)
-        (let ((rows (or (and (attr "rows") (parse-integer (attr "rows") :junk-allowed t)) 2)))
-          (push (cons (list :logical (find-prop "height")) (make-dim (max 1 rows) :lh)) hints)))
+      ;; (a textarea is ROWS lines tall and COLS characters wide: its
+      ;; automatic size, in the layout)
       ;; (the width of a text input comes from its size attribute and its
       ;; font: an intrinsic width, in the layout)
       )

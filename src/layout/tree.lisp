@@ -991,11 +991,13 @@ to PARENT."
                  (when (logtest (clairn/dom:element-state element) clairn/css:+state-focus+)
                    (setf *focused-field* box))))
              (when (and (not plain) (html-element-named element "textarea"))
-               ;; as wide as COLS characters
+               ;; as wide as COLS characters, as tall as ROWS lines
                (let ((cols (let ((c (get-attribute element "cols")))
-                             (and c (parse-integer c :junk-allowed t)))))
+                             (and c (parse-integer c :junk-allowed t))))
+                     (rows (let ((r (get-attribute element "rows")))
+                             (and r (parse-integer r :junk-allowed t)))))
                  (setf (getf (box-plist box) :field-size) (if (and cols (plusp cols)) cols 20)
-                       (getf (box-plist box) :field-area) t))
+                       (getf (box-plist box) :field-area) (if (and rows (plusp rows)) rows 2)))
                (when (logtest (clairn/dom:element-state element) clairn/css:+state-focus+)
                  (setf *focused-field* box)))
              (cond

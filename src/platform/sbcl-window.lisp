@@ -14,8 +14,8 @@
                                         #:image-height #:image-width #:main-window #:make-canvas
                                         #:make-gpu #:open-window #:os-window #:os-window-p #:post
                                         #:post-window-event #:raise-window #:recording #:run-window
-                                        #:schedule-tick #:set-application-metadata
-                                        #:set-clipboard-text #:set-text-input-area
+                                        #:schedule-tick #:events-pending-p #:set-application-metadata
+                                        #:set-clipboard-text #:set-pointer-shape #:set-text-input-area
                                         #:set-window-class #:set-window-fullscreen #:set-window-icon
                                         #:set-window-minimum-size #:set-window-position
                                         #:set-window-size #:set-window-title #:show-file-dialog
@@ -95,6 +95,11 @@ when another program has it."
                (floor (* (max 0 delay-ms) internal-time-units-per-second) 1000))))
     (when (or (null *tick-at*) (< at *tick-at*))
       (setf *tick-at* at))))
+
+(defun events-pending-p ()
+  "True when the window has events waiting to be handled: a handler can
+leave the drawing to the last of them (see STELE/WINDOW:RUN-APPLICATION)."
+  (plusp (cffi:foreign-funcall "SDL_PollEvent" :pointer (cffi:null-pointer) :uint8)))
 
 (defun set-window-title (title &optional window)
   (let* ((window (or window (current-window)))
@@ -751,6 +756,31 @@ method: it forgets it too."
       (cffi:foreign-funcall "SDL_SetClipboardText" :pointer p :uint8)))
   text)
 
+(defparameter *pointer-shapes*
+  '((:default . 0) (:text . 1) (:wait . 2) (:crosshair . 3) (:progress . 4)
+    (:nwse-resize . 5) (:nesw-resize . 6) (:ew-resize . 7) (:ns-resize . 8) (:move . 9)
+    (:not-allowed . 10) (:pointer . 11) (:nw-resize . 12) (:n-resize . 13) (:ne-resize . 14)
+    (:e-resize . 15) (:se-resize . 16) (:s-resize . 17) (:sw-resize . 18) (:w-resize . 19))
+  "The SDL_SystemCursor of each shape of the pointer.")
+
+(defvar *pointer-cursors* nil "The SDL_Cursor made for each shape: an alist.")
+(defvar *pointer-shape* :default "The shape of the pointer now.")
+
+(defun set-pointer-shape (shape)
+  "Show the pointer with SHAPE (a keyword named as a value of the CSS
+cursor property; :default for another)."
+  (let ((id (cdr (assoc shape *pointer-shapes*))))
+    (unless id (setf shape :default id 0))
+    (when (and *window* (not (eq shape *pointer-shape*)))
+      (setf *pointer-shape* shape)
+      (let ((cursor (or (cdr (assoc shape *pointer-cursors*))
+                        (let ((new (cffi:foreign-funcall "SDL_CreateSystemCursor" :int id :pointer)))
+                          (push (cons shape new) *pointer-cursors*)
+                          new))))
+        (unless (cffi:null-pointer-p cursor)
+          (cffi:foreign-funcall "SDL_SetCursor" :pointer cursor :uint8))))
+    shape))
+
 (defun sdl-modifiers ()
   "The modifier keys held now: (ctrl shift alt meta)."
   (let ((mod (cffi:foreign-funcall "SDL_GetModState" :uint16)))
@@ -1281,8 +1311,8 @@ OPEN-WINDOW opens others, and (:tick) goes to each window."
          ;; another thread wakes the loop with a user event
          (*wake-window* (lambda ()
                           (push-sdl-event (lambda (e) (setf (cffi:mem-ref e :uint32 0) #x8000)))))
-         (hand (cffi:foreign-funcall "SDL_CreateSystemCursor" :int 11 :pointer))
-         (arrow (cffi:foreign-funcall "SDL_CreateSystemCursor" :int 0 :pointer))
+         (*pointer-cursors* nil)
+         (*pointer-shape* :default)
          (test-steps (let ((script (getenv "CLAIRN_WINDOW_TEST")))
                        (and script (append (split-string script #\;) (list "quit"))))))
     (unless main
@@ -1326,8 +1356,9 @@ OPEN-WINDOW opens others, and (:tick) goes to each window."
           (destroy-os-window window)))
       (gpu-release-window sdl)
       (cffi:foreign-funcall "SDL_StopTextInput" :pointer sdl :uint8)
-      (cffi:foreign-funcall "SDL_DestroyCursor" :pointer hand :void)
-      (cffi:foreign-funcall "SDL_DestroyCursor" :pointer arrow :void)
+      (dolist (c *pointer-cursors*)
+        (unless (cffi:null-pointer-p (cdr c))
+          (cffi:foreign-funcall "SDL_DestroyCursor" :pointer (cdr c) :void)))
       (cffi:foreign-funcall "SDL_DestroyWindow" :pointer sdl :void)
       (cffi:foreign-funcall "SDL_Quit" :void)
       (dolist (p *test-text-buffers*) (cffi:foreign-funcall "SDL_free" :pointer p :void)))))
