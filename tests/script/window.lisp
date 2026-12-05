@@ -301,7 +301,10 @@
     "got.join()" "https://example.com true"
     "var o = document.createElement('object'); o.setAttribute('referrerpolicy', 'no-referrer'); o.data = 'about:blank'; var loads = 0; o.onload = () => loads++; document.body.append(o); String(o.contentWindow)" "null"
     "loads + ' ' + Array.from(o.contentWindow.location.ancestorOrigins).join() + ' ' + (o.contentDocument.defaultView === o.contentWindow) + ' ' + (o.contentWindow.frameElement === o)" "1 https://example.com true true"
-    "var w = o.contentWindow; o.remove(); String(o.contentWindow) + ' ' + w.closed" "null true"))
+    "var w = o.contentWindow; o.remove(); String(o.contentWindow) + ' ' + w.closed" "null true"
+    ;; (an embed too, from its src; its window is among those of the page)
+    "var e = document.createElement('embed'); e.src = 'about:blank'; e.onload = () => loads++; document.body.append(e); frames.length" "1"
+    "loads + ' ' + frames.length + ' ' + (frames[1].frameElement === e) + ' ' + frames[1].origin" "2 2 true https://example.com"))
 
 (deftest removed-frames-are-let-go
   ;; the table of the WindowProxies of the frames (in the top-level window)

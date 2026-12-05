@@ -1569,6 +1569,20 @@ error, an install handler that throws)."
         (values 200 +no-cache-script-headers+ (read-test-file (sw-resource file)))
         (server-error))))
 
+(defun about-blank-replacement-frame (url headers &key &allow-other-keys)
+  "about-blank-replacement-{frame,ping-frame,popup-frame}.py: the page that
+the script has in its second b\"\"\"...\"\"\" (a page that tells the
+nested frame was not intercepted with ?nested)."
+  (declare (ignore headers))
+  (let* ((path (url-path-string url))
+         (text (read-test-file (subseq path 1)))
+         (start (search "b\"\"\"" text))
+         (end (and start (search "\"\"\"" text :start2 (+ start 4)))))
+    (values 200 '(("content-type" . "text/html"))
+            (if (or (search "nested" (or (url-query url) "")) (null end))
+                "failed: nested frame was not intercepted by the service worker"
+                (subseq text (+ start 4) end)))))
+
 (defun update-shell (url headers &key &allow-other-keys)
   "update_shell.py: a new script on each request, with the file ?filename=."
   (declare (ignore headers))
@@ -2127,6 +2141,9 @@ list of URLs of ?location= (a JSON array), the next ones kept in the stash
         (cons (sw-resource "update-worker.py") #'update-worker)
         (cons (sw-resource "update-worker-from-file.py") #'update-worker-from-file)
         (cons (sw-resource "update_shell.py") #'update-shell)
+        (cons (sw-resource "about-blank-replacement-frame.py") #'about-blank-replacement-frame)
+        (cons (sw-resource "about-blank-replacement-ping-frame.py") #'about-blank-replacement-frame)
+        (cons (sw-resource "about-blank-replacement-popup-frame.py") #'about-blank-replacement-frame)
         (cons (sw-resource "update-nocookie-worker.py") (fresh-script ""))
         (cons (sw-resource "update-during-installation-worker.py") (fresh-script ""))
         (cons (sw-resource "update-fetch-worker.py")

@@ -36,7 +36,8 @@
   (:import-from :clairn/script/context #:context-link-click-fn #:current-url-string
                 #:element-target #:follow-hyperlink #:link-open-flags #:navigate-target
                 #:*navigation-source* #:*user-activation* #:navigate-to #:note-user-activation #:sandboxed-p #:target-self-p #:top-context)
-  (:import-from :clairn/script/window #:focus-fragment-target #:form-encode #:notify-popstate
+  (:import-from :clairn/script/window #:focus-fragment-target #:focus-frame-from-script
+                #:form-encode #:notify-popstate
                 #:run-javascript-url #:set-current-url)
   (:import-from :clairn/script/range #:char-offset-units #:contained-p #:control-selected-text
                 #:dom-range-end-node #:dom-range-end-offset #:dom-range-start-node
@@ -1053,6 +1054,16 @@ the iframe that the window with the focus is in; or the body."
                  (return (wdata :frame-element w))))))
       (document-body (window-document window))))
 
+(defvar *focus-count* 0
+  "How many times a window got the focus: the last time a window and the
+windows it is in got it (their :focus-order) orders the clients of service
+workers (Service Workers: Clients.matchAll()).")
+
+(defun focus-frame-from-script (window)
+  "window.focus() of the frame WINDOW from the script of its page: as Chrome,
+the frame gets the focus."
+  (user-focus-window window))
+
 (defun user-focus-window (window)
   "The focus moves to WINDOW (the user pressed in it, or Tab went there):
 as Chrome, the element focused in the window that had it is blurred, that
@@ -1064,6 +1075,10 @@ window gets blur and WINDOW focus."
         (focus-element-1 nil)
         (fire-event old "blur" :iface "FocusEvent"))
       (setf (wdata :focused-window top) (if (eq window top) nil window))
+      (let ((count (incf *focus-count*)))
+        (do ((w window (wdata :parent-window w)))
+            ((null w))
+          (setf (wdata :focus-order w) count)))
       (with-window (window)
         (fire-event window "focus" :iface "FocusEvent")))))
 

@@ -50,7 +50,7 @@
   (:import-from :clairn/script/loader #:javascript-mime-type-p #:run-module-script #:service-worker-response-now
                 #:window-client-id #:worker-terminated)
   (:import-from :clairn/script/observers #:registration)
-  (:import-from :clairn/dom #:document #:document-url #:make-document #:text)
+  (:import-from :clairn/dom #:document #:document-url #:make-document #:node-plist #:text)
   (:import-from :clairn/js #:catching-js-exceptions #:delete-property #:evaluate #:evaluate-module #:js-array-to-list
                 #:js-array-to-vector #:js-number #:js-object-p #:js-string #:lisp-string
                 #:module-loader #:property #:realm-hook #:value-to-boolean)
@@ -1165,9 +1165,19 @@ a client of a service worker of its origin (clients.claim, matchAll)."
           (logior #x8000 (random #x4000)) (random #x1000000000000)))
 
 (defun window-client-id (&optional (window *window*))
-  "The id of WINDOW as a client of service workers."
+  "The id of WINDOW as a client of service workers: that of the document
+that its frame loads (FRAME-NAVIGATION-CLIENT-ID) when it is the initial
+about:blank of the frame and that document is of its origin."
   (or (wdata :client-id window)
-      (setf (wdata :client-id window) (make-client-id))))
+      (setf (wdata :client-id window)
+            (let* ((element (wdata :frame-element window))
+                   (reserved (and element
+                                  (getf (node-plist (window-document window)) :initial-about-blank)
+                                  (getf (node-plist element) :navigation-client-id))))
+              (if (and reserved (equal (car reserved) (window-origin window))
+                       (eq (getf (node-plist element) :content-window) window))
+                  (cdr reserved)
+                  (make-client-id))))))
 
 (defvar *fetch-event-count* 0)
 
@@ -1478,15 +1488,16 @@ had a registration)."
           unless (wdata :worker w) collect w)))
 
 (defun worker-clients-of (worker &optional all)
-  "The windows of the origin of the service WORKER, oldest first: those it
-controls, or ALL of them."
+  "The windows of the origin of the service WORKER, those that had the focus
+last first, then the oldest first: those it controls, or ALL of them."
   (let ((origin (registration-origin (worker-registration worker))))
     (remove-if-not (lambda (w)
                      (and (not (window-closed w))
                           (or all (eq (wdata :controller w) worker))
                           (equal (window-origin w) origin)))
-                   (sort (client-candidates) #'<
-                         :key (lambda (w) (or (wdata :client-order w) 0))))))
+                   (stable-sort (sort (client-candidates) #'<
+                                      :key (lambda (w) (or (wdata :client-order w) 0)))
+                                #'> :key (lambda (w) (or (wdata :focus-order w) 0))))))
 
 (defun find-client (worker id)
   (find id (worker-clients-of worker t) :key #'window-client-id :test #'string=))

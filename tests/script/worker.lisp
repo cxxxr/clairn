@@ -417,6 +417,34 @@ self.addEventListener('fetch', e => {
     (dolist (reg clairn/script/worker::*service-worker-registrations*)
       (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))))
 
+(defparameter *about-blank-service-worker-script*
+  "self.addEventListener('install', e => skipWaiting());
+self.addEventListener('fetch', e => {
+  if (new URL(e.request.url).pathname.endsWith('/blank-id'))
+    e.respondWith(clients.matchAll().then(l => {
+      const c = l.find(c => c.url === 'about:blank');
+      return new Response(c ? c.id : 'none', {headers: {'content-type': 'text/html'}});
+    }));
+});
+self.addEventListener('message', e => e.source.postMessage(e.source.id));")
+
+(deftest service-worker-client-of-the-initial-about-blank
+  ;; as Chrome: the initial about:blank of a frame is a client that the
+  ;; service worker sees while the frame's document loads, and the document
+  ;; (of its origin) is the same client (WPT about-blank-replacement)
+  (let ((clairn/script/worker::*service-worker-registrations* '())
+        (clairn/script/worker::*service-workers-loaded-from* nil)
+        (clairn/net:*profile-directory* nil)
+        (clairn/script:*console-to-stderr* nil)
+        (first (fetch-sw-window :script *about-blank-service-worker-script*)))
+    (is-equal "x" (js first "navigator.serviceWorker.register('sw.js'); 'x'"))
+    (let ((page (fetch-sw-window :controlled t :script *about-blank-service-worker-script*)))
+      (flet ((run (source) (js page source)))
+        (is-equal "x" (run "window.log = []; var f = document.createElement('iframe'); f.src = 'blank-id'; f.onload = () => { const s = f.contentWindow.navigator.serviceWorker; s.onmessage = e => log.push(e.data === f.contentDocument.body.textContent); s.controller.postMessage('id'); }; document.body.append(f); 'x'"))
+        (is-equal "true" (run "log.join()"))))
+    (dolist (reg clairn/script/worker::*service-worker-registrations*)
+      (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))))
+
 (deftest cache-storage-api
   ;; as Chrome: the caches of an origin (CacheStorage, Cache): put, match
   ;; (the fragment, ignoreSearch, Vary), keys, delete; a Cache object of a
@@ -502,6 +530,13 @@ self.addEventListener('fetch', e => {
         (fetch-sw-window :url "https://example.com/b.html")
         (is-equal "x" (run "log = []; reg.active.postMessage('list'); 'x'"))
         (is-equal "2 /a/page.html /a/other.html /b.html true true https://example.com"
+                  (run "log.join('|')"))
+        ;; (those that had the focus last come first; a window that a frame
+        ;; in it had the focus with comes before the frame: WPT
+        ;; clients-matchall-order)
+        (is-equal "x" (run "var f1 = document.createElement('iframe'), f2 = document.createElement('iframe'); f1.src = 'f1.html'; f2.src = 'f2.html'; document.body.append(f1, f2); 'x'"))
+        (is-equal "x" (run "log = []; f2.contentWindow.focus(); f1.contentWindow.focus(); reg.active.postMessage('list'); 'x'"))
+        (is-equal "4 /a/page.html /a/f1.html /a/f2.html /a/other.html /b.html true true https://example.com"
                   (run "log.join('|')"))))
     (dolist (reg clairn/script/worker::*service-worker-registrations*)
       (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))
