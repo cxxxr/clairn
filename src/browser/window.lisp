@@ -373,6 +373,10 @@ window shows the page) they are kept with the page (ADOPT-LOAD-HISTORY)."
         (lambda (&rest arguments)
           (when (eq page (browser-page browser))
             (apply #'frame-history-step browser page arguments)))
+        (getf (page-hooks page) :frame-removed)
+        (lambda (element)
+          (when (eq page (browser-page browser))
+            (forget-frame-steps browser page element)))
         (getf (page-hooks page) :frame-entry)
         (lambda (path)
           (let ((history (browser-history browser))
@@ -606,6 +610,17 @@ NAV-ENTRY (Navigation API)."
            (vector-push-extend entry history))
          (setf (browser-index browser) (1- (length history)))
          (trim-page-cache browser))))))
+
+(defun forget-frame-steps (browser page element)
+  "The iframe ELEMENT of PAGE was removed: its entries no longer take a
+frame anywhere (HTML: destroy a child navigable), and a frame put in its
+place starts again (where it is first is its own)."
+  (loop for entry across (browser-history browser)
+        for step = (seventh entry)
+        do (when (and step (eq (fourth entry) page) (eq (first step) element))
+             (setf (first step) nil (fifth step) nil)))
+  (setf (getf (page-data page) :frame-initial)
+        (remove element (getf (page-data page) :frame-initial) :key #'first)))
 
 (defun frame-entry-at (browser page element index
                        &optional (path (and element (clairn/script:frame-path element))))
