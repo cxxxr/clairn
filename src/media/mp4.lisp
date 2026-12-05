@@ -1,6 +1,8 @@
 ;;;; MP4 (ISO base media file format): the boxes of the movie (moov) and of
 ;;;; its fragments (moof).  The video frames are the samples of the first
-;;;; video track, from its sample tables or the runs of its fragments.
+;;;; video track, from its sample tables or the runs of its fragments; the
+;;;; audio packets those of the sound track (for AAC with the
+;;;; AudioSpecificConfig of its esds).
 
 (defpackage :clairn/media/mp4
   (:use :cl :clairn/util)
@@ -102,6 +104,34 @@ box data from START to STOP, or NIL."
       (when s (parse-stbl octets s e track)))
     track))
 
+(defun esds-decoder-config (octets start stop)
+  "The DecoderSpecificInfo (for AAC, the AudioSpecificConfig) in the
+ES_Descriptor from START to STOP, or NIL."
+  (labels ((descriptor (pos)
+             ;; the tag, the start and the end of the descriptor at POS
+             (when (< pos stop)
+               (let ((tag (aref octets pos)) (size 0) (p (1+ pos)))
+                 (loop repeat 4
+                       while (< p stop)
+                       do (let ((b (aref octets p)))
+                            (incf p)
+                            (setf size (logior (ash size 7) (logand b 127)))
+                            (when (< b 128) (loop-finish))))
+                 (values tag p (min stop (+ p size)))))))
+    (multiple-value-bind (tag s e) (descriptor start)
+      (when (eql tag 3)
+        (let ((flags (aref octets (+ s 2)))
+              (p (+ s 3)))
+          (when (logbitp 7 flags) (incf p 2))
+          (when (logbitp 6 flags) (incf p (1+ (aref octets p))))
+          (when (logbitp 5 flags) (incf p 2))
+          (multiple-value-bind (tag s e2) (descriptor p)
+            (declare (ignore e2))
+            (when (eql tag 4)
+              (multiple-value-bind (tag s e3) (descriptor (+ s 13))
+                (when (and (eql tag 5) (<= e3 e))
+                  (subseq octets s e3))))))))))
+
 (defun parse-stbl (octets start stop track)
   (let ((stts '()) (ctts '()) (stss nil) (stsc '()) (sizes nil) (chunks nil))
     (do-boxes (type s e) (octets start stop)
@@ -118,7 +148,14 @@ box data from START to STOP, or NIL."
                ;; its boxes (avcC...) after the 78 octets of the entry
                (do-boxes (cty cs ce) (octets (+ es 78) ee)
                  (when (member cty '("avcC" "vpcC" "av1C") :test #'string=)
-                   (setf (track-private track) (subseq octets cs ce))))))))
+                   (setf (track-private track) (subseq octets cs ce)))))
+             (when (and (string= (track-handler track) "soun") (string= ty "mp4a"))
+               ;; AudioSampleEntry: its boxes after 28 octets (more in the
+               ;; QuickTime versions 1 and 2)
+               (let ((version (read-be octets (+ es 8) 2)))
+                 (do-boxes (cty cs ce) (octets (+ es (case version (1 44) (2 64) (t 28))) ee)
+                   (when (string= cty "esds")
+                     (setf (track-private track) (esds-decoder-config octets (+ cs 4) ce)))))))))
         ((string= type "stts")
          (dotimes (i (read-be octets (+ s 4) 4))
            (push (cons (read-be octets (+ s 8 (* i 8)) 4) (read-be octets (+ s 12 (* i 8)) 4)) stts))
@@ -238,8 +275,9 @@ box data from START to STOP, or NIL."
                    (incf time d)))
                (setf (track-next-time track) time)))))))))
 
-(defun parse-mp4 (octets)
-  "The MEDIA of the MP4 file OCTETS; signals MEDIA-ERROR when they are not valid."
+(defun parse-tracks (octets)
+  "The tracks of the MP4 file OCTETS, and the durations of its movie header:
+the movie's, its timescale and the fragments'."
   (let ((end (length octets)) (tracks '()) (movie-duration nil) (movie-scale nil)
         (fragment-duration nil))
     (handler-case
@@ -267,7 +305,31 @@ box data from START to STOP, or NIL."
             ((string= type "moof") (parse-moof octets s e (- s 8) tracks))))
       ;; a file cut short: what was read before
       (media-error () (unless tracks (error 'media-error))))
-    (let ((video (find "vide" tracks :key #'track-handler :test #'equal :from-end t))
+    (values tracks movie-duration movie-scale fragment-duration)))
+
+(defun track-all-samples (track end)
+  "The samples of TRACK, from its tables and fragments, that start before END."
+  (remove-if (lambda (sample) (> (third sample) end))
+             (append (track-samples track) (reverse (track-fragment-samples track)))))
+
+(defun audio-frames (track end)
+  "The packets of the sound TRACK, as FRAMEs at the times the edit list
+gives them (those of the samples an encoder primes with are before 0)."
+  (let ((scale (coerce (max 1 (or (track-timescale track) 1)) 'double-float)))
+    (map 'simple-vector
+         (lambda (sample)
+           (destructuring-bind (dts cto offset size key) sample
+             (declare (ignore key))
+             (make-frame :time (/ (- (+ dts cto) (track-shift track)) scale)
+                         :offset offset :size (max 0 (min size (- end offset))) :key t)))
+         (track-all-samples track end))))
+
+(defun parse-mp4 (octets)
+  "The MEDIA of the MP4 file OCTETS; signals MEDIA-ERROR when they are not valid."
+  (multiple-value-bind (tracks movie-duration movie-scale fragment-duration)
+      (parse-tracks octets)
+    (let ((end (length octets))
+          (video (find "vide" tracks :key #'track-handler :test #'equal :from-end t))
           (audio (find "soun" tracks :key #'track-handler :test #'equal :from-end t)))
       (unless (or video audio) (error 'media-error))
       (let* ((scale (or (and video (track-timescale video)) 1))
@@ -281,9 +343,7 @@ box data from START to STOP, or NIL."
                                         :offset offset
                                         :size (max 0 (min size (- end offset)))
                                         :key key)))
-                        (remove-if (lambda (sample) (> (third sample) end))
-                                   (append (track-samples video)
-                                           (reverse (track-fragment-samples video)))))
+                        (track-all-samples video end))
                    #()))
              (edits (remove nil (mapcar #'track-edit-duration tracks)))
              (duration
@@ -303,4 +363,6 @@ box data from START to STOP, or NIL."
                     :audio-codec (and audio (track-codec audio))
                     :codec-private (and video (track-private video))
                     :frames frames
+                    :audio-private (and audio (track-private audio))
+                    :audio-frames (if audio (audio-frames audio end) #())
                     :data octets)))))
