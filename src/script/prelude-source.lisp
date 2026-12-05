@@ -3160,6 +3160,7 @@ $host.workerPostMessage(data, ports);
 },
 close() { $host.workerClose(); },
 importScripts(...urls) {
+const jsMimeType = /^(?:text\\/(?:javascript(?:1\\.[0-5])?|ecmascript|jscript|livescript|x-javascript|x-ecmascript)|application\\/(?:x-)?(?:javascript|ecmascript))$/i;
 const resolved = urls.map((u) => {
 const r = $host.resolveURL(String(u));
 if (r === null) throw new DOMException(\"Failed to execute 'importScripts': The URL '\" + String(u) + \"' is invalid.\", \"SyntaxError\");
@@ -3169,7 +3170,7 @@ for (const url of resolved) {
 const xhr = new XMLHttpRequest();
 xhr.open(\"GET\", url, false);
 try { xhr.send(); } catch (e) { xhr._failed = true; }
-if (xhr._failed || xhr.status === 0 || xhr.status >= 400)
+if (xhr._failed || xhr.status === 0 || xhr.status >= 400 || (/^https?:/.test(url) && !jsMimeType.test(String(xhr.getResponseHeader(\"content-type\")).split(\";\")[0].trim())))
 throw new DOMException(\"Failed to execute 'importScripts': The script at '\" + url + \"' failed to load.\", \"NetworkError\");
 (0, eval)(xhr.responseText);
 }
@@ -3229,8 +3230,9 @@ const newest = this.installing || this.waiting || this.active;
 $host.serviceWorkerUpdate(this._scope, (kind, status) => {
 if (kind === null) return resolve(this);
 const what = \"Failed to update a ServiceWorker for scope ('\" + this._scope + \"') with script ('\" + (newest ? newest._url : \"Unknown\") + \"'): \";
-if (kind === \"gone\") reject(new DOMException(what + \"The registration does not exist.\", \"InvalidStateError\"));
-else reject(new TypeError(what + swFailure(kind, status)));
+if (kind === \"gone\" && !newest) reject(new DOMException(what + \"The registration does not exist.\", \"InvalidStateError\"));
+else if (kind === \"gone\") reject(new TypeError(what + \"The registration is uninstalling.\"));
+else reject(swError(what, kind, status));
 });
 });
 }
@@ -3247,8 +3249,12 @@ return r;
 };
 const swFailure = (kind, status) =>
 kind === \"evalerror\" ? \"ServiceWorker script evaluation failed\"
+: kind === \"mimeerror\" ? \"The script has an unsupported MIME type.\"
+: kind === \"redirect\" ? \"The script resource is behind a redirect, which is disallowed.\"
 : status !== null && status !== undefined ? \"A bad HTTP response code (\" + status + \") was received when fetching the script.\"
 : \"An unknown error occurred when fetching the script.\";
+const swError = (what, kind, status) =>
+kind === \"mimeerror\" ? new DOMException(what + swFailure(kind, status), \"SecurityError\") : new TypeError(what + swFailure(kind, status));
 const swObjects = new Map();
 const swObject = (info) => {
 if (!info) return null;
@@ -3264,7 +3270,7 @@ const swStateChanged = (reg, kind, a, b, c) => {
 if (kind !== \"update\") {
 const pending = reg._pending; reg._pending = [];
 const what = \"Failed to register a ServiceWorker for scope ('\" + reg._scope + \"') with script ('\";
-for (const p of pending) p.reject(new TypeError(what + p.url + \"'): \" + swFailure(kind, b)));
+for (const p of pending) p.reject(swError(what + p.url + \"'): \", kind, b));
 if (!(reg.installing || reg.waiting || reg.active)) swRegistrations.delete(reg._scope);
 return;
 }

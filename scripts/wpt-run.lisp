@@ -132,6 +132,11 @@ WINDOW, the top window of BROWSER."
 (defun read-text (file)
   (clairn/encoding:decode (clairn/platform:read-file-octets file) "UTF-8"))
 
+(setf clairn/wpt::*read-file*
+      (lambda (path)
+        (let ((file (concat *root* path)))
+          (and (probe-file file) (read-text file)))))
+
 (defun headers-file (file url request-headers)
   "The headers of FILE from its .headers (or .sub.headers) file and those of
 __dir__ beside it, as wptserve reads them."

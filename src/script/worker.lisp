@@ -47,7 +47,7 @@
                 #:service-worker-client-gone #:service-workers-registered-p
                 #:service-worker-for-navigation #:set-initial-controller #:terminate-worker)
   (:import-from :clairn/script/net #:octets-object)
-  (:import-from :clairn/script/loader #:run-module-script #:service-worker-response-now
+  (:import-from :clairn/script/loader #:javascript-mime-type-p #:run-module-script #:service-worker-response-now
                 #:window-client-id #:worker-terminated)
   (:import-from :clairn/script/observers #:registration)
   (:import-from :clairn/dom #:document #:document-url #:make-document #:text)
@@ -549,21 +549,29 @@ called with NIL, or with the kind and the status of the failure."
      loop
      (lambda () (funcall fetch url :destination :script))
      (lambda (&optional status reason headers body final &rest more)
-       (declare (ignore reason final more))
-       (cond
-         ((registration-removed reg))
-         ((not (and status (< status 400) body))
-          (call-watchers reg "loaderror" url (or status :null))
-          (forget-empty-registration reg)
-          (when done (funcall done "loaderror" status)))
-         (t
-          (let ((source (decode-script body headers nil))
-                (newest (newest-version reg)))
-            (cond ((and newest (string= (worker-url newest) url)
-                        (equal (worker-source newest) source))
-                   (notify-registration reg)
-                   (when done (funcall done nil nil)))
-                  (t (install-service-worker reg url source host done))))))))))
+       (declare (ignore reason more))
+       (flet ((fail (kind status)
+                (call-watchers reg kind url (or status :null))
+                (forget-empty-registration reg)
+                (when done (funcall done kind status))))
+         (cond
+           ((registration-removed reg))
+           ((not (and status (< status 400) body))
+            (fail "loaderror" status))
+           ;; (the script's request has redirect mode "error")
+           ((and final (string/= final url))
+            (fail "redirect" nil))
+           ((not (javascript-mime-type-p
+                  (cdr (assoc "content-type" headers :test #'string-equal))))
+            (fail "mimeerror" nil))
+           (t
+            (let ((source (decode-script body headers nil))
+                  (newest (newest-version reg)))
+              (cond ((and newest (string= (worker-url newest) url)
+                          (equal (worker-source newest) source))
+                     (notify-registration reg)
+                     (when done (funcall done nil nil)))
+                    (t (install-service-worker reg url source host done)))))))))))
 
 (defun install-service-worker (reg url source host &optional done)
   "A new version of REG with the script SOURCE: it runs, then its install
