@@ -2025,6 +2025,9 @@ document, with its state.  Nothing when the frame is gone."
              ;; (LOAD-FRAME-URL counts the generation up by one)
              (setf (getf (node-plist element) :frame-traversal)
                    (list key state (1+ (getf (node-plist element) :frame-generation 0)) nav))
+             ;; (HTML apply the history step: beforeunload is checked
+             ;; before the navigate event of the traversal)
+             (fire-beforeunload window)
              (navigation-traverse-away window nav)
              (with-window (parent) (load-frame-url element url nil nil '(:traverse t))))))))
 
