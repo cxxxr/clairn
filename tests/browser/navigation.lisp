@@ -108,6 +108,16 @@ addEventListener('popstate', () => log.push('popstate'));
               (navigation-log browser))))
 
 #-(and clysm (not clysm-native))
+(deftest navigation-api-a-web-document-does-not-load-a-file
+  ;; as Chrome (WPT navigate-file-url): a document of the web does not go
+  ;; to a file: URL; the promises of navigate() reject with AbortError
+  (with-navigation-browser (browser `(("https://a.test/p.html" "text/html" "<p>p</p>")))
+    (browser-js browser "window.log = []; const r = navigation.navigate('file:///etc/hosts'); r.committed.catch(e => log.push('c ' + e.name)); r.finished.catch(e => log.push('f ' + e.name)); 1")
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "c AbortError,f AbortError" (browser-js browser "log.join()"))
+    (is-equal "https://a.test/p.html" (clairn/browser:browser-url browser))))
+
+#-(and clysm (not clysm-native))
 (deftest navigation-api-entries-of-other-documents
   ;; a new document of the same origin keeps the entries before it; its
   ;; activation tells how it came; one of another origin starts again
