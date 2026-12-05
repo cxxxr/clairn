@@ -1597,14 +1597,17 @@ as getBoundingClientRect."
 (defun script-fetch (url &key (method "GET") headers body cache site-for-cookies referrer
                           (destination :empty) mode (credentials :same-origin)
                           (redirect :follow) origin force-preflight referrer-policy
-                          (referer-from :client))
+                          (referer-from :client) receive)
   "The fetch of the host interface: status, reason, headers, body, final URL
 and the type of the response (\"basic\", \"cors\", \"opaque\",
 \"opaqueredirect\"; NIL without a MODE).  SITE-FOR-COOKIES is that of the
 document (DOCUMENT-SITE-FOR-COOKIES); REFERRER (the document that makes the
 request), DESTINATION, MODE, CREDENTIALS, REDIRECT, ORIGIN,
-FORCE-PREFLIGHT, REFERRER-POLICY and REFERER-FROM are as for clairn/net:fetch.  NIL for a network error."
-  (let ((response (if (and cache (string= method "GET") (null body) (null mode)
+FORCE-PREFLIGHT, REFERRER-POLICY and REFERER-FROM are as for clairn/net:fetch.  RECEIVE: a
+function that gets the status, reason, headers, final URL and type of the
+response before its body, and returns NIL or a function that gets the body
+a part at a time (as clairn/net:*BODY-RECEIVER*).  NIL for a network error."
+  (let ((response (if (and cache (null receive) (string= method "GET") (null body) (null mode)
                            ;; (the cache keeps what the default policy sent)
                            (member referrer-policy '(nil "" "strict-origin-when-cross-origin")
                                    :test #'equal)
@@ -1615,25 +1618,37 @@ FORCE-PREFLIGHT, REFERRER-POLICY and REFERER-FROM are as for clairn/net:fetch.  
                           (progn
                             (when *log-fetches*
                               (format *error-output* "~&; fetch ~A ~A~%" method url))
-                            (clairn/net:fetch url :method method :headers headers :body body
-                                                  :site-for-cookies site-for-cookies
-                                                  :referrer referrer :destination destination
-                                                  :mode mode :credentials credentials
-                                                  :redirect redirect :origin origin
-                                                  :force-preflight force-preflight
-                                                  :referrer-policy referrer-policy
-                                                  :referer-from referer-from))
+                            (let ((clairn/net:*body-receiver*
+                                    (and receive
+                                         (lambda (head)
+                                           (funcall receive (clairn/net:response-status head)
+                                                    (clairn/net:response-reason head)
+                                                    (clairn/net:response-headers head)
+                                                    (response-final-url head url)
+                                                    (clairn/net:response-type head))))))
+                              (clairn/net:fetch url :method method :headers headers :body body
+                                                    :site-for-cookies site-for-cookies
+                                                    :referrer referrer :destination destination
+                                                    :mode mode :credentials credentials
+                                                    :redirect redirect :origin origin
+                                                    :force-preflight force-preflight
+                                                    :referrer-policy referrer-policy
+                                                    :referer-from referer-from)))
                         (error () nil)))))
     (and response
          (values (clairn/net:response-status response)
                  (clairn/net:response-reason response)
                  (clairn/net:response-headers response)
                  (clairn/net:response-body response)
-                 (let ((final (clairn/net:response-url response)))
-                   (cond ((null final) url)
-                         ((stringp final) final)
-                         (t (clairn/url:url-string final))))
+                 (response-final-url response url)
                  (clairn/net:response-type response)))))
+
+(defun response-final-url (response url)
+  "The URL string of RESPONSE (that of the request for URL)."
+  (let ((final (clairn/net:response-url response)))
+    (cond ((null final) url)
+          ((stringp final) final)
+          (t (clairn/url:url-string final)))))
 
 (defun load-element-image (page element callback)
   "The load-image of the host: the image of the img ELEMENT is fetched away
