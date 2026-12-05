@@ -386,7 +386,8 @@ self.addEventListener('fetch', e => {
   for (const bad of [{source: 'network'}, {condition: {}, source: 'network'},
                      {condition: {urlPattern: '/:x(\\\\d+)'}, source: 'network'},
                      {condition: {requestMethod: 'CONNECT'}, source: 'network'},
-                     {condition: {or: [], requestMode: 'cors'}, source: 'network'}])
+                     {condition: {or: [], requestMode: 'cors'}, source: 'network'},
+                     {condition: Array.from({length: 100000}).reduce(c => ({not: c}), {requestMode: 'cors'}), source: 'network'}])
     e.addRoutes(bad).catch(x => errors.push(x.name));
   e.waitUntil(caches.open('c').then(c => c.put('cached', new Response('from the cache'))));
   e.addRoutes([{condition: {urlPattern: '/**/net.txt'}, source: 'network'},
@@ -414,7 +415,7 @@ self.addEventListener('fetch', e => {
     (let ((page (fetch-sw-window :controlled t :script *router-service-worker-script*)))
       (flet ((run (source) (js page source)))
         (is-equal "x" (run "window.log = []; for (const p of ['net.txt', 'cached', 'gone', 'other', 'errors']) fetch(p).then(r => r.text()).then(t => log.push(p + ':' + t)); fetch('other', {method: 'POST', body: 'b'}).then(r => log.push('post:' + r.status)); 'x'"))
-        (is-equal "cached:from the cache|errors:TypeError,TypeError,TypeError,TypeError,TypeError|gone:none|net.txt:net|other:from the handler|post:404"
+        (is-equal "cached:from the cache|errors:TypeError,TypeError,TypeError,TypeError,TypeError,TypeError|gone:none|net.txt:net|other:from the handler|post:404"
                   (run "log.sort().join('|')"))))
     (setf clairn/script/cache::*caches* '())
     (dolist (reg clairn/script/worker::*service-worker-registrations*)

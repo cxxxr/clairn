@@ -3324,7 +3324,10 @@
                             "paintworklet", "report", "script", "sharedworker", "style", "track", "video", "worker", "xslt"];
       const isObj = (x) => x !== null && (typeof x === "object" || typeof x === "function");
       // (the condition as the router keeps it; a TypeError when it is not valid)
-      const routerCondition = (c) => {
+      // (the depth is checked as it goes: the nesting of a condition that
+      // is too deep may not exhaust the stack)
+      const routerCondition = (c, depth = 1) => {
+        if (depth > 10) throw routeError("The router rules exceed the limit.");
         if (c === undefined || c === null) c = {};
         if (!isObj(c)) throw routeError("The condition is not an object.");
         const out = {};
@@ -3359,12 +3362,12 @@
         if (c.runningStatus !== undefined) { out.runningStatus = enumMember(c.runningStatus, ["running", "not-running"], "RunningStatus"); has = true; }
         if (c.or !== undefined) {
           if (has || !isObj(c.or) || typeof c.or[Symbol.iterator] !== "function") throw routeError("The or condition is not valid.");
-          out.or = Array.from(c.or, routerCondition);
+          out.or = Array.from(c.or, (x) => routerCondition(x, depth + 1));
           return out;
         }
         if (c.not !== undefined) {
           if (has) throw routeError("The not condition is not valid.");
-          out.not = routerCondition(c.not);
+          out.not = routerCondition(c.not, depth + 1);
           return out;
         }
         if (!has) throw routeError("The condition is empty.");
