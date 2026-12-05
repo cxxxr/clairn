@@ -2460,8 +2460,8 @@ if (settled) return;
 settled = true;
 if (!r) { reject(new TypeError(\"Failed to fetch\")); return; }
 const location = r[5] !== undefined && [301, 302, 303, 307, 308].includes(r[0])
-? (Array.from(r[2]).find((h) => String(h[0]).toLowerCase() === \"location\") || [])[1] : undefined;
-if (location !== undefined) {
+? new Headers(r[2]).get(\"location\") : null;
+if (location !== null) {
 if (request.redirect === \"error\") { reject(new TypeError(\"Failed to fetch\")); return; }
 if (request.redirect === \"manual\") {
 const o = new Response(null, { status: 200 });
