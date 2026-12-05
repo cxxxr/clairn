@@ -14,7 +14,7 @@
                 #:processing-instruction #:text)
   (:import-from :clairn/js #:call-function #:callable-p #:catching-js-exceptions #:construct
                 #:define-accessor #:define-host-class #:define-method #:define-property
-                #:host-class-constructor #:host-class-prototype #:host-instance-p #:host-object-data
+                #:delete-property #:host-class-constructor #:host-class-prototype #:host-instance-p #:host-object-data
                 #:host-object-p
                 #:interrupt-hook #:invoke-method #:js-array-to-vector #:js-condition
                 #:js-condition-message #:js-condition-stack #:js-condition-value #:js-number
@@ -43,7 +43,8 @@
            #:wrap #:wrap-target)
   ;; Forward declarations: this file uses these first; their definitions are in
   ;; events.lisp, node.lisp, collections.lisp, context.lisp, worker.lisp (which import them from here).
-  (:export #:attr-ref #:document-realm-window #:exception-position #:exception-text
+  (:export #:attr-ref #:define-document-location #:document-realm-window #:exception-position
+           #:exception-text
            #:fire-error-event #:frame-tree-windows #:node-window #:proxy-window #:watch-document
            #:worker-error-to-parent))
 (in-package :clairn/script/binding)
@@ -461,8 +462,26 @@ NEW-TARGET (a subclass gets its own prototype)."
          (o (if custom
                 (make-host-object class node custom)
                 (make-host-object class node))))
-    (when (document-p node) (watch-document window node))
+    (when (document-p node)
+      (watch-document window node)
+      (define-document-location o window))
     (setf (node-js node) o)))
+
+(defun define-document-location (o window)
+  "Give the document object O its location: [LegacyUnforgeable], an own
+accessor of every document that cannot be configured, with the getter and
+setter of all the documents of WINDOW's realm (moved off Document.prototype
+the first time)."
+  (let ((object (property (window-js window) "Object")))
+    (invoke-method object "defineProperty" o "location"
+                   (or (wdata :document-location window)
+                       (setf (wdata :document-location window)
+                             (let* ((prototype (host-class-prototype (wclass "Document" window)))
+                                    (descriptor (invoke-method object "getOwnPropertyDescriptor"
+                                                               prototype "location")))
+                               (delete-property prototype "location")
+                               (setf (property descriptor "configurable") nil)
+                               descriptor))))))
 
 (declaim (inline wrap))
 (defun wrap (node)

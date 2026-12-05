@@ -1,4 +1,5 @@
-;;;; Decoders of the WHATWG Encoding Standard.
+;;;; Decoders of the WHATWG Encoding Standard, and the encoders of UTF-8
+;;;; and the single-byte encodings.
 ;;;;
 ;;;; (decode octets "Shift_JIS") => string.  Malformed input becomes U+FFFD,
 ;;;; as the standard's "replacement" error mode says.
@@ -10,7 +11,7 @@
                 #:*index-euc-kr-source* #:*index-big5-source* #:*index-gb18030-source*
                 #:*gb18030-ranges*)
   (:import-from :clairn/encoding/labels #:*encoding-labels*)
-  (:export #:get-encoding #:decode #:sniff-bom #:decode-utf8 #:encode-utf8
+  (:export #:get-encoding #:decode #:encode #:sniff-bom #:decode-utf8 #:encode-utf8
            #:utf8-decode-without-bom #:decode-utf8-strict #:invalid-utf8
            #:make-stream-decoder #:stream-decode #:stream-decoder-reset))
 (in-package :clairn/encoding/decode)
@@ -61,6 +62,41 @@
       (let ((source (cdr (assoc name *single-byte-indexes* :test #'string=))))
         (and source
              (setf (gethash name *single-byte-cache*) (parse-hex-table 4 source))))))
+
+(defvar *single-byte-encoder-cache* (make-hash-table :test 'equal))
+
+(defun single-byte-encoder (name)
+  "A table from the code points of the encoding NAME (above U+007F) to its
+bytes, or NIL when NAME is not a single-byte encoding."
+  (or (gethash name *single-byte-encoder-cache*)
+      (let ((index (single-byte-index name)))
+        (and index
+             (let ((table (make-hash-table)))
+               (dotimes (pointer (length index))
+                 (let ((code (aref index pointer)))
+                   (when (and (/= code 0) (not (gethash code table)))
+                     (setf (gethash code table) (+ pointer #x80)))))
+               (setf (gethash name *single-byte-encoder-cache*) table))))))
+
+(defun encode (string encoding)
+  "STRING in ENCODING (a name as GET-ENCODING returns) as an octet vector;
+a character the encoding does not have becomes &#N; (the standard's html
+error mode).  NIL for an encoding of more than one byte a character other
+than UTF-8: there is no encoder of those."
+  (if (member encoding '("UTF-8" "UTF-16LE" "UTF-16BE" "replacement") :test #'string=)
+      (string-to-utf8 string)          ; (the standard encodes those in UTF-8)
+      (let ((table (single-byte-encoder encoding)))
+        (and table
+             (let ((out (make-array (length string) :element-type '(unsigned-byte 8)
+                                                    :fill-pointer 0 :adjustable t)))
+               (loop for ch across string
+                     do (let* ((code (char-code ch))
+                               (byte (if (< code #x80) code (gethash code table))))
+                          (if byte
+                              (vector-push-extend byte out)
+                              (loop for c across (format nil "&#~D;" code)
+                                    do (vector-push-extend (char-code c) out)))))
+               (coerce out '(simple-array (unsigned-byte 8) (*))))))))
 
 (declaim (inline index-ref))
 (defun index-ref (table pointer)

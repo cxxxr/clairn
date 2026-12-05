@@ -9,7 +9,7 @@
            #:url-origin #:url-request-target #:url-without-fragment
            #:percent-decode #:percent-encode #:percent-decode-to-string
            #:default-port #:url-equal #:url-filename
-           #:form-urlencode))
+           #:form-urlencode #:*query-encoder*))
 
 (in-package :clairn/url)
 
@@ -130,6 +130,20 @@
                             do (buffer-push #\% out)
                                (buffer-push (char "0123456789ABCDEF" (ash b -4)) out)
                                (buffer-push (char "0123456789ABCDEF" (logand b 15)) out))))))))
+
+(defvar *query-encoder* nil
+  "NIL (UTF-8), or a function (string) -> octets: the encoding of the
+document a URL is parsed for, which the query of a special URL (but ws: and
+wss:) is in (HTML's encoding-parse a URL).")
+
+(defun percent-encode-octets-into (out octets set)
+  (loop for b across octets
+        do (cond ((and (< 31 b 127) (not (funcall set b)))
+                  (buffer-push (code-char b) out))
+                 (t
+                  (buffer-push #\% out)
+                  (buffer-push (char "0123456789ABCDEF" (ash b -4)) out)
+                  (buffer-push (char "0123456789ABCDEF" (logand b 15)) out)))))
 
 (defun percent-encode (string &optional (set :component))
   (let ((out (make-buffer (length string))))
@@ -663,6 +677,10 @@
              (cond ((or (null c) (eql c #\#))
                     (setf (url-query url) (take-buffer))
                     (when c (setf (url-fragment url) "" state :fragment)))
+                   ((and *query-encoder* (>= (char-code c) 128) (special)
+                         (not (member (url-scheme url) '("ws" "wss") :test #'string=)))
+                    (percent-encode-octets-into buffer (funcall *query-encoder* (string c))
+                                                #'in-special-query-set-p))
                    (t (encode-char c (if (special)
                                          #'in-special-query-set-p
                                          #'in-query-set-p)))))

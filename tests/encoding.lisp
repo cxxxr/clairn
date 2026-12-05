@@ -1,6 +1,6 @@
 (defpackage :clairn-tests/encoding
   (:use :cl :clairn/util :clairn/test)
-  (:import-from :clairn/encoding #:decode #:decode-utf8-strict #:get-encoding #:invalid-utf8
+  (:import-from :clairn/encoding #:decode #:decode-utf8-strict #:encode #:get-encoding #:invalid-utf8
                                 #:make-stream-decoder #:sniff-bom #:stream-decode))
 
 (in-package :clairn-tests/encoding)
@@ -17,6 +17,14 @@
   (is-equal "windows-1252" (get-encoding "ISO-8859-1"))
   (is-equal "EUC-JP" (get-encoding "euc-jp"))
   (is-equal nil (get-encoding "no-such")))
+
+(deftest encoders
+  ;; UTF-8 and the single-byte encodings; what the encoding has not is &#N;
+  (is-equal '(#x61 #xDF #x80) (coerce (encode "aß€" "windows-1252") 'list))
+  (is-equal (codes "a&#26085;") (coerce (encode "a日" "windows-1252") 'list))
+  (is-equal '(#xC3 #x9F) (coerce (encode "ß" "UTF-8") 'list))
+  (is-equal '(#xC3 #x9F) (coerce (encode "ß" "UTF-16LE") 'list))
+  (is-equal nil (encode "ß" "Shift_JIS")))
 
 (deftest utf8
   (is-equal "aé日😀" (decode (string-to-utf8 "aé日😀") "UTF-8"))

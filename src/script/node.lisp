@@ -8,8 +8,10 @@
                 #:host-set-cookie #:host-title-changed #:host-viewport-size #:live-ranges #:wdata
                 #:window #:window-closed #:window-current-script #:window-document #:window-focus
                 #:window-host #:window-js #:window-ready-state #:window-realm #:window-version)
+  (:import-from :clairn/encoding #:encode)
   (:import-from :clairn/script/binding #:%args #:%this #:*iface-types* #:*method-window* #:arg
-                #:definterface #:dict-bool #:dict-get #:document-realm-window #:dom-throw
+                #:define-document-location #:definterface #:dict-bool #:dict-get
+                #:document-realm-window #:dom-throw
                 #:frame-tree-windows #:instance-for #:js-list #:js-type-error #:nan-p #:node-window
                 #:nullish #:resolved-promise #:str #:target #:unwrap-node #:watch-document #:wclass
                 #:with-window #:wrap)
@@ -106,10 +108,17 @@
                 (t url))))))
 
 (defun resolve-url (string &optional (document (window-document *window*)))
-  "STRING resolved against the base URL of DOCUMENT: a URL string, or NIL."
-  (let ((url (handler-case
-              (clairn/url:parse-url (strip-ascii-whitespace string)
-                                    (and document (document-base document))) (error () nil))))
+  "STRING resolved against the base URL of DOCUMENT: a URL string, or NIL.
+The query is in DOCUMENT's encoding (HTML's encoding-parse a URL)."
+  (let* ((encoding (and document (document-encoding document)))
+         (clairn/url:*query-encoder*
+           (and encoding (string/= encoding "UTF-8")
+                (encode "" encoding)    ; (one there is an encoder of)
+                (lambda (s) (encode s encoding))))
+         (url (handler-case
+                  (clairn/url:parse-url (strip-ascii-whitespace string)
+                                        (and document (document-base document)))
+                (error () nil))))
     (and url (clairn/url:url-string url))))
 
 (defun document-url-string (document)
@@ -1193,7 +1202,10 @@ for the live ranges (range.lisp).")
      :constructor (lambda (new-target args)
                     (declare (ignore args))
                     (let ((d (new-document :xml t :content-type "application/xml")))
-                      (setf (node-js d) (instance-for new-target "Document" d)))))
+                      (setf (node-js d)
+                            (let ((o (instance-for new-target "Document" d)))
+                              (define-document-location o *window*)
+                              o)))))
   (:get "implementation" :any (d)
     (or (getf (node-plist d) :implementation)
         (setf (getf (node-plist d) :implementation)

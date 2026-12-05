@@ -35,6 +35,15 @@
             (url-string (parse-url "https://ja.wikipedia.org/wiki/羅生門")))
   (is-equal "https://xn--wgv71a119e.jp/" (url-string (parse-url "https://日本語.jp/"))))
 
+(deftest query-in-the-document-encoding
+  ;; HTML's encoding-parse: the query of a special URL in the encoding of
+  ;; the document; not its path, nor the query of ws: or of another scheme
+  (let ((clairn/url:*query-encoder* (lambda (s) (clairn/encoding:encode s "windows-1252"))))
+    (is-equal "https://a/%C3%9F?%DF&&%2326085;"
+              (url-string (parse-url "https://a/ß?ß&日")))
+    (is-equal "ws://a/?%C3%9F" (url-string (parse-url "ws://a/?ß")))
+    (is-equal "x:a?%C3%9F" (url-string (parse-url "x:a?ß")))))
+
 ;;; web-platform-tests url/resources/urltestdata.json
 
 (defun wpt-cases ()
