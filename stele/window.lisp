@@ -292,8 +292,9 @@ returns true when it took the event, before the page: the menus (menus.lisp).")
 (defun application-event (application event &optional canvas)
   "Handle EVENT (as the window gives it: (:mouse-down x y button), (:key
 name ctrl alt shift), (:text string), (:resize w h), (:tick)...) as one
-frame, drawn on CANVAS if given.  Two values: true when the page changed,
-and the FRAME."
+frame, drawn on CANVAS if given.  Three values: true when the page
+changed, the FRAME, and where it was drawn on CANVAS (see
+CLAIRN/BROWSER:BROWSER-DRAW)."
   (let ((start (clairn/stages:now-ms))
         (browser (application-browser application))
         (app 0d0))
@@ -321,9 +322,8 @@ and the FRAME."
                 (prog1 (let ((flushed (application-flush application)))
                          (or flushed result))
                   (setf app (- (clairn/stages:now-ms) app-start)))))))
-      (when (and changed canvas)
-        (application-draw application canvas))
-      (let* ((stages (clairn/stages:stage-times))
+      (let* ((drawn (and changed canvas (application-draw application canvas)))
+             (stages (clairn/stages:stage-times))
              (frame (make-frame :event event
                                 :stages stages
                                 :app (max 0d0 (- app (getf stages :style 0d0)
@@ -334,10 +334,11 @@ and the FRAME."
                                 :total (- (clairn/stages:now-ms) start))))
         (when (or changed (not (member (first event) '(:tick :mouse-move))))
           (note-frame application frame))
-        (values changed frame)))))
+        (values changed frame drawn)))))
 
 (defun application-draw (application canvas)
-  "Draw the page of APPLICATION on CANVAS."
+  "Draw the page of APPLICATION on CANVAS.  Returns where it drew (see
+CLAIRN/BROWSER:BROWSER-DRAW)."
   (browser-draw (application-browser application) canvas))
 
 ;;; ---- the other windows of the system
@@ -473,31 +474,33 @@ closed.  The APPLICATION."
           (unless class-set
             (setf class-set t)
             (clairn/platform:set-window-class (application-id)))
-          (let* ((later (draw-later-p event))
-                 (changed (if (eq (first event) :close-requested)
-                              ;; the close button of the window: the application
-                              ;; may ask first (UI:INTERFACE-CONFIRM-DESTROY-FUNCTION...)
-                              (with-application (application)
-                                (stele/ui:with-error-dialog (stele/ui:quit-application :confirm t))
-                                (when (application-flush application)
-                                  (application-draw application canvas)
-                                  t))
-                              (application-event application event (unless later canvas)))))
-            (let ((new-title (backend-take-title (application-backend application))))
-              (when new-title (clairn/platform:set-window-title new-title)))
-            (cond ((backend-ended (application-backend application)) :quit)
-                  (later
-                   (when changed
-                     (setf undrawn t)
-                     ;; (a tick draws it if no event of this window comes)
-                     (clairn/platform:schedule-tick 0))
-                   nil)
-                  ((and undrawn (not changed))
-                   (setf undrawn nil)
-                   (application-draw application canvas)
-                   t)
-                  (t (setf undrawn nil)
-                     (and changed t)))))))
+          (let ((later (draw-later-p event)))
+            (multiple-value-bind (changed frame drawn)
+                (if (eq (first event) :close-requested)
+                    ;; the close button of the window: the application
+                    ;; may ask first (UI:INTERFACE-CONFIRM-DESTROY-FUNCTION...)
+                    (with-application (application)
+                      (stele/ui:with-error-dialog (stele/ui:quit-application :confirm t))
+                      (when (application-flush application)
+                        (values t nil (application-draw application canvas))))
+                    (application-event application event (unless later canvas)))
+              (declare (ignore frame))
+              (let ((new-title (backend-take-title (application-backend application))))
+                (when new-title (clairn/platform:set-window-title new-title)))
+              ;; (the window shows what was drawn: all of it, or only the
+              ;; rectangle that changed)
+              (cond ((backend-ended (application-backend application)) :quit)
+                    (later
+                     (when changed
+                       (setf undrawn t)
+                       ;; (a tick draws it if no event of this window comes)
+                       (clairn/platform:schedule-tick 0))
+                     nil)
+                    ((and undrawn (not changed))
+                     (setf undrawn nil)
+                     (application-draw application canvas))
+                    (t (setf undrawn nil)
+                       drawn)))))))
      :title title :width width :height height :confirm-close t)
     ;; (what polled was for this window: another one, opened by the same
     ;; program from a REPL (stele/dev:run), starts without it)

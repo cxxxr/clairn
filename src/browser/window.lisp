@@ -2230,9 +2230,10 @@ of its text.  Red, green and blue."
   "Draw BROWSER on CANVAS, which has nothing else.  When the browser was
 made with :PARTIAL-REDRAW true, CANVAS still has what the last call drew
 on it (nothing else draws on it), and only what changed since is drawn
-again (FRAME-DAMAGE)."
+again (FRAME-DAMAGE).  Returns where it drew: NIL (nothing changed), a
+rectangle (x0 y0 x1 y1, canvas px) or T (all the canvas)."
   (let ((damage (and (browser-partial-redraw browser) (frame-damage browser canvas))))
-    (cond ((eq damage :none))
+    (cond ((eq damage :none) nil)
           (damage
            (incf *partial-redraws*)
            (destructuring-bind (x0 y0 x1 y1) damage
@@ -2240,8 +2241,10 @@ again (FRAME-DAMAGE)."
              (clairn/platform:canvas-fill-rect canvas x0 y0 (- x1 x0) (- y1 y0) 255 255 255)
              (browser-draw-page browser canvas :cleared t :bounds damage)
              (clairn/platform:canvas-pop-clip canvas))
-           (when *verify-reused-paint* (verify-partial-redraw browser canvas)))
-          (t (draw-whole browser canvas)))))
+           (when *verify-reused-paint* (verify-partial-redraw browser canvas))
+           damage)
+          (t (draw-whole browser canvas)
+             t))))
 
 (defun draw-whole (browser canvas)
   (clairn/platform:canvas-clear canvas 255 255 255)

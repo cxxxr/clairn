@@ -3081,12 +3081,13 @@ vector (always-new item dx dy clip-x0 clip-y0 clip-x1 clip-y1 x0 y0 x1 y1):
 the item (a :scrollbar: the thumb it draws now), the offset and the clip
 it is drawn with, and the rectangle (canvas px) outside which it draws
 nothing.  ALWAYS-NEW: what it draws may change by itself (an image).
-NIL when that cannot be told: a zoom, a transform, a scale or a frame."
+NIL when that cannot be told: a zoom, a transform or a scale."
   (unless (= zoom 1) (return-from display-list-extents nil))
   (let* ((dx (coerce (- origin-x scroll-x) 'double-float))
          (dy (coerce (- origin-y scroll-y) 'double-float))
          (scroll-dx dx) (scroll-dy dy) (fixed-dx dx) (fixed-dy dy) (fixed-depth 0)
          (scrolls '()) (clips '())
+         (origins '())                  ; what was outside the :origin items open
          (cx0 0d0) (cy0 0d0)
          (cx1 (coerce width 'double-float)) (cy1 (coerce height 'double-float))
          (out (make-array 64 :adjustable t :fill-pointer 0)))
@@ -3114,8 +3115,21 @@ NIL when that cannot be told: a zoom, a transform, a scale or a frame."
                          kind (if item :rrect :none)))
                  (case kind
                    ((:none :untransform))
-                   ((:transform :scale :unscale :origin :unorigin)
+                   ((:transform :scale :unscale)
                     (return-from display-list-extents nil))
+                   ;; the display list of a frame or a native element: moved
+                   ;; as RENDER-DISPLAY-LIST moves it
+                   (:origin
+                    (push (list dx dy scroll-dx scroll-dy fixed-dx fixed-dy fixed-depth) origins)
+                    (setf fixed-dx (+ dx (svref item 1)) fixed-dy (+ dy (svref item 2))
+                          scroll-dx (- fixed-dx (svref item 3)) scroll-dy (- fixed-dy (svref item 4))
+                          dx scroll-dx dy scroll-dy fixed-depth 0))
+                   (:unorigin
+                    (let ((saved (pop origins)))
+                      (when saved
+                        (destructuring-bind (x y sx sy fx fy depth) saved
+                          (setf dx x dy y scroll-dx sx scroll-dy sy
+                                fixed-dx fx fixed-dy fy fixed-depth depth)))))
                    (:scroll
                     (push (list dx dy scroll-dx scroll-dy) scrolls)
                     (multiple-value-bind (sx sy) (box-scroll-offset (svref item 5))
