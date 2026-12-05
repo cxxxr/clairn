@@ -377,6 +377,46 @@ self.addEventListener('fetch', e => {
     (dolist (reg clairn/script/worker::*service-worker-registrations*)
       (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))))
 
+(defparameter *router-service-worker-script*
+  "self.addEventListener('install', e => {
+  self.errors = [];
+  for (const bad of [{source: 'network'}, {condition: {}, source: 'network'},
+                     {condition: {urlPattern: '/:x(\\\\d+)'}, source: 'network'},
+                     {condition: {requestMethod: 'CONNECT'}, source: 'network'},
+                     {condition: {or: [], requestMode: 'cors'}, source: 'network'}])
+    e.addRoutes(bad).catch(x => errors.push(x.name));
+  e.waitUntil(caches.open('c').then(c => c.put('cached', new Response('from the cache'))));
+  e.addRoutes([{condition: {urlPattern: '/**/net.txt'}, source: 'network'},
+               {condition: {or: [{urlPattern: {pathname: '/**/cached'}}, {urlPattern: '/**/gone'}]}, source: {cacheName: 'c'}},
+               {condition: {not: {requestMethod: 'get'}}, source: 'network'}]);
+  skipWaiting();
+});
+self.addEventListener('fetch', e => {
+  if (new URL(e.request.url).pathname.endsWith('/errors')) e.respondWith(new Response(errors.join()));
+  else e.respondWith(new Response('from the handler'));
+});")
+
+(deftest service-worker-static-router
+  ;; Service Workers: the rules of InstallEvent.addRoutes() send a request
+  ;; to the network or to a cache (a miss goes to the network) before the
+  ;; fetch event; rules that are not valid reject with a TypeError
+  (let ((clairn/script/worker::*service-worker-registrations* '())
+        (clairn/script/worker::*service-workers-loaded-from* nil)
+        (clairn/net:*profile-directory* nil)
+        (clairn/script:*console-to-stderr* nil)
+        (clairn/script/cache::*caches* '())
+        (clairn/script/cache::*caches-loaded-from* nil)
+        (first (fetch-sw-window :script *router-service-worker-script*)))
+    (is-equal "x" (js first "navigator.serviceWorker.register('sw.js'); 'x'"))
+    (let ((page (fetch-sw-window :controlled t :script *router-service-worker-script*)))
+      (flet ((run (source) (js page source)))
+        (is-equal "x" (run "window.log = []; for (const p of ['net.txt', 'cached', 'gone', 'other', 'errors']) fetch(p).then(r => r.text()).then(t => log.push(p + ':' + t)); fetch('other', {method: 'POST', body: 'b'}).then(r => log.push('post:' + r.status)); 'x'"))
+        (is-equal "cached:from the cache|errors:TypeError,TypeError,TypeError,TypeError,TypeError|gone:none|net.txt:net|other:from the handler|post:404"
+                  (run "log.sort().join('|')"))))
+    (setf clairn/script/cache::*caches* '())
+    (dolist (reg clairn/script/worker::*service-worker-registrations*)
+      (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))))
+
 (deftest cache-storage-api
   ;; as Chrome: the caches of an origin (CacheStorage, Cache): put, match
   ;; (the fragment, ignoreSearch, Vary), keys, delete; a Cache object of a

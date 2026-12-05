@@ -30,7 +30,7 @@
            #:event-current-target #:event-dispatching #:event-field #:event-js #:event-p
            #:event-prevent-default #:event-property #:event-stop-propagation #:event-target
            #:event-target-data #:event-trusted #:event-type #:fire-event #:get-handler #:lisp-value
-           #:listeners-of #:make-js-event #:now-ms #:remove-lisp-listener #:retarget
+           #:has-listener-p #:listeners-of #:make-js-event #:now-ms #:remove-lisp-listener #:retarget
            #:set-dom-property #:set-handler #:type-listened-p)
   ;; Forward declarations: this file uses these first; their definitions are in
   ;; node.lisp (which import them from here).
@@ -473,6 +473,12 @@ through addEventListener or an on* property."
 (defun handler-listener (data type)
   (find-if (lambda (l) (and (listener-handler l) (eq (listener-type l) type)))
            (listeners-of data)))
+
+(defun has-listener-p (data type)
+  "Whether DATA has a listener (or an event handler) for events of TYPE."
+  (let ((type (intern-name type)))
+    (some (lambda (l) (and (eq (listener-type l) type) (not (listener-removed l))))
+          (listeners-of data))))
 
 (defvar *forwarding-element* nil
   "The body or frameset element through which a handler of the window is

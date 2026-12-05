@@ -56,6 +56,7 @@
   (:import-from :clairn/script/crypto)
   (:import-from :clairn/script/indexeddb-source)
   (:import-from :clairn/script/indexeddb)
+  (:import-from :clairn/script/urlpattern-source)
   (:import-from :clairn/script/prelude-source)
   (:import-from :clairn/script/loader #:execute-script-text #:restore-form-state)
   (:import-from :clairn/script/worker #:service-worker-navigation-response

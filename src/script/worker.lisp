@@ -28,10 +28,10 @@
                 #:host-fetch #:host-get-cookies #:host-user-agent #:make-host #:wdata #:window
                 #:window-closed #:window-console-hook #:window-document #:window-host #:window-js
                 #:window-loop #:window-ready-state #:window-realm)
-  (:import-from :clairn/script/binding #:call-helper #:call-reporting #:console-output
+  (:import-from :clairn/script/binding #:call-helper #:call-reporting #:console-output #:jbool
                 #:exception-text #:int #:js-entry #:js-list #:microtask-checkpoint #:nullish
                 #:report-exception #:str #:with-window #:worker-error-to-parent)
-  (:import-from :clairn/script/events #:fire-event)
+  (:import-from :clairn/script/events #:fire-event #:has-listener-p)
   (:import-from :clairn/script/node #:focused-window #:window-inside-p)
   (:import-from :clairn/script/element #:queue-task #:top-window)
   (:import-from :clairn/script/events #:now-ms)
@@ -90,6 +90,7 @@
   (controlled '())           ; the windows it controls
   (fresh-until nil)          ; until when its script is fresh in the HTTP cache
   (imports '())              ; the scripts it imported: (url text . fresh-until)
+  (routes nil)               ; the rules of its static router (addRoutes()), as JSON
   (busy 0))                  ; its message events not finished (their waitUntil())
 
 (defparameter *worker-hidden-globals*
@@ -463,13 +464,14 @@ running) the first time they are looked at."
                                                    *service-workers-header*)
                         (error () nil)))
         (when (>= (length record) 4)
-          (destructuring-bind (origin scope url source &optional type &rest more) record
+          (destructuring-bind (origin scope url source &optional type routes &rest more) record
             (declare (ignore more))
             (unless (find-registration origin scope)
               (let* ((reg (make-sw-registration :origin origin :scope scope))
                      (worker (make-service-worker reg url source nil
                                                   (if (equal type "module") :module :classic))))
                 (setf (worker-state worker) "activated"
+                      (worker-routes worker) (and routes (string/= routes "") routes)
                       (registration-active reg) worker)
                 (setf *service-worker-registrations*
                       (append *service-worker-registrations* (list reg)))))))))))
@@ -482,7 +484,8 @@ running) the first time they are looked at."
          when (and active (not (registration-removed reg)) (worker-source active))
            collect (list (registration-origin reg) (registration-scope reg)
                          (worker-url active) (worker-source active)
-                         (if (eq (worker-type active) :module) "module" "classic")))))
+                         (if (eq (worker-type active) :module) "module" "classic")
+                         (or (worker-routes active) "")))))
 
 (clairn/net:register-profile-part "service-workers" 'save-service-workers)
 
@@ -1056,6 +1059,24 @@ DONE in WINDOW with the kind and the status of the failure (or null), and
       (when (eq (registration-waiting (worker-registration worker)) worker)
         (try-activate (worker-registration worker)))))
   :undefined)
+
+;;; The static router: the rules that InstallEvent.addRoutes() gave
+;;; (checked and kept as JSON by the prelude, which evaluates them before
+;;; the fetch event) stay with the version, for when its script runs again.
+
+(defnative "serviceWorkerRoutes" ()
+  ;; -> the JSON of the router rules of this service worker, or null
+  (let ((worker (this-service-worker)))
+    (if (and worker (worker-routes worker)) (js-string (worker-routes worker)) :null)))
+
+(defnative "serviceWorkerSetRoutes" ((json :str))
+  (let ((worker (this-service-worker)))
+    (when worker (setf (worker-routes worker) json)))
+  :undefined)
+
+(defnative "serviceWorkerHasFetchHandler" ()
+  ;; whether the global of this service worker listens to fetch events
+  (jbool (has-listener-p *window* "fetch")))
 
 ;;; ---- the fetch event
 ;;;

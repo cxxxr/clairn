@@ -53,6 +53,7 @@
                 #:element-namespace #:element-p #:escape-html-text #:find-element #:find-elements
                 #:get-attribute #:get-element-by-id #:inner-html #:intern-name #:make-document
                 #:node #:node-plist #:outer-html #:text)
+  (:import-from :clairn/script/urlpattern-source #:*urlpattern-source*)
   (:import-from :clairn/js #:call-function #:callable-p #:catching-js-exceptions #:define-accessor
                 #:define-method #:define-property #:delete-property #:evaluate #:global-object
                 #:has-property-p #:host-class-prototype #:host-object-data #:host-object-p
@@ -1081,6 +1082,11 @@ which THIS-DATA would take for the current window."
                          '(:href :protocol :username :password :host :hostname :port
                            :pathname :search :hash :origin)))
         :null)))
+
+;; (URLPattern: src/script/urlpattern.js, which the prelude evaluates the
+;; first time a script uses it)
+(defnative "urlPatternModule" ()
+  (evaluate *urlpattern-source* :name "clairn:urlpattern"))
 
 (defnative "setURLPart" ((href :str) (part :str) (value :str))
   (let* ((url (clairn/url:parse-url href))

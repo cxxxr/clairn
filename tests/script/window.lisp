@@ -92,6 +92,18 @@
     "var h = new Headers({'Content-Type': 'text/plain'}); h.append('X-A', '1'); h.get('content-type') + h.has('x-a') + [...h.keys()].join()" "text/plaintruecontent-type,x-a"
     "new Blob(['ab', 'c']).size + new File(['x'], 'n.txt', {type: 'text/plain'}).name" "3n.txt"))
 
+(deftest url-pattern
+  (js-all "<!doctype html><body></body>"
+    "var p = new URLPattern({pathname: '/books/:id'}); [p.protocol, p.hostname, p.pathname, p.search, p.hasRegExpGroups].join(' ')" "* * /books/:id * false"
+    "p.test('https://example.com/books/123') + ',' + p.test('https://example.com/books') + ',' + p.exec('https://example.com/books/123').pathname.groups.id" "true,false,123"
+    "var q = new URLPattern('https://*.example.com/:path(\\\\d+)/x?x=*'); [q.protocol, q.hostname, q.pathname, q.search, q.hasRegExpGroups].join(' ')" "https *.example.com /:path(\\d+)/x x=* true"
+    "q.test('https://a.example.com/42/x?x=1') + ',' + q.test('https://a.example.com/a/x?x=1') + ',' + q.exec('https://a.b.example.com/7/x?x=y').hostname.groups[0]" "true,false,a.b"
+    "var r = new URLPattern('/**/direct.txt', 'https://example.com/sw/sw.js'); [r.hostname, r.pathname, r.search].join(' ') + ' ' + r.test('https://example.com/a/b/direct.txt') + r.test('https://other.test/a/direct.txt')" "example.com /**/direct.txt * truefalse"
+    "var c = new URLPattern({pathname: '/**/DiReCT.TxT'}, {ignoreCase: true}); c.test('https://x.test/a/direct.txt') + ',' + new URLPattern({pathname: '/*.txt'}).test({pathname: '/a/b.txt'})" "true,true"
+    "new URLPattern({pathname: '/:a/:b?'}).exec({pathname: '/x'}).pathname.groups.b + ',' + new URLPattern({pathname: '/files/*'}).exec({pathname: '/files/a/b'}).pathname.groups[0]" "undefined,a/b"
+    "try { new URLPattern('/relative') } catch (e) { e.constructor.name }" "TypeError"
+    "try { new URLPattern({pathname: '/:a/:a'}) } catch (e) { e.constructor.name }" "TypeError"))
+
 (deftest fetch-and-xhr
   (js-all "<!doctype html><body></body>"
     "var out = []; fetch('data:text/plain,hello%20fetch').then(r => { out.push(r.status + r.ok.toString()); return r.text() }).then(t => out.push(t)).catch(e => out.push('error ' + e)); 'x'" "x"

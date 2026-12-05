@@ -825,6 +825,19 @@ cookie)."
                   (access-control-query-headers get))
             "")))
 
+(defun sw-direct (url headers &key (method "GET") &allow-other-keys)
+  "service-workers/service-worker/resources/direct.py: \"Network with METHOD
+request\" (a 204 with ?server_no_content, a 404 with ?server_not_found;
+?server_slow is not slower here)."
+  (declare (ignore headers))
+  (let ((query (or (url-query url) "")))
+    (flet ((has (word) (search word query)))
+      (values (cond ((has "server_no_content") 204) ((has "server_not_found") 404) (t 200))
+              '(("content-type" . "text/plain"))
+              (if (has "server_not_found")
+                  "Not Found"
+                  (format nil "Network with ~A request" method))))))
+
 (defun sw-navigation-redirect (url headers &key &allow-other-keys)
   "service-workers/service-worker/resources/navigation-redirect-{scope1,
 scope2,out-scope}.py: a redirect (302) to ?url=, else a page that answers
@@ -2107,6 +2120,7 @@ list of URLs of ?location= (a JSON array), the next ones kept in the stash
         (cons "service-workers/service-worker/resources/redirect.py" #'sw-redirect)
         (cons "service-workers/service-worker/resources/scope1/redirect.py" #'sw-redirect)
         (cons "service-workers/service-worker/resources/echo-content.py" #'echo-content)
+        (cons "service-workers/service-worker/resources/direct.py" #'sw-direct)
         (cons (sw-resource "mime-type-worker.py") #'mime-type-worker)
         (cons (sw-resource "import-mime-type-worker.py") #'import-mime-type-worker)
         (cons (sw-resource "mint-new-worker.py") #'mint-new-worker)

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Turn src/script/prelude.js into src/script/prelude-source.lisp (a Lisp string),
-and src/script/indexeddb.js into src/script/indexeddb-source.lisp.
+src/script/indexeddb.js into src/script/indexeddb-source.lisp and
+src/script/urlpattern.js into src/script/urlpattern-source.lisp.
 Run it after editing them:  scripts/gen-script-prelude"""
 import os, re
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -24,3 +25,4 @@ def generate(js, lisp, var):
 
 generate("prelude.js", "prelude-source.lisp", "*prelude-source*")
 generate("indexeddb.js", "indexeddb-source.lisp", "*idb-source*")
+generate("urlpattern.js", "urlpattern-source.lisp", "*urlpattern-source*")
