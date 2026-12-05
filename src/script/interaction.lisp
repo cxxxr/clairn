@@ -2552,8 +2552,15 @@ a task, so it sees the restored scroll."
       (set-current-url url-string)
       (setf (wdata :history-state window) (or state :null))
       (navigation-traverse-commit window nav-target)
-      (fire-event window "popstate" :iface "PopStateEvent"
-                                    :fields (list "state" (or state :null)))
+      (flet ((popstate ()
+               (fire-event window "popstate" :iface "PopStateEvent"
+                                             :fields (list "state" (or state :null)))))
+        ;; (a traversal that the scripts took over: popstate is a task, so
+        ;; the finished promise of a traversal without a handler settles
+        ;; before it, as Chrome)
+        (if (wdata :nav-traverse-intercepted window)
+            (queue-task #'popstate)
+            (popstate)))
       ;; hashchange: as Chrome, when only the fragment differs (from an
       ;; entry of pushState with another URL, none)
       (flet ((without-fragment (s) (subseq s 0 (or (position #\# s) (length s)))))
