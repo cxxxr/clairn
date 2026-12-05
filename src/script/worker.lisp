@@ -1309,8 +1309,13 @@ request (a string, after its REFERRER-POLICY), NIL for none."
           ((null result) (error "The service worker gave a network error for ~A" url))
           (t (destructuring-bind (status reason headers body final &rest more) result
                (declare (ignore more))
+               ;; (as Chrome: the document keeps the URL of the navigation,
+               ;; whatever the URL of the response the worker gave; that of
+               ;; a redirect is where its Location goes from)
                (clairn/net:make-response :status status :reason reason :headers headers
-                                         :body body :url (clairn/url:parse-url final)))))))
+                                         :body body
+                                         :url (clairn/url:parse-url
+                                               (if (<= 300 status 399) final url))))))))
 
 ;;; The subresources of a controlled document that the browser fetches
 ;;; (style sheets, images, fonts) go through the fetch event too: the

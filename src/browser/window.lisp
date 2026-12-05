@@ -1156,6 +1156,13 @@ about:blank (about:blank#foo) is that of the initial document."
           (t
            (let ((*initial-about-blank* t))
              (browser-navigate browser (if blank url "about:blank")))
+           ;; (as Chrome: the initial about:blank of a context that goes on
+           ;; to its URL has no load event, so that the opener's onload
+           ;; is that of the document of the URL)
+           (unless (or blank (null (browser-page browser)))
+             (setf (getf (clairn/dom:node-plist (page-document (browser-page browser)))
+                         :no-load-event)
+                   t))
            (unless blank
              (apply #'browser-navigate-soon browser url :replace t request))))))
 

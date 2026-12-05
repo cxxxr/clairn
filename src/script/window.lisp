@@ -1906,7 +1906,11 @@ answers it, and the reserved client goes when the origin changes."
                                           :destination :iframe
                                           :redirect (if manual :manual :follow)))
      (lambda (&optional status reason response-headers response-body final &rest more)
-       (declare (ignore reason more))
+       (declare (ignore reason))
+       ;; (as Chrome: a document that the service worker gave keeps the
+       ;; URL of the navigation, whatever the URL of its response)
+       (when (and (stringp (first more)) status (not (<= 300 status 399)))
+         (setf final url-string))
        (unless (or (window-closed parent)
                    (/= generation (getf (node-plist element) :frame-generation 0)))
          (with-window (parent)
