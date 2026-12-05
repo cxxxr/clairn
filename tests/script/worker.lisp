@@ -421,6 +421,43 @@ self.addEventListener('fetch', e => {
     (dolist (reg clairn/script/worker::*service-worker-registrations*)
       (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))))
 
+(defparameter *race-service-worker-script*
+  "self.addEventListener('install', e => {
+  e.addRoutes({condition: {urlPattern: '/**/race/*'}, source: 'race-network-and-fetch-handler'});
+  skipWaiting();
+});
+self.seen = [];
+self.addEventListener('fetch', e => {
+  const url = new URL(e.request.url);
+  seen.push(url.pathname.split('/').pop() + url.search);
+  if (url.search === '?none') return;
+  const start = Date.now();
+  while (Date.now() - start < 50);
+  e.respondWith(new Response('from the handler'));
+});
+self.addEventListener('message', e => e.source.postMessage(seen.sort().join()));")
+
+(deftest service-worker-race-network-and-fetch-handler
+  ;; Service Workers: a rule whose source is race-network-and-fetch-handler
+  ;; sends the request to the network and to the fetch event at once: an ok
+  ;; response of the network that comes first wins (the worker took longer),
+  ;; one that is not ok leaves the worker's; without the worker's response,
+  ;; that of the network.  The fetch event fires each time
+  (let ((clairn/script/worker::*service-worker-registrations* '())
+        (clairn/script/worker::*service-workers-loaded-from* nil)
+        (clairn/net:*profile-directory* nil)
+        (clairn/script:*console-to-stderr* nil)
+        (first (fetch-sw-window :script *race-service-worker-script*)))
+    (is-equal "x" (js first "navigator.serviceWorker.register('sw.js'); 'x'"))
+    (let ((page (fetch-sw-window :controlled t :script *race-service-worker-script*)))
+      (flet ((run (source) (js page source)))
+        (is-equal "x" (run "window.log = []; Promise.all(['race/net.txt', 'race/missing', 'race/net.txt?none'].map(p => fetch(p).then(r => r.status + ' ' + p + ':').then(s => fetch(p).then(r => r.text()).then(t => s + t))))
+  .then(l => { log.push(...l); navigator.serviceWorker.onmessage = e => log.push(e.data); navigator.serviceWorker.controller.postMessage('seen'); }); 'x'"))
+        (is-equal "200 race/net.txt:net|200 race/missing:from the handler|200 race/net.txt?none:net|missing,missing,net.txt,net.txt,net.txt?none,net.txt?none"
+                  (run "log.join('|')"))))
+    (dolist (reg clairn/script/worker::*service-worker-registrations*)
+      (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))))
+
 (defparameter *about-blank-service-worker-script*
   "self.addEventListener('install', e => skipWaiting());
 self.addEventListener('fetch', e => {

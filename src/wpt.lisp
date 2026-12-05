@@ -849,10 +849,12 @@ cookie)."
 (defun sw-direct (url headers &key (method "GET") &allow-other-keys)
   "service-workers/service-worker/resources/direct.py: \"Network with METHOD
 request\" (a 204 with ?server_no_content, a 404 with ?server_not_found;
-?server_slow is not slower here)."
+0.2 seconds later with ?server_slow)."
   (declare (ignore headers))
   (let ((query (or (url-query url) "")))
     (flet ((has (word) (search word query)))
+      ;; (the handlers run away from the main flow)
+      (when (has "server_slow") (sleep 0.2))
       (values (cond ((has "server_no_content") 204) ((has "server_not_found") 404) (t 200))
               '(("content-type" . "text/plain"))
               (if (has "server_not_found")
