@@ -5961,7 +5961,10 @@
       const error = new DOMException("Navigation was aborted", "AbortError");
       pending.controller.abort(error);
       fireNavError(nav, error, true);
-      if (pending.tracker) rejectFinished(pending.tracker, error);
+      // (as Chrome, the promises of the method are rejected later, from a
+      // task: the navigation is stopped away from the document)
+      const tracker = pending.tracker;
+      if (tracker) $host.queueTask(() => rejectFinished(tracker, error));
     };
     const disabled = () => $host.navCurrent() === null;
 
@@ -6104,6 +6107,7 @@
       const nav = theNav();
       // (HTML, the inner navigate event firing algorithm; a listener of
       // navigateerror may start another, which is aborted in turn)
+      const loading = crossDocument !== null;
       for (let i = 0; i < 100 && (ongoingEvent || crossDocument); i++) {
         abortOngoing(nav);
         abortCrossDocument(nav);
@@ -6244,8 +6248,16 @@
           cleanUp(tracker);
           if (ongoingTracker === tracker) ongoingTracker = null;
         }
-        if (!intercepted && download === null) crossDocument = { controller, tracker };
+        // (a 204 or 205 response, or one to save as a file, ends it
+        // later without a document: nothing more happens then)
+        if (!intercepted) crossDocument = { controller, tracker };
+        // (HTML: a download that a link asked for ends the navigation, which
+        // was aborted)
+        if (!intercepted && download !== null) abortCrossDocument(nav);
       }
+      // (a navigation that the scripts took over stops the load of the
+      // one it aborted: that document does not come)
+      if (loading && intercepted) $host.navStopLoad();
       if (!sameDocumentEnd) { ongoingEvent = null; ongoingController = null; }
       return intercepted ? "intercept" : "continue";
     };

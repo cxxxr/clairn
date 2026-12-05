@@ -413,6 +413,12 @@ link or form that navigates: *NAVIGATION-SOURCE*."
                             :fields (list "oldURL" (js-string old)
                                           "newURL" (js-string resolved)))))))))
       (t
+       ;; (HTML navigate: history handling "auto" to the URL of the
+       ;; document, without a body, replaces; navigation.navigate() says
+       ;; itself)
+       (when (and (null request) (eq *navigation-api-state* :none)
+                  (string= resolved (current-url-string)))
+         (setf replace t))
        (when (eq (apply #'navigation-fire-for window
 (if replace :replace :push)
                         resolved event-keys)
@@ -1287,12 +1293,19 @@ of DOCUMENT (APPLY-DOCUMENT-POLICIES)."
           (lambda (url &rest keys &key download replace reload method body content-type
                    &allow-other-keys)
             (unless (window-closed parent)
-              (if download
+              (cond
+                ((null url)
+                 ;; (window.stop(), or a navigation that the scripts took
+                 ;; over: the document that the frame loads does not come)
+                 (incf (getf (node-plist element) :frame-generation 0))
+                 (with-window (parent) (frame-stopped-delaying-load element)))
+                (download
                   ;; (a link with the download attribute: as Chrome, the
                   ;; browser saves the file and the frame stays; the
                   ;; frame's document is the referrer)
                   (apply (host-navigate (window-host parent)) url
-                         :referrer (document-url document) keys)
+                         :referrer (document-url document) keys))
+                (t
                   (let ((posted (getf (node-plist element) :frame-request)))
                     (with-window (parent)
                       (load-frame-url
@@ -1305,7 +1318,7 @@ of DOCUMENT (APPLY-DOCUMENT-POLICIES)."
                                     :content-type (cdr (assoc "Content-Type" (fourth posted)
                                                               :test #'string=))
                                     :reload t))
-                             (reload (list :reload t)))))))))
+                             (reload (list :reload t))))))))))
           (host-history-push host) (lambda (url replace state)
                                      (let ((window (getf (node-plist element) :content-window)))
                                        (when (and window (eq (window-host window) host))

@@ -15,7 +15,8 @@
   (:export #:*browser-host* #:*alternate-host* #:+ports+
            #:wpt-domains #:wpt-host-p #:wpt-port-p
            #:sub-path-p #:substitute-template #:template-error
-           #:parse-headers-file #:handler-response #:pipe-headers #:pipe-status))
+           #:parse-headers-file #:handler-response #:pipe-delay #:pipe-headers
+           #:pipe-status))
 
 (in-package :clairn/wpt)
 
@@ -189,6 +190,22 @@ add (wptserve's pipes.header), names lowercase."
   (loop for (name . args) in (pipe-functions query)
         when (and (string= name "status") args)
           return (parse-integer (first args) :junk-allowed t)))
+
+(defun pipe-delay (query)
+  "The seconds that the d<seconds> steps of a trickle(...) pipe of the
+?pipe= of QUERY wait in all (0 without one)."
+  (let ((total 0))
+    (loop for (name . args) in (pipe-functions query)
+          when (string= name "trickle")
+            do (dolist (arg args)
+                 (loop for start = 0 then (1+ end)
+                       for end = (or (position #\: arg :start start) (length arg))
+                       do (let ((step (strip-ascii-whitespace (subseq arg start end))))
+                            (when (and (> (length step) 1) (char= (char step 0) #\d))
+                              (let ((n (parse-integer step :start 1 :junk-allowed t)))
+                                (when n (incf total n)))))
+                       while (< end (length arg)))))
+    total))
 
 (defun random-uuid ()
   (let ((hex "0123456789abcdef"))
@@ -1362,6 +1379,30 @@ loads first, ?startOn= the event that starts it, ?status=)."
                       (or (param get "uuid") "")
                       (if start-on (concat "'" start-on "'") "null"))))))
 
+(defun on-second-visit (url headers &key (method "GET") &allow-other-keys)
+  "navigation-api/navigation-methods/return-value/resources/
+204-205-download-on-second-visit.py: a POST with ?action= stashes it under
+?id=; a GET answers \"initial page\" when nothing is stashed, else a 204, a
+205 or a download (Content-Disposition: attachment) as the action says."
+  (declare (ignore headers))
+  (let* ((get (query-parameters (url-query url)))
+         (key (param get "id")))
+    (if (string= method "POST")
+        (progn (stash-put key (param get "action"))
+               (values 204 '() ""))
+        (let ((action (stash-take key)))
+          (cond ((null action)
+                 (values 200 (list (cons "content-type" "text/html")
+                                   (cons "cache-control" "no-store"))
+                         "initial page"))
+                ((string= action "204") (values 204 '() ""))
+                ((string= action "205") (values 205 '() ""))
+                ((string= action "download")
+                 (values 200 (list (cons "content-type" "text/plain")
+                                   (cons "content-disposition" "attachment"))
+                         "some text to download"))
+                (t (values 400 '() "")))))))
+
 (defparameter +handlers+
   (list (cons "common/redirect.py" #'redirect)
         (cons "fetch/api/resources/stash-put.py" #'stash-put-handler)
@@ -1431,6 +1472,8 @@ loads first, ?startOn= the event that starts it, ?status=)."
         (cons "xhr/resources/access-control-allow-lists.py" #'xhr-allow-lists)
         (cons "xhr/resources/access-control-auth-basic.py" #'xhr-auth-basic)
         (cons "common/dispatcher/dispatcher.py" #'dispatcher)
+        (cons "navigation-api/navigation-methods/return-value/resources/204-205-download-on-second-visit.py"
+              #'on-second-visit)
         (cons "html/browsers/browsing-the-web/remote-context-helper/resources/executor-window.py"
               #'executor-window)))
 

@@ -5590,7 +5590,8 @@ if (!pending) return;
 const error = new DOMException(\"Navigation was aborted\", \"AbortError\");
 pending.controller.abort(error);
 fireNavError(nav, error, true);
-if (pending.tracker) rejectFinished(pending.tracker, error);
+const tracker = pending.tracker;
+if (tracker) $host.queueTask(() => rejectFinished(tracker, error));
 };
 const disabled = () => $host.navCurrent() === null;
 class Navigation extends EventTarget {
@@ -5727,6 +5728,7 @@ defGetter(\"navigation\", theNav);
 helpers.navFire = (type, url, key, id, index, sameDocument, cancelable, canIntercept, userInitiated,
 hashChange, formData, download, source, classicState, stateId) => {
 const nav = theNav();
+const loading = crossDocument !== null;
 for (let i = 0; i < 100 && (ongoingEvent || crossDocument); i++) {
 abortOngoing(nav);
 abortCrossDocument(nav);
@@ -5857,8 +5859,10 @@ if (tracker) {
 cleanUp(tracker);
 if (ongoingTracker === tracker) ongoingTracker = null;
 }
-if (!intercepted && download === null) crossDocument = { controller, tracker };
+if (!intercepted) crossDocument = { controller, tracker };
+if (!intercepted && download !== null) abortCrossDocument(nav);
 }
+if (loading && intercepted) $host.navStopLoad();
 if (!sameDocumentEnd) { ongoingEvent = null; ongoingController = null; }
 return intercepted ? \"intercept\" : \"continue\";
 };

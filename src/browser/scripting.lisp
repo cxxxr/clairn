@@ -2368,16 +2368,19 @@ they were when its history entry was left (*RESTORE-FORM-STATE*)."
     (clairn/script:restore-form-state (attach-scriptless-window page) *restore-form-state*)
     (page-flush page)))
 
-(defun run-page-loop (page &key (max-ms 5000))
+(defun run-page-loop (page &key (max-ms 5000) until)
   "Drive the event loop of PAGE until it has nothing to do (at most
-MAX-MS), then bring the page up to date."
+MAX-MS, or until the function UNTIL returns true), then bring the page up
+to date."
   (when (page-loop page)
     (let ((start (clairn/platform:current-time-ms)))
       (loop repeat 4
             do (clairn/loop:run-until-idle
                 (page-loop page)
-                :max-ms (max 1 (- max-ms (- (clairn/platform:current-time-ms) start))))
+                :max-ms (max 1 (- max-ms (- (clairn/platform:current-time-ms) start)))
+                :until until)
                (unless (page-flush page) (return))
+               (when (and until (funcall until)) (return))
                (when (>= (- (clairn/platform:current-time-ms) start) max-ms) (return)))))
   page)
 

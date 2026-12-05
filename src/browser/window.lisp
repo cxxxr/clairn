@@ -1308,13 +1308,20 @@ one that a script opened loads)."
            (unless (some #'browser-pending (related-contexts browser)) (return)))
   browser)
 
+(defun traversal-pending-p (browser)
+  (eq (first (browser-pending browser)) :go))
+
 (defun context-run-loop (browser max-ms)
   "Without a window: run the scripts of the page of BROWSER, one browsing
 context, until they are idle (up to MAX-MS ms each time)."
   (loop repeat 5
         do (let ((page (browser-page browser)))
              (when (and page (page-loop page))
-               (run-page-loop page :max-ms max-ms))
+               ;; (a traversal that the scripts asked for is done as soon
+               ;; as their task ends, as a window does at its next tick:
+               ;; not after the timers that come later)
+               (run-page-loop page :max-ms max-ms
+                                   :until (lambda () (traversal-pending-p browser))))
              (browser-settle browser)
              (unless (browser-pending browser) (return)))))
 
@@ -1338,11 +1345,15 @@ to meanwhile has the rest of the time."
       (let ((page (browser-page browser))
             (left (- end (clairn/platform:current-time-ms))))
         (when (and page (page-loop page) (plusp left))
-          (clairn/loop:run-for (page-loop page) left)
+          ;; (a traversal that the scripts asked for is done as soon as
+          ;; their task ends, then the time goes on)
+          (clairn/loop:run-for (page-loop page) left :until (lambda () (traversal-pending-p browser)))
           (page-flush page))
-        (browser-settle browser)
-        (when (and (eq page (browser-page browser)) (null (browser-pending browser)))
-          (return))
+        (let ((traversal (traversal-pending-p browser)))
+          (browser-settle browser)
+          (when (and (not traversal)
+                     (eq page (browser-page browser)) (null (browser-pending browser)))
+            (return)))
         (when (<= (- end (clairn/platform:current-time-ms)) 0)
           (return))))
     ;; then as after any command: until the scripts are idle
