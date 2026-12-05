@@ -298,8 +298,11 @@ and every frame below it, breadth first (no recursion)."
   (incf *dom-version*)
   (if (eq window *window*)
       (dom-mutated-1 kind node details)
+      ;; (a change from outside the scripts of WINDOW, as Stele's: what it
+      ;; makes, a frame's WindowProxy, is of WINDOW's realm)
       (let ((*window* window))
-        (dom-mutated-1 kind node details))))
+        (clairn/js:with-realm ((window-realm window))
+          (dom-mutated-1 kind node details)))))
 
 (defun dom-mutated-1 (kind node details)
   (let ((window *window*))

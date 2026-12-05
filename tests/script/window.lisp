@@ -887,6 +887,17 @@ test window for the URL and pushes it on the list in the cons OPENED."
     "out = []; const ac = new frames[0].AbortController(); ac.signal.addEventListener('abort', () => out.push('abort')); const p = new ReadableStream({ pull() { return new Promise(() => {}); } }).pipeTo(new WritableStream(), { signal: ac.signal }); ac.abort(); out.push('after'); p.catch(e => out.push(e.name)); Promise.resolve().then(() => out.push('t1')).then(() => out.push('t2')); frames[0].Promise.resolve().then(() => out.push('f1')); 'x'" "x"
     "out.join()" "abort,after,t1,f1,t2,AbortError"))
 
+(deftest an-iframe-inserted-from-lisp-gets-its-window
+  ;; an iframe that Lisp (Stele's update, outside the scripts of the page)
+  ;; inserts gets its window, as one a script inserts (#314)
+  (let* ((w (make-test-window "<!doctype html><body></body>"))
+         (document (clairn/script:window-document w))
+         (frame (clairn/dom:make-element document "iframe")))
+    (clairn/dom:set-attribute frame "srcdoc" "<p>hello</p>")
+    (clairn/dom:append-child (clairn/dom:document-body document) frame)
+    (clairn/loop:run-until-idle (clairn/script:window-loop w) :max-ms 2000)
+    (is-equal "1 hello" (js w "frames.length + ' ' + frames[0].document.body.textContent"))))
+
 (deftest sandboxed-frames-have-opaque-origins
   ;; (HTML: sandboxing) an iframe sandboxed without allow-same-origin has a
   ;; new opaque origin; without allow-scripts its scripts do not run, and
