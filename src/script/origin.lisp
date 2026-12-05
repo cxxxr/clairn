@@ -33,7 +33,7 @@
   (:import-from :clairn/net)
   (:import-from :clairn/url)
   (:export #:apply-document-policies #:csp-sandbox-flags #:document-referrer-policy #:frame-creation-sandbox-flags #:frame-sandbox-attribute-flags
-           #:origin-keyed-p)
+           #:origin-keyed-p #:same-agent-cluster-p)
   ;; Forward declarations: this file uses these first; their definitions are in
   ;; window.lisp (which import them from here).
   (:export #:current-url))
@@ -332,6 +332,24 @@ opaque origin is).  REQUESTS-OAC: the response asked for it."
 (defun origin-keyed-p (&optional (window *window*))
   "window.originAgentCluster: the agent cluster of WINDOW is origin-keyed."
   (eq (or (wdata :agent-cluster window) (obtain-agent-cluster window nil)) :origin))
+
+(defun agent-cluster-key (window)
+  "HTML: the key of the agent cluster of WINDOW in its browsing context
+group: its origin when it is origin-keyed, else its site (the scheme and
+the registrable domain of its host)."
+  (let ((key (window-origin-key window)))
+    (if (or (origin-keyed-p window) (not (stringp key)))
+        key
+        (let ((host (origin-host window)))
+          (concat (subseq key 0 (or (search "://" key) 0)) "://"
+                  (or (and host (clairn/net:registrable-domain host)) host ""))))))
+
+(defun same-agent-cluster-p (a b)
+  "True when the windows A and B are in the same agent cluster: the same
+browsing context group and the same key (a WebAssembly.Module may go
+between them in a message)."
+  (and (eq (agent-cluster-keys a) (agent-cluster-keys b))
+       (equal (agent-cluster-key a) (agent-cluster-key b))))
 
 (defun apply-document-policies (window headers)
   "The document of WINDOW comes from a response with HEADERS (an alist of
