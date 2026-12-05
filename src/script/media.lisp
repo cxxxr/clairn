@@ -155,7 +155,7 @@ there is no audio device.  The tests set it.")
   media decoder output
   (rate 1 :type fixnum)
   ;; the packet to decode next (an index of MEDIA-AUDIO-FRAMES)
-  (next 0 :type fixnum)
+  (next 0 :type index)
   ;; the position (seconds) of the first sample queued, and the samples
   ;; (of each channel) queued since
   (start 0d0)

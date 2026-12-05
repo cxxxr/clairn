@@ -22,9 +22,9 @@
 
 (defstruct (bit-reader (:conc-name br-) (:constructor make-bit-reader (data pos end)))
   (data (make-octets 0) :type octets)
-  (pos 0 :type fixnum)                 ; the octet read next
+  (pos 0 :type index)                   ; the octet read next
   (bit 0 :type fixnum)                 ; the bit of it read next (0..7)
-  (end 0 :type fixnum)
+  (end 0 :type index)
   (eop nil))                           ; true once a read went past END
 
 (declaim (inline read-bit))
