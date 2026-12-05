@@ -151,8 +151,10 @@ nothing, so that a window works without a browser."
   ;; (url-string replace state) : pushState / replaceState / a fragment changed the URL
   (history-push (lambda (url replace state) (declare (ignore url replace state))))
   (history-go (lambda (delta) (declare (ignore delta))))
-  ;; (nav-entry) -> true when the session history goes to the entry
-  ;; NAV-ENTRY (navigation.traverseTo()); NIL: by its distance (HISTORY-GO)
+  ;; (nav-entry &optional allowed) -> true when the session history goes to
+  ;; the entry NAV-ENTRY (navigation.traverseTo()), :forbidden when ALLOWED
+  ;; (a function of an iframe element, or :top) refuses a navigable that the
+  ;; traversal changes; NIL: by its distance (HISTORY-GO)
   (history-go-to nil)
   (history-length (lambda () 1))
   ;; (iframe-element url-string replace state key old-url old-state old-key) :

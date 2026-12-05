@@ -434,12 +434,15 @@ it; the report of its first error goes in the document)."
       ;; (with the document as their target: the legacy target override)
       (fire-event window "load" :legacy-target (window-document window))
       (call-helper "setTiming" (js-string "loadEventEnd"))
-      (fire-event window "pageshow" :iface "PageTransitionEvent"
-                                    :legacy-target (window-document window))
       ;; (a navigation of the frame from now on is not replaced:
       ;; FRAME-NAVIGATION-HISTORY)
       (setf (wdata :load-event-finished) t)
-      (frame-loaded window))))
+      ;; (as Chrome, the load event of the frame's element comes with that
+      ;; of the window, before pageshow)
+      (frame-loaded window)
+      (unless (window-closed window)
+        (fire-event window "pageshow" :iface "PageTransitionEvent"
+                                      :legacy-target (window-document window))))))
 
 (defun scan-script-urls (html document)
   "The URLs of the <script src> of the text HTML (a cheap scan, for fetching ahead)."

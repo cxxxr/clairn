@@ -5557,7 +5557,8 @@ if (t.entry) { t.finished.resolve(t.entry); cleanUp(t); }
 else t.finishedValue = true;
 };
 const rejectFinished = (t, error) => {
-t.committed.reject(error);
+if (t.committing) { t.committing = false; t.committed.resolve(t.entry); }
+else t.committed.reject(error);
 t.finished.reject(error);
 cleanUp(t);
 };
@@ -5711,7 +5712,10 @@ if (existing) return trackerResult(existing);
 const tracker = makeTracker(info, undefined);
 tracker.key = key;
 traverseTrackers.set(key, tracker);
-$host.navTraverse(key);
+if ($host.navTraverse(key) === \"forbidden\") {
+traverseTrackers.delete(key);
+rejectFinished(tracker, new DOMException(\"Failed to execute 'traverseTo' on 'Navigation': Navigation is not allowed\", \"SecurityError\"));
+}
 return trackerResult(tracker);
 };
 handlers(Navigation, [\"navigate\", \"navigatesuccess\", \"navigateerror\", \"currententrychange\"]);
@@ -5879,16 +5883,30 @@ const error = new DOMException(\"Navigation was aborted\", \"AbortError\");
 if (upcoming) rejectFinished(upcoming, error);
 for (const t of [...traverseTrackers.values()]) rejectFinished(t, error);
 };
+const disposedIds = new Set();
+const disposeEntries = (disposed) => {
+for (const id of disposed) {
+const e = entryObjects.get(id);
+if (e && !disposedIds.has(id)) {
+disposedIds.add(id);
+$host.navDispatch(e, new Event(\"dispose\"));
+}
+}
+};
+helpers.navDispose = disposeEntries;
+helpers.navDisposeGone = () => {
+const live = new Set(theNav().entries().map((e) => e.id));
+disposeEntries([...entryObjects.keys()].filter((id) => !live.has(id)));
+};
 helpers.navCommitted = (type, fromId, disposed) => {
 const nav = theNav();
 const current = nav.currentEntry;
-if (ongoingTracker && current) committedTo(ongoingTracker, current);
+const tracker = ongoingTracker;
 const from = entryFor(fromId);
+if (tracker && current) { tracker.entry = current; tracker.committing = true; }
 if (from) $host.navDispatch(nav, new NavigationCurrentEntryChangeEvent(\"currententrychange\", { navigationType: type, from }));
-for (const id of disposed) {
-const e = entryObjects.get(id);
-if (e) $host.navDispatch(e, new Event(\"dispose\"));
-}
+if (tracker && tracker.committing) { tracker.committing = false; committedTo(tracker, current); }
+disposeEntries(disposed);
 if (ongoingEvent) {
 const st = eventStates.get(ongoingEvent);
 if (st && st.run) { const run = st.run; st.run = null; run(); }

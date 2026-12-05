@@ -5924,7 +5924,9 @@
       else t.finishedValue = true;
     };
     const rejectFinished = (t, error) => {
-      t.committed.reject(error);
+      // (one that committed while currententrychange is dispatched)
+      if (t.committing) { t.committing = false; t.committed.resolve(t.entry); }
+      else t.committed.reject(error);
       t.finished.reject(error);
       cleanUp(t);
     };
@@ -6085,7 +6087,12 @@
       const tracker = makeTracker(info, undefined);
       tracker.key = key;
       traverseTrackers.set(key, tracker);
-      $host.navTraverse(key);
+      if ($host.navTraverse(key) === "forbidden") {
+        // (HTML: a navigable that the traversal changes is one that this
+        // document is not allowed by sandboxing to navigate)
+        traverseTrackers.delete(key);
+        rejectFinished(tracker, new DOMException("Failed to execute 'traverseTo' on 'Navigation': Navigation is not allowed", "SecurityError"));
+      }
       return trackerResult(tracker);
     };
     handlers(Navigation, ["navigate", "navigatesuccess", "navigateerror", "currententrychange"]);
@@ -6280,18 +6287,39 @@
       if (upcoming) rejectFinished(upcoming, error);
       for (const t of [...traverseTrackers.values()]) rejectFinished(t, error);
     };
+    // dispose, once, at the entries with the ids DISPOSED that went
+    const disposedIds = new Set();
+    const disposeEntries = (disposed) => {
+      for (const id of disposed) {
+        const e = entryObjects.get(id);
+        if (e && !disposedIds.has(id)) {
+          disposedIds.add(id);
+          $host.navDispatch(e, new Event("dispose"));
+        }
+      }
+    };
+    // entries that a navigation elsewhere removed (a frame's push)
+    helpers.navDispose = disposeEntries;
+    // the document came back from the back/forward cache: the entries that
+    // it knew and that went meanwhile
+    helpers.navDisposeGone = () => {
+      const live = new Set(theNav().entries().map((e) => e.id));
+      disposeEntries([...entryObjects.keys()].filter((id) => !live.has(id)));
+    };
     // the current entry changed within the document: the promise of the
     // method, currententrychange, then dispose for the entries that went
     helpers.navCommitted = (type, fromId, disposed) => {
       const nav = theNav();
       const current = nav.currentEntry;
-      if (ongoingTracker && current) committedTo(ongoingTracker, current);
+      // (as Chrome, the committed promise is resolved after
+      // currententrychange: its listeners do not see it settle before the
+      // handlers start)
+      const tracker = ongoingTracker;
       const from = entryFor(fromId);
+      if (tracker && current) { tracker.entry = current; tracker.committing = true; }
       if (from) $host.navDispatch(nav, new NavigationCurrentEntryChangeEvent("currententrychange", { navigationType: type, from }));
-      for (const id of disposed) {
-        const e = entryObjects.get(id);
-        if (e) $host.navDispatch(e, new Event("dispose"));
-      }
+      if (tracker && tracker.committing) { tracker.committing = false; committedTo(tracker, current); }
+      disposeEntries(disposed);
       if (ongoingEvent) {
         const st = eventStates.get(ongoingEvent);
         if (st && st.run) { const run = st.run; st.run = null; run(); }

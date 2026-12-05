@@ -103,8 +103,19 @@
          (eq element (find-if (lambda (c) (html-named-p c "summary")) (child-elements parent)))
          parent)))
 
+(defun svg-link-p (element)
+  "True for an SVG a element (SVG: its href, or xlink:href, is a link)."
+  (and (element-p element) (eq (element-namespace element) :svg)
+       (string= (element-local-name element) "a")))
+
+(defun link-href (element)
+  "The URL that the link ELEMENT goes to, as written, or NIL."
+  (or (get-attribute element "href")
+      (and (svg-link-p element) (get-attribute element "xlink:href"))))
+
 (defun activation-target-p (element)
-  (cond ((html-named-p element "a" "area") (has-attribute element "href"))
+  (cond ((or (html-named-p element "a" "area") (svg-link-p element))
+         (and (link-href element) t))
         ((html-named-p element "button") (not (control-disabled-p element)))
         ((html-named-p element "input")
          ;; a dispatched click toggles a check box even when it is disabled
@@ -145,8 +156,8 @@ a modifier key or the middle button (LINK-CLICK-NEW-CONTEXT)."
   ;; (the link is followed from the window of its document: one in a frame,
   ;; also when a script of the parent clicks it; its URL is resolved there,
   ;; and the frame's document is the referrer)
-  (let ((href (get-attribute element "href"))
-        (download (get-attribute element "download"))
+  (let ((href (link-href element))
+        (download (and (not (svg-link-p element)) (get-attribute element "download")))
         (*window* (or (document-window (node-document element)) *window*)))
     (when href
       (if (and download (not user-new-context))
@@ -219,7 +230,7 @@ ELEMENT asks for with its modifier keys (LINK-CLICK-NEW-CONTEXT), or NIL."
 
 (defun activate-1 (element event)
   (cond
-    ((html-named-p element "a" "area")
+    ((or (html-named-p element "a" "area") (svg-link-p element))
      ;; modifier keys with the click: the link may open in another browsing
      ;; context (the application decides); this window stays where it is
      (follow-link element (link-click-modifiers element event)))
