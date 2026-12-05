@@ -2361,7 +2361,7 @@
   // -- the Cache API (Service Workers): the entries are kept by cache.lisp,
   // shared by the windows and the workers of the origin; an entry there is
   // [id, url, method, requestHeaders, status, statusText, headers,
-  // responseURL, type], its body apart ($host.cacheBody)
+  // responseURL, type, redirected], its body apart ($host.cacheBody)
   const cacheToken = {};
   const cacheKeyURL = (url, ignoreSearch) => {
     let u = url.replace(/#[^]*$/, "");
@@ -2399,7 +2399,7 @@
     _response(e) {
       if (e[8] === "opaque") return Response._opaque([e[4], e[5], e[6], $host.cacheBody(this._id, e[0]), e[7]]);
       const r = new Response(null, { status: e[4] < 200 || e[4] > 599 ? 200 : e[4], statusText: e[5], headers: e[6] });
-      r.status = e[4]; r.url = e[7]; r.type = e[8];
+      r.status = e[4]; r.url = e[7]; r.type = e[8]; r.redirected = !!e[9];
       r._bytes = r.status === 204 || r.status === 304 ? null : $host.cacheBody(this._id, e[0]);
       return r;
     }
@@ -2441,7 +2441,8 @@
       let r;
       try {
         r = cacheRequest(request);
-        if (!(response instanceof Response)) throw new TypeError("Failed to execute 'put' on 'Cache': parameter 2 is not of type 'Response'.");
+        // (a Response of another window of the origin is a Response too)
+        if (Object.prototype.toString.call(response) !== "[object Response]") throw new TypeError("Failed to execute 'put' on 'Cache': parameter 2 is not of type 'Response'.");
       } catch (e) { return Promise.reject(e); }
       if (!httpURL(r.url)) return cacheFailure("Failed to execute 'put' on 'Cache': Request scheme '" + r.url.split(":")[0] + "' is unsupported");
       if (r.method !== "GET") return cacheFailure("Failed to execute 'put' on 'Cache': Request method '" + r.method + "' is unsupported");
@@ -2466,7 +2467,7 @@
           entries = entries.filter((e) => !remove.includes(e[0]));
           const o = response._internal;
           if (response.type === "opaque" && o) add.push([r.url, r.method, r.headers._list, o[0], o[1], o[2], o[3], o[4], "opaque"]);
-          else add.push([r.url, r.method, r.headers._list, response.status, response.statusText, response.headers._list, bodies[i], response.url, response.type]);
+          else add.push([r.url, r.method, r.headers._list, response.status, response.statusText, response.headers._list, bodies[i], response.url, response.type, response.redirected ? 1 : 0]);
         });
         $host.cacheWrite(this._id, remove, add);
       });
@@ -2586,6 +2587,7 @@
     return new Promise((resolve, reject) => {
       let request;
       try { request = new Request(input, init); } catch (e) { reject(e); return; }
+      if (input instanceof Request && input._redirects) request._redirects = input._redirects;
       const signal = request.signal;
       if (signal && signal.aborted) { reject(signal.reason); return; }
       let settled = false;
@@ -2593,6 +2595,40 @@
         if (settled) return;
         settled = true;
         if (!r) { reject(new TypeError("Failed to fetch")); return; }
+        // (Fetch: a redirect that a service worker gave: the redirect mode
+        // of the request says what is done with it; the network follows its
+        // own)
+        const location = r[5] !== undefined && [301, 302, 303, 307, 308].includes(r[0])
+          ? (Array.from(r[2]).find((h) => String(h[0]).toLowerCase() === "location") || [])[1] : undefined;
+        if (location !== undefined) {
+          if (request.redirect === "error") { reject(new TypeError("Failed to fetch")); return; }
+          if (request.redirect === "manual") {
+            const o = new Response(null, { status: 200 });
+            o.status = 0; o.type = "opaqueredirect"; o.url = request.url;
+            o._internal = [r[0], r[1], r[2], r[3], request.url];
+            resolve(o);
+            return;
+          }
+          const count = (request._redirects || 0) + 1;
+          let next = null;
+          try { next = new URL(location, r[4]).href; } catch (e) { next = null; }
+          if (count > 20 || next === null) { reject(new TypeError("Failed to fetch")); return; }
+          const toGet = r[0] === 303 && request.method !== "GET" && request.method !== "HEAD"
+            || (r[0] === 301 || r[0] === 302) && request.method === "POST";
+          let nextRequest;
+          try {
+            nextRequest = new Request(next, { method: toGet ? "GET" : request.method, headers: request.headers,
+                                             mode: request.mode === "navigate" ? "same-origin" : request.mode,
+                                             credentials: request.credentials, cache: request.cache, redirect: "follow",
+                                             integrity: request.integrity, referrerPolicy: request.referrerPolicy,
+                                             signal: request.signal,
+                                             body: toGet || request.method === "GET" || request.method === "HEAD" ? undefined : request._bytes });
+          } catch (e) { reject(new TypeError("Failed to fetch")); return; }
+          nextRequest.referrer = request.referrer;
+          nextRequest._redirects = count;
+          G.fetch(nextRequest).then((response) => { response.redirected = true; resolve(response); }, reject);
+          return;
+        }
         // (a no-cors request that ends at another origin, or the opaque
         // response of a service worker)
         if (r[5] === "opaque" || (request.mode === "no-cors" && !sameOriginURL(r[4]))) {
@@ -3258,6 +3294,17 @@
           const fail = (e) => { event._settleHandled[1](e); respond(null); };
           responded.then((r) => {
             if (!(r instanceof Response) || r.type === "error" || r.bodyUsed) return fail(new TypeError("The response is not usable."));
+            // (Service Workers: handle fetch: a redirected response is a
+            // network error when the request does not follow redirects;
+            // Fetch: a relative Location of a response without a URL cannot
+            // be followed)
+            if (r.redirected && request.redirect !== "follow") return fail(new TypeError("The response is redirected."));
+            if (request.redirect === "follow" && r.url === "" && [301, 302, 303, 307, 308].includes(r.status)) {
+              const location = r.headers.get("location");
+              let absolute = true;
+              try { new URL(location); } catch (e) { absolute = false; }
+              if (location !== null && !absolute) return fail(new TypeError("The redirect cannot be followed."));
+            }
             if ((r.type === "opaque" || r.type === "opaqueredirect") && r._internal) {
               const o = r._internal;
               event._settleHandled[0]();
