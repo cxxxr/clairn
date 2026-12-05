@@ -749,15 +749,18 @@ a page the first time for ?key=, then a redirect to ?location=."
   "service-workers/service-worker/resources/fetch-access-control.py: the
 Access-Control-Allow-* of ?ACAOrigin=, ?ACAHeaders=, ?ACAMethods=,
 ?ACACredentials= and ?ACEHeaders=; a PNG for ?PNGIMAGE, 401 for ?AuthFail
-(and ?Auth: no credentials are sent here), else a script that calls
-report() with the request (method, headers, GET, POST, body, cookie)."
+(and ?Auth without Basic credentials), else a script that calls report()
+with the request (method, headers, GET, POST, body, username, password,
+cookie)."
   (let* ((get (query-parameters (url-query url)))
          (body (body-string body))
+         (user nil) (password nil)
          (out (cons (cons "x-serviceworker-serverheader" "SetInTheServer")
                     (access-control-query-headers get))))
+    (multiple-value-setq (user password) (basic-credentials headers))
     (flet ((add (name value) (setf out (append out (list (cons name value))))))
       (cond
-        ((or (param get "Auth") (param get "AuthFail"))
+        ((or (and (param get "Auth") (not (present-p user))) (param get "AuthFail"))
          (add "www-authenticate" "Basic realm=\"Restricted\"")
          (values 401 out "Authentication canceled"))
         ((param get "PNGIMAGE")
@@ -787,8 +790,8 @@ report() with the request (method, headers, GET, POST, body, cookie)."
                                                             (remove-duplicates
                                                              post :key #'car :test #'string=
                                                                   :from-end t))))
-                                  (cons "username" "undefined")
-                                  (cons "password" "undefined")
+                                  (cons "username" (if (present-p user) user "undefined"))
+                                  (cons "password" (if (present-p user) password "undefined"))
                                   (cons "cookie" (or (cookie-value headers "cookie")
                                                      "undefined"))))))))))))
 
@@ -1355,6 +1358,40 @@ PUT)."
                                          . "Basic realm='Test Realm/Cross Origin'")))
                       "Authentication cancelled")
               (values 200 out (concat "User: " user ", Password: " password)))))))
+
+(defun fetch-authentication (url headers &key &allow-other-keys)
+  "fetch/api/resources/authentication.py (and stored-credentials/): 200
+for the Basic user \"user\" with the password \"password\", else 401 that
+asks for Basic credentials in the realm ?realm= (\"test\")."
+  (multiple-value-bind (user password) (basic-credentials headers)
+    (if (and (equal user "user") (equal password "password"))
+        (values 200 '() "Authentication done")
+        (values 401 (list (cons "www-authenticate"
+                                (concat "Basic realm=\""
+                                        (or (param (query-parameters (url-query url)) "realm")
+                                            "test")
+                                        "\"")))
+                "Please login with credentials 'user' and 'password'"))))
+
+(defun dump-authorization-header (url headers &key (method "GET") &allow-other-keys)
+  "fetch/api/resources/dump-authorization-header.py (and stored-credentials/):
+the Authorization of the request (\"none\" without it), for any origin; 500
+for a preflight that asks for Authorization with ?strip_auth_header."
+  (let ((out (append (list (cons "content-type" "text/html")
+                           (cons "cache-control" "no-cache"))
+                     (let ((origin (header-value headers "Origin")))
+                       (if origin
+                           (list (cons "access-control-allow-origin" origin)
+                                 (cons "access-control-allow-credentials" "true"))
+                           (list (cons "access-control-allow-origin" "*"))))
+                     (list (cons "access-control-allow-headers" "Authorization")))))
+    (if (and (param (query-parameters (url-query url)) "strip_auth_header")
+             (string= method "OPTIONS")
+             (search "authorization"
+                     (ascii-downcase (or (header-value headers "Access-Control-Request-Headers")
+                                         ""))))
+        (values 500 out "fail")
+        (values 200 out (or (header-value headers "Authorization") "none")))))
 
 (defun xhr-redirect (url headers &key &allow-other-keys)
   "xhr/resources/redirect.py: a redirect (?code=, 302) to ?location= (by
@@ -2025,6 +2062,12 @@ list of URLs of ?location= (a JSON array), the next ones kept in the stash
         (cons "xhr/resources/redirect.py" #'xhr-redirect)
         (cons "xhr/resources/content.py" #'xhr-content)
         (cons "fetch/api/resources/redirect.py" #'fetch-redirect)
+        (cons "fetch/api/resources/authentication.py" #'fetch-authentication)
+        (cons "fetch/api/resources/stored-credentials/authentication.py"
+              #'fetch-authentication)
+        (cons "fetch/api/resources/dump-authorization-header.py" #'dump-authorization-header)
+        (cons "fetch/api/resources/stored-credentials/dump-authorization-header.py"
+              #'dump-authorization-header)
         (cons "fetch/api/resources/clean-stash.py" #'clean-stash)
         (cons "fetch/api/resources/inspect-headers.py" #'inspect-headers)
         (cons "fetch/api/resources/method.py" #'fetch-method)

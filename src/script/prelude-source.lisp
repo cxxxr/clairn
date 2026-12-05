@@ -2587,9 +2587,15 @@ set withCredentials(v) {
 if ((this.readyState !== 0 && this.readyState !== 1) || this._sent) throw new DOMException(\"The value may only be set if the object's state is UNSENT or OPENED.\", \"InvalidStateError\");
 this._withCredentials = !!v;
 }
-open(method, url, async = true) {
-const resolved = $host.resolveURL(String(url));
+open(method, url, async = true, username = null, password = null) {
+let resolved = $host.resolveURL(String(url));
 if (resolved === null) throw new DOMException(\"Invalid URL\", \"SyntaxError\");
+if ((username !== null || password !== null) && /^https?:/i.test(resolved)) {
+const u = new G.URL(resolved);
+if (username !== null) u.username = String(username);
+if (password !== null) u.password = String(password);
+resolved = u.href;
+}
 this._method = String(method).toUpperCase(); this._url = resolved; this._async = async !== false;
 this._headers = []; this._response = null; this._bytes = null; this._text = null; this._sent = false;
 this.status = 0; this.statusText = \"\"; this._generation++;
