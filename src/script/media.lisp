@@ -14,7 +14,7 @@
   (:import-from :clairn/script/window #:defnative)
   (:import-from :clairn/dom #:element #:element-local-name #:element-namespace #:element-p
                 #:get-attribute #:intern-name #:node #:node-parent #:node-plist)
-  (:import-from :clairn/js #:callable-p #:js-number #:property)
+  (:import-from :clairn/js #:callable-p #:js-array-to-list #:js-number #:lisp-string #:property)
   (:import-from :clairn/media)
   (:import-from :clairn/platform)
   (:export #:element-video-image #:*play-sound*))
@@ -31,14 +31,17 @@
          (or (eq name (load-time-value (intern-name "video")))
              (eq name (load-time-value (intern-name "audio")))))))
 
-(defun media-hook (name element)
+(defun media-hook (name element &optional other)
   "Tell the media element ELEMENT what the DOM did to it (the helper NAME of
-the prelude); nothing while no script runs in the window."
+the prelude, with the node OTHER too when given); nothing while no script
+runs in the window."
   (let ((helpers (and *window* (window-helpers *window*))))
     (when (and helpers (not (eq helpers :undefined)))
       (let ((function (property helpers name)))
         (when (callable-p function)
-          (call-reporting function :undefined (wrap element)))))))
+          (if other
+              (call-reporting function :undefined (wrap element) (wrap other))
+              (call-reporting function :undefined (wrap element))))))))
 
 (defun media-connected (node)
   "NODE was inserted into the document: a media element with a src
@@ -148,6 +151,22 @@ MEDIA has no video."
         (if size
             (js-list (list (js-number (car size)) (js-number (cdr size))))
             :null)))))
+
+(defnative "mediaCues" (node cues)
+  ;; the cues to show over the video NODE now (as the prelude's
+  ;; cueRendering makes them): kept for paint as (text left width align
+  ;; placement line line-align), the numbers double-floats
+  (let ((element (unwrap-node node))
+        (list (mapcar (lambda (cue)
+                        (destructuring-bind (text &rest numbers) (js-array-to-list cue)
+                          (cons (lisp-string text)
+                                (mapcar (lambda (n) (if (realp n) (coerce n 'double-float) 0d0))
+                                        numbers))))
+                      (js-array-to-list cues))))
+    (when (and element (not (equal list (getf (node-plist element) :cues))))
+      (setf (getf (node-plist element) :cues) list)
+      (media-changed element :paint))
+    :undefined))
 
 ;;; ---- the sound
 

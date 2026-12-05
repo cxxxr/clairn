@@ -210,6 +210,82 @@ var e1, e2; try { v.addTextTrack('bogus'); } catch (x) { e1 = x.name; } try { ne
 [v.textTracks.length, a.mode, a.cues.length, a.cues[0].text, e1, e2].join(' ')"))
     (is-equal "true" (js w "added.join()"))))
 
+(deftest text-track-cues-follow-the-clock
+  ;; time marches on: enter and exit as the position moves (a cue that
+  ;; playing went past too), then cuechange; activeCues as it last ran
+  (let ((w (media-test-window)))
+    (js w "var v = document.createElement('video'); v.muted = true; v.src = W;
+var t = v.addTextTrack('captions'), cl = [];
+var a = new VTTCue(0, 0.2, 'a'), b = new VTTCue(0.3, 0.4, 'b'), c = new VTTCue(0.45, 0.45, 'c');
+for (const q of [a, b, c]) { q.onenter = () => cl.push('enter ' + q.text); q.onexit = () => cl.push('exit ' + q.text); t.addCue(q); }
+t.oncuechange = () => cl.push('change ' + t.activeCues.length); 'x'")
+    ;; (the poster is shown: nothing is active before playing)
+    (is-equal "/0" (js w "cl.join() + '/' + t.activeCues.length"))
+    (js w "v.play(); 'x'")
+    (is-equal "enter a,change 1,exit a,change 0,enter b,change 1,exit b,change 0,enter c,exit c,change 0"
+              (js w "cl.join()"))
+    ;; seeking into a cue; a cue whose track is disabled is not active
+    (js w "cl = []; v.currentTime = 0.1; 'x'")
+    (is-equal "enter a,change 1/1 a"
+              (js w "cl.join() + '/' + t.activeCues.length + ' ' + t.activeCues[0].text"))
+    ;; pauseOnExit pauses where the cue ends
+    (js w "cl = []; b.pauseOnExit = true; v.currentTime = 0.35; v.play(); 'x'")
+    (is-equal "exit a,enter b,change 1,exit b,change 0 true true"
+              (js w "[cl.join(), v.paused, v.currentTime < 0.5].join(' ')"))
+    ;; the load algorithm: no cue is active
+    (js w "v.currentTime = 0.1; 'x'")
+    (is-equal "1 0" (js w "var n = t.activeCues.length; v.src = ''; n + ' ' + t.activeCues.length"))))
+
+(deftest showing-cues-go-to-paint
+  ;; the active cues of a video's showing subtitles, as paint draws them:
+  ;; the text without its tags, the box, the alignment and the line
+  (let ((w (media-test-window)))
+    (js w "var v = document.createElement('video'); v.id = 'v'; v.muted = true; v.src = W;
+document.body.appendChild(v);
+var t = v.addTextTrack('subtitles'), m = v.addTextTrack('metadata');
+t.mode = 'showing'; m.mode = 'showing';
+var a = new VTTCue(0, 0.2, '<b>one</b> &amp; two'), b = new VTTCue(0, 0.2, 'b');
+b.line = -2; b.position = 30; b.size = 40; b.align = 'start';
+t.addCue(a); t.addCue(b); m.addCue(new VTTCue(0, 0.2, 'not shown'));
+v.currentTime = 0.1; 'x'")
+    (flet ((cues ()
+             (getf (clairn/dom:node-plist
+                    (clairn/dom:get-element-by-id (clairn/script:window-document w) "v"))
+                   :cues)))
+      (is-equal '(("one & two" 0d0 100d0 1d0 0d0 100d0 0d0)
+                  ("b" 30d0 40d0 0d0 1d0 -2d0 0d0))
+                (cues))
+      ;; hidden: nothing to show
+      (js w "t.mode = 'hidden'; 'x'")
+      (is-equal nil (cues)))))
+
+(deftest webvtt-regions-and-cue-markup
+  ;; the REGION blocks of the header, a cue's region:, the cue text's DOM
+  ;; (tags, classes, voices, entities, timestamps) and the cues of a <track>
+  ;; in a video out of the document
+  (let ((w (served-window
+            "<!doctype html><body></body>"
+            (lambda (url range)
+              (declare (ignore url range))
+              (values 200 '(("content-type" . "text/vtt"))
+                      (format nil "WEBVTT~%~%REGION~%id:r1 width:40% lines:2 regionanchor:10%,90% scroll:up~%~%STYLE~%::cue { color: red }~%~%NOTE a note~%NOTE~%00:00.000-->00:01.000 region:r1~%<v.loud Ann>Hi</v> <c.a.b>x</c> &amp; <b>y<00:00.500>z</b>~%~%00:02.000 --> 00:03.000 region:r1 line:0~%Two~%~%REGION~%id:late~%"))))))
+    (js w "var v = document.createElement('video'), t = document.createElement('track'), log = [];
+t.src = 'x.vtt'; t.default = true; v.appendChild(t); t.onload = () => log.push('load');
+v.textTracks.onremovetrack = (e) => log.push('removetrack ' + (e.track === t.track)); 'x'")
+    (is-equal "2 r1 40 2 10 90 up true null"
+              (js w "var c = t.track.cues, r = c[0].region;
+[c.length, r.id, r.width, r.lines, r.regionAnchorX, r.regionAnchorY, r.scroll, r instanceof VTTRegion, String(c[1].region)].join(' ')"))
+    (is-equal "<span class=\"loud\" title=\"Ann\">Hi</span> <span class=\"a b\">x</span> &amp; <b>y<?timestamp 00:00.500>z</b>"
+              (js w "var d = document.createElement('div'); d.appendChild(c[0].getCueAsHTML()); d.innerHTML"))
+    (js w "v.removeChild(t); 'x'")
+    (is-equal "load,removetrack true" (js w "log.join()"))
+    ;; VTTRegion checks its values
+    (is-equal "IndexSizeError TypeError 3"
+              (js w "var e1, e2, q = new VTTRegion(); try { q.width = 101; } catch (x) { e1 = x.name; }
+try { c[0].region = {}; } catch (x) { e2 = x.name; } [e1, e2, q.lines].join(' ')"))
+    ;; an empty cue: one empty Text (as Chrome)
+    (is-equal "1 #text" (js w "var f = new VTTCue(0, 0, '').getCueAsHTML(); f.childNodes.length + ' ' + f.firstChild.nodeName"))))
+
 (deftest media-data-come-in-ranges
   ;; a server that answers 206 with a part is asked for the rest
   (let ((data (clairn/platform:read-file-octets "tests/data/media/rgb100.webm")))
