@@ -407,6 +407,17 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
     ;; #x3 -> #x2 -> the first entry
     (is-equal "null|" (browser-js browser "String(history.state) + '|' + location.hash"))))
 
+#-(and clysm (not clysm-native))
+(deftest history-go-goes-to-the-entry-of-when-it-was-called
+  ;; as Chrome (WPT the-history-interface/001): the entry history.go(-1)
+  ;; goes to is found when it is called; a pushState after it does not
+  ;; move it
+  (let ((browser (open-test-browser
+                  "<script>history.pushState(1, '', '#x1'); history.pushState(2, '', '#x2')</script>")))
+    (is-equal "#x9" (browser-js browser "history.go(-1); history.pushState(9, '', '#x9'); location.hash"))
+    (clairn/browser:browser-wait browser 100)
+    (is-equal "1|#x1" (browser-js browser "String(history.state) + '|' + location.hash"))))
+
 #-clysm
 (deftest window-open-with-the-headless-embedder
   ;; without a window, window.open makes a browsing context shown nowhere:
