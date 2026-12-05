@@ -2303,6 +2303,12 @@ this._id = id;
 _entries() { return $host.cacheEntries(this._id); }
 _response(e) {
 if (e[8] === \"opaque\") return Response._opaque([e[4], e[5], e[6], $host.cacheBody(this._id, e[0]), e[7]]);
+if (e[8] === \"opaqueredirect\") {
+const o = new Response(null, { status: 200 });
+o.status = 0; o.type = \"opaqueredirect\"; o.url = e[7];
+o._internal = [e[4], e[5], e[6], $host.cacheBody(this._id, e[0]), e[7]];
+return o;
+}
 const r = new Response(null, { status: e[4] < 200 || e[4] > 599 ? 200 : e[4], statusText: e[5], headers: e[6] });
 r.status = e[4]; r.url = e[7]; r.type = e[8]; r.redirected = !!e[9];
 r._bytes = r.status === 204 || r.status === 304 ? null : $host.cacheBody(this._id, e[0]);
@@ -2367,7 +2373,8 @@ if (what === \"addAll\" && queryCache(add.map((a) => [0, a[0], a[1], a[2], 0, \"
 for (const e of queryCache(entries, r)) remove.push(e[0]);
 entries = entries.filter((e) => !remove.includes(e[0]));
 const o = response._internal;
-if (response.type === \"opaque\" && o) add.push([r.url, r.method, r.headers._list, o[0], o[1], o[2], o[3], o[4], \"opaque\"]);
+if ((response.type === \"opaque\" || response.type === \"opaqueredirect\") && o)
+add.push([r.url, r.method, r.headers._list, o[0], o[1], o[2], o[3] || new Uint8Array(0), o[4], response.type]);
 else add.push([r.url, r.method, r.headers._list, response.status, response.statusText, response.headers._list, bodies[i], response.url, response.type, response.redirected ? 1 : 0]);
 });
 $host.cacheWrite(this._id, remove, add);

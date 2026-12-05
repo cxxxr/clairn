@@ -331,7 +331,10 @@ CONTROLLED: its navigation went through the service worker of its scope."
         (is-equal "/out.html out null" (run "log.join()"))
         ;; the caches of the origin, filled by the worker or by the page
         (is-equal "x" (run "log = []; caches.open('page').then(c => c.put('put', new Response('put by the page'))).then(() => Promise.all(['pre', 'put', 'none'].map(p => fetch(p).then(r => r.text())))).then(l => log.push(l.join())); 'x'"))
-        (is-equal "precached,put by the page,none" (run "log.join()"))))
+        (is-equal "precached,put by the page,none" (run "log.join()"))
+        ;; (an opaqueredirect stays one in a cache, with its redirect)
+        (is-equal "x" (run "log = []; fetch('gen', {redirect: 'manual'}).then(r => caches.open('r').then(c => c.put('k', r).then(() => c.match('k')))).then(r => log.push(r.type + ' ' + r.status + ' ' + r._internal[0])); 'x'"))
+        (is-equal "opaqueredirect 0 302" (run "log.join()"))))
     (setf clairn/script/cache::*caches* '())
     (is-equal 1 (length clairn/loop::*background-loops*))
     (dolist (reg clairn/script/worker::*service-worker-registrations*)
