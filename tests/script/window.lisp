@@ -180,6 +180,13 @@
     (is-equal "replaced"
               (js w "f.contentDocument.close(); f.contentDocument.write('<b>replaced</b>'); f.contentDocument.close(); f.contentDocument.body.textContent"))))
 
+(deftest document-open-in-domcontentloaded-still-loads
+  ;; open() and close() in DOMContentLoaded, before the load event of the
+  ;; document: the load event still comes, and the document completes
+  (let ((w (make-test-window "<!doctype html><body><script>var loads = 0</script><iframe id=f onload=\"loads++\" srcdoc=\"<script>document.addEventListener('DOMContentLoaded', () => { document.open(); document.write('<p>new</p>'); document.close(); })</script>\"></iframe>")))
+    (is-equal "1|new|complete"
+              (js w "loads + '|' + f.contentDocument.body.textContent + '|' + f.contentDocument.readyState"))))
+
 (deftest unload-window-fires-pagehide-and-unload
   ;; pagehide then unload, the parent before its frames; document.open
   ;; does nothing while the document unloads
