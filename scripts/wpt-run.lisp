@@ -150,6 +150,11 @@ clicks as the user does; a frame is clicked at the element itself)."
         (let ((file (concat *root* path)))
           (and (probe-file file) (read-text file)))))
 
+(setf clairn/wpt::*read-file-octets*
+      (lambda (path)
+        (let ((file (concat *root* path)))
+          (and (probe-file file) (clairn/platform:read-file-octets file)))))
+
 (defun headers-file (file url request-headers)
   "The headers of FILE from its .headers (or .sub.headers) file and those of
 __dir__ beside it, as wptserve reads them."

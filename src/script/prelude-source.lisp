@@ -2587,9 +2587,15 @@ set withCredentials(v) {
 if ((this.readyState !== 0 && this.readyState !== 1) || this._sent) throw new DOMException(\"The value may only be set if the object's state is UNSENT or OPENED.\", \"InvalidStateError\");
 this._withCredentials = !!v;
 }
-open(method, url, async = true) {
-const resolved = $host.resolveURL(String(url));
+open(method, url, async = true, username = null, password = null) {
+let resolved = $host.resolveURL(String(url));
 if (resolved === null) throw new DOMException(\"Invalid URL\", \"SyntaxError\");
+if ((username !== null || password !== null) && /^https?:/i.test(resolved)) {
+const u = new G.URL(resolved);
+if (username !== null) u.username = String(username);
+if (password !== null) u.password = String(password);
+resolved = u.href;
+}
 this._method = String(method).toUpperCase(); this._url = resolved; this._async = async !== false;
 this._headers = []; this._response = null; this._bytes = null; this._text = null; this._sent = false;
 this.status = 0; this.statusText = \"\"; this._generation++;
@@ -3389,10 +3395,11 @@ const swFailure = (kind, status) =>
 kind === \"evalerror\" ? \"ServiceWorker script evaluation failed\"
 : kind === \"mimeerror\" ? \"The script has an unsupported MIME type.\"
 : kind === \"redirect\" ? \"The script resource is behind a redirect, which is disallowed.\"
+: kind === \"scope\" ? status
 : status !== null && status !== undefined ? \"A bad HTTP response code (\" + status + \") was received when fetching the script.\"
 : \"An unknown error occurred when fetching the script.\";
 const swError = (what, kind, status) =>
-kind === \"mimeerror\" ? new DOMException(what + swFailure(kind, status), \"SecurityError\") : new TypeError(what + swFailure(kind, status));
+kind === \"mimeerror\" || kind === \"scope\" ? new DOMException(what + swFailure(kind, status), \"SecurityError\") : new TypeError(what + swFailure(kind, status));
 const swObjects = new Map();
 const swObject = (info) => {
 if (!info) return null;
@@ -3491,10 +3498,9 @@ const opts = options === undefined || options === null ? {} : options;
 const scope = opts.scope === undefined ? new URL(\"./\", script).href : $host.resolveURL(String(opts.scope));
 if (scope === null) return fail(\"The provided scope ('\" + String(opts.scope) + \"') is invalid.\");
 const scopeURL = new URL(scope);
+if (scopeURL.protocol !== \"http:\" && scopeURL.protocol !== \"https:\") return fail(\"The URL protocol of the scope ('\" + scope + \"') is not supported.\");
+if (/%2f|%5c/i.test(scopeURL.pathname)) return fail(\"The provided scope ('\" + scope + \"') or scriptURL ('\" + script + \"') includes a disallowed escape character.\");
 if (scopeURL.origin !== G.origin) return fail(\"The origin of the provided scope ('\" + scopeURL.origin + \"') does not match the current origin ('\" + G.origin + \"').\", \"SecurityError\");
-const max = new URL(\"./\", script).pathname;
-if (!scopeURL.pathname.startsWith(max))
-return reject(new DOMException(\"Failed to register a ServiceWorker for scope ('\" + scope + \"') with script ('\" + script + \"'): The path of the provided scope ('\" + scopeURL.pathname + \"') is not under the max scope allowed ('\" + max + \"'). Adjust the scope, move the Service Worker script, or use the Service-Worker-Allowed HTTP header to allow the scope.\", \"SecurityError\"));
 const mode = opts.updateViaCache === undefined ? \"imports\" : String(opts.updateViaCache);
 if (![\"imports\", \"all\", \"none\"].includes(mode)) return reject(new TypeError(\"Failed to read the 'updateViaCache' property from 'RegistrationOptions': The provided value '\" + mode + \"' is not a valid enum value of type ServiceWorkerUpdateViaCache.\"));
 const type = opts.type === undefined ? \"classic\" : String(opts.type);
@@ -4604,7 +4610,7 @@ s.resume = null;
 $host.fetch(url, \"GET\", [], null, false, (r) => {
 if (g !== s.gen) return;
 const ok = r && (r[0] === 0 || (r[0] >= 200 && r[0] < 300));
-done(ok ? $host.mediaParse(e, r[3]) : null);
+done(ok ? $host.mediaParse(e, r[3], r[5] === \"opaque\") : null);
 }, mediaRequestFields(e));
 });
 if (e.getAttribute(\"preload\") !== null && e.getAttribute(\"preload\").toLowerCase() === \"none\" &&

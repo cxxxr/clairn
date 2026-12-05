@@ -22,7 +22,8 @@
            #:response-encoding #:cookie-header-for #:store-cookie
            #:*fetch-hook* #:data-url-response #:request-referrer #:request-headers
            #:cross-site-p #:frame-site-for-cookies #:same-site-p #:registrable-domain
-           #:*http-transport* #:clear-preflight-cache #:cors-unsafe-header-names
+           #:*http-transport* #:clear-preflight-cache #:clear-authentication-entries
+           #:cors-unsafe-header-names
            #:register-blob-url #:revoke-blob-url #:blob-url-entry #:blob-url-response
            #:cors-check))
 (in-package :clairn/net/fetch)
@@ -789,6 +790,72 @@ out), or :FAIL when one is not a token."
                                 (string= (fifth e) name)))
                          *preflight-cache*))))
 
+;;; The authentication entries (Fetch): the Authorization that a URL with
+;;; credentials (XMLHttpRequest's open() with a user and password) earned
+;;; after a 401, kept as (origin directory authorization) and sent with the
+;;; requests that include credentials to that directory and deeper (RFC 7617
+;;; 2.2).  For this session only: never saved in the profile.
+(defvar *authentication-entries* '())
+
+(defun clear-authentication-entries () (setf *authentication-entries* '()))
+
+(defun url-directory (url)
+  "The path of URL up to its last slash."
+  (let ((path (url-path-string url)))
+    (subseq path 0 (1+ (or (position #\/ path :from-end t) -1)))))
+
+(defun authentication-entry (url)
+  "The Authorization value of the authentication entry for URL, or NIL."
+  (let ((origin (url-origin url))
+        (path (url-path-string url)))
+    (third (find-if (lambda (e)
+                      (and (string= (first e) origin)
+                           (<= (length (second e)) (length path))
+                           (string= (second e) path :end2 (length (second e)))))
+                    *authentication-entries*))))
+
+(defun add-authentication-entry (url authorization)
+  (let ((origin (url-origin url))
+        (directory (url-directory url)))
+    (setf *authentication-entries*
+          (cons (list origin directory authorization)
+                (remove-if (lambda (e) (and (string= (first e) origin)
+                                            (string= (second e) directory)))
+                           *authentication-entries*)))))
+
+(defun base64-encode (octets)
+  "The base64 string of OCTETS."
+  (let ((alphabet "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/")
+        (n (length octets)))
+    (with-output-to-string (out)
+      (loop for i from 0 below n by 3
+            for b0 = (aref octets i)
+            for b1 = (if (< (+ i 1) n) (aref octets (+ i 1)) 0)
+            for b2 = (if (< (+ i 2) n) (aref octets (+ i 2)) 0)
+            for bits = (logior (ash b0 16) (ash b1 8) b2)
+            do (loop for k from 0 below 4
+                     do (write-char (if (<= k (min 3 (1+ (- n i 1))))
+                                        (char alphabet (ldb (byte 6 (- 18 (* 6 k))) bits))
+                                        #\=)
+                                    out))))))
+
+(defun url-credentials-p (url)
+  (or (plusp (length (url-username url))) (plusp (length (url-password url)))))
+
+(defun url-basic-authorization (url)
+  "The Basic Authorization of the user name and password of URL."
+  (concat "Basic "
+          (base64-encode (concatenate '(vector (unsigned-byte 8))
+                                      (percent-decode (url-username url))
+                                      (vector 58)
+                                      (percent-decode (url-password url))))))
+
+(defun basic-challenge-p (response)
+  "RESPONSE (a 401) asks for Basic authentication."
+  (some (lambda (value)
+          (search "basic" (ascii-downcase value)))
+        (response-headers-all response "www-authenticate")))
+
 (defun normalized-method= (allowed method)
   "ALLOWED (of Access-Control-Allow-Methods) names METHOD: the methods that
 Fetch normalizes compare without case."
@@ -1007,7 +1074,9 @@ response.  A network error signals an HTTP-ERROR."
          (headers (remove-if #'request-hint-p headers))
          ;; (Fetch) the response tainting of a request with a MODE
          (tainting :basic)
-         (redirected nil))
+         (redirected nil)
+         ;; (the Authorization of the credentials of the URL, after a 401)
+         (url-authorization nil))
     (loop
       (when *fetch-hook* (funcall *fetch-hook* (url-string url)))
       (when mode
@@ -1045,6 +1114,10 @@ response.  A network error signals an HTTP-ERROR."
       (let* ((include (or (null mode) (eq credentials :include)
                           (and (eq credentials :same-origin) (eq tainting :basic))))
              (cors-origin (if tainted "null" client-origin))
+             (authorization
+               (and include (http-url-p url)
+                    (not (assoc "Authorization" headers :test #'ascii-equal))
+                    (or url-authorization (authentication-entry url))))
              (cookie (and include
                           (cookie-header-for
                            url :site-for-cookies site-for-cookies
@@ -1069,6 +1142,7 @@ response.  A network error signals an HTTP-ERROR."
                                                              (string/= fetch-mode
                                                                        "navigate"))))
                          (and cookie (list (cons "Cookie" cookie)))
+                         (and authorization (list (cons "Authorization" authorization)))
                          (and (potentially-trustworthy-url-p url)
                               (fetch-metadata-headers fetch-dest fetch-mode fetch-site
                                                       fetch-user)))))
@@ -1083,8 +1157,16 @@ response.  A network error signals an HTTP-ERROR."
         (when (and (eq tainting :cors)
                    (not (cors-check response cors-origin (eq credentials :include))))
           (http-error "the CORS check for ~A failed" (url-string url)))
+        (when (and url-authorization (/= status 401))
+          (add-authentication-entry url url-authorization))
         (let ((location (response-header response "location")))
-          (cond ((and location (member status '(301 302 303 307 308)))
+          (cond ((and (= status 401) include (null url-authorization)
+                      (not (eq tainting :cors)) (url-credentials-p url)
+                      (not (assoc "Authorization" headers :test #'ascii-equal))
+                      (basic-challenge-p response))
+                 ;; (Fetch: a 401 asks again with the credentials of the URL)
+                 (setf url-authorization (url-basic-authorization url)))
+                ((and location (member status '(301 302 303 307 308)))
                  ;; (:manual also without a MODE: a navigation, whose
                  ;; redirects are requests of their own)
                  (when (or mode (eq redirect :manual))
@@ -1107,6 +1189,12 @@ response.  A network error signals an HTTP-ERROR."
                                   (and (eq mode :cors)
                                        (string/= (url-origin next) client-origin))))
                      (http-error "a redirect to a URL with credentials"))
+                   ;; (Fetch) a redirect to another origin drops the
+                   ;; Authorization of the request
+                   (unless (string= (url-origin next) (url-origin url))
+                     (setf headers (remove "Authorization" headers
+                                           :key #'car :test #'ascii-equal)))
+                   (setf url-authorization nil)
                    (when (or (and (= status 303) (string/= method "HEAD"))
                              (and (member status '(301 302)) (string= method "POST")))
                      (setf method "GET" body nil

@@ -325,6 +325,57 @@
               (mapcar (lambda (url) (logged-header log url "Origin"))
                       '("https://a.example/s" "https://a.example/t")))))
 
+(deftest basic-authentication-entries
+  ;; (Fetch) a 401 that asks for Basic credentials is asked again with the
+  ;; user name and password of the URL; the Authorization that earned a 200
+  ;; is sent with the later requests to that directory that include
+  ;; credentials, and a redirect to another origin drops it
+  (let* ((clairn/net/fetch::*authentication-entries* '())
+         (*cookie-jar* '())
+         (log '())
+         (*http-transport*
+           (lambda (url &key (method "GET") headers body)
+             (declare (ignore method body))
+             (let ((key (clairn/url:url-string
+                         (let ((u (clairn/url:copy-url url)))
+                           (setf (clairn/url:url-username u) ""
+                                 (clairn/url:url-password u) "")
+                           u)
+                         :fragment nil))
+                   (authorization (cdr (assoc "Authorization" headers :test #'string-equal))))
+               (push (cons key authorization) log)
+               (cond ((search "/r" key)
+                      (make-response :status 302 :reason "Found" :url url
+                                     :headers '(("location" . "https://b.example/d/x"))
+                                     :body (make-octets 0)))
+                     ((and (search "/d/" key)
+                           (not (equal authorization "Basic dXNlcjpwYXNz")))
+                      (make-response :status 401 :reason "Unauthorized" :url url
+                                     :headers '(("www-authenticate" . "Basic realm=\"r\""))
+                                     :body (make-octets 0)))
+                     (t (make-response :status 200 :reason "OK" :url url
+                                       :body (make-octets 0))))))))
+    (is-equal 200 (response-status (fetch "https://user:pass@a.example/d/login")))
+    (is-equal '(("https://a.example/d/login" . "Basic dXNlcjpwYXNz")
+                ("https://a.example/d/login"))
+              log)
+    (setf log '())
+    ;; deeper in the directory: sent at once; elsewhere and without
+    ;; credentials, not
+    (is-equal 200 (response-status (fetch "https://a.example/d/e/f")))
+    (is-equal 401 (response-status
+                   (fetch "https://a.example/d/g" :mode :cors :origin "https://a.example"
+                                                  :credentials :omit)))
+    (fetch "https://a.example/other")
+    (is-equal '(("https://a.example/other") ("https://a.example/d/g")
+                ("https://a.example/d/e/f" . "Basic dXNlcjpwYXNz"))
+              log)
+    ;; the Authorization of the request: kept to the same origin, dropped
+    ;; to another
+    (setf log '())
+    (fetch "https://a.example/r" :headers '(("Authorization" . "Basic eDp5")))
+    (is-equal '(("https://b.example/d/x") ("https://a.example/r" . "Basic eDp5")) log)))
+
 ;;; CORS (Fetch: the CORS check, the preflight, filtered responses)
 
 (defun fetch-error-p (thunk)

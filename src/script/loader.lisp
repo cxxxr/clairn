@@ -450,7 +450,8 @@ it; the report of its first error goes in the document)."
       (call-helper "setTiming" (js-string "domComplete"))
       (call-helper "setTiming" (js-string "loadEventStart"))
       ;; (with the document as their target: the legacy target override)
-      (fire-event window "load" :legacy-target (window-document window))
+      (unless (getf (node-plist (window-document window)) :no-load-event)
+        (fire-event window "load" :legacy-target (window-document window)))
       (call-helper "setTiming" (js-string "loadEventEnd"))
       ;; (a navigation of the frame from now on is not replaced:
       ;; FRAME-NAVIGATION-HISTORY)

@@ -133,3 +133,23 @@ tries.join()"))
     (is-equal "0.2135 true true"
               (js w "[v.duration.toFixed(4), v.currentTime === v.duration, v.ended].join(' ')"))
     (is (search "playing" (js w "log.join()")))))
+
+#-(and clysm (not clysm-native))
+(deftest video-drawn-on-a-canvas
+  ;; drawImage of a <video> draws the frame of its current position; one
+  ;; whose data came opaque (another origin without CORS) taints the canvas.
+  ;; (Not on clysm without the Electron shell: it has no images.)
+  (let ((w (media-test-window)))
+    (js w "var v = document.createElement('video'); v.muted = true; v.src = W;
+var c = document.createElement('canvas'); c.width = 100; c.height = 100; var x = c.getContext('2d');
+var px = () => Array.from(x.getImageData(50, 50, 1, 1).data).join(':'); 'x'")
+    (let ((first (js w "x.drawImage(v, 0, 0); px()")))
+      (is (string/= "0:0:0:0" first))
+      (is-equal "255" (js w "x.getImageData(50, 50, 1, 1).data[3]"))
+      (is (string/= first (js w "v.currentTime = 0.5; x.clearRect(0, 0, 100, 100); x.drawImage(v, 0, 0); px()"))))
+    (js w "v.id = 'v'; document.body.append(v); 'x'")
+    (setf (getf (clairn/dom:node-plist
+                 (clairn/dom:get-element-by-id (clairn/script:window-document w) "v"))
+                :image-tainted)
+          t)
+    (is-equal "SecurityError" (js w "x.drawImage(v, 0, 0); try { px(); 'no' } catch (e) { e.name }"))))

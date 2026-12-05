@@ -1682,15 +1682,26 @@ worker): :FAIL when its crossorigin attribute asks for CORS and the response
 of another origin fails the CORS check (a network error; the response is
 fetched before, in the cache); else it notes on
 ELEMENT whether the image taints the canvases it is drawn on (one of
-another origin fetched without CORS)."
+another origin fetched without CORS, or redirected to one)."
   (let* ((parsed (and url (clairn/url:parse-url url)))
          (origin (let ((page-url (page-url page)))
                    (if (or (null page-url) (stringp page-url))
                        "null"
                        (clairn/url:url-origin page-url))))
-         (other (and parsed (member (clairn/url:url-scheme parsed) '("http" "https")
-                                    :test #'string=)
-                     (string/= (clairn/url:url-origin parsed) origin))))
+         (http (and parsed (member (clairn/url:url-scheme parsed) '("http" "https")
+                                   :test #'string=)))
+         (other (and http
+                     (or (string/= (clairn/url:url-origin parsed) origin)
+                         ;; (the URL after the redirects, of the response
+                         ;; in the cache)
+                         (let* ((response (fetch-resource
+                                           url :referrer (page-url page)
+                                               :site-for-cookies (document-site-for-cookies
+                                                                  (page-document page))
+                                               :destination :image))
+                                (final (and response (clairn/net:response-url response))))
+                           (and final (not (stringp final))
+                                (string/= (clairn/url:url-origin final) origin)))))))
     (setf (getf (clairn/dom:node-plist element) :image-tainted) nil)
     (multiple-value-bind (mode credentials) (cors-request-mode element)
       (cond ((not other) nil)

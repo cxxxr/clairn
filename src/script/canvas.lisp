@@ -13,6 +13,7 @@
   (:import-from :clairn/script/element #:queue-task)
   (:import-from :clairn/script/html #:define-reflections #:html-named-p)
   (:import-from :clairn/script/style #:image-state)
+  (:import-from :clairn/script/media #:element-video-image)
   (:import-from :clairn/dom #:element #:element-namespace #:element-p #:get-attribute #:node
                 #:node-p #:node-plist #:text)
   (:import-from :clairn/js #:callable-p #:host-object-data #:host-object-p #:js-array-p
@@ -92,10 +93,31 @@ not an image that its response tainted, nor a canvas that is not."
               (or (getf (node-plist node) :image-tainted)
                   (getf (node-plist node) :canvas-tainted))))))
 
+(defun taint-by-pattern (context style)
+  "HTML: a pattern that is not origin-clean set as the fill or stroke style
+of CONTEXT taints its canvas."
+  (when (and (clairn/canvas:canvas-pattern-p style)
+             (not (clairn/canvas:canvas-pattern-origin-clean style))
+             (element-p (clairn/canvas:context-owner context)))
+    (setf (getf (node-plist (clairn/canvas:context-owner context)) :canvas-tainted) t)))
+
 (defun check-origin-clean (element)
   "Throws a SecurityError when the canvas ELEMENT is not origin-clean."
   (when (and (element-p element) (getf (node-plist element) :canvas-tainted))
     (dom-throw "SecurityError" "The canvas has been tainted by cross-origin data")))
+
+(defun platform-image-pixels (node image)
+  "The premultiplied pixels of the platform IMAGE that NODE shows, width and
+height (cached on NODE), or NIL."
+  (when image
+    (let ((cached (getf (node-plist node) :canvas-pixels)))
+      (unless (eq (car cached) image)
+        (let ((rgba (clairn/platform:image-rgba-octets image)))
+          (setf cached (cons image (and rgba (clairn/canvas:image-premultiplied rgba))))
+          (setf (getf (node-plist node) :canvas-pixels) cached)))
+      (and (cdr cached)
+           (values (cdr cached) (clairn/platform:image-width image)
+                   (clairn/platform:image-height image))))))
 
 (defun image-source-pixels (value)
   "The premultiplied pixels of the image source VALUE: octets, width and
@@ -113,18 +135,12 @@ image source."
                  (clairn/canvas:bitmap-height bitmap))))
       ((and node (element-p node) (html-named-p node "img"))
        (when (eq (image-state node) :loaded)
-         (let* ((url (getf (node-plist node) :current-src))
-                (image (and url (funcall (host-image-for-url (window-host *window*)) url))))
-           (when image
-             (let ((cached (getf (node-plist node) :canvas-pixels)))
-               (unless (eq (car cached) image)
-                 (let ((rgba (clairn/platform:image-rgba-octets image)))
-                   (setf cached (cons image (and rgba (clairn/canvas:image-premultiplied rgba))))
-                   (setf (getf (node-plist node) :canvas-pixels) cached)))
-               (and (cdr cached)
-                    (values (cdr cached) (clairn/platform:image-width image)
-                            (clairn/platform:image-height image))))))))
-      ((and node (element-p node) (html-named-p node "video")) nil)
+         (let ((url (getf (node-plist node) :current-src)))
+           (platform-image-pixels
+            node (and url (funcall (host-image-for-url (window-host *window*)) url))))))
+      ;; (HTML: the frame of the current playback position)
+      ((and node (element-p node) (html-named-p node "video"))
+       (platform-image-pixels node (element-video-image node :current-frame t)))
       ((and node (element-p node) (eq (element-namespace node) :svg)) nil)
       (t (js-type-error "The image argument is not an image source")))))
 
@@ -516,11 +532,15 @@ RangeError) when they are wrong."
   (:get "fillStyle" :any (c) (style-value (clairn/canvas:fill-style c)))
   (:set "fillStyle" (c value)
     (let ((style (style-from-value value)))
-      (when style (clairn/canvas:set-fill-style c style))))
+      (when style
+        (taint-by-pattern c style)
+        (clairn/canvas:set-fill-style c style))))
   (:get "strokeStyle" :any (c) (style-value (clairn/canvas:stroke-style c)))
   (:set "strokeStyle" (c value)
     (let ((style (style-from-value value)))
-      (when style (clairn/canvas:set-stroke-style c style))))
+      (when style
+        (taint-by-pattern c style)
+        (clairn/canvas:set-stroke-style c style))))
   (:get "font" :str (c) (clairn/canvas:context-font c))
   (:set "font" (c (value :str)) (clairn/canvas:set-context-font c value))
   (:get "globalCompositeOperation" :any (c)
@@ -605,6 +625,8 @@ RangeError) when they are wrong."
       (multiple-value-bind (data w h) (image-source-pixels image)
         (if data
             (let ((pattern (clairn/canvas:make-pattern (copy-seq data) w h repetition)))
+              (setf (clairn/canvas:canvas-pattern-origin-clean pattern)
+                    (image-source-clean-p image))
               (setf (clairn/canvas:canvas-pattern-js pattern) (make-wrapper "CanvasPattern" pattern)))
             :null))))
   (:method "setLineDash" :void (c segments)

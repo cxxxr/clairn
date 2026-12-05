@@ -678,6 +678,10 @@ kind and the status of the failure."
                   (cdr (assoc "content-type" headers
                               :test (lambda (name key) (string= name (ascii-downcase key)))))))
             (fail "mimeerror" nil))
+           ;; (a cached script was checked when it was fetched)
+           ((and (not (eq body :cached))
+                 (scope-refusal (registration-scope reg) url headers))
+            (fail "scope" (scope-refusal (registration-scope reg) url headers)))
            (t
             (let ((source (if (eq body :cached)
                               (worker-source newest)
@@ -695,6 +699,27 @@ kind and the status of the failure."
                                                    (worker-fresh-until newest)
                                                    (cache-fresh-until headers))
                                                mode type)))))))))))
+
+(defun scope-refusal (scope url headers)
+  "NIL when the path of SCOPE is under the max scope of the service worker
+script URL: its directory, or the path of the Service-Worker-Allowed header
+of HEADERS (which must be of the origin of URL).  Otherwise the reason."
+  (let* ((script (clairn/url:parse-url url))
+         (allowed (cdr (assoc "service-worker-allowed" headers
+                              :test (lambda (name key) (string= name (ascii-downcase key))))))
+         (max-url (and allowed (handler-case (clairn/url:parse-url allowed script)
+                                 (error () nil))))
+         (path (clairn/url:url-path-string (clairn/url:parse-url scope)))
+         (max (cond (max-url (clairn/url:url-path-string max-url))
+                    (t (let ((dir (clairn/url:url-path-string script)))
+                         (subseq dir 0 (1+ (or (position #\/ dir :from-end t) -1))))))))
+    (cond ((and allowed
+                (or (null max-url)
+                    (string/= (clairn/url:url-origin max-url) (clairn/url:url-origin script))))
+           "The Service-Worker-Allowed header of the script is invalid or cross-origin.")
+          ((not (and (<= (length max) (length path)) (string= max path :end2 (length max))))
+           (format nil "The path of the provided scope ('~A') is not under the max scope allowed ('~A'). Adjust the scope, move the Service Worker script, or use the Service-Worker-Allowed HTTP header to allow the scope."
+                   path max)))))
 
 (defun install-service-worker (reg url source host &optional done fresh-until mode
                                                              (type :classic))
@@ -827,7 +852,9 @@ DONE in WINDOW with the kind and the status of the failure (or null), and
   (lambda (kind status &optional installing)
     (queue-task (lambda ()
                   (call-reporting done :undefined (if kind (js-string kind) :null)
-                                  (if status (js-number status) :null)
+                                  (cond ((stringp status) (js-string status))
+                                        (status (js-number status))
+                                        (t :null))
                                   (if installing (js-number 1) :null)))
                 window)))
 
@@ -1309,8 +1336,13 @@ request (a string, after its REFERRER-POLICY), NIL for none."
           ((null result) (error "The service worker gave a network error for ~A" url))
           (t (destructuring-bind (status reason headers body final &rest more) result
                (declare (ignore more))
+               ;; (as Chrome: the document keeps the URL of the navigation,
+               ;; whatever the URL of the response the worker gave; that of
+               ;; a redirect is where its Location goes from)
                (clairn/net:make-response :status status :reason reason :headers headers
-                                         :body body :url (clairn/url:parse-url final)))))))
+                                         :body body
+                                         :url (clairn/url:parse-url
+                                               (if (<= 300 status 399) final url))))))))
 
 ;;; The subresources of a controlled document that the browser fetches
 ;;; (style sheets, images, fonts) go through the fetch event too: the
@@ -1423,8 +1455,23 @@ controls, or ALL of them."
         (let ((url (current-url window)))
           (when (and url (not (stringp url))
                      (eq (matching-registration (clairn/url:url-string url)) reg))
-            (set-window-controller window worker t))))
+            (set-window-controller window worker t)
+            (claim-dedicated-workers window worker))))
       t)))
+
+(defun claim-dedicated-workers (window worker)
+  "The dedicated workers of WINDOW (and theirs, also those of blob: URLs),
+which it just claimed, are clients that the service WORKER controls now:
+as Chrome, their fetches go to it."
+  ;; (a stack, not recursion: the workers can nest deeply)
+  (let ((stack (list window)))
+    (loop while stack
+          do (dolist (w (wdata :workers (pop stack)))
+               (let ((global (and (not (worker-shared w)) (not (service-worker-p w))
+                                  (not (worker-terminated w)) (worker-window w))))
+                 (when (and global (not (window-closed global)))
+                   (setf (wdata :controller global) worker)
+                   (push global stack)))))))
 
 ;;; WindowClient.navigate(), focus() and clients.openWindow().  focus()
 ;;; and openWindow() need the service worker to be allowed to interact

@@ -475,3 +475,159 @@ self.addEventListener('fetch', e => {
     "log.join()" "ran"
     "var r = indexedDB.open('w-closed', 1); r.onupgradeneeded = e => log.push('upgrade ' + e.oldVersion + ' ' + r.result.objectStoreNames.length); r.onsuccess = () => { log.push('open'); r.result.close() }; 'x'" "x"
     "log.join()" "ran,upgrade 0 0,open"))
+
+(defvar *sw-files* '()
+  "The files of FILES-WINDOW's network: (path type text [headers]), TEXT a
+string or a function of no arguments that gives it, HEADERS more headers.")
+
+(defun files-window (&key controlled (url "https://example.com/a/page.html"))
+  "A window of URL whose network serves *SW-FILES* (others are 404);
+CONTROLLED: its navigation went through the service worker of its scope."
+  (let* ((document (clairn/dom:make-document :url (clairn/url:parse-url url)))
+         (host (clairn/script:make-host
+                :fetch (lambda (url &key method headers body cache referrer destination
+                                  &allow-other-keys)
+                         (declare (ignore method headers body cache referrer destination))
+                         (let* ((path (clairn/url:url-path-string (clairn/url:parse-url url)))
+                                (file (find path *sw-files* :key #'first :test #'string=))
+                                (text (if file (third file) "none")))
+                           (values (if file 200 404) ""
+                                   (cons (cons "content-type" (if file (second file) "text/plain"))
+                                         (fourth file))
+                                   (map '(vector (unsigned-byte 8)) #'char-code
+                                        (if (functionp text) (funcall text) text))
+                                   url)))))
+         (window (let ((clairn/script:*navigation-controller*
+                         (and controlled (clairn/script:service-worker-for-navigation url))))
+                   (clairn/script:make-window document :host host))))
+    (clairn/script:load-document-with-scripts window "<!doctype html><body></body>")
+    window))
+
+(defmacro with-service-workers (() &body body)
+  "BODY with no registrations nor caches of service workers; the workers
+that it registered go when it ends."
+  `(let ((clairn/script/worker::*service-worker-registrations* '())
+         (clairn/script/worker::*service-workers-loaded-from* nil)
+         (clairn/net:*profile-directory* nil)
+         (clairn/script:*console-to-stderr* nil)
+         (clairn/script/cache::*caches* '())
+         (clairn/script/cache::*caches-loaded-from* nil))
+     ;; (set, not bound: the scripts are fetched in another thread)
+     (setf clairn/script/worker::*service-worker-clients* '())
+     (unwind-protect (progn ,@body)
+       (dolist (reg clairn/script/worker::*service-worker-registrations*)
+         (clairn/script/worker::make-redundant
+          (clairn/script/worker::registration-active reg)))
+       (setf clairn/script/worker::*service-worker-clients* '()))))
+
+(deftest module-service-worker-and-its-workers
+  ;; as Chrome: a service worker of type 'module' imports its modules; one
+  ;; that awaits at its top level fails to register; the scripts of the
+  ;; Worker and the SharedWorker of a controlled page go to its fetch
+  ;; event (destination worker, sharedworker), and the requests of those
+  ;; workers too; importScripts() of a module worker is a TypeError
+  (setf *sw-files*
+        '(("/a/sw.mjs" "text/javascript" "import { v } from './dep.mjs';
+self.addEventListener('install', e => skipWaiting());
+self.addEventListener('fetch', e => {
+  const r = e.request, path = new URL(r.url).pathname;
+  if (path.endsWith('/hello')) e.respondWith(new Response(v + ' ' + r.destination + ' ' + r.mode));
+  else if (path.endsWith('/w.js')) e.respondWith(new Response(`fetch('hello').then(r => r.text()).then(t => postMessage('${r.destination} ${r.mode} ' + t))`, {headers: {'content-type': 'text/javascript'}}));
+  else if (path.endsWith('/s.js')) e.respondWith(new Response(`onconnect = e => fetch('hello').then(r => r.text()).then(t => e.ports[0].postMessage('${r.destination} ' + t))`, {headers: {'content-type': 'text/javascript'}}));
+  else if (path.endsWith('/m.js')) e.respondWith(new Response(`try { importScripts('x.js'); postMessage('imported') } catch (x) { postMessage('${r.destination} ' + x.name) }`, {headers: {'content-type': 'text/javascript'}}));
+});")
+          ("/a/dep.mjs" "text/javascript" "export const v = 'module';")
+          ("/a/tla.mjs" "text/javascript" "await Promise.resolve();")))
+  (with-service-workers ()
+    (let ((first (files-window)))
+      (is-equal "x" (js first "var log = [], c = navigator.serviceWorker; c.register('sw.mjs', {type: 'module'}).then(r => log.push('reg ' + r.scope)); c.register('tla.mjs', {type: 'module', scope: 't/'}).catch(e => log.push('tla ' + e.name)); 'x'"))
+      (is-equal "reg https://example.com/a/|tla TypeError" (js first "log.sort().join('|')")))
+    (let ((page (files-window :controlled t)))
+      (flet ((run (source) (js page source)))
+        (is-equal "x" (run "var log = []; fetch('hello').then(r => r.text()).then(t => log.push(t)); 'x'"))
+        (is-equal "module  cors" (run "log.join('|')"))
+        (is-equal "x" (run "log = []; new Worker('w.js').onmessage = e => log.push(e.data); 'x'"))
+        (is-equal "worker same-origin module  cors" (run "log.join('|')"))
+        (is-equal "x" (run "log = []; var s = new SharedWorker('s.js'); s.port.onmessage = e => log.push(e.data); 'x'"))
+        (is-equal "sharedworker module  cors" (run "log.join('|')"))
+        (is-equal "x" (run "log = []; new Worker('m.js', {type: 'module'}).onmessage = e => log.push(e.data); 'x'"))
+        (is-equal "worker TypeError" (run "log.join('|')"))))))
+
+(defvar *held-version* "1")
+
+(deftest service-worker-activation-waits-for-the-active-one
+  ;; as Chrome: a waiting version (even one that called skipWaiting) is not
+  ;; activated while the active version has a message event whose
+  ;; waitUntil() has not settled; it is once that settles
+  (setf *held-version* "1"
+        *sw-files*
+        (list (list "/a/sw.js" "text/javascript"
+                    (lambda ()
+                      (format nil "var v = '~A';
+self.addEventListener('install', e => skipWaiting());
+self.addEventListener('message', e => {
+  if (e.data === 'hold') e.waitUntil(new Promise(r => self.release = r));
+  else if (e.data === 'release') self.release();
+  else e.ports[0].postMessage(v);
+});" *held-version*)))))
+  (with-service-workers ()
+    (let ((page (files-window)))
+      (flet ((run (source) (js page source)))
+        (is-equal "x" (run "var log = [], reg; navigator.serviceWorker.register('sw.js').then(r => reg = r); 'x'"))
+        (is-equal "activated" (run "reg.active.state"))
+        (is-equal "x" (run "var a1 = reg.active; a1.postMessage('hold'); 'x'"))
+        (setf *held-version* "2")
+        (is-equal "x" (run "reg.update(); 'x'"))
+        (is-equal "installed true" (run "reg.waiting.state + ' ' + (reg.active === a1)"))
+        (is-equal "x" (run "a1.postMessage('release'); 'x'"))
+        (is-equal "activated null redundant" (run "reg.active.state + ' ' + reg.waiting + ' ' + a1.state"))
+        (is-equal "x" (run "var mc = new MessageChannel(); mc.port1.onmessage = e => log.push(e.data); reg.active.postMessage('v', [mc.port2]); 'x'"))
+        (is-equal "2" (run "log.join()"))))))
+
+(deftest claim-takes-the-dedicated-workers-of-the-page
+  ;; as Chrome: clients.claim() makes the service worker the controller of
+  ;; the page and of its dedicated workers (also of a blob: URL, and their
+  ;; nested workers): their fetches go to it from then on
+  (setf *sw-files*
+        '(("/a/sw.js" "text/javascript" "
+self.addEventListener('message', e => clients.claim().then(() => e.source.postMessage('claimed')));
+self.addEventListener('fetch', e => { if (e.request.url.endsWith('/t.txt')) e.respondWith(new Response('sw')); });")
+          ("/a/t.txt" "text/plain" "net")
+          ("/a/w.js" "text/javascript"
+           "onmessage = () => fetch('t.txt').then(r => r.text()).then(t => postMessage(t));")))
+  (with-service-workers ()
+    (let ((page (files-window)))
+      (flet ((run (source) (js page source)))
+        (is-equal "x" (run "var log = [], w = new Worker('w.js'); w.onmessage = e => log.push('w ' + e.data);
+var b = new Worker(URL.createObjectURL(new Blob([`var n = new Worker('${new URL('w.js', location.href)}'); n.onmessage = e => postMessage(e.data); onmessage = () => n.postMessage(1);`])));
+b.onmessage = e => log.push('b ' + e.data); w.postMessage(1); b.postMessage(1); 'x'"))
+        ;; (the workers, the nested one too, run before the registration)
+        (is-equal "b net,w net" (run "log.sort().join()"))
+        (is-equal "x" (run "log = []; var c = navigator.serviceWorker; c.register('sw.js').then(r => { r.installing.onstatechange = (e) => { if (e.target.state == 'activated') log.push('activated') } }); 'x'"))
+        (is-equal "activated" (run "log.join()"))
+        (is-equal "x" (run "log = []; c.onmessage = () => log.push('claimed'); c.getRegistration().then(r => r.active.postMessage(1)); 'x'"))
+        (is-equal "claimed true" (run "log.join() + ' ' + !!c.controller"))
+        (is-equal "x" (run "log = []; w.postMessage(1); b.postMessage(1); 'x'"))
+        (is-equal "b sw,w sw" (run "log.sort().join()"))))))
+
+(deftest service-worker-allowed-header-sets-the-max-scope
+  ;; as Chrome: the Service-Worker-Allowed header of the script sets the max
+  ;; scope (by default the script's directory); one cross-origin to the
+  ;; script fails with a SecurityError; a scope that is not http(s) or has
+  ;; an encoded slash fails with a TypeError
+  (setf *sw-files*
+        '(("/a/w/sw.js" "text/javascript" "" (("Service-Worker-Allowed" . "../")))
+          ("/a/w/other.js" "text/javascript" ""
+           (("service-worker-allowed" . "https://other.test/a/")))
+          ("/a/w/plain.js" "text/javascript" "")))
+  (with-service-workers ()
+    (let ((page (files-window)))
+      (flet ((run (source) (js page source)))
+        (is-equal "x" (run "var log = [], c = navigator.serviceWorker, put = (n) => [(r) => log.push(n + ' ' + r.scope), (e) => log.push(n + ' ' + e.name)];
+c.register('w/sw.js', {scope: './'}).then(...put('sw'));
+c.register('w/plain.js', {scope: './p/'}).then(...put('plain'));
+c.register('w/other.js', {scope: './w/'}).then(...put('other'));
+c.register('w/plain.js', {scope: './w/x%2Fy'}).then(...put('slash'));
+c.register('w/plain.js', {scope: 'ftp://example.com/a/w/'}).then(...put('ftp')); 'x'"))
+        (is-equal "ftp TypeError,other SecurityError,plain SecurityError,slash TypeError,sw https://example.com/a/"
+                  (run "log.sort().join()"))))))

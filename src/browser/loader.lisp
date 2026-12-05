@@ -220,9 +220,11 @@ another site.  A frame's document has it in its plist (MAKE-FRAME-PAGE-HOST)."
     (or (and base
              (clairn/url:parse-url (clairn/dom:get-attribute base "href")
                                    (clairn/dom:document-url document)))
-        ;; an iframe from srcdoc or about:blank: the base URL of its parent
-        (getf (clairn/dom:node-plist document) :fallback-base)
-        (clairn/dom:document-url document))))
+        (let ((url (clairn/dom:document-url document)))
+          (if (and url (not (stringp url)) (string/= (clairn/url:url-scheme url) "about"))
+              url
+              ;; an iframe from srcdoc or about:blank: the base URL of its parent
+              (or (getf (clairn/dom:node-plist document) :fallback-base) url))))))
 
 (defun resolve-url (document string)
   "STRING resolved against DOCUMENT's base URL: a URL, or NIL."
@@ -474,9 +476,15 @@ fetched (several at a time)."
                           (< (clairn/net:response-status response) 400)
                           (let* ((url (clairn/net:response-url response))
                                  (clairn/css:*base-url* url)
+                                 ;; (as Chrome: a no-cors sheet that a redirect took
+                                 ;; to another origin gives the URL it was asked by,
+                                 ;; which does not show where it went)
                                  (clairn/css:*url-referrer*
-                                   (clairn/url:url-string (clairn/net/fetch::as-url url)
-                                                          :fragment nil))
+                                   (clairn/url:url-string
+                                    (if (hidden-redirect-p owner key (clairn/net/fetch::as-url url) document)
+                                        key
+                                        (clairn/net/fetch::as-url url))
+                                    :fragment nil))
                                  (sheet (clairn/css:parse-stylesheet
                                          (decode-css response
                                                      (or (clairn/encoding:get-encoding
@@ -495,6 +503,16 @@ fetched (several at a time)."
             (setf (clairn/css:stylesheet-media sheet) (media-attribute owner))
             (push sheet sheets))))
       (nreverse sheets))))
+
+(defun hidden-redirect-p (owner key url document)
+  "True when the style sheet of OWNER, asked by the URL KEY, came from URL of
+another origin than DOCUMENT through a redirect, without CORS (no-cors)."
+  (let ((document-url (clairn/dom:document-url document)))
+    (and key (clairn/dom:element-p owner)
+         (null (clairn/dom:get-attribute owner "crossorigin"))
+         (not (clairn/url:url-equal key url))
+         (clairn/url:url-p document-url)
+         (string/= (clairn/url:url-origin url) (clairn/url:url-origin document-url)))))
 
 (defun linked-sheet-owner-p (owner)
   "True for a <link> of a style sheet or an <?xml-stylesheet?>."

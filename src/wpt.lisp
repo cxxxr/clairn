@@ -748,21 +748,31 @@ a page the first time for ?key=, then a redirect to ?location=."
 (defun fetch-access-control (url headers &key (method "GET") body &allow-other-keys)
   "service-workers/service-worker/resources/fetch-access-control.py: the
 Access-Control-Allow-* of ?ACAOrigin=, ?ACAHeaders=, ?ACAMethods=,
-?ACACredentials= and ?ACEHeaders=; a PNG for ?PNGIMAGE, 401 for ?AuthFail
-(and ?Auth: no credentials are sent here), else a script that calls
-report() with the request (method, headers, GET, POST, body, cookie)."
+?ACACredentials= and ?ACEHeaders=; a PNG for ?PNGIMAGE, a video for ?VIDEO
+(?mp4: MP4, else WebM), 401 for ?AuthFail
+(and ?Auth without Basic credentials), else a script that calls report()
+with the request (method, headers, GET, POST, body, username, password,
+cookie)."
   (let* ((get (query-parameters (url-query url)))
          (body (body-string body))
+         (user nil) (password nil)
          (out (cons (cons "x-serviceworker-serverheader" "SetInTheServer")
                     (access-control-query-headers get))))
+    (multiple-value-setq (user password) (basic-credentials headers))
     (flet ((add (name value) (setf out (append out (list (cons name value))))))
       (cond
-        ((or (param get "Auth") (param get "AuthFail"))
+        ((or (and (param get "Auth") (not (present-p user))) (param get "AuthFail"))
          (add "www-authenticate" "Basic realm=\"Restricted\"")
          (values 401 out "Authentication canceled"))
         ((param get "PNGIMAGE")
          (add "content-type" "image/png")
          (values 200 out (base64-decode +png-image+)))
+        ;; (not the range requests of ?PartialContent)
+        ((and (param get "VIDEO") (not (param get "PartialContent")))
+         (let ((mp4 (param get "mp4")))
+           (add "content-type" (if mp4 "video/mp4" "video/webm"))
+           (values 200 out (read-test-file-octets
+                            (if mp4 "media/movie_5.mp4" "media/movie_5.webm")))))
         (t
          (let ((post (and (search "application/x-www-form-urlencoded"
                                   (or (header-value headers "Content-Type") ""))
@@ -787,8 +797,8 @@ report() with the request (method, headers, GET, POST, body, cookie)."
                                                             (remove-duplicates
                                                              post :key #'car :test #'string=
                                                                   :from-end t))))
-                                  (cons "username" "undefined")
-                                  (cons "password" "undefined")
+                                  (cons "username" (if (present-p user) user "undefined"))
+                                  (cons "password" (if (present-p user) password "undefined"))
                                   (cons "cookie" (or (cookie-value headers "cookie")
                                                      "undefined"))))))))))))
 
@@ -1356,6 +1366,40 @@ PUT)."
                       "Authentication cancelled")
               (values 200 out (concat "User: " user ", Password: " password)))))))
 
+(defun fetch-authentication (url headers &key &allow-other-keys)
+  "fetch/api/resources/authentication.py (and stored-credentials/): 200
+for the Basic user \"user\" with the password \"password\", else 401 that
+asks for Basic credentials in the realm ?realm= (\"test\")."
+  (multiple-value-bind (user password) (basic-credentials headers)
+    (if (and (equal user "user") (equal password "password"))
+        (values 200 '() "Authentication done")
+        (values 401 (list (cons "www-authenticate"
+                                (concat "Basic realm=\""
+                                        (or (param (query-parameters (url-query url)) "realm")
+                                            "test")
+                                        "\"")))
+                "Please login with credentials 'user' and 'password'"))))
+
+(defun dump-authorization-header (url headers &key (method "GET") &allow-other-keys)
+  "fetch/api/resources/dump-authorization-header.py (and stored-credentials/):
+the Authorization of the request (\"none\" without it), for any origin; 500
+for a preflight that asks for Authorization with ?strip_auth_header."
+  (let ((out (append (list (cons "content-type" "text/html")
+                           (cons "cache-control" "no-cache"))
+                     (let ((origin (header-value headers "Origin")))
+                       (if origin
+                           (list (cons "access-control-allow-origin" origin)
+                                 (cons "access-control-allow-credentials" "true"))
+                           (list (cons "access-control-allow-origin" "*"))))
+                     (list (cons "access-control-allow-headers" "Authorization")))))
+    (if (and (param (query-parameters (url-query url)) "strip_auth_header")
+             (string= method "OPTIONS")
+             (search "authorization"
+                     (ascii-downcase (or (header-value headers "Access-Control-Request-Headers")
+                                         ""))))
+        (values 500 out "fail")
+        (values 200 out (or (header-value headers "Authorization") "none")))))
+
 (defun xhr-redirect (url headers &key &allow-other-keys)
   "xhr/resources/redirect.py: a redirect (?code=, 302) to ?location= (by
 default back here with ?followed, which answers \"MAGIC HAPPENED\")."
@@ -1408,6 +1452,12 @@ checkout needs it).")
 
 (defun read-test-file (path)
   (or (and *read-file* (funcall *read-file* path)) ""))
+
+(defvar *read-file-octets* nil
+  "As *READ-FILE*, the file's octets.")
+
+(defun read-test-file-octets (path)
+  (or (and *read-file-octets* (funcall *read-file-octets* path)) (make-octets 0)))
 
 (defvar *stamp-count* 0)
 
@@ -1756,6 +1806,20 @@ there (?header) or not there (?no-header); a script importing ?import=."
       (values 200 '() "BODY")
       (values 400 '() "NO BODY")))
 
+(defun sandboxed-iframe (url headers &key &allow-other-keys)
+  "sandboxed-iframe-fetch-event-iframe.py: sample.js for ?test, else
+sandboxed-iframe-fetch-event-iframe.html, sandboxed by the
+Content-Security-Policy of ?sandbox=."
+  (declare (ignore headers))
+  (let ((get (query-parameters (url-query url))))
+    (if (query-has-p get "test")
+        (values 200 '(("content-type" . "text/html")) (read-test-file (sw-resource "sample.js")))
+        (values 200 (list* '("content-type" . "text/html")
+                           (and (query-has-p get "sandbox")
+                                (list (cons "content-security-policy"
+                                            (format nil "sandbox ~A" (param get "sandbox"))))))
+                (read-test-file (sw-resource "sandboxed-iframe-fetch-event-iframe.html"))))))
+
 (defun success (url headers &key &allow-other-keys)
   "success.py: a JSON success with the Access-Control-Allow-Origin of
 ?ACAOrigin=."
@@ -2025,6 +2089,12 @@ list of URLs of ?location= (a JSON array), the next ones kept in the stash
         (cons "xhr/resources/redirect.py" #'xhr-redirect)
         (cons "xhr/resources/content.py" #'xhr-content)
         (cons "fetch/api/resources/redirect.py" #'fetch-redirect)
+        (cons "fetch/api/resources/authentication.py" #'fetch-authentication)
+        (cons "fetch/api/resources/stored-credentials/authentication.py"
+              #'fetch-authentication)
+        (cons "fetch/api/resources/dump-authorization-header.py" #'dump-authorization-header)
+        (cons "fetch/api/resources/stored-credentials/dump-authorization-header.py"
+              #'dump-authorization-header)
         (cons "fetch/api/resources/clean-stash.py" #'clean-stash)
         (cons "fetch/api/resources/inspect-headers.py" #'inspect-headers)
         (cons "fetch/api/resources/method.py" #'fetch-method)
@@ -2085,6 +2155,7 @@ addEventListener('activate', event => { event.waitUntil(self.clients.claim()); }
         (cons (sw-resource "service-worker-header.py") #'service-worker-header)
         (cons (sw-resource "fetch-with-body-worker.py") #'fetch-with-body-worker)
         (cons (sw-resource "success.py") #'success)
+        (cons (sw-resource "sandboxed-iframe-fetch-event-iframe.py") #'sandboxed-iframe)
         (cons (sw-resource "navigation-headers-server.py") #'navigation-headers-server)
         (cons "service-workers/service-worker/navigation-preload/resources/redirect-scope.py"
               #'preload-redirect-scope)
