@@ -19,7 +19,7 @@
   (:export #:*base-url-cache* #:*document-referrer* #:*image-cache* #:*log-fetches* #:*page-context*
            #:*svg-css-engine* #:*svg-root-box* #:*trace-partial-layout* #:*verify-reused-paint*
            #:cached-image #:clear-resource-cache #:collect-stylesheets #:controlled-response
-           #:document-base-url #:document-site-for-cookies #:download-response
+           #:cors-request-mode #:document-base-url #:document-site-for-cookies #:download-response
            #:download-response-filename #:download-response-response #:element-image-items
            #:no-content-response
            #:element-image-url #:fetch-image #:fetch-image-resource #:fetch-resource #:finish-page
@@ -159,7 +159,12 @@ and CREDENTIALS.  In the main flow only."
     (let* ((table (or (getf (clairn/dom:node-plist document) :controlled-responses)
                       (setf (getf (clairn/dom:node-plist document) :controlled-responses)
                             (make-hash-table :test 'equal))))
-           (known (gethash key table)))
+           ;; (one answer per request: its URL, mode and credentials mode)
+           (request (multiple-value-bind (element-mode element-credentials)
+                        (cors-request-mode element)
+                      (list key (if mode-p mode element-mode)
+                            (or credentials element-credentials))))
+           (known (gethash request table)))
       (when known
         (return-from controlled-response
           (case known
@@ -176,14 +181,18 @@ and CREDENTIALS.  In the main flow only."
                                                        (clairn/dom:get-attribute element "integrity"))
                                                   "")))
                (response (and (consp result)
-                              (destructuring-bind (status reason headers body final &rest more)
+                              (destructuring-bind (status reason headers body final
+                                                   &optional type &rest more)
                                   result
                                 (declare (ignore more))
-                                (clairn/net:make-response
-                                 :status status :reason reason :headers headers
-                                 :body (or body (make-octets 0))
-                                 :url (or (clairn/url:parse-url final) url))))))
-          (setf (gethash key table) (cond ((eq result :fallback) :fallback)
+                                (let ((response (clairn/net:make-response
+                                                 :status status :reason reason :headers headers
+                                                 :body (or body (make-octets 0))
+                                                 :url (or (clairn/url:parse-url final) url))))
+                                  (when (stringp type)
+                                    (setf (clairn/net:response-type response) type))
+                                  response)))))
+          (setf (gethash request table) (cond ((eq result :fallback) :fallback)
                                           ((null result) :error)
                                           (t response)))
           (if (eq result :fallback)

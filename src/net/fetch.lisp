@@ -23,7 +23,8 @@
            #:*fetch-hook* #:data-url-response #:request-referrer #:request-headers
            #:cross-site-p #:frame-site-for-cookies #:same-site-p #:registrable-domain
            #:*http-transport* #:clear-preflight-cache #:cors-unsafe-header-names
-           #:register-blob-url #:revoke-blob-url #:blob-url-entry #:blob-url-response))
+           #:register-blob-url #:revoke-blob-url #:blob-url-entry #:blob-url-response
+           #:cors-check))
 (in-package :clairn/net/fetch)
 
 ;;; ---- cookies (RFC 6265 and 6265bis, as Chrome does them)
