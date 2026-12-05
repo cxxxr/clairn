@@ -15,6 +15,7 @@
   (:import-from :clairn/dom #:element #:element-local-name #:element-namespace #:element-p
                 #:get-attribute #:intern-name #:node #:node-parent #:node-plist)
   (:import-from :clairn/js #:callable-p #:js-array-to-list #:js-number #:lisp-string #:property)
+  (:import-from :clairn/css)
   (:import-from :clairn/media)
   (:import-from :clairn/platform)
   (:export #:element-video-image #:*play-sound*))
@@ -152,14 +153,35 @@ MEDIA has no video."
             (js-list (list (js-number (car size)) (js-number (cdr size))))
             :null)))))
 
+(defun one-p (value) (and (realp value) (= value 1)))
+
+(defun cue-color (value)
+  "The color of the CSS text VALUE as (r g b a), or NIL."
+  (let ((values (clairn/css:strip-ws
+                 (clairn/css:component-values-from-string (lisp-string value)))))
+    (and values (null (cdr values))
+         (let ((color (clairn/css:light-color
+                       (handler-case (clairn/css:parse-color (first values)) (error () nil)))))
+           (and (typep color 'clairn/css:color)
+                (list (clairn/css:color-r color) (clairn/css:color-g color)
+                      (clairn/css:color-b color) (coerce (clairn/css:color-a color) 'double-float)))))))
+
 (defnative "mediaCues" (node cues)
   ;; the cues to show over the video NODE now (as the prelude's
-  ;; cueRendering makes them): kept for paint as (text left width align
-  ;; placement line line-align), the numbers double-floats
+  ;; cueRendering makes them): kept for paint as (runs left width align
+  ;; placement line line-align region region-width lines anchor-x anchor-y
+  ;; viewport-x viewport-y scroll), the numbers double-floats, each run
+  ;; (text color background bold italic underline ruby-text)
   (let ((element (unwrap-node node))
         (list (mapcar (lambda (cue)
-                        (destructuring-bind (text &rest numbers) (js-array-to-list cue)
-                          (cons (lisp-string text)
+                        (destructuring-bind (runs &rest numbers) (js-array-to-list cue)
+                          (cons (mapcar (lambda (run)
+                                          (destructuring-bind (text color back bold italic underline ruby)
+                                              (js-array-to-list run)
+                                            (list (lisp-string text) (cue-color color)
+                                                  (cue-color back) (one-p bold) (one-p italic)
+                                                  (one-p underline) (lisp-string ruby))))
+                                        (js-array-to-list runs))
                                 (mapcar (lambda (n) (if (realp n) (coerce n 'double-float) 0d0))
                                         numbers))))
                       (js-array-to-list cues))))

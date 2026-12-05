@@ -5348,17 +5348,17 @@ annotation: annotation.replace(/[ \\t\\n\\f\\r]+/g, \" \").trim() });
 return tokens;
 };
 const cueTags = { c: \"span\", i: \"i\", b: \"b\", u: \"u\", ruby: \"ruby\", rt: \"rt\", v: \"span\", lang: \"span\" };
-const cueFragment = (text, doc) => {
-const f = doc.createDocumentFragment();
+const cueFragment = (text, doc, root) => {
+const f = root || doc.createDocumentFragment();
 const stack = [[null, f]];
 const top = () => stack[stack.length - 1];
 for (const tok of cueTokens(text)) {
 if (tok.type === \"string\") top()[1].appendChild(doc.createTextNode(decodeRefs(doc, tok.value)));
 else if (tok.type === \"start\") {
 if (!Object.prototype.hasOwnProperty.call(cueTags, tok.name) || (tok.name === \"rt\" && top()[0] !== \"ruby\")) continue;
-const e = doc.createElementNS(\"http://www.w3.org/1999/xhtml\", cueTags[tok.name]);
+const e = doc.createElementNS(\"http://www.w3.org/1999/xhtml\", root ? tok.name : cueTags[tok.name]);
 if (tok.classes.length) e.setAttribute(\"class\", tok.classes.join(\" \"));
-if (tok.name === \"v\") e.setAttribute(\"title\", decodeRefs(doc, tok.annotation));
+if (tok.name === \"v\") e.setAttribute(root ? \"voice\" : \"title\", decodeRefs(doc, tok.annotation));
 if (tok.name === \"lang\") e.setAttribute(\"lang\", decodeRefs(doc, tok.annotation));
 top()[1].appendChild(e);
 stack.push([tok.name, e]);
@@ -5367,10 +5367,10 @@ if (stack.length > 1 && top()[0] === tok.name) stack.pop();
 else if (tok.name === \"ruby\" && top()[0] === \"rt\" && stack.length > 2) { stack.pop(); stack.pop(); }
 } else {
 const t = timestamp(tok.value);
-if (t !== null) top()[1].appendChild(doc.createProcessingInstruction(\"timestamp\", tok.value));
+if (t !== null && !root) top()[1].appendChild(doc.createProcessingInstruction(\"timestamp\", tok.value));
 }
 }
-if (text === \"\") f.appendChild(doc.createTextNode(\"\"));
+if (text === \"\" && !root) f.appendChild(doc.createTextNode(\"\"));
 return f;
 };
 for (const name in alignments)
@@ -5579,24 +5579,126 @@ if (!cueClock.showPoster(media)) cueClock.run(media, false);
 cueRendering(media);
 });
 };
+const splitSelectors = (text) => {
+const out = [];
+let depth = 0, start = 0;
+for (let i = 0; i < text.length; i++) {
+const c = text[i];
+if (c === \"(\" || c === \"[\") depth++;
+else if (c === \")\" || c === \"]\") depth--;
+else if (c === \",\" && depth === 0) { out.push(text.slice(start, i).trim()); start = i + 1; }
+}
+out.push(text.slice(start).trim());
+return out;
+};
+const cueRulesOf = (list, media, own, out) => {
+for (const r of Array.from(list)) {
+if (r.type !== 1) continue;
+for (const sel of splitSelectors(r.selectorText)) {
+const m = /^(.*?)::cue(?:\\((.*)\\))?$/.exec(sel);
+if (!m || (own && m[1] !== \"\")) continue;
+try { if (m[1] !== \"\" && !media.matches(m[1])) continue; } catch (x) { continue; }
+out.push([m[2] === undefined ? null : m[2], r.style]);
+}
+}
+};
+const styleSheetsOf = new WeakMap();
+const cueRules = (media, d) => {
+const out = [];
+for (const sheet of Array.from(media.ownerDocument.styleSheets || [])) {
+let rules = null;
+try { rules = sheet.cssRules; } catch (x) { rules = null; }
+if (rules) cueRulesOf(rules, media, false, out);
+}
+if (d.styles && d.styles.length) {
+let sheets = styleSheetsOf.get(d.styles);
+if (!sheets) {
+sheets = d.styles.map((text) => {
+const s = new G.CSSStyleSheet();
+try { s.replaceSync(text); } catch (x) { /* (no rules) */ }
+return s;
+});
+styleSheetsOf.set(d.styles, sheets);
+}
+for (const s of sheets) cueRulesOf(s.cssRules, media, true, out);
+}
+return out;
+};
+const cueRuns = (media, x, rules) => {
+const doc = media.ownerDocument;
+const root = doc.createElementNS(\"http://www.w3.org/1999/xhtml\", \"cue\");
+if (x.id !== \"\") root.setAttribute(\"id\", x.id);
+cueFragment(x.text, doc, root);
+const runs = [];
+const styled = (node, up) => {
+const s = Object.assign({}, up);
+const name = node === root ? \"\" : node.localName;
+if (name === \"b\") s.bold = 1;
+else if (name === \"i\") s.italic = 1;
+else if (name === \"u\") s.underline = 1;
+for (const [sel, style] of rules) {
+let hit = false;
+try { hit = sel === null ? node === root : node.matches(sel); } catch (e) { hit = false; }
+if (!hit) continue;
+const v = (p) => style.getPropertyValue(p);
+if (v(\"color\")) s.color = v(\"color\");
+if (v(\"background-color\")) s.background = v(\"background-color\");
+const w = v(\"font-weight\");
+if (w === \"bold\" || w === \"bolder\" || Number(w) >= 600) s.bold = 1;
+else if (w === \"normal\" || w === \"lighter\" || Number(w) > 0) s.bold = 0;
+if (v(\"font-style\")) s.italic = v(\"font-style\") === \"normal\" ? 0 : 1;
+if (/underline/.test(v(\"text-decoration-line\") || v(\"text-decoration\"))) s.underline = 1;
+}
+return s;
+};
+const run = (s, text, ruby) => runs.push([text, s.color, s.background, s.bold, s.italic, s.underline, ruby]);
+const walk = (node, up) => {
+const s = styled(node, up);
+for (const c of Array.from(node.childNodes)) {
+if (c.nodeType === 3) run(s, c.data, \"\");
+else if (c.nodeType !== 1) continue;
+else if (c.localName === \"ruby\") {
+let base = \"\", note = \"\";
+for (const k of Array.from(c.childNodes)) {
+if (k.nodeType === 1 && k.localName === \"rt\") note += k.textContent;
+else base += k.textContent;
+}
+run(styled(c, s), base, note);
+} else walk(c, s);
+}
+};
+walk(root, { color: \"rgb(255, 255, 255)\", background: \"rgba(0, 0, 0, 0.8)\", bold: 0, italic: 0, underline: 0 });
+return runs;
+};
 const cueRendering = (media) => {
 if (!(media instanceof G.HTMLVideoElement)) return;
-const out = [];
+const out = [], regions = [];
 for (const t of tracksOf(media)) {
 const d = trackData.get(t);
 if (d.mode !== \"showing\" || (t.kind !== \"subtitles\" && t.kind !== \"captions\")) continue;
+let rules = null;
 for (const cue of d.cues) {
 const x = cueData.get(cue);
 if (!x.active || !(cue instanceof VTTCue)) continue;
+if (!rules) rules = cueRules(media, d);
 const left = x.align === \"left\" || x.align === \"start\", right = x.align === \"right\" || x.align === \"end\";
 const pos = x.position !== \"auto\" ? x.position : left ? 0 : right ? 100 : 50;
 const pa = x.positionAlign !== \"auto\" ? x.positionAlign : left ? \"line-left\" : right ? \"line-right\" : \"center\";
 const max = pa === \"line-left\" ? 100 - pos : pa === \"line-right\" ? pos : pos <= 50 ? pos * 2 : (100 - pos) * 2;
 const size = Math.min(x.size, max);
 const start = pa === \"line-left\" ? pos : pa === \"line-right\" ? pos - size : pos - size / 2;
-out.push([cueFragment(x.text, media.ownerDocument).textContent, start, size,
+const region = x.region && x.line === \"auto\" && x.size === 100 && x.vertical === \"\" ? x.region : null;
+let where = [0, 100, 3, 0, 100, 0, 100, 0];
+if (region) {
+let k = regions.indexOf(region);
+if (k < 0) { regions.push(region); k = regions.length - 1; }
+const r = regionData.get(region);
+where = [k + 1, r.width, r.lines, r.regionAnchorX, r.regionAnchorY, r.viewportAnchorX, r.viewportAnchorY,
+r.scroll === \"up\" ? 1 : 0];
+}
+out.push([cueRuns(media, x, rules), start, size,
 left ? 0 : right ? 2 : 1, x.line === \"auto\" ? (x.snapToLines ? 0 : 2) : x.snapToLines ? 1 : 2,
-x.line === \"auto\" ? 100 : x.line, alignments.lineAlign.indexOf(x.lineAlign)]);
+x.line === \"auto\" ? 100 : x.line, alignments.lineAlign.indexOf(x.lineAlign), ...where]);
 }
 }
 $host.mediaCues(media, out);
@@ -5762,7 +5864,7 @@ let url = null;
 try { if (src !== null && src !== \"\") url = new G.URL(src, document.baseURI).href; } catch (x) { url = null; }
 const finish = (cues) => {
 if (g !== d.gen) return;
-if (cues) { for (const c of cues) addCue(t, c); d.readiness = 2; fire(e, \"load\"); }
+if (cues) { for (const c of cues) addCue(t, c); d.styles = cues.styles; d.readiness = 2; fire(e, \"load\"); }
 else { d.readiness = 3; fire(e, \"error\"); }
 tracksSettled(media);
 };
@@ -5798,8 +5900,13 @@ if (!t) return;
 const d = trackData.get(t);
 for (const c of d.cues) { cueData.get(c).track = null; cueData.get(c).active = false; }
 d.cues.length = 0;
+d.styles = null;
 syncIndexes(d.cueList, d.cues);
 if (!d.running) return;
+if (d.readiness === 1) {
+d.readiness = 3;
+$host.queueTask(() => fire(e, \"error\"));
+}
 d.running = false;
 d.gen++;
 startProcessing(e);
