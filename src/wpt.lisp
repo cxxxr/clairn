@@ -781,6 +781,21 @@ report() with the request (method, headers, GET, POST, body, cookie)."
                   (access-control-query-headers get))
             "")))
 
+(defun sw-navigation-redirect (url headers &key &allow-other-keys)
+  "service-workers/service-worker/resources/navigation-redirect-{scope1,
+scope2,out-scope}.py: a redirect (302) to ?url=, else a page that answers
+a message with its location.href (a 302 without Location with
+?noLocationRedirect)."
+  (declare (ignore headers))
+  (let* ((get (query-parameters (url-query url)))
+         (to (param get "url")))
+    (if to
+        (values 302 (list (cons "location" to)) "")
+        (values (if (param get "noLocationRedirect") 302 200)
+                (list (cons "content-type" "text/html"))
+                (format nil "<!DOCTYPE html>~%<script>~%onmessage = event => {~%  ~
+window.parent.postMessage({id: event.data.id, result: location.href}, '*');~%};~%</script>~%")))))
+
 ;;; xhr/resources (the CORS tests)
 
 (defun allow-origin (headers &optional credentials)
@@ -1364,6 +1379,12 @@ loads first, ?startOn= the event that starts it, ?status=)."
               #'fetch-access-control)
         (cons "service-workers/service-worker/resources/redirect.py" #'sw-redirect)
         (cons "service-workers/service-worker/resources/echo-content.py" #'echo-content)
+        (cons "service-workers/service-worker/resources/navigation-redirect-scope1.py"
+              #'sw-navigation-redirect)
+        (cons "service-workers/service-worker/resources/navigation-redirect-scope2.py"
+              #'sw-navigation-redirect)
+        (cons "service-workers/service-worker/resources/navigation-redirect-out-scope.py"
+              #'sw-navigation-redirect)
         (cons "html/browsers/origin/origin-keyed-agent-clusters/resources/send-oac-header.py"
               #'send-oac-header)
         (cons "xhr/resources/access-control-basic-allow.py" #'xhr-basic-allow)

@@ -7,6 +7,7 @@
   (:import-from :clairn-tests/browser/window #:browser-js #:open-test-browser #:page-pixel)
   (:import-from :clairn/browser)
   (:import-from :clairn/canvas)
+  (:import-from :clairn/media)
   (:import-from :clairn/platform))
 
 (in-package :clairn-tests/browser/media)
@@ -107,6 +108,72 @@
     (browser-js browser "b.currentTime = 0.1; 'x'")
     (clairn/browser::browser-run-loop browser)
     (is (pixel-near-p (page-pixel browser 50 150) 255 0 0))))
+
+#-clysm
+(deftest video-paints-a-vp9-frame
+  ;; a VP9 WebM takes its size and paints the pixels its decoder makes
+  (let* ((browser (open-test-browser
+                   (format nil "<style>body { margin: 0 } video { display: block }</style>
+<video id=a src='~A'></video>" (media-data-url "vp9-170x126.webm" "video/webm"))))
+         (octets (clairn/platform:read-file-octets "tests/data/media/vp9-170x126.ivf"))
+         ;; the first frame: after the header of the file (32 octets) and of
+         ;; the frame (12, its size first)
+         (size (logior (aref octets 32) (ash (aref octets 33) 8) (ash (aref octets 34) 16)))
+         (rgba (clairn/media:vp9-decode-frame (clairn/media:make-vp9-decoder) octets
+                                              :start 44 :end (+ 44 size))))
+    (is-equal "170x126" (browser-js browser "var r = a.getBoundingClientRect(); r.width + 'x' + r.height"))
+    (dolist (p '((20 20) (85 63) (150 100)))
+      (let ((o (* 4 (+ (first p) (* 170 (second p))))))
+        (is (pixel-near-p (page-pixel browser (first p) (second p))
+                          (aref rgba o) (aref rgba (+ o 1)) (aref rgba (+ o 2))))))))
+
+(deftest video-paints-an-h264-frame
+  ;; an MP4 of H.264 paints the frames its decoder makes: the first frame of
+  ;; 400x300-red-resize-200x150-green.mp4 is red, 2x2-green.mp4 is green
+  (let ((browser (open-test-browser
+                  (format nil "<style>body { margin: 0 } video { display: block }</style>
+<video id=a src='~A'></video><video id=b src='~A' width=100 height=100></video>"
+                          (media-data-url "400x300-red-resize-200x150-green.mp4" "video/mp4")
+                          (media-data-url "2x2-green.mp4" "video/mp4")))))
+    (clairn/browser::browser-run-loop browser)
+    (is (pixel-near-p (page-pixel browser 200 150) 255 0 0))
+    (is (pixel-near-p (page-pixel browser 50 350) 0 128 0))))
+
+(defun av1-ivf-pixel (index x y)
+  "The colour (r g b) of the pixel X, Y of the frame INDEX of
+av1-inter-170x126.ivf, which av1-170x126.webm holds, as the decoder makes it."
+  (let ((octets (clairn/platform:read-file-octets "tests/data/media/av1-inter-170x126.ivf"))
+        (decoder (clairn/media:make-av1-decoder))
+        (rgba nil))
+    (let ((p 32))
+      (dotimes (i (1+ index))
+        (let ((size (logior (aref octets p) (ash (aref octets (+ p 1)) 8)
+                            (ash (aref octets (+ p 2)) 16) (ash (aref octets (+ p 3)) 24))))
+          (setf rgba (clairn/media:av1-decode-frame decoder octets :start (+ p 12)
+                                                                   :end (+ p 12 size))
+                p (+ p 12 size)))))
+    (let ((o (* 4 (+ x (* y 170)))))
+      (list (aref rgba o) (aref rgba (+ o 1)) (aref rgba (+ o 2))))))
+
+#-clysm
+(deftest video-paints-an-av1-frame
+  ;; av1-170x126.webm: the frames of av1-inter-170x126.ivf, a key frame and
+  ;; 9 inter frames at 30 fps; the first frame shows, then the one at the
+  ;; time it seeks to, decoded on from the key frame
+  (let* ((webm (media-data-url "av1-170x126.webm" "video/webm"))
+         (browser (open-test-browser
+                   (format nil "<style>body { margin: 0 } video { display: block }</style>
+<video id=v src='~A'></video>" webm))))
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "170x126" (browser-js browser "v.videoWidth + 'x' + v.videoHeight"))
+    (dolist (point '((20 20) (85 63) (150 110)))
+      (is (apply #'pixel-near-p (page-pixel browser (first point) (second point))
+                 (av1-ivf-pixel 0 (first point) (second point)))))
+    (browser-js browser "v.currentTime = 0.2; 'x'")
+    (clairn/browser::browser-run-loop browser)
+    (dolist (point '((20 20) (85 63) (150 110)))
+      (is (apply #'pixel-near-p (page-pixel browser (first point) (second point))
+                 (av1-ivf-pixel 6 (first point) (second point)))))))
 
 (deftest video-follows-a-change-of-its-size
   ;; a key frame of another size in the stream (400x300, then 200x150 from

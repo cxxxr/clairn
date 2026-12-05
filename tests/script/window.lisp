@@ -906,6 +906,16 @@ test window for the URL and pushes it on the list in the cons OPENED."
     ;; (a change of the attribute counts from the next navigation)
     "b.sandbox = 'allow-scripts'; String(b.contentDocument !== null)" "true"))
 
+(deftest wasm-modules-stay-in-their-agent-cluster
+  ;; (HTML: StructuredDeserialize) a WebAssembly.Module posted to a window
+  ;; of another agent cluster (here the opaque origin of a sandboxed frame)
+  ;; is a messageerror; one of the same cluster gets it (#298)
+  (js-all "<!doctype html><body><script>var got = []; onmessage = e => got.push(e.data)</script>
+<iframe id=a sandbox=allow-scripts srcdoc=\"<script>onmessage = e => parent.postMessage('a ' + (e.data instanceof WebAssembly.Module), '*'); onmessageerror = () => parent.postMessage('a error', '*')</script>\"></iframe>
+<iframe id=b sandbox='allow-scripts allow-same-origin' srcdoc=\"<script>onmessage = e => parent.postMessage('b ' + (e.data instanceof WebAssembly.Module), '*'); onmessageerror = () => parent.postMessage('b error', '*')</script>\"></iframe></body>"
+    "var m = new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])); a.contentWindow.postMessage(m, '*'); b.contentWindow.postMessage(m, '*'); 'x'" "x"
+    "got.sort().join('|')" "a error|b true"))
+
 (deftest iframe-csp-attribute-sandboxes-the-frame
   ;; (CSP Embedded Enforcement, as Chrome) a sandbox directive in the csp
   ;; attribute of an iframe sandboxes its document as the sandbox

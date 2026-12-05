@@ -973,7 +973,9 @@ response.  A network error signals an HTTP-ERROR."
           (http-error "the CORS check for ~A failed" (url-string url)))
         (let ((location (response-header response "location")))
           (cond ((and location (member status '(301 302 303 307 308)))
-                 (when mode
+                 ;; (:manual also without a MODE: a navigation, whose
+                 ;; redirects are requests of their own)
+                 (when (or mode (eq redirect :manual))
                    (case redirect
                      (:error (http-error "a redirect from ~A" (url-string url)))
                      (:manual (setf (response-type response) "opaqueredirect")

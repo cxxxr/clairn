@@ -9,6 +9,7 @@
   (:import-from :clairn/platform)
   (:import-from :clairn/script)
   (:import-from :clairn/script/cache)
+  (:import-from :clairn/script/host)
   (:import-from :clairn/script/worker)
   (:import-from :clairn/url))
 
@@ -244,6 +245,7 @@ self.addEventListener('fetch', e => {
   else if (path.endsWith('/cancel')) e.preventDefault();
   else if (path.endsWith('/proxy')) e.respondWith(fetch('net.txt').then(r => r.text()).then(t => new Response('proxied ' + t)));
   else if (path.endsWith('/frame.html')) e.respondWith(new Response('<p>framed ' + e.request.mode + ' ' + e.request.destination + ' ' + (e.resultingClientId === ''), {headers: {'content-type': 'text/html'}}));
+  else if (path.endsWith('/client.html')) e.respondWith(new Response('<p>' + e.resultingClientId, {headers: {'content-type': 'text/html'}}));
 });")
 
 (defun fetch-sw-window (&key controlled (url "https://example.com/a/page.html")
@@ -255,12 +257,17 @@ CONTROLLED: its navigation went through the service worker of its scope."
                 :fetch (lambda (url &key method headers body cache referrer destination
                                   &allow-other-keys)
                          (declare (ignore method headers body cache referrer destination))
-                         (flet ((reply (status text &optional (type "text/plain"))
-                                  (values status "" (list (cons "content-type" type))
+                         (flet ((reply (status text &optional (type "text/plain") headers)
+                                  (values status "" (list* (cons "content-type" type) headers)
                                           (map '(vector (unsigned-byte 8)) #'char-code text) url)))
                            (cond ((search "/sw.js" url)
                                   (reply 200 script "text/javascript"))
                                  ((search "/net.txt" url) (reply 200 "net"))
+                                 ;; (a redirect out of the scope /a/)
+                                 ((search "/a/away" url)
+                                  (reply 302 "" "text/plain"
+                                         (list (cons "location" "https://example.com/out.html"))))
+                                 ((search "/out.html" url) (reply 200 "<p>out" "text/html"))
                                  (t (reply 404 "none")))))))
          (window (let ((clairn/script:*navigation-controller*
                          (and controlled (clairn/script:service-worker-for-navigation url))))
@@ -297,6 +304,18 @@ CONTROLLED: its navigation went through the service worker of its scope."
         (is-equal "201 from sw GET  cors true true" (run "log.join()"))
         (is-equal "x" (run "var f = document.createElement('iframe'); f.src = 'frame.html'; f.onload = () => log.push(f.contentDocument.body.textContent + ' ' + (f.contentWindow.navigator.serviceWorker.controller !== null)); document.body.append(f); 'x'"))
         (is-equal "201 from sw GET  cors true true,framed navigate iframe false true" (run "log.join()"))
+        ;; the window of the frame (that of its initial about:blank) is the
+        ;; client whose id was the resultingClientId of the navigation; a
+        ;; redirect out of the scope leaves the frame without a controller
+        (is-equal "x" (run "log = []; var g = document.createElement('iframe'); g.src = 'client.html'; g.onload = () => log.push(g.contentDocument.body.textContent); document.body.append(g); 'x'"))
+        (is-equal (clairn/script/worker::window-client-id
+                   (find-if (lambda (w)
+                              (search "client.html"
+                                      (clairn/url:url-string (clairn/script/host:window-url w))))
+                            (clairn/script/host:wdata :frames page)))
+                  (run "log.join()"))
+        (is-equal "x" (run "log = []; var h = document.createElement('iframe'); h.src = 'away'; h.onload = () => log.push(h.contentWindow.location.pathname + ' ' + h.contentDocument.body.textContent + ' ' + h.contentWindow.navigator.serviceWorker.controller); document.body.append(h); 'x'"))
+        (is-equal "/out.html out null" (run "log.join()"))
         ;; the caches of the origin, filled by the worker or by the page
         (is-equal "x" (run "log = []; caches.open('page').then(c => c.put('put', new Response('put by the page'))).then(() => Promise.all(['pre', 'put', 'none'].map(p => fetch(p).then(r => r.text())))).then(l => log.push(l.join())); 'x'"))
         (is-equal "precached,put by the page,none" (run "log.join()"))))
