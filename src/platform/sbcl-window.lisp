@@ -14,9 +14,8 @@
                                         #:image-height #:image-width #:main-window #:make-canvas
                                         #:make-gpu #:open-window #:os-window #:os-window-p #:post
                                         #:post-window-event #:raise-window #:recording #:run-window
-                                        #:schedule-tick #:set-application-metadata
-                                        #:set-clipboard-text #:set-pointer-shape
-                                        #:set-text-input-area
+                                        #:schedule-tick #:events-pending-p #:set-application-metadata
+                                        #:set-clipboard-text #:set-pointer-shape #:set-text-input-area
                                         #:set-window-class #:set-window-fullscreen #:set-window-icon
                                         #:set-window-minimum-size #:set-window-position
                                         #:set-window-size #:set-window-title #:show-file-dialog
@@ -96,6 +95,11 @@ when another program has it."
                (floor (* (max 0 delay-ms) internal-time-units-per-second) 1000))))
     (when (or (null *tick-at*) (< at *tick-at*))
       (setf *tick-at* at))))
+
+(defun events-pending-p ()
+  "True when the window has events waiting to be handled: a handler can
+leave the drawing to the last of them (see STELE/WINDOW:RUN-APPLICATION)."
+  (plusp (cffi:foreign-funcall "SDL_PollEvent" :pointer (cffi:null-pointer) :uint8)))
 
 (defun set-window-title (title &optional window)
   (let* ((window (or window (current-window)))

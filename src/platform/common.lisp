@@ -34,7 +34,7 @@
            #:window-fullscreen-p #:set-window-fullscreen #:show-message-box
            #:set-application-metadata #:set-window-class #:clipboard-text #:set-clipboard-text
            #:set-pointer-shape #:set-text-input-area #:clear-text-composition #:run-async #:post #:take-posted
-           #:wait-for-posted #:schedule-tick #:run-shell-command #:open-audio-output
+           #:wait-for-posted #:schedule-tick #:events-pending-p #:run-shell-command #:open-audio-output
            #:audio-output-write #:audio-output-queued #:set-audio-output-gain
            #:close-audio-output)
   ;; for the other files of src/platform/ (not exported by clairn/platform):

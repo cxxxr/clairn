@@ -28,9 +28,8 @@
                                         #:open-audio-output #:audio-output-write
                                         #:audio-output-queued #:set-audio-output-gain
                                         #:close-audio-output
-                                        #:run-window #:schedule-tick #:set-application-metadata
-                                        #:set-clipboard-text #:set-pointer-shape
-                                        #:set-text-input-area
+                                        #:run-window #:schedule-tick #:events-pending-p #:set-application-metadata
+                                        #:set-clipboard-text #:set-pointer-shape #:set-text-input-area
                                         #:set-window-class #:set-window-fullscreen #:set-window-icon
                                         #:set-window-minimum-size #:set-window-position
                                         #:set-window-size #:set-window-title #:show-file-dialog
@@ -1309,6 +1308,11 @@ of the host, or NIL when it cannot be decoded (see LAZY-DECODED-IMAGE)."
 (defun schedule-tick (delay-ms)
   "Have the window's handler called with (:tick) in DELAY-MS (or earlier)."
   (when *tick-function* (funcall *tick-function* delay-ms)))
+
+(defun events-pending-p ()
+  "NIL: the page of the Electron shell gives the events one at a time,
+each drawn."
+  nil)
 
 (defun set-window-title (title &optional window)
   (declare (ignore window))
