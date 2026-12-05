@@ -53,6 +53,7 @@
                 #:element-namespace #:element-p #:escape-html-text #:find-element #:find-elements
                 #:get-attribute #:get-element-by-id #:inner-html #:intern-name #:make-document
                 #:node #:node-plist #:outer-html #:text)
+  (:import-from :clairn/script/urlpattern-source #:*urlpattern-source*)
   (:import-from :clairn/js #:call-function #:callable-p #:catching-js-exceptions #:define-accessor
                 #:define-method #:define-property #:delete-property #:evaluate #:global-object
                 #:has-property-p #:host-class-prototype #:host-object-data #:host-object-p
@@ -80,6 +81,7 @@
   ;; Forward declarations: this file uses these first; their definitions are in
   ;; observers.lisp, loader.lisp, worker.lisp, interaction.lisp, navigation.lisp (which import them from here).
   (:export #:custom-element-registry #:decode-script #:fetch-through-service-worker
+           #:focus-frame-from-script
            #:make-client-id
            #:focus-fragment-target #:load-document-with-scripts #:load-module #:navigation-commit
            #:navigation-fire #:navigation-init #:navigation-not-initial #:navigation-pending-state
@@ -927,7 +929,13 @@ NIL for one that is not given."
     ;; (and the navigation that the navigate event is for: Navigation API)
     (when (wdata :nav-history w)
       (with-window (w) (call-helper "navStop"))))
-  (:method "focus" :void (w) (focus-window-from-script w))
+  (:method "focus" :void (w)
+    ;; (a frame in the page of the caller gets the focus: Chrome)
+    (if (and (wdata :parent-window w) *calling-window*
+             (not (eq *calling-window* w))
+             (eq (top-window *calling-window*) (top-window w)))
+        (focus-frame-from-script w)
+        (focus-window-from-script w)))
   (:method "blur" :void (w) nil)
   (:method "print" :void (w) nil)
   (:method "moveTo" :void (w) nil) (:method "moveBy" :void (w) nil)
@@ -1081,6 +1089,11 @@ which THIS-DATA would take for the current window."
                          '(:href :protocol :username :password :host :hostname :port
                            :pathname :search :hash :origin)))
         :null)))
+
+;; (URLPattern: src/script/urlpattern.js, which the prelude evaluates the
+;; first time a script uses it)
+(defnative "urlPatternModule" ()
+  (evaluate *urlpattern-source* :name "clairn:urlpattern"))
 
 (defnative "setURLPart" ((href :str) (part :str) (value :str))
   (let* ((url (clairn/url:parse-url href))
@@ -1828,7 +1841,28 @@ a plist, :method, :body and :content-type of a form submission, :reload
          (setf (getf (node-plist element) :frame-request)
                (and (string/= method "GET") (list url-string method body headers)))
          (fetch-frame-document element parent generation url-string method body headers
-                               request history (make-client-id) 0))))))
+                               request history (frame-navigation-client-id element url) 0))))))
+
+(defun frame-navigation-client-id (element url)
+  "The id of the client that the document of the navigation of the frame
+ELEMENT to URL will be: as Chrome, that of its initial about:blank (which a
+service worker may see while the document loads) when it goes to a URL of
+its origin, the document taking the place of the about:blank; else a new
+one.  (The about:blank that has no id yet takes it from the element's
+:navigation-client-id, (origin . id).)"
+  (let ((current (getf (node-plist element) :content-window))
+        (id (make-client-id)))
+    (cond ((and current (not (window-closed current))
+                (getf (node-plist (window-document current)) :initial-about-blank))
+           (if (and (equal (window-origin current) (clairn/url:url-origin url))
+                    (wdata :client-id current))
+               (wdata :client-id current)
+               (progn (setf (getf (node-plist element) :navigation-client-id)
+                            (cons (clairn/url:url-origin url) id))
+                      id)))
+          (t (setf (getf (node-plist element) :navigation-client-id)
+                   (cons (clairn/url:url-origin url) id))
+             id))))
 
 (defun with-fetch-site (headers initiator-origin url)
   "HEADERS with Sec-Fetch-Site (Fetch Metadata) for a request of a document
@@ -1907,8 +1941,11 @@ answers it, and the reserved client goes when the origin changes."
                           (document-referrer-policy (window-document parent))))))
         (manual (service-workers-registered-p))
         ;; (as Chrome: a frame sandboxed into an opaque origin is no
-        ;; client of a service worker, nor does one see its navigation)
+        ;; client of a service worker, nor does one see its navigation; nor
+        ;; that of an object or an embed: Fetch, whose service-workers mode
+        ;; of their requests is none)
         (controller (and (not (member :origin (frame-creation-sandbox-flags element parent)))
+                         (not (object-element-p element))
                          (service-worker-for-navigation url-string))))
     (setf headers (with-fetch-site (if (assoc "Origin" headers :test #'ascii-equal)
                                        headers
@@ -2182,24 +2219,30 @@ document, with its state.  Nothing when the frame is gone."
                (null (getf (node-plist element) :content-window)))
       (frame-window element))))
 
-;;; (HTML) An object element whose data is a document (HTML, XML, text) or
-;;; about:blank shows it in its nested browsing context, as an iframe; it
-;;; loads from a task.  (The object that shows an image or a plugin, and
+;;; (HTML) An object element whose data (an embed element whose src) is a
+;;; document (HTML, XML, text) or about:blank shows it in its nested
+;;; browsing context, as an iframe; it loads from a task.  (The object that shows an image or a plugin, and
 ;;; its fallback content, are not done here.)
 
 (defun object-element-p (element)
-  (and (eq (element-local-name element) (load-time-value (intern-name "object")))
+  "Whether ELEMENT is an object or an embed element (HTML: whose nested
+browsing context shows what its data or src is)."
+  (and (member (element-local-name element)
+               (load-time-value (list (intern-name "object") (intern-name "embed"))))
        (eq (element-namespace element) :html)))
 
 (defun object-data-changed (element)
-  "The object ELEMENT was inserted, or its data attribute changed: its
-document is loaded from a task."
+  "The object (or embed) ELEMENT was inserted, or its data (src) attribute
+changed: its document is loaded from a task."
   (let ((generation (incf (getf (node-plist element) :object-generation 0))))
     (queue-task
      (lambda ()
        (when (and (in-main-document-p element)
                   (= generation (getf (node-plist element) :object-generation 0)))
-         (let* ((data (get-attribute element "data"))
+         (let* ((data (get-attribute element (if (eq (element-local-name element)
+                                                     (load-time-value (intern-name "embed")))
+                                                 "src"
+                                                 "data")))
                 (url (and data (plusp (length (strip-ascii-whitespace data)))
                           (resolve-url data (node-owner element)))))
            (when url
@@ -2214,12 +2257,14 @@ document is loaded from a task."
       (with-window (parent) (fire-frame-load element)))))
 
 (defun connected-frames (&optional (window *window*))
-  "The windows of the iframes of WINDOW's document, in tree order."
+  "The windows of the iframes (and the frames, objects and embeds) of
+WINDOW's document, in tree order."
   (let ((document (window-document window)))
     (and (wdata :frames window)
          (loop for e in (find-elements document
                                        (lambda (e) (member (element-local-name e)
-                                                           '("iframe" "frame") :test #'string=)))
+                                                           '("iframe" "frame" "object" "embed")
+                                                           :test #'string=)))
                for w = (getf (node-plist e) :content-window)
                when w collect w))))
 

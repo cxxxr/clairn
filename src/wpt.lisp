@@ -825,6 +825,19 @@ cookie)."
                   (access-control-query-headers get))
             "")))
 
+(defun sw-direct (url headers &key (method "GET") &allow-other-keys)
+  "service-workers/service-worker/resources/direct.py: \"Network with METHOD
+request\" (a 204 with ?server_no_content, a 404 with ?server_not_found;
+?server_slow is not slower here)."
+  (declare (ignore headers))
+  (let ((query (or (url-query url) "")))
+    (flet ((has (word) (search word query)))
+      (values (cond ((has "server_no_content") 204) ((has "server_not_found") 404) (t 200))
+              '(("content-type" . "text/plain"))
+              (if (has "server_not_found")
+                  "Not Found"
+                  (format nil "Network with ~A request" method))))))
+
 (defun sw-navigation-redirect (url headers &key &allow-other-keys)
   "service-workers/service-worker/resources/navigation-redirect-{scope1,
 scope2,out-scope}.py: a redirect (302) to ?url=, else a page that answers
@@ -1556,6 +1569,20 @@ error, an install handler that throws)."
         (values 200 +no-cache-script-headers+ (read-test-file (sw-resource file)))
         (server-error))))
 
+(defun about-blank-replacement-frame (url headers &key &allow-other-keys)
+  "about-blank-replacement-{frame,ping-frame,popup-frame}.py: the page that
+the script has in its second b\"\"\"...\"\"\" (a page that tells the
+nested frame was not intercepted with ?nested)."
+  (declare (ignore headers))
+  (let* ((path (url-path-string url))
+         (text (read-test-file (subseq path 1)))
+         (start (search "b\"\"\"" text))
+         (end (and start (search "\"\"\"" text :start2 (+ start 4)))))
+    (values 200 '(("content-type" . "text/html"))
+            (if (or (search "nested" (or (url-query url) "")) (null end))
+                "failed: nested frame was not intercepted by the service worker"
+                (subseq text (+ start 4) end)))))
+
 (defun update-shell (url headers &key &allow-other-keys)
   "update_shell.py: a new script on each request, with the file ?filename=."
   (declare (ignore headers))
@@ -2107,12 +2134,16 @@ list of URLs of ?location= (a JSON array), the next ones kept in the stash
         (cons "service-workers/service-worker/resources/redirect.py" #'sw-redirect)
         (cons "service-workers/service-worker/resources/scope1/redirect.py" #'sw-redirect)
         (cons "service-workers/service-worker/resources/echo-content.py" #'echo-content)
+        (cons "service-workers/service-worker/resources/direct.py" #'sw-direct)
         (cons (sw-resource "mime-type-worker.py") #'mime-type-worker)
         (cons (sw-resource "import-mime-type-worker.py") #'import-mime-type-worker)
         (cons (sw-resource "mint-new-worker.py") #'mint-new-worker)
         (cons (sw-resource "update-worker.py") #'update-worker)
         (cons (sw-resource "update-worker-from-file.py") #'update-worker-from-file)
         (cons (sw-resource "update_shell.py") #'update-shell)
+        (cons (sw-resource "about-blank-replacement-frame.py") #'about-blank-replacement-frame)
+        (cons (sw-resource "about-blank-replacement-ping-frame.py") #'about-blank-replacement-frame)
+        (cons (sw-resource "about-blank-replacement-popup-frame.py") #'about-blank-replacement-frame)
         (cons (sw-resource "update-nocookie-worker.py") (fresh-script ""))
         (cons (sw-resource "update-during-installation-worker.py") (fresh-script ""))
         (cons (sw-resource "update-fetch-worker.py")

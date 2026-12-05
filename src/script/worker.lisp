@@ -28,10 +28,10 @@
                 #:host-fetch #:host-get-cookies #:host-user-agent #:make-host #:wdata #:window
                 #:window-closed #:window-console-hook #:window-document #:window-host #:window-js
                 #:window-loop #:window-ready-state #:window-realm)
-  (:import-from :clairn/script/binding #:call-helper #:call-reporting #:console-output
+  (:import-from :clairn/script/binding #:call-helper #:call-reporting #:console-output #:jbool
                 #:exception-text #:int #:js-entry #:js-list #:microtask-checkpoint #:nullish
                 #:report-exception #:str #:with-window #:worker-error-to-parent)
-  (:import-from :clairn/script/events #:fire-event)
+  (:import-from :clairn/script/events #:fire-event #:has-listener-p)
   (:import-from :clairn/script/node #:focused-window #:window-inside-p)
   (:import-from :clairn/script/element #:queue-task #:top-window)
   (:import-from :clairn/script/events #:now-ms)
@@ -50,7 +50,7 @@
   (:import-from :clairn/script/loader #:javascript-mime-type-p #:run-module-script #:service-worker-response-now
                 #:window-client-id #:worker-terminated)
   (:import-from :clairn/script/observers #:registration)
-  (:import-from :clairn/dom #:document #:document-url #:make-document #:text)
+  (:import-from :clairn/dom #:document #:document-url #:make-document #:node-plist #:text)
   (:import-from :clairn/js #:catching-js-exceptions #:delete-property #:evaluate #:evaluate-module #:js-array-to-list
                 #:js-array-to-vector #:js-number #:js-object-p #:js-string #:lisp-string
                 #:module-loader #:property #:realm-hook #:value-to-boolean)
@@ -90,6 +90,7 @@
   (controlled '())           ; the windows it controls
   (fresh-until nil)          ; until when its script is fresh in the HTTP cache
   (imports '())              ; the scripts it imported: (url text . fresh-until)
+  (routes nil)               ; the rules of its static router (addRoutes()), as JSON
   (busy 0))                  ; its message events not finished (their waitUntil())
 
 (defparameter *worker-hidden-globals*
@@ -463,13 +464,14 @@ running) the first time they are looked at."
                                                    *service-workers-header*)
                         (error () nil)))
         (when (>= (length record) 4)
-          (destructuring-bind (origin scope url source &optional type &rest more) record
+          (destructuring-bind (origin scope url source &optional type routes &rest more) record
             (declare (ignore more))
             (unless (find-registration origin scope)
               (let* ((reg (make-sw-registration :origin origin :scope scope))
                      (worker (make-service-worker reg url source nil
                                                   (if (equal type "module") :module :classic))))
                 (setf (worker-state worker) "activated"
+                      (worker-routes worker) (and routes (string/= routes "") routes)
                       (registration-active reg) worker)
                 (setf *service-worker-registrations*
                       (append *service-worker-registrations* (list reg)))))))))))
@@ -482,7 +484,8 @@ running) the first time they are looked at."
          when (and active (not (registration-removed reg)) (worker-source active))
            collect (list (registration-origin reg) (registration-scope reg)
                          (worker-url active) (worker-source active)
-                         (if (eq (worker-type active) :module) "module" "classic")))))
+                         (if (eq (worker-type active) :module) "module" "classic")
+                         (or (worker-routes active) "")))))
 
 (clairn/net:register-profile-part "service-workers" 'save-service-workers)
 
@@ -1057,6 +1060,24 @@ DONE in WINDOW with the kind and the status of the failure (or null), and
         (try-activate (worker-registration worker)))))
   :undefined)
 
+;;; The static router: the rules that InstallEvent.addRoutes() gave
+;;; (checked and kept as JSON by the prelude, which evaluates them before
+;;; the fetch event) stay with the version, for when its script runs again.
+
+(defnative "serviceWorkerRoutes" ()
+  ;; -> the JSON of the router rules of this service worker, or null
+  (let ((worker (this-service-worker)))
+    (if (and worker (worker-routes worker)) (js-string (worker-routes worker)) :null)))
+
+(defnative "serviceWorkerSetRoutes" ((json :str))
+  (let ((worker (this-service-worker)))
+    (when worker (setf (worker-routes worker) json)))
+  :undefined)
+
+(defnative "serviceWorkerHasFetchHandler" ()
+  ;; whether the global of this service worker listens to fetch events
+  (jbool (has-listener-p *window* "fetch")))
+
 ;;; ---- the fetch event
 ;;;
 ;;; A window is controlled by the active version of the registration that
@@ -1144,9 +1165,19 @@ a client of a service worker of its origin (clients.claim, matchAll)."
           (logior #x8000 (random #x4000)) (random #x1000000000000)))
 
 (defun window-client-id (&optional (window *window*))
-  "The id of WINDOW as a client of service workers."
+  "The id of WINDOW as a client of service workers: that of the document
+that its frame loads (FRAME-NAVIGATION-CLIENT-ID) when it is the initial
+about:blank of the frame and that document is of its origin."
   (or (wdata :client-id window)
-      (setf (wdata :client-id window) (make-client-id))))
+      (setf (wdata :client-id window)
+            (let* ((element (wdata :frame-element window))
+                   (reserved (and element
+                                  (getf (node-plist (window-document window)) :initial-about-blank)
+                                  (getf (node-plist element) :navigation-client-id))))
+              (if (and reserved (equal (car reserved) (window-origin window))
+                       (eq (getf (node-plist element) :content-window) window))
+                  (cdr reserved)
+                  (make-client-id))))))
 
 (defvar *fetch-event-count* 0)
 
@@ -1457,15 +1488,16 @@ had a registration)."
           unless (wdata :worker w) collect w)))
 
 (defun worker-clients-of (worker &optional all)
-  "The windows of the origin of the service WORKER, oldest first: those it
-controls, or ALL of them."
+  "The windows of the origin of the service WORKER, those that had the focus
+last first, then the oldest first: those it controls, or ALL of them."
   (let ((origin (registration-origin (worker-registration worker))))
     (remove-if-not (lambda (w)
                      (and (not (window-closed w))
                           (or all (eq (wdata :controller w) worker))
                           (equal (window-origin w) origin)))
-                   (sort (client-candidates) #'<
-                         :key (lambda (w) (or (wdata :client-order w) 0))))))
+                   (stable-sort (sort (client-candidates) #'<
+                                      :key (lambda (w) (or (wdata :client-order w) 0)))
+                                #'> :key (lambda (w) (or (wdata :focus-order w) 0))))))
 
 (defun find-client (worker id)
   (find id (worker-clients-of worker t) :key #'window-client-id :test #'string=))

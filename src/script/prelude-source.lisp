@@ -2303,6 +2303,12 @@ this._id = id;
 _entries() { return $host.cacheEntries(this._id); }
 _response(e) {
 if (e[8] === \"opaque\") return Response._opaque([e[4], e[5], e[6], $host.cacheBody(this._id, e[0]), e[7]]);
+if (e[8] === \"opaqueredirect\") {
+const o = new Response(null, { status: 200 });
+o.status = 0; o.type = \"opaqueredirect\"; o.url = e[7];
+o._internal = [e[4], e[5], e[6], $host.cacheBody(this._id, e[0]), e[7]];
+return o;
+}
 const r = new Response(null, { status: e[4] < 200 || e[4] > 599 ? 200 : e[4], statusText: e[5], headers: e[6] });
 r.status = e[4]; r.url = e[7]; r.type = e[8]; r.redirected = !!e[9];
 r._bytes = r.status === 204 || r.status === 304 ? null : $host.cacheBody(this._id, e[0]);
@@ -2367,7 +2373,8 @@ if (what === \"addAll\" && queryCache(add.map((a) => [0, a[0], a[1], a[2], 0, \"
 for (const e of queryCache(entries, r)) remove.push(e[0]);
 entries = entries.filter((e) => !remove.includes(e[0]));
 const o = response._internal;
-if (response.type === \"opaque\" && o) add.push([r.url, r.method, r.headers._list, o[0], o[1], o[2], o[3], o[4], \"opaque\"]);
+if ((response.type === \"opaque\" || response.type === \"opaqueredirect\") && o)
+add.push([r.url, r.method, r.headers._list, o[0], o[1], o[2], o[3] || new Uint8Array(0), o[4], response.type]);
 else add.push([r.url, r.method, r.headers._list, response.status, response.statusText, response.headers._list, bodies[i], response.url, response.type, response.redirected ? 1 : 0]);
 });
 $host.cacheWrite(this._id, remove, add);
@@ -3082,6 +3089,117 @@ this._extend(promise);
 }
 }
 def(\"ExtendableEvent\", ExtendableEvent);
+let routes = JSON.parse($host.serviceWorkerRoutes() || \"[]\");
+const patterns = new WeakMap();
+const patternOf = (kept) => {
+let p = patterns.get(kept);
+if (!p) { p = new (helpers.urlPattern().URLPattern)(kept.init, { ignoreCase: kept.ignoreCase }); patterns.set(kept, p); }
+return p;
+};
+const routeError = (what) => new TypeError(\"Failed to execute 'addRoutes' on 'InstallEvent': \" + what);
+const enumMember = (value, values, what) => {
+const v = String(value);
+if (!values.includes(v)) throw routeError(\"The provided value '\" + v + \"' is not a valid enum value of type \" + what + \".\");
+return v;
+};
+const destinations = [\"\", \"audio\", \"audioworklet\", \"document\", \"embed\", \"font\", \"frame\", \"iframe\", \"image\", \"json\", \"manifest\", \"object\",
+\"paintworklet\", \"report\", \"script\", \"sharedworker\", \"style\", \"track\", \"video\", \"worker\", \"xslt\"];
+const isObj = (x) => x !== null && (typeof x === \"object\" || typeof x === \"function\");
+const routerCondition = (c, depth = 1) => {
+if (depth > 10) throw routeError(\"The router rules exceed the limit.\");
+if (c === undefined || c === null) c = {};
+if (!isObj(c)) throw routeError(\"The condition is not an object.\");
+const out = {};
+let has = false;
+if (c.urlPattern !== undefined) {
+const { URLPattern, patternInit } = helpers.urlPattern();
+let p;
+try {
+if (c.urlPattern instanceof URLPattern) p = c.urlPattern;
+else if (isObj(c.urlPattern)) {
+const init = {};
+for (const k of [\"protocol\", \"username\", \"password\", \"hostname\", \"port\", \"pathname\", \"search\", \"hash\", \"baseURL\"])
+if (c.urlPattern[k] !== undefined) init[k] = String(c.urlPattern[k]);
+if (init.baseURL === undefined) init.baseURL = G.location.href;
+p = new URLPattern(init);
+} else p = new URLPattern(String(c.urlPattern), G.location.href);
+} catch (e) { throw routeError(\"The URL pattern is not valid.\"); }
+if (p.hasRegExpGroups) throw routeError(\"The URL pattern has regular expression groups.\");
+out.urlPattern = patternInit(p);
+has = true;
+}
+if (c.requestMethod !== undefined) {
+let m = String(c.requestMethod);
+if (/[^\\x00-\\xff]/.test(m) || !/^[!#$%&'*+\\-.^_`|~0-9A-Za-z]+$/.test(m)) throw routeError(\"The request method is not valid.\");
+if (/^(?:delete|get|head|options|post|put)$/i.test(m)) m = m.toUpperCase();
+if (/^(?:connect|trace|track)$/i.test(m)) throw routeError(\"The request method is forbidden.\");
+out.requestMethod = m;
+has = true;
+}
+if (c.requestMode !== undefined) { out.requestMode = enumMember(c.requestMode, [\"navigate\", \"same-origin\", \"no-cors\", \"cors\"], \"RequestMode\"); has = true; }
+if (c.requestDestination !== undefined) { out.requestDestination = enumMember(c.requestDestination, destinations, \"RequestDestination\"); has = true; }
+if (c.runningStatus !== undefined) { out.runningStatus = enumMember(c.runningStatus, [\"running\", \"not-running\"], \"RunningStatus\"); has = true; }
+if (c.or !== undefined) {
+if (has || !isObj(c.or) || typeof c.or[Symbol.iterator] !== \"function\") throw routeError(\"The or condition is not valid.\");
+out.or = Array.from(c.or, (x) => routerCondition(x, depth + 1));
+return out;
+}
+if (c.not !== undefined) {
+if (has) throw routeError(\"The not condition is not valid.\");
+out.not = routerCondition(c.not, depth + 1);
+return out;
+}
+if (!has) throw routeError(\"The condition is empty.\");
+return out;
+};
+const routerRule = (r) => {
+if (!isObj(r)) throw routeError(\"The rule is not an object.\");
+if (r.condition === undefined) throw routeError(\"required member condition is undefined.\");
+if (r.source === undefined) throw routeError(\"required member source is undefined.\");
+const condition = routerCondition(r.condition);
+let source;
+if (isObj(r.source)) source = r.source.cacheName === undefined ? {} : { cacheName: String(r.source.cacheName) };
+else source = enumMember(r.source, [\"cache\", \"fetch-event\", \"network\", \"race-network-and-fetch-handler\"], \"RouterSourceEnum\");
+if ((source === \"fetch-event\" || source === \"race-network-and-fetch-handler\") && !$host.serviceWorkerHasFetchHandler())
+throw routeError(\"The fetch-event source needs a fetch event handler.\");
+return { condition, source: source === \"cache\" ? {} : source };
+};
+const withinLimit = (rules) => {
+let total = 0;
+const count = (c, depth) => {
+if (++total > 1024 || depth > 10) return false;
+if (c.or) return c.or.every((x) => count(x, depth + 1));
+if (c.not) return count(c.not, depth + 1);
+return true;
+};
+return rules.every((r) => count(r.condition, 1));
+};
+const routeMatches = (c, request) => {
+if (c.or) return c.or.some((x) => routeMatches(x, request));
+if (c.not) return !routeMatches(c.not, request);
+if (c.urlPattern && !patternOf(c.urlPattern).test(request.url)) return false;
+if (c.requestMethod !== undefined && request.method !== c.requestMethod) return false;
+if (c.requestMode !== undefined && request.mode !== c.requestMode) return false;
+if (c.requestDestination !== undefined && request.destination !== c.requestDestination) return false;
+if (c.runningStatus !== undefined && c.runningStatus !== \"running\") return false;
+return true;
+};
+class InstallEvent extends ExtendableEvent {
+addRoutes(rules) {
+if (!this._extend) return Promise.reject(new DOMException(\"Failed to execute 'addRoutes' on 'InstallEvent': The event is not active.\", \"InvalidStateError\"));
+let added;
+try {
+const list = isObj(rules) && typeof rules[Symbol.iterator] === \"function\" ? Array.from(rules) : [rules];
+added = list.map(routerRule);
+} catch (e) { return Promise.reject(e); }
+const all = routes.concat(added);
+if (!withinLimit(all)) return Promise.reject(routeError(\"The router rules exceed the limit.\"));
+routes = all;
+$host.serviceWorkerSetRoutes(JSON.stringify(routes));
+return Promise.resolve();
+}
+}
+def(\"InstallEvent\", InstallEvent);
 class ExtendableMessageEvent extends ExtendableEvent {
 constructor(type, init) {
 super(type, init);
@@ -3162,6 +3280,20 @@ if (k === \"keepalive\" || k === \"isReloadNavigation\" || k === \"isHistoryNavi
 else request[k] = v;
 }
 if (!request.referrerPolicy) request.referrerPolicy = \"strict-origin-when-cross-origin\";
+const rule = routes.find((r) => routeMatches(r.condition, request));
+if (rule && rule.source === \"network\") { respond(undefined); return; }
+if (rule && isObj(rule.source)) {
+const options = rule.source.cacheName === undefined ? undefined : { cacheName: rule.source.cacheName };
+G.caches.match(request, options).then((r) => {
+if (!r) return respond(undefined);
+if ((r.type === \"opaque\" || r.type === \"opaqueredirect\") && r._internal) {
+const o = r._internal;
+return respond([o[0], o[1], o[2], o[3] || new Uint8Array(0), o[4], r.type]);
+}
+return r.arrayBuffer().then((buffer) => respond([r.status, r.statusText, r.headers._list, new Uint8Array(buffer), r.url, r.type]));
+}).catch(() => respond(undefined));
+return;
+}
 const event = new FetchEvent(\"fetch\",{ request, clientId, resultingClientId, cancelable: true });
 const preload = (init || []).find((p) => p[0] === \"navigationPreload\");
 if (preload) {
@@ -3320,7 +3452,7 @@ swStateChanged(registration, \"update\", ...snap);
 };
 helpers.serviceWorkerInstall = (snap) => {
 showVersions(snap);
-extend(new ExtendableEvent(\"install\")).then(() => $host.serviceWorkerInstalled(true), () => $host.serviceWorkerInstalled(false));
+extend(new InstallEvent(\"install\")).then(() => $host.serviceWorkerInstalled(true), () => $host.serviceWorkerInstalled(false));
 };
 helpers.serviceWorkerActivate = (snap) => {
 showVersions(snap);
@@ -3521,7 +3653,7 @@ kind === \"evalerror\" ? \"ServiceWorker script evaluation failed\"
 : status !== null && status !== undefined ? \"A bad HTTP response code (\" + status + \") was received when fetching the script.\"
 : \"An unknown error occurred when fetching the script.\";
 const swError = (what, kind, status) =>
-kind === \"mimeerror\" || kind === \"scope\" ? new DOMException(what + swFailure(kind, status), \"SecurityError\") : new TypeError(what + swFailure(kind, status));
+kind === \"mimeerror\" || kind === \"scope\" || kind === \"redirect\" ? new DOMException(what + swFailure(kind, status), \"SecurityError\") : new TypeError(what + swFailure(kind, status));
 const swObjects = new Map();
 const swObject = (info) => {
 if (!info) return null;
@@ -5615,6 +5747,12 @@ return draw.call(this, unwrapSource(image), ...rest);
 Object.defineProperty(proto, \"createPattern\", { value: function createPattern(image, repetition) {
 return pattern.call(this, unwrapSource(image), repetition);
 }, writable: true, configurable: true });
+}
+{
+let module = null;
+helpers.urlPattern = () => module || (module = $host.urlPatternModule()($host));
+if (!Object.prototype.hasOwnProperty.call(G, \"URLPattern\"))
+defGetter(\"URLPattern\", () => { const U = helpers.urlPattern().URLPattern; def(\"URLPattern\", U); return U; });
 }
 {
 const names = [\"indexedDB\", \"IDBFactory\", \"IDBDatabase\", \"IDBTransaction\", \"IDBObjectStore\", \"IDBIndex\", \"IDBCursor\",

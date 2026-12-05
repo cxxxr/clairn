@@ -331,7 +331,10 @@ CONTROLLED: its navigation went through the service worker of its scope."
         (is-equal "/out.html out null" (run "log.join()"))
         ;; the caches of the origin, filled by the worker or by the page
         (is-equal "x" (run "log = []; caches.open('page').then(c => c.put('put', new Response('put by the page'))).then(() => Promise.all(['pre', 'put', 'none'].map(p => fetch(p).then(r => r.text())))).then(l => log.push(l.join())); 'x'"))
-        (is-equal "precached,put by the page,none" (run "log.join()"))))
+        (is-equal "precached,put by the page,none" (run "log.join()"))
+        ;; (an opaqueredirect stays one in a cache, with its redirect)
+        (is-equal "x" (run "log = []; fetch('gen', {redirect: 'manual'}).then(r => caches.open('r').then(c => c.put('k', r).then(() => c.match('k')))).then(r => log.push(r.type + ' ' + r.status + ' ' + r._internal[0])); 'x'"))
+        (is-equal "opaqueredirect 0 302" (run "log.join()"))))
     (setf clairn/script/cache::*caches* '())
     (is-equal 1 (length clairn/loop::*background-loops*))
     (dolist (reg clairn/script/worker::*service-worker-registrations*)
@@ -374,6 +377,75 @@ self.addEventListener('fetch', e => {
         (is-equal "POST a=1 true false" (run "log.join()"))
         (is-equal "x" (run "log = []; f.src = 'plain'; 'x'"))
         (is-equal "text/plain just text" (run "f.contentDocument.contentType + ' ' + f.contentDocument.body.textContent"))))
+    (dolist (reg clairn/script/worker::*service-worker-registrations*)
+      (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))))
+
+(defparameter *router-service-worker-script*
+  "self.addEventListener('install', e => {
+  self.errors = [];
+  for (const bad of [{source: 'network'}, {condition: {}, source: 'network'},
+                     {condition: {urlPattern: '/:x(\\\\d+)'}, source: 'network'},
+                     {condition: {requestMethod: 'CONNECT'}, source: 'network'},
+                     {condition: {or: [], requestMode: 'cors'}, source: 'network'},
+                     {condition: Array.from({length: 100000}).reduce(c => ({not: c}), {requestMode: 'cors'}), source: 'network'}])
+    e.addRoutes(bad).catch(x => errors.push(x.name));
+  e.waitUntil(caches.open('c').then(c => c.put('cached', new Response('from the cache'))));
+  e.addRoutes([{condition: {urlPattern: '/**/net.txt'}, source: 'network'},
+               {condition: {or: [{urlPattern: {pathname: '/**/cached'}}, {urlPattern: '/**/gone'}]}, source: {cacheName: 'c'}},
+               {condition: {not: {requestMethod: 'get'}}, source: 'network'}]);
+  skipWaiting();
+});
+self.addEventListener('fetch', e => {
+  if (new URL(e.request.url).pathname.endsWith('/errors')) e.respondWith(new Response(errors.join()));
+  else e.respondWith(new Response('from the handler'));
+});")
+
+(deftest service-worker-static-router
+  ;; Service Workers: the rules of InstallEvent.addRoutes() send a request
+  ;; to the network or to a cache (a miss goes to the network) before the
+  ;; fetch event; rules that are not valid reject with a TypeError
+  (let ((clairn/script/worker::*service-worker-registrations* '())
+        (clairn/script/worker::*service-workers-loaded-from* nil)
+        (clairn/net:*profile-directory* nil)
+        (clairn/script:*console-to-stderr* nil)
+        (clairn/script/cache::*caches* '())
+        (clairn/script/cache::*caches-loaded-from* nil)
+        (first (fetch-sw-window :script *router-service-worker-script*)))
+    (is-equal "x" (js first "navigator.serviceWorker.register('sw.js'); 'x'"))
+    (let ((page (fetch-sw-window :controlled t :script *router-service-worker-script*)))
+      (flet ((run (source) (js page source)))
+        (is-equal "x" (run "window.log = []; for (const p of ['net.txt', 'cached', 'gone', 'other', 'errors']) fetch(p).then(r => r.text()).then(t => log.push(p + ':' + t)); fetch('other', {method: 'POST', body: 'b'}).then(r => log.push('post:' + r.status)); 'x'"))
+        (is-equal "cached:from the cache|errors:TypeError,TypeError,TypeError,TypeError,TypeError,TypeError|gone:none|net.txt:net|other:from the handler|post:404"
+                  (run "log.sort().join('|')"))))
+    (setf clairn/script/cache::*caches* '())
+    (dolist (reg clairn/script/worker::*service-worker-registrations*)
+      (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))))
+
+(defparameter *about-blank-service-worker-script*
+  "self.addEventListener('install', e => skipWaiting());
+self.addEventListener('fetch', e => {
+  if (new URL(e.request.url).pathname.endsWith('/blank-id'))
+    e.respondWith(clients.matchAll().then(l => {
+      const c = l.find(c => c.url === 'about:blank');
+      return new Response(c ? c.id : 'none', {headers: {'content-type': 'text/html'}});
+    }));
+});
+self.addEventListener('message', e => e.source.postMessage(e.source.id));")
+
+(deftest service-worker-client-of-the-initial-about-blank
+  ;; as Chrome: the initial about:blank of a frame is a client that the
+  ;; service worker sees while the frame's document loads, and the document
+  ;; (of its origin) is the same client (WPT about-blank-replacement)
+  (let ((clairn/script/worker::*service-worker-registrations* '())
+        (clairn/script/worker::*service-workers-loaded-from* nil)
+        (clairn/net:*profile-directory* nil)
+        (clairn/script:*console-to-stderr* nil)
+        (first (fetch-sw-window :script *about-blank-service-worker-script*)))
+    (is-equal "x" (js first "navigator.serviceWorker.register('sw.js'); 'x'"))
+    (let ((page (fetch-sw-window :controlled t :script *about-blank-service-worker-script*)))
+      (flet ((run (source) (js page source)))
+        (is-equal "x" (run "window.log = []; var f = document.createElement('iframe'); f.src = 'blank-id'; f.onload = () => { const s = f.contentWindow.navigator.serviceWorker; s.onmessage = e => log.push(e.data === f.contentDocument.body.textContent); s.controller.postMessage('id'); }; document.body.append(f); 'x'"))
+        (is-equal "true" (run "log.join()"))))
     (dolist (reg clairn/script/worker::*service-worker-registrations*)
       (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))))
 
@@ -462,6 +534,13 @@ self.addEventListener('fetch', e => {
         (fetch-sw-window :url "https://example.com/b.html")
         (is-equal "x" (run "log = []; reg.active.postMessage('list'); 'x'"))
         (is-equal "2 /a/page.html /a/other.html /b.html true true https://example.com"
+                  (run "log.join('|')"))
+        ;; (those that had the focus last come first; a window that a frame
+        ;; in it had the focus with comes before the frame: WPT
+        ;; clients-matchall-order)
+        (is-equal "x" (run "var f1 = document.createElement('iframe'), f2 = document.createElement('iframe'); f1.src = 'f1.html'; f2.src = 'f2.html'; document.body.append(f1, f2); 'x'"))
+        (is-equal "x" (run "log = []; f2.contentWindow.focus(); f1.contentWindow.focus(); reg.active.postMessage('list'); 'x'"))
+        (is-equal "4 /a/page.html /a/f1.html /a/f2.html /a/other.html /b.html true true https://example.com"
                   (run "log.join('|')"))))
     (dolist (reg clairn/script/worker::*service-worker-registrations*)
       (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))
@@ -479,9 +558,16 @@ self.addEventListener('fetch', e => {
     "var r = indexedDB.open('w-closed', 1); r.onupgradeneeded = e => log.push('upgrade ' + e.oldVersion + ' ' + r.result.objectStoreNames.length); r.onsuccess = () => { log.push('open'); r.result.close() }; 'x'" "x"
     "log.join()" "ran,upgrade 0 0,open"))
 
+(defun js-all-last (window &rest sources)
+  "Run SOURCES in WINDOW, one after another: the value of the last."
+  (let (value)
+    (dolist (source sources value)
+      (setf value (js window source)))))
+
 (defvar *sw-files* '()
-  "The files of FILES-WINDOW's network: (path type text [headers]), TEXT a
-string or a function of no arguments that gives it, HEADERS more headers.")
+  "The files of FILES-WINDOW's network: (path type text [headers [final]]),
+TEXT a string or a function of no arguments that gives it, HEADERS more
+headers, FINAL the URL that a redirect ended at.")
 
 (defun files-window (&key controlled (url "https://example.com/a/page.html"))
   "A window of URL whose network serves *SW-FILES* (others are 404);
@@ -499,7 +585,7 @@ CONTROLLED: its navigation went through the service worker of its scope."
                                          (fourth file))
                                    (map '(vector (unsigned-byte 8)) #'char-code
                                         (if (functionp text) (funcall text) text))
-                                   url)))))
+                                   (or (fifth file) url))))))
          (window (let ((clairn/script:*navigation-controller*
                          (and controlled (clairn/script:service-worker-for-navigation url))))
                    (clairn/script:make-window document :host host))))
@@ -659,6 +745,15 @@ got.push(proto === WorkerGlobalScope.prototype, self.hasOwnProperty('skipWaiting
         (is-equal "x" (run "var log = []; navigator.serviceWorker.register('sw.js').then(r => { var w = r.installing || r.waiting || r.active; var mc = new MessageChannel(); mc.port1.onmessage = e => log.push(e.data); w.postMessage('ask', [mc.port2]); }); 'x'"))
         (is-equal "false true false true false true false true false true false true,true,true,function,self true"
                   (run "log.join()"))))))
+
+(deftest service-worker-script-behind-a-redirect
+  ;; as Chrome: a script that a redirect gave is a SecurityError
+  (setf *sw-files* '(("/a/moved.js" "text/javascript" "" nil "https://example.com/a/sw.js")))
+  (with-service-workers ()
+    (is-equal "SecurityError"
+              (js-all-last (files-window)
+                           "var log = []; navigator.serviceWorker.register('moved.js').catch(e => log.push(e.name)); 'x'"
+                           "log.join()"))))
 
 (deftest service-worker-network-fallback-of-a-request-body
   ;; as Chrome: a ReadableStream body is a stream in the fetch event too; a
