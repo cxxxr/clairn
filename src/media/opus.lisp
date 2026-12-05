@@ -87,7 +87,7 @@ CodecPrivate of WebM or the first packet of Ogg)."
         ((>= (1+ i) end) (error "Truncated Opus packet"))
         (t (values (+ (* 4 (aref octets (1+ i))) (aref octets i)) 2))))
 
-(defun packet-frames (octets start end)
+(defun split-packet (octets start end)
   "The frames of the packet as a list of (start . end)."
   (when (>= start end) (error "Empty Opus packet"))
   (let ((toc (aref octets start)) (p (1+ start)))
@@ -128,6 +128,14 @@ CodecPrivate of WebM or the first packet of Ogg)."
                    (dotimes (i count)
                      (push (cons (+ p (* i size)) (+ p (* (1+ i) size))) frames))))
              (nreverse frames))))))))
+
+(defun packet-frames (octets start end)
+  "The frames of the packet as a list of (start . end), none of more than
+1275 octets (RFC 6716, section 3.4)."
+  (let ((frames (split-packet octets start end)))
+    (dolist (frame frames frames)
+      (when (> (- (cdr frame) (car frame)) 1275)
+        (error "Bad Opus packet")))))
 
 (defun opus-packet-samples (octets &optional (start 0) (end (length octets)))
   "The samples per channel that the packet decodes to, at 48 kHz."
