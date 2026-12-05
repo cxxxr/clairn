@@ -522,3 +522,23 @@ sideways-lr scroll container.")
         (is (and middle above (< (first middle) (first above)))))
       (let ((middle (dark-columns 40 51)) (above (dark-columns 40 48)))
         (is (and middle above (> (car (last middle)) (car (last above)))))))))
+
+#-(and clysm (not clysm-native))
+(deftest textareas-show-a-resize-handle
+  ;; a textarea (resize: both in the UA sheet) and a box with resize and an
+  ;; overflow that clips have the handle of Chrome in the bottom right
+  ;; corner of their padding box: two diagonal lines of gray pixels; none
+  ;; with resize: none
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><meta charset=utf-8><body style='margin:0;font:16px sans-serif'>
+<textarea id=a>abc</textarea><br><textarea id=n style='resize:none'>abc</textarea><br><div id=d style='resize:both;overflow:auto;width:60px;height:30px;border:1px solid'>div</div>
+<script>function r(e) { const q = e.getBoundingClientRect(); return [q.left, q.top, q.width, q.height].map(Math.round).join(','); }</script>")))
+    (is-equal "0,0,155,44 0,49,155,44 0,98,62,32"
+              (browser-js browser "[r(a), r(n), r(d)].join(' ')"))
+    (flet ((dark-p (x y) (< (logand (window-pixel browser x y) #xFF) #x80)))
+      ;; (the inner corner of the textarea at 154, 43: the long line from
+      ;; 151, 34 down to the left, the short one from 151, 38)
+      (is (and (dark-p 151 34) (dark-p 145 40) (dark-p 151 38) (dark-p 149 40)))
+      (is (not (dark-p 150 34)))
+      (is (not (or (dark-p 151 83) (dark-p 145 89))))
+      (is (and (dark-p 58 120) (dark-p 52 126))))))

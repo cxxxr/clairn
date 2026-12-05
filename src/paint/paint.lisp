@@ -72,7 +72,7 @@
                 #:+mask-clip+ #:+mask-composite+ #:+mask-image+ #:+mask-mode+ #:+mask-origin+
                 #:+mask-position+ #:+mask-repeat+ #:+mask-size+ #:+object-fit+ #:+object-position+
                 #:+opacity+ #:+outline-color+ #:+outline-offset+ #:+outline-style+
-                #:+outline-width+ #:+overflow-x+ #:+overflow-y+ #:+position+
+                #:+outline-width+ #:+overflow-x+ #:+overflow-y+ #:+position+ #:+resize+
                 #:+text-combine-upright+ #:+text-decoration-color+ #:+text-decoration-line+
                 #:+text-decoration-style+ #:+text-orientation+ #:+visibility+ #:+white+
                 #:+writing-mode+ #:calc-p #:color #:color-a #:color-b #:color-equal #:color-g
@@ -2196,6 +2196,8 @@ the border box of its container.)"
                 (progn (when scrollbar (paint-scrollbar box x y scrollbar) (setf scrollbar nil))
                        (emit end))))))
       (paint-layers others box x y)
+      (when (and style (not inline) (resizer-p box))
+        (paint-resizer box x y))
       (paint-outlines (append *outlines* own-outline))
       (when scrollbar
         (let ((end (emit-clip box x y)))
@@ -2224,6 +2226,27 @@ content is not taller than it."
                        (* (- view thumb) (/ (- scroll-y (box-min-scroll-y box))
                                             (- content-height view))))))
           (values (- (+ x (box-width box)) (box-border-right box) 7) top 5d0 thumb))))))
+
+(defun resizer-p (box)
+  "True when the user can resize BOX (its resize property, with an
+overflow that clips)."
+  (let ((style (box-style box)))
+    (and (not (eq (sref style +resize+) :none))
+         (not (eq (box-kind box) :viewport))
+         (member (sref style +overflow-x+) '(:hidden :auto :scroll))
+         (> (box-width box) 12) (> (box-height box) 12))))
+
+(defun paint-resizer (box x y)
+  "The handle in the bottom right corner of the padding box of BOX (border
+box at X, Y) with which the user resizes it: as Chrome draws it, two
+diagonal lines of gray pixels, 7 and 3 px long."
+  (let ((right (- (+ x (box-width box)) (box-border-right box)))
+        (bottom (- (+ y (box-height box)) (box-border-bottom box)))
+        (color (gray 102)))
+    (dotimes (k 7)
+      (emit :rect (- right 3 k) (+ (- bottom 9) k) 1d0 1d0 color))
+    (dotimes (k 3)
+      (emit :rect (- right 3 k) (+ (- bottom 5) k) 1d0 1d0 color))))
 
 (defparameter *thumb-color* (make-color 120 120 120 0.5d0))
 (defparameter *thumb-radii* (list 2.5d0 2.5d0 2.5d0 2.5d0))
