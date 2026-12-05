@@ -107,7 +107,12 @@
     "var q = new XMLHttpRequest(); q.open('GET', 'data:text/plain,q?1', false); q.send(); q.responseText" "q?1"
     "out = []; fetch('data:text/plain,a', {signal: AbortSignal.abort()}).catch(e => out.push(e.name)); 'x'" "x"
     "out.join()" "AbortError"
-    "new Response('body', {status: 201}).status + new Request('/x', {method: 'post'}).method + new Request('/x').url" "201POSThttps://example.com/x"))
+    "new Response('body', {status: 201}).status + new Request('/x', {method: 'post'}).method + new Request('/x').url" "201POSThttps://example.com/x"
+    ;; only the standard methods are upper-cased; forbidden ones, bad tokens
+    ;; and a body with GET are TypeErrors
+    "new Request('/x', {method: 'patch'}).method + new Request('/x', {method: 'delete'}).method" "patchDELETE"
+    "['connect', 'TRACE', 'track', 'a b', ''].map(m => { try { new Request('/x', {method: m}); return 'ok'; } catch (e) { return e.name; } }).join()" "TypeError,TypeError,TypeError,TypeError,TypeError"
+    "try { new Request('/x', {body: 'b'}); 'ok' } catch (e) { e.name }" "TypeError"))
 
 (deftest observers-and-custom-elements
   (js-all "<!doctype html><body><div id=a></div><x-early></x-early></body>"
