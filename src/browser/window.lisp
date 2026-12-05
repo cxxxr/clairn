@@ -1804,17 +1804,28 @@ input method converts."
                     (flet ((underline (rects thickness)
                              (dolist (rect rects)
                                (destructuring-bind (x y w h baseline) rect
-                                 (declare (ignore y h))
-                                 (fill-view-rect browser canvas
-                                                 (+ (frame-view-x view) (- x sx))
-                                                 (+ (frame-view-y view) (- baseline sy)
-                                                    (underline-gap element))
-                                                 w thickness r g b)))))
+                                 (if (vertical-text-element-p element)
+                                     ;; (down a vertical line: along the
+                                     ;; left edge of the text, as Chrome)
+                                     (fill-view-rect browser canvas
+                                                     (+ (frame-view-x view) (- x sx))
+                                                     (+ (frame-view-y view) (- y sy))
+                                                     thickness h r g b)
+                                     (fill-view-rect browser canvas
+                                                     (+ (frame-view-x view) (- x sx))
+                                                     (+ (frame-view-y view) (- baseline sy)
+                                                        (underline-gap element))
+                                                     w thickness r g b))))))
                       (underline (rects start end) 1)
                       (when (< clause-start clause-end)
                         (underline (rects clause-start clause-end) 2))))
                   (when control (clairn/platform:canvas-pop-clip canvas))
                   (clairn/platform:canvas-pop-clip canvas))))))))))
+
+(defun vertical-text-element-p (element)
+  "True when the text of ELEMENT is set in vertical lines."
+  (let ((style (clairn/dom:element-style element)))
+    (and style (clairn/css:vertical-writing-mode-p (svref style clairn/css:+writing-mode+)))))
 
 (defun underline-gap (element)
   "How far below the baseline the line under the text being composed in

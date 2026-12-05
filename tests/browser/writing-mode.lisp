@@ -338,3 +338,24 @@ const v = document.getElementById('v').getBoundingClientRect();
     (browser-js browser "g.focus()")
     (is (/= #xFFFFFF (window-pixel browser 235 25)))
     (is-equal #xFFFFFF (window-pixel browser 235 26))))
+
+#-(and clysm (not clysm-native))
+(deftest composition-is-underlined-down-a-vertical-line
+  ;; as Chrome: the text being composed in a vertical line is underlined
+  ;; down the column, along the left edge of the text (the line from 80 to
+  ;; 120, the text 46px wide across it: from 77), in vertical-rl and
+  ;; vertical-lr (the line from 20 to 60: from 17)
+  (let ((browser (open-test-browser
+                  "<meta charset=utf-8><html lang=ja><body style='margin:0;font:32px/40px sans-serif'>
+<div id=f contenteditable style='writing-mode:vertical-rl;height:300px;width:100px;outline:none;margin:20px;caret-color:transparent'>あ</div>
+<div id=g contenteditable style='writing-mode:vertical-lr;height:300px;width:100px;outline:none;margin:20px;caret-color:transparent;position:absolute;left:200px;top:0'>あ</div>")))
+    (flet ((compose (id)
+             (browser-js browser (format nil "~A.focus(); getSelection().collapse(~:*~A.firstChild, 1)" id))
+             (clairn/browser:browser-event browser (list :text-editing "かきく" 3 0))
+             (clairn/browser::browser-run-loop browser)))
+      (compose "f")
+      (is-equal '(#xFFFFFF 0 #xFFFFFF)
+                (loop for x from 76 to 78 collect (window-pixel browser x 100)))
+      (compose "g")
+      (is-equal '(#xFFFFFF 0 #xFFFFFF)
+                (loop for x from 216 to 218 collect (window-pixel browser x 100))))))
