@@ -390,7 +390,7 @@ bitmap: a MASK, or NIL when nothing is covered."
                      ;; the row (only the part the spans touched: elsewhere
                      ;; ACC and RUN are 0)
                      (let ((running 0) (base (* (- py y0) w)))
-                       (declare (fixnum running base))
+                       (declare (fixnum running) (type index base))
                        (loop for i of-type fixnum from lo to hi
                              do (when (< i w)
                                   (incf running (aref run i))
@@ -626,7 +626,7 @@ transparent black gets no tile, one not covered is not changed)."
                    (col (max 0 (- mx)))
                    (end (min mw (- bw mx)))
                    (mbase (* row mw)))
-               (declare (fixnum py col end mbase))
+               (declare (fixnum py col end) (type index mbase))
                (loop while (< col end)
                      do (let* ((px (+ mx col))
                                ;; the pixels of this row in this tile
