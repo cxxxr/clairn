@@ -253,10 +253,17 @@ MEMBER with STRING= (the lengths are compared first)."
 
 (defun get-attribute (element name)
   "The value of the attribute NAME of ELEMENT, or NIL."
-  (let ((name (if (gethash name *names*) (gethash name *names*) (return-from get-attribute nil))))
-    (dolist (a (element-attributes element))
-      (when (eq (attr-name a) name)
-        (return (attr-value a))))))
+  (let ((attributes (element-attributes element)))
+    (when attributes
+      ;; (NAME is often the interned name itself: no hashing then)
+      (dolist (a attributes)
+        (when (eq (attr-name a) name)
+          (return-from get-attribute (attr-value a))))
+      (let ((name (gethash name *names*)))
+        (when name
+          (dolist (a attributes)
+            (when (eq (attr-name a) name)
+              (return (attr-value a)))))))))
 
 (defun attribute-or (element name default)
   (or (get-attribute element name) default))
