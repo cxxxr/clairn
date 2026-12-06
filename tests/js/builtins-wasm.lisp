@@ -81,6 +81,10 @@
             (js "var T=M(S(1,[2,0x60,1,0x7f,1,0x7f,0x60,0,1,0x7f]),S(3,[2,1,0]),S(4,[1,0x70,0,2]),S(7,[2,1,102,0,1,1,116,1,0]),S(9,[1,0,0x41,0,0x0b,1,0]),S(10,[2,4,0,0x41,42,0x0b,7,0,0x20,0,0x11,1,0,0x0b])); var x=I(T); var r=[x.f(0),E(()=>x.f(1)),E(()=>x.f(5)),x.t.get(0)(),x.t.get(0)===x.t.get(0),x.t.get(0).name,x.t.length]; x.t.set(1,x.t.get(0)); r.push(x.f(1)); x.t.set(1,x.f); r.push(E(()=>x.f(1)),x.t.grow(2),x.t.length,x.t.get(3)); r.join()"))
   (is-equal "'15,22,true,8,true,'"
             (js "var G=M(S(1,[2,0x60,0,0,0x60,0,1,0x7f]),S(3,[2,0,1]),S(5,[1,0,1]),S(6,[1,0x7f,1,0x41,5,0x0b]),S(7,[2,1,103,3,0,1,102,0,1]),S(8,[0]),S(10,[2,9,0,0x23,0,0x41,10,0x6a,0x24,0,0x0b,10,0,0x41,0,0x2d,0,0,0x23,0,0x6a,0x0b]),S(11,[1,0,0x41,0,0x0b,2,7,8])); var y=I(G); var r=[y.g.value,y.f(),y.g instanceof WebAssembly.Global]; y.g.value=1; r.push(y.f(),Object.isFrozen(y),Object.getPrototypeOf(y)); r.join()"))
+  ;; the initial value of a global from the globals before it (imported or
+  ;; not); one after it is unknown
+  (is-equal "'12,CompileError'"
+            (js "var GG=M(S(2,[1,1,109,1,103,3,0x7f,0]),S(6,[2,0x7f,0,0x23,0,0x41,1,0x6a,0x0b,0x7f,0,0x23,1,0x41,2,0x6c,0x0b]),S(7,[1,1,104,3,2])); [I(GG,{m:{g:5}}).h.value,E(()=>new WebAssembly.Module(M(S(6,[2,0x7f,0,0x23,1,0x0b,0x7f,0,0x41,0,0x0b]))))].join()"))
   (is-equal "'RuntimeError,true,false,CompileError'"
             (js "var Bad=M(S(1,[1,0x60,0,0]),S(5,[1,0,1]),S(11,[1,0,0x41,0xff,0xff,3,0x0b,2,7,8])); [E(()=>I(Bad)),WebAssembly.validate(Bad),WebAssembly.validate(new Uint8Array([0,97,115,109,2,0,0,0])),E(()=>new WebAssembly.Module(new Uint8Array([1,2,3])))].join()"))
   (is-equal "'started'"
