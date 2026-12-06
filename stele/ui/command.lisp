@@ -218,12 +218,17 @@ in upper case and the modifiers among :CTRL (also Cmd), :ALT and :SHIFT, sorted.
         (values label nil))))
 
 (defun key-label (key)
-  "The key of a command as shown in a menu."
+  "The key of a command as shown in a menu: Ctrl in place of CmdOrCtrl, and
+an arrow in place of the name of an arrow key (Alt+→ for Alt+ArrowRight)."
   (and key
-       (let ((position (search "CmdOrCtrl" key)))
-         (if position
-             (concatenate 'string (subseq key 0 position) "Ctrl" (subseq key (+ position 9)))
-             key))))
+       (let ((label key))
+         (loop for (name . shown) in '(("CmdOrCtrl" . "Ctrl") ("ArrowRight" . "→")
+                                       ("ArrowLeft" . "←") ("ArrowUp" . "↑") ("ArrowDown" . "↓"))
+               do (let ((position (search name label)))
+                    (when position
+                      (setf label (concatenate 'string (subseq label 0 position) shown
+                                               (subseq label (+ position (length name))))))))
+         label)))
 
 (defun command-menu-item (command &rest arguments)
   (make-menu-item (command-label command)

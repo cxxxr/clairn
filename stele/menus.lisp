@@ -175,14 +175,6 @@ the character after &, else (FIRST-LETTER) the first letter, else NIL."
     (and (= (length string) 1) (ascii-letter-p (char string 0))
          (ascii-upcase (char string 0)))))
 
-(defun key-label (key)
-  "The key of a command as a menu shows it: Ctrl in place of CmdOrCtrl."
-  (and key
-       (let ((position (search "CmdOrCtrl" key)))
-         (if position
-             (concatenate 'string (subseq key 0 position) "Ctrl" (subseq key (+ position 9)))
-             key))))
-
 (defun label-nodes (label underline)
   "The children of an element that shows LABEL; UNDERLINE: its mnemonic underlined."
   (multiple-value-bind (text position) (mnemonic label)
@@ -216,7 +208,7 @@ the character after &, else (FIRST-LETTER) the first letter, else NIL."
               (label-nodes (stele/ui:menu-item-label item) mnemonics))
             (cond (submenu (:span :class "ui-menu-key ui-menu-arrow" "›"))
                   ((stele/ui:menu-item-key item)
-                   (:span :class "ui-menu-key" (key-label (stele/ui:menu-item-key item))))))))))
+                   (:span :class "ui-menu-key" (stele/ui:key-label (stele/ui:menu-item-key item))))))))))
 
 (defun level-style (level)
   "Where the menu of LEVEL is in the page of its owner's window (CSS px), or NIL in a popup."

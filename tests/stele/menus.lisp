@@ -50,7 +50,9 @@
                  ("b.txt" :callback (lambda (&rest a) (declare (ignore a)) (note :b)))))
    (view-menu "&Look"
               (("&Wrap" :checked (stele/ui:binding *wrap*)
-                        :callback (lambda (&rest a) (declare (ignore a)) (note :wrap))))))
+                        :callback (lambda (&rest a) (declare (ignore a)) (note :wrap)))
+               ("&Next" :key "Alt+ArrowRight"
+                        :callback (lambda (&rest a) (declare (ignore a)) (note :next))))))
   (:menu-bar file-menu view-menu)
   (:default-initargs :title "Menus"))
 
@@ -173,7 +175,8 @@ then end it (its menus stop following the state)."
       (is (>= (level-y level) 25)))
     ;; along the bar, the next menu opens
     (point application (title application "Look"))
-    (is-equal '("Wrap") (menu-items application))
+    ;; (an arrow key shown as an arrow)
+    (is-equal '("Wrap" "NextAlt+→") (menu-items application))
     (is-equal 1 (length (open-menus application)))
     ;; a press on the open title closes it
     (press application (title application "Look"))
