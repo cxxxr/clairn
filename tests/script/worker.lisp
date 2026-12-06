@@ -622,6 +622,48 @@ self.addEventListener('message', e => {
     (setf clairn/script/worker::*service-worker-clients* '()
           *fetch-service-worker-script* script)))
 
+(defparameter *post-to-worker-clients-service-worker-script*
+  "self.addEventListener('install', e => skipWaiting());
+self.addEventListener('fetch', e => {
+  if (!e.request.url.endsWith('/w.js')) return;
+  e.respondWith(clients.get(e.resultingClientId).then(c => {
+    c.postMessage('early ' + c.type);
+    return new Response('navigator.serviceWorker.onmessage = e => postMessage(e.data + \\':\\' + (e.source instanceof ServiceWorker) + \\':\\' + e.origin);', {headers: {'content-type': 'text/javascript'}});
+  }));
+});
+self.addEventListener('message', e => {
+  e.waitUntil(clients.matchAll({includeUncontrolled: true, type: 'all'})
+    .then(cs => cs.forEach(c => c.postMessage('to ' + c.type))));
+});")
+
+(deftest service-worker-posts-to-worker-clients
+  ;; Client.postMessage() to a dedicated or shared worker: the message
+  ;; event of navigator.serviceWorker of its global, whose source is the
+  ;; ServiceWorker; posted to a worker whose script is being fetched
+  ;; (clients.get() of the resultingClientId), it comes after its script
+  ;; ran (WPT controlled-dedicatedworker-postMessage)
+  (let ((clairn/script/worker::*service-worker-registrations* '())
+        (clairn/script/worker::*service-workers-loaded-from* nil)
+        (clairn/net:*profile-directory* nil)
+        (clairn/script:*console-to-stderr* nil)
+        (clairn/script/worker::*shared-workers* '())
+        (script *fetch-service-worker-script*))
+    ;; (set, not bound: the script is fetched in another thread)
+    (setf clairn/script/worker::*service-worker-clients* '()
+          *fetch-service-worker-script* *post-to-worker-clients-service-worker-script*)
+    (let ((page (fetch-sw-window)))
+      (flet ((run (source) (js page source)))
+        (is-equal "x" (run "var log = [], reg; navigator.serviceWorker.onmessage = e => log.push('page ' + e.data); navigator.serviceWorker.register('sw.js').then(r => reg = r); 'x'"))
+        (is-equal "x" (run "var w = new Worker('w.js'); w.onmessage = e => log.push(e.data); var b = new Worker(URL.createObjectURL(new Blob(['navigator.serviceWorker.onmessage = e => postMessage(\\'blob \\' + e.data)']))); b.onmessage = e => log.push(e.data); var s = new SharedWorker(URL.createObjectURL(new Blob(['var ports = []; onconnect = e => ports.push(e.ports[0]); navigator.serviceWorker.onmessage = e => ports.forEach(p => p.postMessage(\\'shared \\' + e.data))']))); s.port.onmessage = e => log.push(e.data); 'x'"))
+        (is-equal "early worker:true:https://example.com" (run "log.join('|')"))
+        (is-equal "x" (run "log = []; reg.active.postMessage('go'); 'x'"))
+        (is-equal "blob to worker|page to window|shared to sharedworker|to worker:true:https://example.com"
+                  (run "log.sort().join('|')"))))
+    (dolist (reg clairn/script/worker::*service-worker-registrations*)
+      (clairn/script/worker::make-redundant (clairn/script/worker::registration-active reg)))
+    (setf clairn/script/worker::*service-worker-clients* '()
+          *fetch-service-worker-script* script)))
+
 (deftest worker-close-closes-its-indexeddb-connections
   ;; a worker that closes (or is terminated) closes its connections of
   ;; IndexedDB and aborts their transactions: an upgrade it started is not
