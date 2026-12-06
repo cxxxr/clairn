@@ -76,7 +76,44 @@
   (body-scope nil)      ; functions with parameter expressions: the scope of the body
   (body-copies nil)     ; and its vars named like a parameter: list of (var . parameter)
   (code nil)
-  (offsets nil))        ; function-like scopes: node -> offset, once made (NODE-OFFSET)
+  (offsets nil)         ; function-like scopes: node -> offset, once made (NODE-OFFSET)
+  (global-index nil))   ; scripts, sloppy evals: a table of GLOBAL-VARS and GLOBAL-FUNCTIONS
+
+;;; (the lists of the top-level names of a script can be long: the table
+;;; answers whether a name is among them)
+(defun global-index (scope)
+  (or (scope-global-index scope)
+      (setf (scope-global-index scope) (make-hash-table :test 'eq))))
+
+(defun global-var-p (scope key)
+  (logbitp 0 (gethash key (global-index scope) 0)))
+
+(defun global-function-p (scope key)
+  (logbitp 1 (gethash key (global-index scope) 0)))
+
+(defun add-global-var (scope key)
+  (let ((index (global-index scope)))
+    (unless (logbitp 0 (gethash key index 0))
+      (setf (gethash key index) (logior (gethash key index 0) 1))
+      (push key (scope-global-vars scope)))))
+
+(defun note-global-function (scope key)
+  (let ((index (global-index scope)))
+    (setf (gethash key index) (logior (gethash key index 0) 2))))
+
+(defun append-replacing (list new key)
+  "LIST followed by NEW, where an element replaces an earlier one whose KEY
+is the same: the elements stay in the order of their last occurrences."
+  (if (null new)
+      list
+      (let* ((all (append list new))
+             (seen (and (> (length all) 16) (make-hash-table :test 'eq)))
+             (out '()))
+        (dolist (e (reverse all) out)
+          (let ((k (funcall key e)))
+            (unless (if seen (gethash k seen) (member k out :key key))
+              (when seen (setf (gethash k seen) t))
+              (push e out)))))))
 
 (defstruct (var (:constructor %make-var (name kind scope)))
   name                  ; a PKEY
@@ -218,13 +255,13 @@ in STMTS and in the statements nested in them, and the Annex B functions."
     (labels ((declare-name (name)
                (ecase (scope-kind fscope)
                  ((:function :module :body) (declare-var fscope name :var))
-                 (:script (pushnew (name-key name) (scope-global-vars fscope))
+                 (:script (add-global-var fscope (name-key name))
                   (let ((existing (scope-find fscope (name-key name))))
                     (when (and existing (lexical-kind-p (var-kind existing)))
                       (analysis-error "Identifier '~A' has already been declared" name))))
                  (:eval (if (scope-strict fscope)
                             (declare-var fscope name :var)
-                            (pushnew (name-key name) (scope-global-vars fscope))))))
+                            (add-global-var fscope (name-key name))))))
              (walk-list (stmts enclosing top)
                (let ((own (if top '() (direct-lexical-names stmts))))
                  (dolist (s stmts)
@@ -303,6 +340,7 @@ in STMTS and in the statements nested in them, and the Annex B functions."
 (defun declare-lexicals (stmts scope top-level)
   "Declare the let, const, class and (block-level) function declarations
 that are directly in STMTS."
+  (let ((functions '()) (global-functions '()))
   (dolist (s stmts)
     (let ((s (if (member (car s) '(:export-declaration :export-default)) (second s) s)))
       (case (car s)
@@ -327,23 +365,17 @@ that are directly in STMTS."
                       (analysis-error "Identifier '~A' has already been declared" name))
                     (let ((v (declare-var scope name :function)))
                       (setf (var-initialized v) t)
-                      (setf (scope-functions scope)
-                            (nconc (delete v (scope-functions scope) :key #'car)
-                                   (list (cons v fn))))))
+                      (push (cons v fn) functions)))
                    (t                   ; :script, :eval
                     (if (and (eq (scope-kind scope) :eval) (scope-strict scope))
                         (let ((v (declare-var scope name :function)))
                           (setf (var-initialized v) t)
-                          (setf (scope-functions scope)
-                                (nconc (delete v (scope-functions scope) :key #'car)
-                                       (list (cons v fn)))))
+                          (push (cons v fn) functions))
                         (let ((existing (scope-find scope (name-key name))))
                           (when (and existing (lexical-kind-p (var-kind existing)))
                             (analysis-error "Identifier '~A' has already been declared" name))
-                          (setf (scope-global-functions scope)
-                                (nconc (delete (name-key name) (scope-global-functions scope)
-                                               :key #'car)
-                                       (list (cons (name-key name) fn))))))))
+                          (note-global-function scope (name-key name))
+                          (push (cons (name-key name) fn) global-functions)))))
                  (let ((v (let ((*declaring-plain-function*
                                   (let ((plist (cddddr fn)))
                                     (not (or (getf plist :generator) (getf plist :async))))))
@@ -351,19 +383,21 @@ that are directly in STMTS."
                               (setf (var-data v) (if *declaring-plain-function* :plain nil))
                               v))))
                    (setf (var-initialized v) t)
-                   (setf (scope-functions scope)
-                         (nconc (delete v (scope-functions scope) :key #'car)
-                                (list (cons v fn)))))))))))))
+                   (push (cons v fn) functions)))))))))
+  (setf (scope-functions scope)
+        (append-replacing (scope-functions scope) (nreverse functions) #'car))
+  (setf (scope-global-functions scope)
+        (append-replacing (scope-global-functions scope) (nreverse global-functions) #'car))))
 
 (defun declare-lexical (scope name kind)
   (when (and (member (scope-kind scope) '(:script))
-             (member (name-key name) (scope-global-vars scope)))
+             (global-var-p scope (name-key name)))
     (analysis-error "Identifier '~A' has already been declared" name))
   (when (and (eq (scope-kind scope) :eval) (not (scope-strict scope))
-             (member (name-key name) (scope-global-vars scope)))
+             (global-var-p scope (name-key name)))
     (analysis-error "Identifier '~A' has already been declared" name))
   (when (and (member (scope-kind scope) '(:script :eval))
-             (assoc (name-key name) (scope-global-functions scope)))
+             (global-function-p scope (name-key name)))
     (analysis-error "Identifier '~A' has already been declared" name))
   (declare-var scope name (if (eq (scope-kind scope) :script) :global-lexical kind)))
 

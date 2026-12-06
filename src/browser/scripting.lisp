@@ -397,43 +397,67 @@ four EQUAL hash tables (classes, ids, attributes, tags)."
             do (dolist (name names) (pushnew use (gethash name table)))))
     index))
 
+(defun sheet-cached (sheet key compute)
+  "What COMPUTE (a function of the tokens of SHEET) returns, kept in SHEET
+under KEY while its tokens are the same (a sheet that comes again, as most
+do when one of the page's sheets changes, is not looked at again)."
+  (let ((tokens (clairn/css:stylesheet-tokens sheet))
+        (entry (getf (clairn/css:stylesheet-data sheet) key)))
+    (if (and entry (eq (car entry) tokens))
+        (cdr entry)
+        (let ((value (funcall compute tokens)))
+          (setf (getf (clairn/css:stylesheet-data sheet) key) (cons tokens value))
+          value))))
+
+(defun tokens-features (tokens)
+  "What the selectors of the sheet TOKENS use: (uses siblings focus-within),
+USES and the anchors of FOCUS-WITHIN (or T) last first (see SHEET-FEATURES)."
+  (let ((uses '()) (siblings nil) (focus-within nil)
+        ;; the functions and parentheses open: a + or ~ in one that
+        ;; takes no selectors (calc(), ...) is not a combinator
+        (open '()))
+    (loop for i from 0 below (length tokens)
+          do (let ((token (svref tokens i)))
+               (cond ((eql token #\() (push nil open))
+                     ((eql token #\)) (pop open))
+                     ((and (consp token) (eq (car token) :function))
+                      (push (member (ascii-downcase (cdr token))
+                                    '("is" "where" "not" "has" "matches" "any"
+                                      "-webkit-any" "host" "host-context" "slotted"
+                                      "nth-child" "nth-last-child")
+                                    :test #'string=)
+                            open)))
+               (cond ((and (or (eql token #\+) (eql token #\~))
+                           (or (null open) (first open)))
+                      (setf siblings t))
+                     ((consp token)
+                      (cond ((and (eq (car token) :function) (equal (cdr token) "has"))
+                             (let ((use (parse-has-use tokens i)))
+                               (when use (push use uses))))
+                            ((and (eq (car token) :ident)
+                                  (equal (cdr token) "focus-within"))
+                             ;; (the compound it is in: the elements
+                             ;; whose state counts)
+                             (unless (eq focus-within t)
+                               (let ((anchor (pseudo-class-anchor tokens i)))
+                                 (if (eq anchor :unknown)
+                                     (setf focus-within t)
+                                     (push anchor focus-within))))))))))
+    (list uses siblings focus-within)))
+
 (defun sheet-features (page)
   "What the selectors of PAGE's sheets use, as a plist: :has (the HAS-USEs
 and their index: (uses . index)), :siblings, :focus-within."
   (or (getf (page-data page) :sheet-features)
       (let ((uses '()) (siblings nil) (focus-within nil))
         (dolist (sheet (clairn/css:engine-sheets (page-engine page)))
-          (let ((tokens (clairn/css:stylesheet-tokens sheet))
-                ;; the functions and parentheses open: a + or ~ in one that
-                ;; takes no selectors (calc(), ...) is not a combinator
-                (open '()))
-            (loop for i from 0 below (length tokens)
-                  do (let ((token (svref tokens i)))
-                       (cond ((eql token #\() (push nil open))
-                             ((eql token #\)) (pop open))
-                             ((and (consp token) (eq (car token) :function))
-                              (push (member (ascii-downcase (cdr token))
-                                            '("is" "where" "not" "has" "matches" "any"
-                                              "-webkit-any" "host" "host-context" "slotted"
-                                              "nth-child" "nth-last-child")
-                                            :test #'string=)
-                                    open)))
-                       (cond ((and (or (eql token #\+) (eql token #\~))
-                                   (or (null open) (first open)))
-                              (setf siblings t))
-                             ((consp token)
-                              (cond ((and (eq (car token) :function) (equal (cdr token) "has"))
-                                     (let ((use (parse-has-use tokens i)))
-                                       (when use (push use uses))))
-                                    ((and (eq (car token) :ident)
-                                          (equal (cdr token) "focus-within"))
-                                     ;; (the compound it is in: the elements
-                                     ;; whose state counts)
-                                     (unless (eq focus-within t)
-                                       (let ((anchor (pseudo-class-anchor tokens i)))
-                                         (if (eq anchor :unknown)
-                                             (setf focus-within t)
-                                             (push anchor focus-within))))))))))))
+          (destructuring-bind (sheet-uses sheet-siblings sheet-focus-within)
+              (sheet-cached sheet :features #'tokens-features)
+            (setf uses (append sheet-uses uses))
+            (when sheet-siblings (setf siblings t))
+            (setf focus-within (if (or (eq focus-within t) (eq sheet-focus-within t))
+                                   t
+                                   (append sheet-focus-within focus-within)))))
         (setf (getf (page-data page) :sheet-features)
               (list :known t :has (and uses (cons uses (has-index uses)))
                     :siblings siblings :focus-within focus-within)))))
@@ -802,11 +826,14 @@ document dirty.  DETAIL and OLD: see PAGE-INVALIDATE."
                               (t nil)))
                       node)))
            (note (root &optional propagate)
-             (when (and root (not propagate))
+             ;; (when all the styles are to be computed again, the roots
+             ;; are dropped at PAGE-FLUSH: they are not kept, as the lists
+             ;; would only grow)
+             (when (and root (not propagate) (not (page-style-dirty page)))
                (pushnew root (getf (page-data page) :restyle-full)))
              ;; (the parent of NODE, for the siblings after it: all of its
              ;; children are styled again, not only when its style changed)
-             (when (and root propagate (not (eq root node)))
+             (when (and root propagate (not (eq root node)) (not (page-style-dirty page)))
                (pushnew root (getf (page-data page) :restyle-children)))
              (cond ((or (null root) (page-style-dirty page)
                         ;; (the root element: what only its own style sees
@@ -946,23 +973,29 @@ is to be styled again."
     "popover" "inert" "contenteditable" "poster" "controls" "data" "name" "for")
   "The attributes that change how an HTML element is shown, whatever the style sheets say.")
 
+(defun tokens-selector-attributes (tokens)
+  "The names of the attributes that the sheet TOKENS look at (see SELECTOR-ATTRIBUTES)."
+  (let ((names '()))
+    (loop for i from 0 below (1- (length tokens))
+          do (let ((token (svref tokens i)))
+               (when (or (eql token #\[)
+                         (and (consp token) (eq (car token) :function)
+                              (equal (cdr token) "attr")))
+                 (let ((next (svref tokens (1+ i))))
+                   (when (eq next :ws)
+                     (setf next (and (< (+ i 2) (length tokens)) (svref tokens (+ i 2)))))
+                   (when (and (consp next) (eq (car next) :ident))
+                     (push (ascii-downcase (cdr next)) names))))))
+    names))
+
 (defun selector-attributes (page)
   "The names of the attributes that the style sheets of PAGE look at
 (attribute selectors and attr()): a hash table, made again when the sheets change."
   (or (getf (page-data page) :selector-attributes)
       (let ((table (make-hash-table :test 'equal)))
         (dolist (sheet (clairn/css:engine-sheets (page-engine page)))
-          (let ((tokens (clairn/css:stylesheet-tokens sheet)))
-            (loop for i from 0 below (1- (length tokens))
-                  do (let ((token (svref tokens i)))
-                       (when (or (eql token #\[)
-                                 (and (consp token) (eq (car token) :function)
-                                      (equal (cdr token) "attr")))
-                         (let ((next (svref tokens (1+ i))))
-                           (when (eq next :ws)
-                             (setf next (and (< (+ i 2) (length tokens)) (svref tokens (+ i 2)))))
-                           (when (and (consp next) (eq (car next) :ident))
-                             (setf (gethash (ascii-downcase (cdr next)) table) t))))))))
+          (dolist (name (sheet-cached sheet :selector-attributes #'tokens-selector-attributes))
+            (setf (gethash name table) t)))
         (setf (getf (page-data page) :selector-attributes) table))))
 
 (defun attribute-rendered-p (page element name)
