@@ -26,7 +26,8 @@
   (:import-from :clairn/css/values #:dim-p #:dim-unit #:pct #:pct-p #:pct-value #:calc-p
                 #:calc-tree #:color #:color-p #:*url-referrer* #:*device-pixel-ratio*
                 #:resolve-scheme #:+black+ #:+white+ #:*base-url* #:parse-length #:*em* #:*rem*
-                #:*vw* #:*vh* #:*container-size* #:*line-height-px* #:eval-calc-tree
+                #:*vw* #:*vh* #:*container-size* #:*line-height-px* #:*font-metrics*
+                #:*root-font-metrics* #:eval-calc-tree
                 #:compute-length #:compute-value #:resolve-lp #:parse-color #:color-string
                 #:format-px #:raw-string #:serialize-value)
   (:import-from :clairn/css/properties #:prop #:prop-name #:prop-index #:prop-inherited
@@ -134,6 +135,7 @@
   (resolution 1d0)            ; the *device-pixel-ratio* the index was made for
   (scripting nil)
   (root-font-size 16d0)
+  (root-font-metrics nil)     ; the *font-metrics* of the root element
   (generation 0 :type fixnum)
   ;; ---- animations (animation.lisp)
   (animations '())           ; the animations that are not idle, oldest first
@@ -913,6 +915,39 @@ STYLE-SUBTREE computes styles.")
       (setf (cdr (nthcdr (1- +matched-cache-size+) records)) nil))
     (setf (car *matched-cache*) records)))
 
+;;; What the ch and ex units refer to.  The font is the one layout
+;;; measures text with (the platform's, by family, size, weight and
+;;; style), opened only when a unit needs it; the metrics are kept by font.
+
+(defvar *font-metrics-cache* (make-hash-table :test 'eq)
+  "Platform font -> (advance of \"0\" . x-height), in px.")
+
+(defun font-metrics-of (families size weight italic)
+  "(advance of \"0\" . x-height) in px of the first available font of
+FAMILIES at SIZE px (\"0\" from the first face that has it), or NIL when
+the platform has no fonts."
+  ;; (a host without fonts signals an error: then NIL, and half an em)
+  (handler-case
+      (let ((font (clairn/platform:open-font families size weight italic)))
+        (or (gethash font *font-metrics-cache*)
+            (setf (gethash font *font-metrics-cache*)
+                  (cons (clairn/platform:char-width font #\0)
+                        (clairn/platform:font-x-height font)))))
+    (error () nil)))
+
+(defun font-metrics-function (style)
+  "The *FONT-METRICS* of the computed font of STYLE."
+  (let ((families (svref style +font-family+))
+        (size (svref style +font-size+))
+        (weight (let ((w (svref style +font-weight+))) (if (realp w) w 400)))
+        (italic (not (eq (svref style +font-style+) :normal)))
+        (metrics :unknown))
+    (lambda (which)
+      (when (eq metrics :unknown)
+        (setf metrics (and (realp size) (plusp size)
+                           (font-metrics-of families size weight italic))))
+      (and metrics (if (eq which :ch) (car metrics) (cdr metrics))))))
+
 (defun cascade-and-compute (engine element parent entries pseudo &optional extra)
   "Compute a style from the matched ENTRIES (sorted for normal
 declarations).  PSEUDO: the style is for a pseudo-element (no style
@@ -1068,7 +1103,9 @@ below the important ones (the values of a keyframe of an animation)."
             (*vw* (engine-width engine))
             (*vh* (engine-height engine))
             (*container-size* (lambda (axis) (cq-container-size engine element axis pseudo)))
-            (*line-height-px* 19.2d0))
+            (*line-height-px* 19.2d0)
+            (*font-metrics* nil)
+            (*root-font-metrics* (engine-root-font-metrics engine)))
         (labels ((resolve-pending (pending prop)
                    ;; substitute var() and parse; the value for PROP or :unset
                    (let* ((name (or (pending-shorthand pending) (pending-longhand pending)))
@@ -1147,9 +1184,15 @@ below the important ones (the values of a keyframe of an animation)."
           (when (and (null parent) (null (svref cascaded +font-size+)))
             (setf (svref style +style-flags+) (cons :medium (svref style +font-size+))))
           (setf *em* (svref style +font-size+))
+          ;; (and what the ch and ex units refer to: with the weight and style)
+          (when (svref cascaded +font-weight+) (compute +font-weight+))
+          (when (svref cascaded +font-style+) (compute +font-style+))
+          (setf *font-metrics* (font-metrics-function style))
           (when root
             (setf (engine-root-font-size engine) *em*
-                  *rem* *em*))
+                  (engine-root-font-metrics engine) *font-metrics*
+                  *rem* *em*
+                  *root-font-metrics* *font-metrics*))
           ;; (the registered custom properties of the element, computed
           ;; with its font size)
           (when (and own-vars registry)
@@ -1172,7 +1215,8 @@ below the important ones (the values of a keyframe of an animation)."
                                 (clairn/platform:font-descent font)
                                 (clairn/platform:font-line-gap font))))))))
           (dolist (i touched)
-            (unless (or (= i +font-family+) (= i +font-size+) (= i +line-height+))
+            (unless (or (= i +font-family+) (= i +font-size+) (= i +line-height+)
+                        (= i +font-weight+) (= i +font-style+))
               (compute i)))))
       (when *quirks-mode*
         (let ((bits 0))
