@@ -1,0 +1,12 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>ch and ex units</title>
+<!-- ch is the advance of "0" and ex the x-height of the element's first
+     available font, not half an em -->
+<body style="margin:0">
+<p style="font:16px sans-serif;max-width:10ch;background:#ddd">0000000000</p>
+<p style="font:16px monospace;width:10ch;background:#ddd">0000000000</p>
+<p style="font:bold 20px serif;width:12ch;background:#ddd">000000000000</p>
+<p style="font:italic 24px sans-serif;width:8ch;height:3ex;background:#ddd">00000000</p>
+<p style="font:16px monospace;width:5rch;height:2rex;background:#ddd"></p>
+<div style="font:16px sans-serif;width:calc(100% - 20ch);background:#ddd">x</div>

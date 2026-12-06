@@ -32,7 +32,7 @@
            #:keyword-of #:value-keyword #:*angle-units* #:*time-units* #:dimension-value
            #:parse-length #:parse-length-percentage #:parse-number-value #:parse-integer-value
            #:math-function-p #:parse-calc #:*em* #:*rem* #:*vw* #:*vh* #:*container-size*
-           #:*line-height-px* #:dim-px #:eval-calc-tree #:compute-length #:compute-value
+           #:*line-height-px* #:*font-metrics* #:*root-font-metrics* #:dim-px #:eval-calc-tree #:compute-length #:compute-value
            #:lp-auto-p #:resolve-lp #:resolve-lp-or-zero #:lp-definite-p #:*named-colors*
            #:clamp-byte #:parse-hex-color #:parse-color #:color-string #:resolve-css-url
            #:parse-url-value #:p-position #:parse-image #:format-px #:raw-string #:serialize-value))
@@ -340,6 +340,22 @@ to (NIL when there is none: they then refer to the viewport).")
   "What the lh unit refers to: px, or a function that returns them (called
 only when the unit is used).")
 
+(defvar *font-metrics* nil
+  "NIL, or a function of :ch or :ex that returns, in px, the advance of
+\"0\" or the x-height of the element's first available font (NIL when the
+platform cannot tell): what the ch and ex units refer to (0.5em without
+it).  Called only when the units are used.")
+
+(defvar *root-font-metrics* nil
+  "As *FONT-METRICS*, of the root element (the rch and rex units).")
+
+(defun font-metric (metrics which em)
+  "The px of WHICH (:ch or :ex) by the function METRICS, or half of EM."
+  (let ((px (and metrics (funcall metrics which))))
+    (if (and (realp px) (plusp px))
+        (coerce px 'double-float)
+        (* 0.5d0 em))))
+
 (defun dim-to-px (value unit)
   "VALUE in the length UNIT as px (a double-float)."
   (let ((v (coerce value 'double-float)))
@@ -347,8 +363,10 @@ only when the unit is used).")
       (:px v)
       (:em (* v *em*))
       (:rem (* v *rem*))
-      ((:ex :rex) (* v 0.5d0 (if (eq unit :ex) *em* *rem*)))
-      ((:ch :rch) (* v 0.5d0 (if (eq unit :ch) *em* *rem*)))
+      (:ex (* v (font-metric *font-metrics* :ex *em*)))
+      (:rex (* v (font-metric *root-font-metrics* :ex *rem*)))
+      (:ch (* v (font-metric *font-metrics* :ch *em*)))
+      (:rch (* v (font-metric *root-font-metrics* :ch *rem*)))
       ((:cap :rcap) (* v 0.7d0 (if (eq unit :cap) *em* *rem*)))
       ((:ic :ric) (* v (if (eq unit :ic) *em* *rem*)))
       ((:lh) (* v (if (functionp *line-height-px*)
