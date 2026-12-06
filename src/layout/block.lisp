@@ -1172,6 +1172,22 @@ positioned BOX."
       (incf x (box-x b))
       (incf y (box-y b)))))
 
+(defun inset-imposed-height (box top bottom cb-height)
+  "*IMPOSED-HEIGHT* for laying out the absolutely positioned BOX: when its
+top and bottom insets are given and its height is auto, its content height
+is the space between them (CSS 2 10.6.4), definite for the percentages of
+its contents, whatever the height of the contents.  Otherwise the value it
+has.  (Not for replaced elements, tables, a box with aspect-ratio, or one
+in another writing mode, whose heights are found otherwise.)"
+  (if (and top bottom (eq (sref (box-style box) +height+) :auto)
+           (not (member (box-kind box) '(:replaced :inline-replaced :table :inline-table)))
+           (null (box-aspect-ratio box))
+           (not (nested-root-p box))
+           (not (orthogonal-root-p box)))
+      (cons box (max 0d0 (- cb-height top bottom (box-margin-top box) (box-margin-bottom box)
+                            (vertical-edges box))))
+      *imposed-height*))
+
 (defun layout-positioned (box)
   "Lay out the absolutely positioned BOX and set its position."
   (let* ((style (box-style box))
@@ -1196,7 +1212,8 @@ positioned BOX."
          (bottom (resolve-lp (sref style +bottom+) cb-height nil))
          (container (box-container box)))
     (resolve-edges box cb-width)
-    (let* ((edges (horizontal-edges box))
+    (let* ((*imposed-height* (inset-imposed-height box top bottom cb-height))
+           (edges (horizontal-edges box))
            (margins (+ (box-margin-left box) (box-margin-right box)))
            (width-value (sref style +width+))
            (stretch (and left right (eq width-value :auto)
