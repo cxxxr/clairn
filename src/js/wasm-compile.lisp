@@ -40,10 +40,10 @@
   (:use :cl :clairn/util)
   (:export #:make-js-entry)
   ;; for wasm-native.lisp, which compiles the hot functions by the Lisp
-  (:export #:+wasm-max-depth+ #:*wasm-depth* #:*wasm-native-threshold* #:frame-size
+  (:export #:+wasm-max-depth+ #:*wasm-depth* #:*wasm-native-later* #:*wasm-native-threshold* #:frame-size
            #:non-null #:run-call #:wasm-step #:wasm-table-func #:with-callee-frame)
   ;; Forward declaration: defined in wasm-native.lisp, which imports it from here.
-  (:export #:wasm-native-compile)
+  (:export #:wasm-native-compile #:wasm-native-compile-later)
   (:import-from :clairn/platform #:compile-native)
   (:import-from :clairn/js/float #:double-to-float32-bits #:f64* #:f64+ #:f64- #:f64/
                 #:float32-bits-to-double #:js-fround #:nan-p)
@@ -64,7 +64,7 @@
                 #:wasm-div-u #:wasm-exception-of #:wasm-exception-payload #:wasm-exception-tag
                 #:wasm-f64-bits #:wasm-fabs #:wasm-fcopysign #:wasm-fint #:wasm-fmax #:wasm-fmin
                 #:wasm-fneg #:wasm-fsqrt #:wasm-func-code #:wasm-func-p #:wasm-gc-p #:wasm-gc-type
-                #:wasm-func-host #:wasm-func-run
+                #:wasm-func-host #:wasm-func-native #:wasm-func-run
                 #:wasm-func-type #:wasm-gc-data #:wasm-i32 #:wasm-i64 #:wasm-instance-datas
                 #:wasm-instance-elems #:wasm-instance-funcs #:wasm-instance-globals
                 #:wasm-instance-memories #:wasm-instance-tables #:wasm-instance-tags
@@ -229,9 +229,10 @@ its first result."
        (t (js-to-wasm-value ,type v)))))
 
 (defun make-js-entry (func)
-  "The function of the arguments of a call from JavaScript (a simple-vector)
-that calls the WASM-FUNC FUNC: its result in JavaScript.  NIL when FUNC is
-a host function or has more than one result."
+  "The function of the arguments of a call from JavaScript (ARGC A0 A1 A2 A3
+REST, as a native function gets them) that calls the WASM-FUNC FUNC: its
+result in JavaScript.  NIL when FUNC is a host function or has more than one
+result."
   (let* ((type (wasm-func-type func))
          (params (deftype-params type))
          (results (deftype-results type))
@@ -241,26 +242,57 @@ a host function or has more than one result."
          (rkind (value-kind rtype))
          (c (wasm-func-code func)))
     (declare (simple-vector params results kinds) (fixnum np))
-    (flet ((arg (args i)
-             (declare (simple-vector args) (fixnum i))
-             (to-wasm (svref kinds i) (svref params i)
-                      (if (< i (length args)) (svref args i) :undefined))))
-      (if (or (null c) (> (length results) 1))
-          nil
-          (let ((size (frame-size c))
-                (inits (wasm-code-local-inits c))
-                (start (+ 3 (wasm-code-nparams c))))
-            (declare (simple-vector inits) (fixnum size start))
-            (lambda (args)
-              (let ((nf (make-array size :initial-element 0))
-                    (d (1+ (the fixnum *wasm-depth*))))
-                (declare (fixnum d))
-                (dotimes (i np) (setf (svref nf (+ 3 i)) (arg args i)))
-                (when (> d +wasm-max-depth+) (wasm-stack-overflow))
-                (setf (svref nf 0) d)
-                (replace nf inits :start1 start)
-                (let ((rf (run-call func nf)))
-                  (if rtype (to-js rkind rtype (svref rf 3)) :undefined)))))))))
+    (if (or (null c) (> (length results) 1))
+        nil
+        (let ((size (frame-size c))
+              (inits (wasm-code-local-inits c))
+              (start (+ 3 (wasm-code-nparams c))))
+          (declare (simple-vector inits) (fixnum size start))
+          (macrolet ((arg (i)
+                       ;; the argument I converted
+                       `(to-wasm (svref kinds ,i) (svref params ,i)
+                                 (cond ((>= ,i argc) :undefined)
+                                       ,@(loop for k below 4 for a in '(a0 a1 a2 a3)
+                                               collect `((= ,i ,k) ,a))
+                                       (t (svref rest (- ,i 4))))))
+                     (result (form)
+                       ;; FORM computed, its value in JavaScript
+                       `(let ((r ,form)) (if rtype (to-js rkind rtype r) :undefined)))
+                     (entry (n)
+                       ;; N arguments: the compiled function of FUNC is
+                       ;; called without a frame when it has one
+                       (let ((vars (loop for i below n collect (gensym "X"))))
+                         `(lambda (argc a0 a1 a2 a3 rest)
+                            (declare (fixnum argc) (ignorable a0 a1 a2 a3 rest))
+                            (let* (,@(loop for v in vars for i from 0 collect `(,v (arg ,i)))
+                                   (d (1+ (the fixnum *wasm-depth*)))
+                                   (nat (wasm-func-native func)))
+                              (declare (fixnum d))
+                              (if nat
+                                  ;; (it checks the depth)
+                                  (result (values (funcall (the function nat) d ,@vars)))
+                                  (let ((nf (make-array size :initial-element 0)))
+                                    (setf ,@(loop for v in vars for i from 3 append `((svref nf ,i) ,v)))
+                                    (when (> d +wasm-max-depth+) (wasm-stack-overflow))
+                                    (setf (svref nf 0) d)
+                                    (replace nf inits :start1 start)
+                                    (result (let ((rf (run-call func nf))) (and rtype (svref rf 3)))))))))))
+            (case np
+              (0 (entry 0))
+              (1 (entry 1))
+              (2 (entry 2))
+              (3 (entry 3))
+              (4 (entry 4))
+              (t (lambda (argc a0 a1 a2 a3 rest)
+                   (declare (fixnum argc) (ignorable a0 a1 a2 a3 rest))
+                   (let ((nf (make-array size :initial-element 0))
+                         (d (1+ (the fixnum *wasm-depth*))))
+                     (declare (fixnum d))
+                     (dotimes (i np) (setf (svref nf (+ 3 i)) (arg i)))
+                     (when (> d +wasm-max-depth+) (wasm-stack-overflow))
+                     (setf (svref nf 0) d)
+                     (replace nf inits :start1 start)
+                     (result (let ((rf (run-call func nf))) (and rtype (svref rf 3)))))))))))))
 
 (defun make-host-caller (callee args)
   "A closure of the frame F that calls the host function CALLEE with the
@@ -365,8 +397,27 @@ calls it), or -1 when it is a host function (called, its results set)."
 (defvar *wasm-native-threshold* 1000
   "The calls of a function before it is compiled by the Lisp.")
 
+(defvar *wasm-native-later* t
+  "Whether a hot function is compiled on another thread (where there is
+one: see COMPILE-NATIVE-LATER), else at once.")
+
 (defvar *native-compiler* :unknown
   "Whether the Lisp compiles at run time (:UNKNOWN until it is asked).")
+
+(defconstant +wasm-native-loops+ 20000
+  "The branches back to loops of a function (not yet compiled by the Lisp)
+before it is compiled by the Lisp on another thread: a function called
+seldom that loops long (its next calls run compiled).")
+
+(defmacro count-loop (loops)
+  "Count a branch back to a loop of the function of LOOPS, (count . func)."
+  `(let* ((loops ,loops)
+          (n (car loops)))
+     (declare (fixnum n))
+     (when (< n +wasm-native-loops+)
+       (setf (car loops) (1+ n))
+       (when (= (1+ n) +wasm-native-loops+)
+         (wasm-native-compile-later (cdr loops))))))
 
 (defun native-compiler-p ()
   (when (eq *native-compiler* :unknown)
@@ -375,7 +426,8 @@ calls it), or -1 when it is a host function (called, its results set)."
 
 (defun counting-runner (func run)
   "RUN, which counts the calls of FUNC: past the threshold, FUNC is compiled
-by the Lisp (or, when it cannot be, runs RUN without counting)."
+by the Lisp, on another thread where there is one (meanwhile, or when it
+cannot be, it runs RUN without counting)."
   (declare (function run))
   (let ((calls 0)
         (threshold *wasm-native-threshold*))
@@ -383,8 +435,11 @@ by the Lisp (or, when it cannot be, runs RUN without counting)."
     (lambda (f)
       (if (< calls threshold)
           (progn (incf calls) (funcall run f))
-          (progn (setf (wasm-func-run func) run)
-                 (wasm-native-compile func)
+          (progn (unless (wasm-func-native func) ; (compiled meanwhile on another thread)
+                   (setf (wasm-func-run func) run))
+                 (if *wasm-native-later*
+                     (wasm-native-compile-later func)
+                     (wasm-native-compile func))
                  (funcall (the function (wasm-func-run func)) f))))))
 
 ;;; ---- running the statements
@@ -545,7 +600,8 @@ catches it (its values set in F), or -1 to return.  Else E goes on."
   (ctrls (make-array 8 :adjustable t :fill-pointer 0))  ; CTLs
   (cells '())
   (regions '())                         ; #(start end handlers), the innermost first
-  (reachable t))
+  (reachable t)
+  (loops nil))                          ; (count . func): see COUNT-LOOP, or NIL
 
 (defun next (cc)
   (let ((ip (cc-ip cc)))
@@ -775,15 +831,21 @@ returns the place to go on at (-1: return)."
       (return-from branch-to
         (case (ctl-kind ctl)
           (:func (move1-lambda o base -1))
-          (:loop (move1-lambda o base (wasm-step) (car cell)))
+          (:loop (let ((loops (cc-loops cc)))
+                   (if loops
+                       (move1-lambda o base (wasm-step) (count-loop loops) (car cell))
+                       (move1-lambda o base (wasm-step) (car cell)))))
           (t (move1-lambda o base (car cell))))))
     (case (ctl-kind ctl)
       (:func (if mv
                  (lambda (f) (funcall (the function mv) f) -1)
                  (lambda (f) (declare (ignore f)) -1)))
-      (:loop (if mv
-                 (lambda (f) (funcall (the function mv) f) (wasm-step) (car cell))
-                 (lambda (f) (declare (ignore f)) (wasm-step) (car cell))))
+      (:loop (let ((loops (cc-loops cc)))
+               (cond ((and mv loops)
+                      (lambda (f) (funcall (the function mv) f) (wasm-step) (count-loop loops) (car cell)))
+                     (mv (lambda (f) (funcall (the function mv) f) (wasm-step) (car cell)))
+                     (loops (lambda (f) (declare (ignore f)) (wasm-step) (count-loop loops) (car cell)))
+                     (t (lambda (f) (declare (ignore f)) (wasm-step) (car cell))))))
       (t (if mv
              (lambda (f) (funcall (the function mv) f) (car cell))
              (lambda (f) (declare (ignore f)) (car cell)))))))
@@ -1718,6 +1780,8 @@ of the regions renumbered: (values statements regions)."
   (let* ((code (wasm-func-code func))
          (type (wasm-func-type func))
          (cc (make-cc (wasm-func-instance func) (wasm-code-code code) (+ 3 (wasm-code-nlocals code)))))
+    (when (and *wasm-native-later* (native-compiler-p))
+      (setf (cc-loops cc) (cons 0 func)))
     (vector-push-extend (make-ctl :func 0 0 (length (deftype-results type)) nil) (cc-ctrls cc))
     (loop while (> (length (cc-ctrls cc)) 0)
           do (let* ((op (next cc))

@@ -11,7 +11,7 @@
   (:use :cl :clairn/util)
   (:import-from :clairn/platform/common #:*posted* #:*wake-window* #:background-result
                                         #:collect-garbage-when-idle #:command-line-arguments
-                                        #:compile-native #:current-time-ms #:ensure-directory #:exchange #:exit
+                                        #:compile-native #:compile-native-later #:current-time-ms #:ensure-directory #:exchange #:exit
                                         #:file-exists-p #:getenv #:move-file #:network-error #:pmap
                                         #:post #:program-file #:random-octets #:read-file-octets
                                         #:remove-file #:run-async #:run-in-background #:run-main
@@ -233,6 +233,11 @@ wild: these functions call the runtime's functions of files with the name.)"
   "No compiler at run time here: NIL (the callers keep what they have)."
   (declare (ignore form))
   nil)
+
+(defun compile-native-later (form done)
+  "As on SBCL: here at once (COMPILE-NATIVE gives NIL)."
+  (funcall done (let ((maker (compile-native form)))
+                  (and maker (multiple-value-list (funcall maker))))))
 
 (defun current-time-ms ()
   "Milliseconds since the Unix epoch."
