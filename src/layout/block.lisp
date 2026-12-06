@@ -69,6 +69,7 @@
            #:item-cache #:layout-block #:layout-block-contents #:layout-block-level
            #:layout-block-width #:layout-document #:layout-document-whole #:layout-float
            #:layout-independent #:layout-positioned #:make-float-context #:make-item-cache
+           #:copy-float-context
            #:make-text-template #:next-float-bottom #:note-positioned #:place-float
            #:place-outside-marker #:plain-text-box #:ratio-final-height #:ratio-height
            #:relayout-parts #:repeat #:restore-box-elements #:restyle-boxes #:scroll-container-p

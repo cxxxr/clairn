@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>text-wrap: balance</title>
+<!-- The lines before the first forced break are balanced when there are 2
+     to 6 of them; 7 lines are left as they are.  The lines are aligned in
+     the whole width, the first line is narrower by the text-indent, and
+     text that does not wrap is not balanced. -->
+<style>body{margin:0;font:16px/20px sans-serif} div{width:300px;text-wrap:balance;margin-bottom:5px;background:#eee} span{background:#ddd}</style>
+<div><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm</span></div>
+<div><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm aaa bbb ccc ddd eee fff</span></div>
+<div><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm aaa bbb</span></div>
+<div><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm</span></div>
+<div style="text-align:center"><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm</span></div>
+<div style="text-align:end"><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm</span></div>
+<div dir=rtl><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm</span></div>
+<div style="text-indent:40px"><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm</span></div>
+<div style="padding:0 20px;box-sizing:border-box;letter-spacing:2px"><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm</span></div>
+<div><span>aaa <i>bbb ccc ddd</i> eee <b>fff ggg</b> hhh iii jjj kkk lll mmm</span></div>
+<div><span>aaa bbb ccc <img style="display:inline-block;width:80px;height:10px"> ddd eee fff ggg hhh iii jjj kkk lll mmm</span></div>
+<div><span>aaa bbb ccc ddd eee fff ggg <i style="white-space:nowrap">hhh iii jjj kkk</i> lll mmm</span></div>
+<div style="white-space:pre"><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm</span></div>
+<div style="white-space:pre-wrap"><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm</span></div>
+<div style="text-wrap:wrap"><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm</span></div>
+<div style="text-wrap:wrap"><p style="text-wrap-style:balance;margin:0"><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm</span></p></div>
+<div style="width:fit-content;max-width:300px"><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm</span></div>
+<div style="width:400px"><span>地図の Model（座標を持たない中間データ）を S 式で読み書きする 地図の Model（座標を持たない中間データ）を S 式で読み書きする</span></div>
+<div><span>extra&shy;ordinarily long words extra&shy;ordinarily long words extra&shy;ordinarily</span></div>

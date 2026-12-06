@@ -106,7 +106,7 @@
                 #:+scroll-padding-top+ #:+scroll-padding-right+ #:+scroll-padding-bottom+
                 #:+scroll-padding-left+ #:+caret-color+ #:+accent-color+ #:+color-scheme+
                 #:+content-visibility+ #:+contain-intrinsic-width+ #:+contain-intrinsic-height+ #:+-webkit-line-clamp+ #:+-webkit-box-orient+
-                #:+text-wrap-mode+ #:+fill+ #:+stroke+ #:+stroke-width+ #:+fill-opacity+
+                #:+text-wrap-mode+ #:+text-wrap-style+ #:+fill+ #:+stroke+ #:+stroke-width+ #:+fill-opacity+
                 #:+stroke-opacity+ #:+fill-rule+ #:+stroke-linecap+ #:+stroke-linejoin+
                 #:+backdrop-filter+ #:+scrollbar-color+ #:+touch-action+ #:+rotate+ #:+scale+
                 #:+offset-path+ #:+paint-order+ #:+overscroll-behavior-x+
@@ -264,7 +264,7 @@
            #:+scroll-margin-right+ #:+scroll-margin-bottom+ #:+scroll-margin-left+
            #:+scroll-padding-top+ #:+scroll-padding-right+ #:+scroll-padding-bottom+
            #:+scroll-padding-left+ #:+caret-color+ #:+accent-color+ #:+color-scheme+
-           #:+content-visibility+ #:+contain-intrinsic-width+ #:+contain-intrinsic-height+ #:+-webkit-line-clamp+ #:+-webkit-box-orient+ #:+text-wrap-mode+
+           #:+content-visibility+ #:+contain-intrinsic-width+ #:+contain-intrinsic-height+ #:+-webkit-line-clamp+ #:+-webkit-box-orient+ #:+text-wrap-mode+ #:+text-wrap-style+
            #:+fill+ #:+stroke+ #:+stroke-width+ #:+fill-opacity+ #:+stroke-opacity+ #:+fill-rule+
            #:+stroke-linecap+ #:+stroke-linejoin+ #:+backdrop-filter+ #:+scrollbar-color+
            #:+touch-action+ #:+rotate+ #:+scale+ #:+offset-path+ #:+paint-order+

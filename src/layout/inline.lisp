@@ -24,7 +24,7 @@
                 #:outer-intrinsic-width)
   (:import-from :clairn/layout/block #:*inline-templates* #:*last-template* #:*layout-inline-content*
                 #:*line-clamp* #:*verify-inline-templates* #:box-first-baseline #:clear-edges
-                #:copy-text-template #:float-edges #:in-flow-block-p #:inline-content-state
+                #:copy-float-context #:copy-text-template #:float-edges #:in-flow-block-p #:inline-content-state
                 #:layout-block-level #:layout-float #:layout-independent #:make-text-template
                 #:next-float-bottom #:note-positioned #:place-float #:plain-text-box
                 #:shift-cell-contents #:tt-available #:tt-container-style #:tt-content-width
@@ -35,7 +35,7 @@
                 #:+margin-top+ #:+overflow-wrap+ #:+overflow-x+ #:+text-align+ #:+text-autospace+
                 #:+text-box-edge+ #:+text-box-trim+ #:+text-combine-upright+ #:+text-indent+
                 #:+text-orientation+ #:+text-overflow+ #:+text-spacing-trim+ #:+text-transform+
-                #:+text-wrap-mode+ #:+unicode-bidi+ #:+vertical-align+ #:+white-space+
+                #:+text-wrap-mode+ #:+text-wrap-style+ #:+unicode-bidi+ #:+vertical-align+ #:+white-space+
                 #:+word-break+ #:+word-spacing+ #:pct-p #:pct-value)
   (:import-from :clairn/bidi #:bidi-levels #:bidi-rtl-free-p #:bidi-visual-order)
   (:import-from :clairn/dom #:element-local-name #:element-p #:name-member #:text-data #:text-p)
@@ -1378,10 +1378,17 @@ is that far left of the line's right end."
                      (+ (line-x line) (min before (line-width line)))))))
 
 (defun build-lines (box segments content-width fctx definite-height cx cy
-                    &key nowrap ruby)
+                    &key nowrap ruby room count)
   "Put SEGMENTS on lines for the block container BOX, whose content box
 is CONTENT-WIDTH wide and starts at CX, CY in the coordinates of FCTX.
-Returns the lines; their coordinates are relative to the content box."
+Returns the lines; their coordinates are relative to the content box.
+ROOM narrows the lines before the first forced break (text-wrap-style:
+balance): a width for each of them (with the text-indent), or a list of
+the widths of the first lines (after the text-indent); the lines are
+still aligned in the whole width.  With COUNT, no line is made: returns
+the number of lines before the first forced break (up to COUNT + 1), the
+sum of their widths and whether a word is wider than its line (or is cut
+by overflow-wrap)."
   (declare (ignorable definite-height ruby))
   (let* ((style (box-style box))
          (strut-font (style-font style))
@@ -1395,7 +1402,12 @@ Returns the lines; their coordinates are relative to the content box."
          (queue segments)
          (content-x (box-content-x box))
          (content-y (box-content-y box))
-         (rtl (eq (sref style +direction+) :rtl)))
+         (rtl (eq (sref style +direction+) :rtl))
+         (room room)
+         (counted 0)
+         (counted-width 0d0)
+         (overflowed nil))
+    (declare (fixnum counted) (double-float counted-width))
     (labels ((available-edges ()
                ;; left and right edge of the line at Y, relative to the content box
                (if fctx
@@ -1405,12 +1417,18 @@ Returns the lines; their coordinates are relative to the content box."
                    (values 0d0 content-width)))
              (available-width ()
                (multiple-value-bind (l r) (available-edges)
-                 (- r l (if first-line text-indent 0d0))))
+                 (let ((width (- r l (if first-line text-indent 0d0))))
+                   (cond ((null room) width)
+                         ((consp room) (min width (first room)))
+                         (t (min width (- room (if first-line text-indent 0d0))))))))
              (line-empty-p ()
                (every (lambda (s) (and (eq (seg-kind s) :space) (not (seg-preserve s))))
                       (pl-segments current)))
              (finish-line (forced)
                (unless forced (hyphenate-line-end))
+               (when count
+                 (count-line forced)
+                 (return-from finish-line))
                (multiple-value-bind (left right) (available-edges)
                  (let ((line (make-line-from-segments
                               box (reverse (pl-segments current))
@@ -1426,6 +1444,20 @@ Returns the lines; their coordinates are relative to the content box."
                     (fround (* 0.12d0 (clairn/platform:font-size strut-font))))
                    (push line lines)
                    (setf y (+ (line-y line) (line-height line)))))
+               (next-room forced)
+               (setf current (make-pending-line) first-line nil after-forced forced))
+             (next-room (forced)
+               (setf room (cond (forced nil) ((consp room) (rest room)) (t room))))
+             (count-line (forced)
+               ;; (a line of the same height as the strut: the lines are
+               ;; not made)
+               (incf counted)
+               (incf counted-width (- (pl-width current)
+                                      (trailing-space-width (pl-segments current))))
+               (when (or forced (> counted count))
+                 (return-from build-lines (values counted counted-width overflowed)))
+               (setf y (+ y strut-height))
+               (next-room forced)
                (setf current (make-pending-line) first-line nil after-forced forced))
              (add (segment)
                (push segment (pl-segments current))
@@ -1558,13 +1590,18 @@ Returns the lines; their coordinates are relative to the content box."
                   ;; too wide beside a float: move below it and try again
                   (push segment queue))
                  ((seg-splittable segment)
+                  (unless (eq (seg-splittable segment) :fill)
+                    (setf overflowed t))
                   (multiple-value-bind (head tail) (split-segment segment available)
                     (cond (head (add head) (push tail queue) (finish-line nil))
                           (t (add segment)))))
-                 (t (add segment)))))
+                 (t (setf overflowed t)
+                    (add segment)))))
             (:float
              (let ((float (seg-box segment)))
-               (layout-float float content-width definite-height)
+               ;; (when lines are only counted, the float has been laid out)
+               (unless count
+                 (layout-float float content-width definite-height))
                (cond
                  ((null fctx)
                   (setf (box-x float) (+ content-x (box-margin-left float))
@@ -1581,20 +1618,24 @@ Returns the lines; their coordinates are relative to the content box."
                                  (- cx content-x) (- cy content-y)))))))
             (:positioned
              ;; (where the line ends up, LINE-STATIC-POSITIONS moves it to)
-             (multiple-value-bind (left right) (available-edges)
-               (push (cons (seg-box segment) (pl-width current)) (pl-positioned current))
-               (note-positioned (seg-box segment)
-                                ;; (after the text-indent of the first line,
-                                ;; also when no line is made)
-                                (if rtl
-                                    (- (+ content-x right) (pl-width current)
-                                       (if first-line text-indent 0d0))
-                                    (+ content-x left (pl-width current)
-                                       (if first-line text-indent 0d0)))
-                                (+ content-y y))
-               (setf (getf (box-plist (seg-box segment)) :static-right) rtl)))
+             (unless count
+               (multiple-value-bind (left right) (available-edges)
+                 (push (cons (seg-box segment) (pl-width current)) (pl-positioned current))
+                 (note-positioned (seg-box segment)
+                                  ;; (after the text-indent of the first line,
+                                  ;; also when no line is made)
+                                  (if rtl
+                                      (- (+ content-x right) (pl-width current)
+                                         (if first-line text-indent 0d0))
+                                      (+ content-x left (pl-width current)
+                                         (if first-line text-indent 0d0)))
+                                  (+ content-y y))
+                 (setf (getf (box-plist (seg-box segment)) :static-right) rtl))))
             (:block
              ;; a block-level box inside inline content takes its own lines
+             (when count
+               (return-from build-lines
+                 (values (if (line-empty-p) counted (1+ counted)) counted-width overflowed)))
              (unless (line-empty-p) (finish-line t))
              (setf current (make-pending-line) after-forced t)
              (let* ((child (seg-box segment))
@@ -1611,9 +1652,11 @@ Returns the lines; their coordinates are relative to the content box."
                (setf y (+ y shift (box-margin-top child) (box-height child)
                           (box-margin-bottom child))))))))
       (when (pl-segments current)
-        (unless (and (line-empty-p) lines)
+        (unless (and (line-empty-p) (or lines (plusp counted)))
           (finish-line t))))
-    (nreverse lines)))
+    (if count
+        (values counted counted-width overflowed)
+        (nreverse lines))))
 
 (defun box-margin-top-of (box cb-width)
   (px (sref (box-style box) +margin-top+) cb-width))
@@ -2338,13 +2381,184 @@ is one text fragment of all the text of TEXT."
         (layout-inline-content-1 box content-width definite-height fctx cx cy))))
 (setf *layout-inline-content* #'layout-inline-content)
 
+;;; ---- text-wrap-style: balance
+;;;
+;;; As Chrome: the lines before the first forced break are balanced when
+;;; there are 2 to +BALANCE-MAX-LINES+ of them and no word is wider than
+;;; its line.  The breaks are chosen as Chrome's ScoreLineBreaker does
+;;; (the least sum of the squares of the room left on the lines, with
+;;; penalties for hyphens and for a last word alone on its line); when that
+;;; does not apply, the narrowest width that keeps the number of the lines
+;;; is bisected (only without forced breaks and floats, as Chrome).
+
+(defconstant +balance-max-lines+ 6
+  "Chrome balances only this many lines or fewer.")
+
+(defstruct (break-candidate (:conc-name bc-)
+                            (:constructor make-break-candidate
+                                (if-break no-break &optional hyphenated)))
+  (if-break 0d0 :type double-float)   ; where a line ending here ends
+  (no-break 0d0 :type double-float)   ; where the next line starts
+  (penalty 0d0 :type double-float)
+  (hyphenated nil))
+
+(defun break-candidates (segments)
+  "The places where the lines of SEGMENTS before the first forced break may
+break, in a vector between the start and the end, or NIL when they are
+not known (a tab)."
+  (let ((candidates (list (make-break-candidate 0d0 0d0)))
+        (x 0d0) (end 0d0) (previous nil))
+    (dolist (segment segments)
+      (case (seg-kind segment)
+        (:word
+         (when (and previous
+                    (or (seg-wrap segment)
+                        (and (eq (seg-kind previous) :space) (seg-wrap previous))))
+           (let ((hyphen (and (eq (seg-kind previous) :word) (soft-hyphen-end previous))))
+             (push (make-break-candidate (if hyphen (+ end (part-width hyphen)) end) x
+                                         (and hyphen t))
+                   candidates)))
+         (incf x (seg-width segment))
+         (setf end x previous segment))
+        (:space
+         ;; (the spaces at the start are dropped)
+         (when previous
+           (incf x (seg-width segment))
+           (setf previous segment)))
+        (:tab (return-from break-candidates nil))
+        ((:break :block) (return))))
+    (push (make-break-candidate end x) candidates)
+    (coerce (nreverse candidates) 'vector)))
+
+(defun score-line-breaks (candidates line-count fit content-width font-size justify)
+  "The widths of the lines that Chrome's ScoreLineBreaker chooses to
+balance the lines at CANDIDATES (BREAK-CANDIDATES), or NIL when it does
+not apply or makes other than LINE-COUNT lines.  FIT gives the width that
+the line of an index (from 0) fits in."
+  (let ((n (length candidates)))
+    ;; (at least 3 places to break, between the 2 ends)
+    (when (< n 5)
+      (return-from score-line-breaks nil))
+    (let* ((width-times-font-size (* (max content-width 0d0) font-size))
+           (hyphen-penalty (if justify (/ width-times-font-size 2) (* width-times-font-size 2)))
+           (line-penalty (if justify 0d0 (* hyphen-penalty 2)))
+           (overfull 1d12)
+           (scores (make-array n :element-type 'double-float :initial-element 0d0))
+           (previous (make-array n :element-type 'fixnum :initial-element 0))
+           (line-index (make-array n :element-type 'fixnum :initial-element 0))
+           (active 0))
+      (loop for c across candidates
+            when (bc-hyphenated c) do (setf (bc-penalty c) hyphen-penalty))
+      ;; a last word alone on its line (and the hyphenated parts before it)
+      (loop for i from (- n 2) downto 0
+            for c = (aref candidates i)
+            do (incf (bc-penalty c) 10000d0)
+            while (bc-hyphenated c))
+      (loop for end from 1 below n
+            do (let* ((end-candidate (aref candidates end))
+                      (best most-positive-double-float)
+                      (best-previous 0)
+                      (last-line (aref line-index active))
+                      (available (funcall fit last-line))
+                      (start-edge (- (bc-if-break end-candidate) available))
+                      (best-hope 0d0))
+                 (loop for start from active below end
+                       do (let ((line (aref line-index start)))
+                            (when (/= line last-line)
+                              (setf last-line line)
+                              (let ((new (funcall fit line)))
+                                (when (/= new available)
+                                  (setf available new
+                                        start-edge (- (bc-if-break end-candidate) available)
+                                        best-hope 0d0)))))
+                          (unless (>= (+ (aref scores start) best-hope) best)
+                            (let* ((delta (- (bc-no-break (aref candidates start)) start-edge))
+                                   (width-score (if (< delta 0) overfull (* delta delta)))
+                                   (score (+ (aref scores start) width-score)))
+                              (if (< delta 0)
+                                  (setf active (1+ start))
+                                  (setf best-hope width-score))
+                              (when (<= score best)
+                                (setf best score best-previous start)))))
+                 (setf (aref scores end) (+ best (bc-penalty end-candidate) line-penalty)
+                       (aref previous end) best-previous
+                       (aref line-index end) (1+ (aref line-index best-previous)))))
+      (when (= (aref line-index (1- n)) line-count)
+        (let ((widths '()))
+          (do ((i (1- n) (aref previous i)))
+              ((zerop i))
+            (push (- (bc-if-break (aref candidates i))
+                     (bc-no-break (aref candidates (aref previous i))))
+                  widths))
+          widths)))))
+
+(defun balance-room (box segments content-width fctx definite-height cx cy)
+  "The ROOM of BUILD-LINES for the lines of BOX with text-wrap-style:
+balance, or NIL."
+  (unless (style-wraps-p (box-style box))
+    (return-from balance-room nil))
+  (let* ((style (box-style box))
+         (strut-font (style-font style))
+         (strut-height (font-line-height style strut-font))
+         (text-indent (px (sref style +text-indent+) content-width))
+         (floats (and fctx (copy-float-context fctx))))
+    ;; (the floats are placed in copies; they are laid out first, as
+    ;; BUILD-LINES does not when it only counts)
+    (dolist (segment segments)
+      (when (eq (seg-kind segment) :float)
+        (layout-float (seg-box segment) content-width definite-height)))
+    (multiple-value-bind (lines total overflowed)
+        (build-lines box segments content-width floats definite-height cx cy
+                     :count +balance-max-lines+)
+      (when (or overflowed (not (<= 2 lines +balance-max-lines+)))
+        (return-from balance-room nil))
+      (flet ((line-width (index)
+               ;; (lines of the height of the strut)
+               (multiple-value-bind (l r)
+                   (float-edges floats (+ cy (* index strut-height)) strut-height
+                                cx (+ cx content-width))
+                 (- r l)))
+             (try (width)
+               (build-lines box segments content-width
+                            (and fctx (copy-float-context fctx)) definite-height cx cy
+                            :room width :count lines)))
+        (let ((candidates (break-candidates segments)))
+          (or (and candidates
+                   (score-line-breaks
+                    candidates lines
+                    (lambda (index)
+                      (+ (max 0d0 (- (line-width index) (if (zerop index) text-indent 0d0)))
+                         (/ 1d0 64)))
+                    content-width (clairn/platform:font-size strut-font)
+                    (eq (sref style +text-align+) :justify)))
+              ;; Chrome bisects only without forced breaks, floats and
+              ;; blocks in the line, with the width of the line in
+              ;; layout units (1/64 px) and to 1px
+              (and (notany (lambda (s) (member (seg-kind s) '(:break :float :block))) segments)
+                   (loop for index below lines
+                         always (= (line-width index) content-width))
+                   (flet ((unit (x) (/ (floor (* x 64)) 64d0)))
+                     (let ((upper (unit content-width))
+                           (lower (/ (round (* (/ total lines) 0.8d0 64)) 64d0)))
+                       (loop while (< (+ lower 1) upper)
+                             do (let ((middle (unit (/ (+ upper lower) 2))))
+                                  (multiple-value-bind (n width overflowed) (try middle)
+                                    (declare (ignore width))
+                                    (if (or overflowed (> n lines))
+                                        (setf lower middle)
+                                        (setf upper middle)))))
+                       upper)))))))))
+
 (defun layout-inline-content-1 (box content-width definite-height fctx cx cy)
   "Lay out the inline-level children of BOX.  Returns the content height."
   ;; atomic inlines are laid out first: the lines need their sizes
   (setf (getf (box-plist box) :open-inlines) nil)
   (let ((segments (collect-segments box content-width)))
     (layout-atomics segments content-width definite-height)
-    (let ((lines (build-lines box segments content-width fctx definite-height cx cy))
+    (let ((lines (build-lines box segments content-width fctx definite-height cx cy
+                              :room (and (eq (sref (box-style box) +text-wrap-style+) :balance)
+                                         (balance-room box segments content-width fctx
+                                                       definite-height cx cy))))
            (height 0d0)
            (content-y (box-content-y box)))
       (dolist (line lines)

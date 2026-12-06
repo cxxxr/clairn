@@ -74,6 +74,7 @@
            #:+scroll-padding-top+ #:+scroll-padding-right+ #:+scroll-padding-bottom+
            #:+scroll-padding-left+ #:+caret-color+ #:+accent-color+ #:+color-scheme+
            #:+content-visibility+ #:+contain-intrinsic-width+ #:+contain-intrinsic-height+ #:+-webkit-line-clamp+ #:+-webkit-box-orient+ #:+text-wrap-mode+
+           #:+text-wrap-style+
            #:+fill+ #:+stroke+ #:+stroke-width+ #:+fill-opacity+ #:+stroke-opacity+ #:+fill-rule+
            #:+stroke-linecap+ #:+stroke-linejoin+ #:+backdrop-filter+ #:+scrollbar-color+
            #:+touch-action+ #:+rotate+ #:+scale+ #:+offset-path+ #:+paint-order+
@@ -1432,6 +1433,7 @@ position, alternates).")
   ("-webkit-line-clamp" nil :none #'p-line-clamp)
   ("-webkit-box-orient" nil :horizontal (p-kw :horizontal :vertical :inline-axis :block-axis))
   ("text-wrap-mode" t :wrap (p-kw :wrap :nowrap))
+  ("text-wrap-style" t :auto (p-kw :auto :balance :stable :pretty))
   ("fill" t +black+ (p-any (p-kw :none :context-fill :context-stroke) #'p-color))
   ("stroke" t :none (p-any (p-kw :none :context-fill :context-stroke) #'p-color))
   ("stroke-width" t 1d0 (p-any #'p-lp #'p-number))
@@ -2138,12 +2140,17 @@ they are (the ones mask-composite has no name for are kept).")
       (and s (list (cons "text-emphasis-style" s)
                    (cons "text-emphasis-color" (or color :currentcolor)))))))
 
-(defshorthand "text-wrap" ("text-wrap-mode") (values)
-  (let ((keys (mapcar #'value-keyword values)))
-    (cond ((member :nowrap keys) (list (cons "text-wrap-mode" :nowrap)))
-          ((every (lambda (k) (member k '(:wrap :balance :pretty :stable :auto))) keys)
-           (list (cons "text-wrap-mode" :wrap)))
-          (t nil))))
+(defshorthand "text-wrap" ("text-wrap-mode" "text-wrap-style") (values)
+  ;; at most one of the mode (wrap, nowrap) and one of the style (auto,
+  ;; balance, stable, pretty), in any order
+  (let* ((keys (mapcar #'value-keyword values))
+         (modes (remove-if-not (lambda (k) (member k '(:wrap :nowrap))) keys))
+         (styles (remove-if-not (lambda (k) (member k '(:auto :balance :stable :pretty))) keys)))
+    (and keys
+         (= (length keys) (+ (length modes) (length styles)))
+         (<= (length modes) 1) (<= (length styles) 1)
+         (list (cons "text-wrap-mode" (or (first modes) :wrap))
+               (cons "text-wrap-style" (or (first styles) :auto))))))
 
 (defun expand-grid-placement (start end values)
   (let* ((slash (position #\/ values))
