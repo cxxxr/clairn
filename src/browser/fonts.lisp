@@ -121,30 +121,41 @@ until one with a face for every character."
                        (when (some (lambda (face) (null (clairn/css:font-face-ranges face)))
                                    faces)
                          (return))))))))
-      (clairn/dom:do-descendants (node (page-document page))
-        (cond
-          ((clairn/dom:text-p node)
-           (let ((parent (clairn/dom:node-parent node)))
-             (when (and (clairn/dom:element-p parent) (clairn/dom:element-style parent))
-               (note (clairn/dom:element-style parent) (clairn/dom:text-data node)))))
-          ((clairn/dom:element-p node)
-           (let ((style (clairn/dom:element-style node)))
-             (when style
-               ;; an element with no text still has the space of its font
-               (note style "")
-               (let ((value (and (member (clairn/dom:element-local-name node)
-                                         '("input" "textarea" "button" "select")
-                                         :test #'string=)
-                                 (or (clairn/dom:get-attribute node "value")
-                                     (clairn/dom:get-attribute node "placeholder")))))
-                 (when value (note style value)))
-               (when (getf (clairn/dom:node-plist node) :pseudo-entries)
-                 (dolist (pseudo '(:before :after))
-                   (let ((pseudo-style (handler-case
-                                           (clairn/css:pseudo-style engine node pseudo)
-                                         (error () nil))))
-                     (when pseudo-style
-                       (note pseudo-style (pseudo-content-text pseudo-style))))))))))))
+      ;; (not under an element that is not shown, display: none, such as the
+      ;; text of a script or a style: Chrome loads no font for it either)
+      (let* ((root (page-document page))
+             (node (clairn/dom:node-first-child root)))
+        (loop while node
+              do (let ((hidden nil))
+                   (cond
+                     ((clairn/dom:text-p node)
+                      (let ((parent (clairn/dom:node-parent node)))
+                        (when (and (clairn/dom:element-p parent) (clairn/dom:element-style parent))
+                          (note (clairn/dom:element-style parent) (clairn/dom:text-data node)))))
+                     ((clairn/dom:element-p node)
+                      (let ((style (clairn/dom:element-style node)))
+                        (cond
+                          ((null style))
+                          ((eq (svref style clairn/css:+display+) :none) (setf hidden t))
+                          (t
+                           ;; an element with no text still has the space of its font
+                           (note style "")
+                           (let ((value (and (member (clairn/dom:element-local-name node)
+                                                     '("input" "textarea" "button" "select")
+                                                     :test #'string=)
+                                             (or (clairn/dom:get-attribute node "value")
+                                                 (clairn/dom:get-attribute node "placeholder")))))
+                             (when value (note style value)))
+                           (when (getf (clairn/dom:node-plist node) :pseudo-entries)
+                             (dolist (pseudo '(:before :after))
+                               (let ((pseudo-style (handler-case
+                                                       (clairn/css:pseudo-style engine node pseudo)
+                                                     (error () nil))))
+                                 (when pseudo-style
+                                   (note pseudo-style (pseudo-content-text pseudo-style)))))))))))
+                   (setf node (if hidden
+                                  (clairn/dom:next-skipping-children node root)
+                                  (clairn/dom:next-in-tree node root)))))))
     uses))
 
 (defvar *registered-fonts* '()
