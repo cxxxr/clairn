@@ -5906,7 +5906,7 @@ d.cues.length = 0;
 d.styles = null;
 syncIndexes(d.cueList, d.cues);
 if (!d.running) return;
-if (d.readiness === 1) {
+if (d.readiness === 1 && e.getAttribute(\"src\")) {
 d.readiness = 3;
 $host.queueTask(() => fire(e, \"error\"));
 }

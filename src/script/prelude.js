@@ -6385,8 +6385,8 @@
       syncIndexes(d.cueList, d.cues);
       if (!d.running) return;
       // (as Chrome and Firefox: the load of the old URL, when it has not
-      // ended, ends in an error)
-      if (d.readiness === 1) {
+      // ended, ends in an error; an empty URL fires its own error)
+      if (d.readiness === 1 && e.getAttribute("src")) {
         d.readiness = 3;
         $host.queueTask(() => fire(e, "error"));
       }

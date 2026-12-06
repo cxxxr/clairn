@@ -206,6 +206,9 @@ t.onload = () => log.push('load'); t.onerror = () => log.push('error');
     ;; Chrome and Firefox), the new one loads
     (js w "log = []; t.src = 'other.vtt'; Promise.resolve().then(() => { t.src = 'good.vtt'; }); 'x'")
     (is-equal "error,load 2 2" (js w "[log.join(), t.readyState, tt.cues.length].join(' ')"))
+    ;; src removed while it loads: one error, the empty URL's
+    (js w "log = []; t.src = 'other.vtt'; Promise.resolve().then(() => { t.removeAttribute('src'); }); 'x'")
+    (is-equal "error 3 0" (js w "[log.join(), t.readyState, tt.cues.length].join(' ')"))
     ;; addTextTrack (an addtrack event follows) and VTTCue
     (is-equal "2 hidden 1 x TypeError TypeError"
               (js w "var added = []; v.textTracks.onaddtrack = (ev) => added.push(ev instanceof TrackEvent && ev.track === v.textTracks[1]);
