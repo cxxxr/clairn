@@ -1,22 +1,27 @@
 ;;;; WebAssembly: decoding and validating the binary format, and compiling
 ;;;; the function bodies for the interpreter (wasm-exec.lisp).
 ;;;;
-;;;; What is accepted: WebAssembly 1.0 (MVP) with the extensions of 2.0
-;;;; that compilers emit today: sign extension, saturating truncation,
-;;;; multiple values, bulk memory and reference types (funcref and
-;;;; externref, several tables).  SIMD, threads (a shared memory), tags and
-;;;; exceptions, GC, memory64 and multiple memories are not: such a module
-;;;; is a compile error.
+;;;; What is accepted: WebAssembly 3.0 without memory64, multiple memories,
+;;;; threads (a shared memory) and most of SIMD.  That is 1.0 (MVP) with
+;;;; sign extension, saturating truncation, multiple values, bulk memory,
+;;;; reference types, function references, GC (structures, arrays, i31 and
+;;;; the subtypes; the types are in wasm-types.lisp), tail calls and the
+;;;; exceptions with exnref (try_table, throw, throw_ref).  Of SIMD only the
+;;;; type v128 and the instructions that compilers of Lisp use: v128.load,
+;;;; v128.const, i64x2.add, i64x2.shr_u, i64x2.extmul_low/high_i32x4_u and
+;;;; i64x2.extract_lane.  The others are compile errors.
 ;;;;
 ;;;; DECODE-WASM-MODULE validates as it decodes (the algorithm of the
 ;;;; appendix of the specification: a stack of operand types and a stack of
 ;;;; control frames) and compiles each function body at once to a simple
 ;;;; vector, the code of the interpreter.  An instruction there is its
-;;;; opcode (the byte of the binary format; 0xFC N is #xE0 + N) followed by
-;;;; its immediates.  block, loop and end vanish: the branches carry their
-;;;; target (an index in the code), the number of values they carry and the
-;;;; height of the stack of the frame (locals included) at the label, all
-;;;; known statically.  So the interpreter keeps no stack of labels.
+;;;; opcode followed by its immediates: the byte of the binary format, and
+;;;; for the prefixed ones 0xFC N is #xE0 + N, 0xFB N (GC) is #x100 + N and
+;;;; the SIMD instructions are #x140 and up.  block, loop and end vanish:
+;;;; the branches carry their target (an index in the code), the number of
+;;;; values they carry and the height of the stack of the frame (locals
+;;;; included) at the label, all known statically.  So the interpreter keeps
+;;;; no stack of labels.
 ;;;;
 ;;;;   #x04 if          ELSE-PC (where to go when the condition is 0)
 ;;;;   #x05 else        END-PC (a jump: the end of the then branch)
@@ -25,8 +30,18 @@
 ;;;;   #x0E br_table    N, then N + 1 triples TARGET ARITY HEIGHT (the default last)
 ;;;;   #x0F return      ARITY (also at the end of the body)
 ;;;;   #x1B select      (select with types too)
+;;;;   #x08 throw       TAG (its index)
+;;;;   #x1F try_table   N, then N handlers KIND TAG TARGET ARITY HEIGHT (KIND 0 catch,
+;;;;                    1 catch_ref, 2 catch_all, 3 catch_all_ref); its body follows
+;;;;   #xD5 br_on_null, #xD6 br_on_non_null   TARGET ARITY HEIGHT
+;;;;   #x118 br_on_cast, #x119 br_on_cast_fail  TARGET ARITY HEIGHT HEAP NULLABLE
+;;;;   #x114 ref.test, #x116 ref.cast   HEAP NULLABLE (both forms)
 ;;;;   loads, stores    OFFSET
-;;;;   the others       their indices or constants, decoded
+;;;;   the others       their indices or constants, decoded; a type index is
+;;;;                    replaced by its DEFTYPE
+;;;;
+;;;; The exception handlers are found from the code: each WASM-CODE has the
+;;;; regions of its try_table blocks, the innermost first (see WASM-RUN).
 ;;;;
 ;;;; Errors: DECODE-WASM-MODULE throws (with THROW) the tag
 ;;;; %WASM-COMPILE-ERROR with a message string; WASM-COMPILE catches it.
@@ -37,53 +52,46 @@
   (:import-from :clairn/js/unicode #:utf8-decode-to-utf16)
   (:import-from :clairn/js/types #:code #:key)
   (:import-from :clairn/js/compile-core #:label)
+  (:import-from :clairn/js/wasm-types #:deftype-array-p #:deftype-defaultable #:deftype-fields
+                #:deftype-func-p #:deftype-mutables #:deftype-params #:deftype-results
+                #:deftype-struct-p #:make-ref-type #:ref-type-heap #:ref-type-nullable
+                #:wasm-canonical-group #:wasm-defaultable-p #:wasm-heap-top #:wasm-numeric-type-p
+                #:wasm-ref-type-p #:wasm-storage-bits #:wasm-subtype-p #:wasm-type-string
+                #:wasm-unpacked #:wasm-zero-value)
   (:export #:+wasm-max-pages+ #:+wasm-max-table-size+ #:+wasm-page-size+ #:wasm-code-code
            #:wasm-code-local-inits #:wasm-code-max-height #:wasm-code-nlocals #:wasm-code-nparams
-           #:wasm-code-type #:wasm-compile #:wasm-data-bytes #:wasm-data-memory #:wasm-data-mode
-           #:wasm-data-offset #:wasm-elem-inits #:wasm-elem-mode #:wasm-elem-offset
-           #:wasm-elem-table #:wasm-functype-key #:wasm-functype-params #:wasm-functype-results
-           #:wasm-import-desc #:wasm-import-kind #:wasm-import-module #:wasm-import-name
-           #:wasm-module-codes #:wasm-module-customs #:wasm-module-datas #:wasm-module-elems
-           #:wasm-module-exports #:wasm-module-func-types #:wasm-module-globals
-           #:wasm-module-imports #:wasm-module-memories #:wasm-module-start #:wasm-module-tables
-           #:wasm-module-types))
+           #:wasm-code-tries #:wasm-code-type #:wasm-compile #:wasm-data-bytes #:wasm-data-memory
+           #:wasm-data-mode #:wasm-data-offset #:wasm-elem-inits #:wasm-elem-mode
+           #:wasm-elem-offset #:wasm-elem-table #:wasm-import-desc #:wasm-import-kind
+           #:wasm-import-module #:wasm-import-name #:wasm-module-codes #:wasm-module-customs
+           #:wasm-module-datas #:wasm-module-elems #:wasm-module-exports #:wasm-module-func-types
+           #:wasm-module-globals #:wasm-module-imports #:wasm-module-memories #:wasm-module-start
+           #:wasm-module-tables #:wasm-module-tags #:wasm-module-types))
 (in-package :clairn/js/wasm-module)
 
-;;; ---- types
-
-(defvar *wasm-functype-keys* (make-hash-table :test 'equal)
-  "(params . results) -> the same list, so that equal function types have EQ keys")
-
-(defstruct (wasm-functype (:constructor %make-wasm-functype (params results key)))
-  (params #() :type simple-vector)      ; value types: :i32 :i64 :f32 :f64 :funcref :externref
-  (results #() :type simple-vector)
-  key)                                  ; EQ for structurally equal types
-
-(defun make-wasm-functype (params results)
-  (let* ((k (cons (coerce params 'list) (coerce results 'list)))
-         (key (or (gethash k *wasm-functype-keys*)
-                  (setf (gethash k *wasm-functype-keys*) k))))
-    (%make-wasm-functype (coerce params 'simple-vector) (coerce results 'simple-vector) key)))
+;;; ---- the module
 
 (defstruct wasm-code
   ;; a function defined by the module, compiled
-  type                                  ; its WASM-FUNCTYPE
+  type                                  ; its DEFTYPE
   (nparams 0)
   (nlocals 0)                           ; parameters included
   (local-inits #())                     ; the initial values of the locals after the parameters
   (code #())                            ; the instructions (see the head of the file)
   (max-height 0)                        ; the most operands on the stack at once
+  (tries #())                           ; (start . end) of each try_table, the innermost first
   (index 0))                            ; its index in the function index space
 
 (defstruct wasm-import
   module name
-  kind                                  ; :function :table :memory :global
-  desc)                                 ; a WASM-FUNCTYPE, (type min max), (min . max), (type . mutable)
+  kind                                  ; :function :table :memory :global :tag
+  desc)                                 ; a DEFTYPE, (type min max), (min . max), (type . mutable),
+                                        ; the DEFTYPE of the tag
 
 (defstruct wasm-elem
   mode                                  ; :active :passive :declarative
   (table 0) offset                      ; for :active: the table and a constant expression
-  type                                  ; :funcref or :externref
+  type                                  ; a reference type
   inits)                                ; a vector of constant expressions
 
 (defstruct wasm-data
@@ -91,14 +99,15 @@
   bytes)
 
 (defstruct wasm-module
-  (types #())                           ; WASM-FUNCTYPEs
+  (types #())                           ; DEFTYPEs
   (imports #())                         ; WASM-IMPORTs in order
-  (func-types #())                      ; the type of each function (imported ones first)
+  (func-types #())                      ; the DEFTYPE of each function (imported ones first)
   (codes #())                           ; WASM-CODE of each defined function
-  (tables #())                          ; (type min max) of each table
+  (tables #())                          ; (type min max init) of each table (init NIL or an expression)
   (memories #())                        ; (min . max) of each memory
   (globals #())                         ; (type mutable init) of each global (init NIL: imported)
-  (exports #())                         ; (name kind index); kind :function :table :memory :global
+  (tags #())                            ; the DEFTYPE of each tag
+  (exports #())                         ; (name kind index); kind :function :table :memory :global :tag
   (start nil)
   (elems #())
   (datas #())
@@ -107,8 +116,11 @@
 
 ;;; A constant expression is a list of instructions (opcode . immediate):
 ;;; (#x41 . n) (#x42 . n) (#x43 . x) (#x44 . x) (#x23 . global) (#xD0 . type)
-;;; (#xD2 . function) and the extended constants (#x6A) (#x6B) (#x6C) (#x7C)
-;;; (#x7D) (#x7E).
+;;; (#xD2 . function), the extended constants (#x6A) (#x6B) (#x6C) (#x7C)
+;;; (#x7D) (#x7E), and of GC (#x100 . deftype) struct.new, (#x101 . deftype)
+;;; struct.new_default, (#x106 . deftype) array.new, (#x107 . deftype)
+;;; array.new_default, (#x108 deftype . n) array.new_fixed, (#x11A)
+;;; any.convert_extern, (#x11B) extern.convert_any, (#x11C) ref.i31.
 
 ;;; ---- reading the binary
 
@@ -174,22 +186,82 @@
     (setf (wr-pos r) (+ start n))
     s))
 
-(defun wasm-valtype-of-byte (b)
-  (case b
-    (#x7F :i32) (#x7E :i64) (#x7D :f32) (#x7C :f64)
-    (#x70 :funcref) (#x6F :externref)
-    (t nil)))
+;;; ---- types in the binary
 
-(defun wr-valtype (r)
+(defvar *wasm-abstract-heaps*
+  '((#x70 . :func) (#x6F . :extern) (#x6E . :any) (#x6D . :eq) (#x6C . :i31) (#x6B . :struct)
+    (#x6A . :array) (#x69 . :exn) (#x74 . :noexn) (#x73 . :nofunc) (#x72 . :noextern)
+    (#x71 . :none))
+  "the byte of an abstract heap type (also the short form of its nullable reference)")
+
+(defun wr-raw-heaptype (r)
+  "A heap type: a keyword, or a type index (not resolved)."
   (let ((b (wr-byte r)))
-    (or (wasm-valtype-of-byte b)
-        (wasm-fail "invalid value type 0x~(~2,'0X~)" b))))
+    (or (cdr (assoc b *wasm-abstract-heaps*))
+        (progn (decf (wr-pos r))
+               (let ((i (wr-leb r 33 t)))
+                 (when (< i 0) (wasm-fail "invalid heap type"))
+                 i)))))
 
-(defun wr-reftype (r)
-  (let ((type (wr-valtype r)))
-    (unless (member type '(:funcref :externref))
-      (wasm-fail "invalid reference type"))
+(defun wasm-valtype-start-p (b)
+  (or (member b '(#x7F #x7E #x7D #x7C #x7B #x63 #x64))
+      (assoc b *wasm-abstract-heaps*)))
+
+(defun wr-raw-valtype (r &optional (b (wr-byte r)))
+  "A value type whose references to defined types are (:ref nullable index)."
+  (case b
+    (#x7F :i32) (#x7E :i64) (#x7D :f32) (#x7C :f64) (#x7B :v128)
+    ((#x63 #x64) (list :ref (= b #x63) (wr-raw-heaptype r)))
+    (t (let ((heap (cdr (assoc b *wasm-abstract-heaps*))))
+         (if heap
+             (list :ref t heap)
+             (wasm-fail "invalid value type 0x~(~2,'0X~)" b))))))
+
+(defun wasm-type-at (types index)
+  (unless (< -1 index (length types)) (wasm-fail "unknown type ~D" index))
+  (svref types index))
+
+(defun wasm-resolve-type (raw types)
+  (if (consp raw)
+      (destructuring-bind (nullable heap) (cdr raw)
+        (make-ref-type (if (integerp heap) (wasm-type-at types heap) heap) nullable))
+      raw))
+
+(defun wr-valtype (r types &optional (b (wr-byte r)))
+  (wasm-resolve-type (wr-raw-valtype r b) types))
+
+(defun wr-heaptype (r types)
+  (let ((heap (wr-raw-heaptype r)))
+    (if (integerp heap) (wasm-type-at types heap) heap)))
+
+(defun wr-reftype (r types)
+  (let ((type (wr-valtype r types)))
+    (unless (wasm-ref-type-p type) (wasm-fail "invalid reference type"))
     type))
+
+(defun wr-field (r)
+  (let* ((b (wr-byte r))
+         (storage (case b (#x78 :i8) (#x77 :i16) (t (wr-raw-valtype r b))))
+         (m (wr-byte r)))
+    (unless (member m '(0 1)) (wasm-fail "invalid mutability"))
+    (cons storage (= m 1))))
+
+(defun wr-composite (r b)
+  (case b
+    (#x60 (list :func
+                (loop repeat (wr-count r) collect (wr-raw-valtype r))
+                (loop repeat (wr-count r) collect (wr-raw-valtype r))))
+    (#x5F (list :struct (loop repeat (wr-count r) collect (wr-field r))))
+    (#x5E (list :array (wr-field r)))
+    (t (wasm-fail "invalid function type form 0x~(~X~)" b))))
+
+(defun wr-subtype (r b)
+  "(final super composite) of a type definition starting with the byte B."
+  (if (member b '(#x50 #x4F))
+      (let ((supers (loop repeat (wr-count r) collect (wr-u32 r))))
+        (when (cdr supers) (wasm-fail "at most one supertype"))
+        (list (= b #x4F) (first supers) (wr-composite r (wr-byte r))))
+      (list t nil (wr-composite r b))))
 
 (defun wr-limits (r max-limit what)
   "(min . max) with MAX NIL when absent."
@@ -212,25 +284,39 @@
 (defconstant +wasm-page-size+ 65536)
 (defconstant +wasm-max-pages+ 65536)
 
-(defun wr-tabletype (r)
-  (let ((type (wr-reftype r))
+(defun wr-tabletype (r types)
+  (let ((type (wr-reftype r types))
         (limits (wr-limits r +wasm-max-table-size+ "table")))
     (list type (car limits) (cdr limits))))
 
-(defun wr-globaltype (r)
-  (let ((type (wr-valtype r))
+(defun wr-globaltype (r types)
+  (let ((type (wr-valtype r types))
         (m (wr-byte r)))
     (unless (member m '(0 1)) (wasm-fail "invalid mutability"))
     (cons type (= m 1))))
+
+(defun wasm-kind-type (types index kind)
+  "The DEFTYPE of the type INDEX, which must be of KIND (:func :struct :array)."
+  (let ((d (wasm-type-at types index)))
+    (unless (or (and (eq kind :func) (deftype-func-p d))
+                (and (eq kind :struct) (deftype-struct-p d))
+                (and (eq kind :array) (deftype-array-p d)))
+      (wasm-fail "type ~D is not a ~(~A~) type" index kind))
+    d))
 
 ;;; ---- constant expressions
 
 (defun wr-const-expr (r module expected nglobals)
   "A constant expression of type EXPECTED.  NGLOBALS: the globals it may read."
-  (let ((ops '()) (stack '()))
-    (flet ((push-type (type) (push type stack))
-           (pop-type (type)
-             (unless (eq (pop stack) type) (wasm-fail "type error in constant expression"))))
+  (let ((ops '()) (stack '())
+        (types (wasm-module-types module)))
+    (labels ((push-type (type) (push type stack))
+             (pop-type (type)
+               (unless (and stack (wasm-subtype-p (car stack) type))
+                 (wasm-fail "type error in constant expression"))
+               (pop stack))
+             (pop-types (types)
+               (dolist (type (reverse types)) (pop-type type))))
       (loop
         (let ((op (wr-byte r)))
           (case op
@@ -248,16 +334,49 @@
                         (wasm-fail "mutable globals cannot be used in constant expressions"))
                       (push-type (first g)))
                     (push (cons op index) ops)))
-            (#xD0 (let ((type (wr-reftype r))) (push (cons op type) ops) (push-type type)))
-            (#xD2 (let ((index (wr-u32 r)))
-                    (unless (< index (length (wasm-module-func-types module)))
+            (#xD0 (let ((type (make-ref-type (wr-heaptype r types) t)))
+                    (push (cons op type) ops)
+                    (push-type type)))
+            (#xD2 (let ((index (wr-u32 r))
+                        (func-types (wasm-module-func-types module)))
+                    (unless (< index (length func-types))
                       (wasm-fail "unknown function ~D" index))
                     (push (cons op index) ops)
-                    (push-type :funcref)))
+                    (push-type (make-ref-type (svref func-types index) nil))))
             ((#x6A #x6B #x6C) (pop-type :i32) (pop-type :i32) (push-type :i32) (push (list op) ops))
             ((#x7C #x7D #x7E) (pop-type :i64) (pop-type :i64) (push-type :i64) (push (list op) ops))
+            (#xFB
+             (let ((sub (wr-u32 r)))
+               (case sub
+                 ((0 1) (let ((d (wasm-kind-type types (wr-u32 r) :struct)))
+                          (if (= sub 0)
+                              (pop-types (map 'list #'wasm-unpacked (deftype-fields d)))
+                              (unless (deftype-defaultable d)
+                                (wasm-fail "struct.new_default: a field is not defaultable")))
+                          (push (cons (+ #x100 sub) d) ops)
+                          (push-type (make-ref-type d nil))))
+                 ((6 7 8) (let* ((d (wasm-kind-type types (wr-u32 r) :array))
+                                 (elem (wasm-unpacked (svref (deftype-fields d) 0))))
+                            (case sub
+                              (6 (pop-type :i32) (pop-type elem) (push (cons #x106 d) ops))
+                              (7 (unless (deftype-defaultable d)
+                                   (wasm-fail "array.new_default: the element is not defaultable"))
+                               (pop-type :i32)
+                               (push (cons #x107 d) ops))
+                              (8 (let ((n (wr-u32 r)))
+                                   (dotimes (i n) (pop-type elem))
+                                   (push (list* #x108 d n) ops))))
+                            (push-type (make-ref-type d nil))))
+                 (26 (let ((nullable (ref-type-nullable (pop-type :externref))))
+                       (push (list #x11A) ops)
+                       (push-type (make-ref-type :any nullable))))
+                 (27 (let ((nullable (ref-type-nullable (pop-type :anyref))))
+                       (push (list #x11B) ops)
+                       (push-type (make-ref-type :extern nullable))))
+                 (28 (pop-type :i32) (push (list #x11C) ops) (push-type (make-ref-type :i31 nil)))
+                 (t (wasm-fail "invalid opcode 0xfb~(~2,'0X~) in constant expression" sub)))))
             (t (wasm-fail "invalid opcode 0x~(~X~) in constant expression" op)))))
-      (unless (and stack (null (cdr stack)) (eq (car stack) expected))
+      (unless (and stack (null (cdr stack)) (wasm-subtype-p (car stack) expected))
         (wasm-fail "type error in constant expression"))
       (nreverse ops))))
 
@@ -323,38 +442,53 @@
 ;;; ---- validating and compiling a function body
 
 (defstruct (wasm-ctrl (:conc-name ctrl-))
-  opcode                                ; #x02 block, #x03 loop, #x04 if, #x05 else, #x00 the function
+  opcode                                ; #x02 block, #x03 loop, #x04 if, #x05 else,
+                                        ; #x1F try_table, #x00 the function
   start-types end-types                 ; lists
   (height 0)                            ; of the operand stack at the start
   (unreachable nil)
-  (start-pc 0)                          ; loop: the target of its branches
+  (start-pc 0)                          ; loop: the target of its branches; try_table: its #x1F
   (fixups '())                          ; places in the code to set to the end
-  (else-fixup nil))                     ; if: the place to set to the else branch
+  (else-fixup nil)                      ; if: the place to set to the else branch
+  (init-height 0))                      ; of the stack of the locals set in the block
 
 (defstruct (wasm-validator (:conc-name wv-))
   (vals (make-array 16 :adjustable t :fill-pointer 0))
   (ctrls (make-array 8 :adjustable t :fill-pointer 0))
   (code (make-array 64 :adjustable t :fill-pointer 0))
+  (inits (make-array 8 :adjustable t :fill-pointer 0)) ; locals that a block set first
   (max-height 0)
   (nlocals 0))
 
-(defun wasm-value-type-p (type)
-  (member type '(:i32 :i64 :f32 :f64 :funcref :externref)))
+(defconstant +simd-v128-load+ #x140)
+(defconstant +simd-v128-const+ #x141)
+(defconstant +simd-extract-lane+ #x142)
+(defconstant +simd-shr-u+ #x143)
+(defconstant +simd-add+ #x144)
+(defconstant +simd-extmul-low+ #x145)
+(defconstant +simd-extmul-high+ #x146)
 
 (defun wasm-validate-body (r module functype local-types refs)
-  "Validate and compile the expression of a body at R.  Returns the code and the most operands."
+  "Validate and compile the expression of a body at R.  Returns the code,
+the most operands and the regions of the try_table blocks."
   (let* ((v (make-wasm-validator))
          (vals (wv-vals v))
          (ctrls (wv-ctrls v))
          (code (wv-code v))
+         (inits (wv-inits v))
          (nlocals (length local-types))
+         (local-set (map 'simple-vector #'wasm-defaultable-p local-types))
          (types (wasm-module-types module))
          (func-types (wasm-module-func-types module))
          (tables (wasm-module-tables module))
          (globals (wasm-module-globals module))
+         (tags (wasm-module-tags module))
          (has-memory (> (length (wasm-module-memories module)) 0))
          (data-count (wasm-module-datas module)) ; an integer while decoding, or NIL
-         (nelems (length (wasm-module-elems module))))
+         (nelems (length (wasm-module-elems module)))
+         (return-types (coerce (deftype-results functype) 'list))
+         (tries '()))
+    (loop for i below (length (deftype-params functype)) do (setf (svref local-set i) t))
     (labels ((push-val (type)
                (vector-push-extend type vals)
                (when (> (fill-pointer vals) (wv-max-height v))
@@ -367,18 +501,29 @@
                        (t (wasm-fail "type mismatch: not enough operands")))))
              (pop-expect (expected)
                (let ((actual (pop-val)))
-                 (unless (or (eq actual expected) (eq actual :unknown) (eq expected :unknown))
-                   (wasm-fail "type mismatch: expected ~(~A~), got ~(~A~)" expected actual))
+                 (unless (wasm-subtype-p actual expected)
+                   (wasm-fail "type mismatch: expected ~A, got ~A"
+                              (wasm-type-string expected) (wasm-type-string actual)))
+                 actual))
+             (pop-ref ()
+               ;; a reference of any type, or :unknown
+               (let ((actual (pop-val)))
+                 (unless (or (eq actual :unknown) (wasm-ref-type-p actual))
+                   (wasm-fail "type mismatch: expected a reference, got ~A" (wasm-type-string actual)))
                  actual))
              (push-vals (types) (dolist (type types) (push-val type)))
              (pop-vals (types)
                (let ((popped '()))
                  (dolist (type (reverse types) popped)
                    (push (pop-expect type) popped))))
-             (push-ctrl (opcode in out)
+             (reset-inits (height)
+               (loop while (> (fill-pointer inits) height)
+                     do (setf (svref local-set (vector-pop inits)) nil)))
+             (push-ctrl (opcode in out &optional (start-pc (fill-pointer code)))
                (vector-push-extend (make-wasm-ctrl :opcode opcode :start-types in :end-types out
                                                    :height (fill-pointer vals)
-                                                   :start-pc (fill-pointer code))
+                                                   :start-pc start-pc
+                                                   :init-height (fill-pointer inits))
                                    ctrls)
                (push-vals in))
              (pop-ctrl ()
@@ -386,6 +531,7 @@
                  (pop-vals (ctrl-end-types frame))
                  (unless (= (fill-pointer vals) (ctrl-height frame))
                    (wasm-fail "type mismatch: values remaining on stack at end of block"))
+                 (reset-inits (ctrl-init-height frame))
                  (vector-pop ctrls)))
              (label-types (frame)
                (if (eql (ctrl-opcode frame) #x03) (ctrl-start-types frame) (ctrl-end-types frame)))
@@ -405,17 +551,27 @@
                    (progn (push (pc) (ctrl-fixups frame)) (emit 0)))
                (emit (length (label-types frame)))
                (emit (+ nlocals (ctrl-height frame))))
+             (types-match (from to)
+               (and (= (length from) (length to))
+                    (every #'wasm-subtype-p from to)))
              (block-type ()
                ;; (values params results)
                (let ((b (wr-byte r)))
                  (cond ((= b #x40) (values '() '()))
-                       ((wasm-valtype-of-byte b) (values '() (list (wasm-valtype-of-byte b))))
+                       ((wasm-valtype-start-p b) (values '() (list (wr-valtype r types b))))
                        (t (decf (wr-pos r))
                           (let ((index (wr-leb r 33 t)))
                             (unless (< -1 index (length types)) (wasm-fail "invalid block type"))
-                            (let ((ft (aref types index)))
-                              (values (coerce (wasm-functype-params ft) 'list)
-                                      (coerce (wasm-functype-results ft) 'list))))))))
+                            (let ((ft (wasm-kind-type types index :func)))
+                              (values (coerce (deftype-params ft) 'list)
+                                      (coerce (deftype-results ft) 'list))))))))
+             (func-type (index)
+               (unless (< index (length func-types))
+                 (wasm-fail "function index #~D is out of bounds" index))
+               (aref func-types index))
+             (tag-type (index)
+               (unless (< index (length tags)) (wasm-fail "invalid tag index: ~D" index))
+               (aref tags index))
              (memarg (size)
                (let ((align (wr-u32 r))
                      (offset (wr-u32 r)))
@@ -433,8 +589,208 @@
                (unless (< index data-count) (wasm-fail "invalid data segment index: ~D" index)))
              (check-elem (index)
                (unless (< index nelems) (wasm-fail "invalid element segment index: ~D" index))
-               (wasm-elem-type (aref (wasm-module-elems module) index))))
-      (push-ctrl #x00 '() (coerce (wasm-functype-results functype) 'list))
+               (wasm-elem-type (aref (wasm-module-elems module) index)))
+             (struct-type () (wasm-kind-type types (wr-u32 r) :struct))
+             (array-type () (wasm-kind-type types (wr-u32 r) :array))
+             (field (d index)
+               (unless (< index (length (deftype-fields d)))
+                 (wasm-fail "invalid field index: ~D" index))
+               (svref (deftype-fields d) index))
+             (mutable-field (d index)
+               (prog1 (field d index)
+                 (unless (svref (deftype-mutables d) index)
+                   (wasm-fail "field ~D is immutable" index))))
+             (packed-check (storage packed)
+               (unless (eq (and (wasm-storage-bits storage) t) packed)
+                 (wasm-fail (if packed
+                                "type mismatch: the field is not packed"
+                                "type mismatch: a packed field needs the _s or _u form"))))
+             (numeric-elements (d)
+               (let ((storage (svref (deftype-fields d) 0)))
+                 (unless (or (wasm-storage-bits storage) (wasm-numeric-type-p storage))
+                   (wasm-fail "array type ~A is not numeric" (wasm-type-string storage)))))
+             (same-hierarchy (actual heap)
+               (unless (or (eq actual :unknown)
+                           (eq (wasm-heap-top (ref-type-heap actual)) (wasm-heap-top heap)))
+                 (wasm-fail "type mismatch: ~A and ~A are not in the same hierarchy"
+                            (wasm-type-string actual) (wasm-type-string (make-ref-type heap t)))))
+             (non-null (type)
+               (if (eq type :unknown) :unknown (make-ref-type (ref-type-heap type) nil)))
+             (call-type (ft)
+               (pop-vals (coerce (deftype-params ft) 'list))
+               (push-vals (coerce (deftype-results ft) 'list)))
+             (return-call-type (ft)
+               (unless (types-match (coerce (deftype-results ft) 'list) return-types)
+                 (wasm-fail "type mismatch in return call: the results differ from the function's"))
+               (pop-vals (coerce (deftype-params ft) 'list))
+               (unreachable))
+             (validate-gc (sub)
+               (flet ((op () (emit (+ #x100 sub)))
+                      (ref (d) (make-ref-type d nil))
+                      (ref-null (d) (make-ref-type d t)))
+                 (case sub
+                   (0 (let ((d (struct-type)))
+                        (pop-vals (map 'list #'wasm-unpacked (deftype-fields d)))
+                        (push-val (ref d))
+                        (op) (emit d)))
+                   (1 (let ((d (struct-type)))
+                        (unless (deftype-defaultable d)
+                          (wasm-fail "struct.new_default: a field is not defaultable"))
+                        (push-val (ref d))
+                        (op) (emit d)))
+                   ((2 3 4) (let* ((d (struct-type))
+                                   (i (wr-u32 r))
+                                   (storage (field d i)))
+                              (packed-check storage (/= sub 2))
+                              (pop-expect (ref-null d))
+                              (push-val (wasm-unpacked storage))
+                              (op) (emit i)
+                              (when (= sub 3) (emit (wasm-storage-bits storage)))))
+                   (5 (let* ((d (struct-type))
+                             (i (wr-u32 r))
+                             (storage (mutable-field d i)))
+                        (pop-expect (wasm-unpacked storage))
+                        (pop-expect (ref-null d))
+                        (op) (emit i) (emit (wasm-storage-bits storage))))
+                   (6 (let ((d (array-type)))
+                        (pop-expect :i32)
+                        (pop-expect (wasm-unpacked (field d 0)))
+                        (push-val (ref d))
+                        (op) (emit d)))
+                   (7 (let ((d (array-type)))
+                        (unless (deftype-defaultable d)
+                          (wasm-fail "array.new_default: the element is not defaultable"))
+                        (pop-expect :i32)
+                        (push-val (ref d))
+                        (op) (emit d)))
+                   (8 (let* ((d (array-type))
+                             (n (wr-u32 r))
+                             (elem (wasm-unpacked (field d 0))))
+                        (dotimes (i n) (pop-expect elem))
+                        (push-val (ref d))
+                        (op) (emit d) (emit n)))
+                   (9 (let* ((d (array-type))
+                             (index (wr-u32 r)))
+                        (numeric-elements d)
+                        (check-data index)
+                        (pop-vals '(:i32 :i32))
+                        (push-val (ref d))
+                        (op) (emit d) (emit index)))
+                   (10 (let* ((d (array-type))
+                              (index (wr-u32 r)))
+                         (unless (wasm-subtype-p (check-elem index) (field d 0))
+                           (wasm-fail "type mismatch in array.new_elem"))
+                         (pop-vals '(:i32 :i32))
+                         (push-val (ref d))
+                         (op) (emit d) (emit index)))
+                   ((11 12 13) (let* ((d (array-type))
+                                      (storage (field d 0)))
+                                 (packed-check storage (/= sub 11))
+                                 (pop-expect :i32)
+                                 (pop-expect (ref-null d))
+                                 (push-val (wasm-unpacked storage))
+                                 (op)
+                                 (when (= sub 12) (emit (wasm-storage-bits storage)))))
+                   (14 (let* ((d (array-type))
+                              (storage (mutable-field d 0)))
+                         (pop-expect (wasm-unpacked storage))
+                         (pop-expect :i32)
+                         (pop-expect (ref-null d))
+                         (op) (emit (wasm-storage-bits storage))))
+                   (15 (pop-expect :arrayref) (push-val :i32) (op))
+                   (16 (let* ((d (array-type))
+                              (storage (mutable-field d 0)))
+                         (pop-expect :i32)
+                         (pop-expect (wasm-unpacked storage))
+                         (pop-expect :i32)
+                         (pop-expect (ref-null d))
+                         (op) (emit (wasm-storage-bits storage))))
+                   (17 (let* ((d1 (array-type))
+                              (d2 (array-type))
+                              (s1 (mutable-field d1 0))
+                              (s2 (field d2 0)))
+                         (unless (if (wasm-storage-bits s1)
+                                     (eq s1 s2)
+                                     (and (not (wasm-storage-bits s2)) (wasm-subtype-p s2 s1)))
+                           (wasm-fail "type mismatch in array.copy"))
+                         (pop-vals '(:i32 :i32))
+                         (pop-expect (ref-null d2))
+                         (pop-expect :i32)
+                         (pop-expect (ref-null d1))
+                         (op)))
+                   (18 (let* ((d (array-type))
+                              (index (wr-u32 r)))
+                         (mutable-field d 0)
+                         (numeric-elements d)
+                         (check-data index)
+                         (pop-vals '(:i32 :i32 :i32))
+                         (pop-expect (ref-null d))
+                         (op) (emit d) (emit index)))
+                   (19 (let* ((d (array-type))
+                              (index (wr-u32 r)))
+                         (unless (wasm-subtype-p (check-elem index) (mutable-field d 0))
+                           (wasm-fail "type mismatch in array.init_elem"))
+                         (pop-vals '(:i32 :i32 :i32))
+                         (pop-expect (ref-null d))
+                         (op) (emit index)))
+                   ((20 21 22 23)
+                    (let ((heap (wr-heaptype r types))
+                          (nullable (oddp sub)))
+                      (same-hierarchy (pop-ref) heap)
+                      (push-val (if (< sub 22) :i32 (make-ref-type heap nullable)))
+                      (emit (if (< sub 22) #x114 #x116)) (emit heap) (emit nullable)))
+                   ((24 25)
+                    (let* ((flags (wr-byte r))
+                           (frame (label (wr-u32 r)))
+                           (h1 (wr-heaptype r types))
+                           (h2 (wr-heaptype r types))
+                           (n1 (logbitp 0 flags))
+                           (n2 (logbitp 1 flags))
+                           (rt1 (make-ref-type h1 n1))
+                           (rt2 (make-ref-type h2 n2))
+                           (diff (make-ref-type h1 (and n1 (not n2))))
+                           (lt (label-types frame)))
+                      (unless (<= flags 3) (wasm-fail "invalid br_on_cast flags ~D" flags))
+                      (unless (wasm-subtype-p rt2 rt1)
+                        (wasm-fail "type mismatch in br_on_cast: ~A is not a subtype of ~A"
+                                   (wasm-type-string rt2) (wasm-type-string rt1)))
+                      (unless (and lt (wasm-subtype-p (if (= sub 24) rt2 diff) (car (last lt))))
+                        (wasm-fail "type mismatch in br_on_cast: the label does not match"))
+                      (pop-expect rt1)
+                      (pop-vals (butlast lt))
+                      (push-vals (butlast lt))
+                      (push-val (if (= sub 24) diff rt2))
+                      (op) (emit-target frame) (emit h2) (emit n2)))
+                   (26 (let ((a (pop-expect :externref)))
+                         (push-val (make-ref-type :any (ref-type-nullable a)))
+                         (op)))
+                   (27 (let ((a (pop-expect :anyref)))
+                         (push-val (make-ref-type :extern (ref-type-nullable a)))
+                         (op)))
+                   (28 (pop-expect :i32) (push-val (make-ref-type :i31 nil)) (op))
+                   ((29 30) (pop-expect :i31ref) (push-val :i32) (op))
+                   (t (wasm-fail "invalid opcode 0xfb~(~2,'0X~)" sub)))))
+             (validate-simd (sub)
+               (case sub
+                 (0 (let ((offset (memarg 4)))
+                      (pop-expect :i32)
+                      (push-val :v128)
+                      (emit +simd-v128-load+) (emit offset)))
+                 (12 (let ((v 0))
+                       (dotimes (i 16) (setf v (logior v (ash (wr-byte r) (* 8 i)))))
+                       (push-val :v128)
+                       (emit +simd-v128-const+) (emit v)))
+                 (#x1D (let ((lane (wr-byte r)))
+                         (unless (< lane 2) (wasm-fail "invalid lane index ~D" lane))
+                         (pop-expect :v128)
+                         (push-val :i64)
+                         (emit +simd-extract-lane+) (emit lane)))
+                 (#xCD (pop-expect :i32) (pop-expect :v128) (push-val :v128) (emit +simd-shr-u+))
+                 ((#xCE #xDE #xDF)
+                  (pop-expect :v128) (pop-expect :v128) (push-val :v128)
+                  (emit (case sub (#xCE +simd-add+) (#xDE +simd-extmul-low+) (t +simd-extmul-high+))))
+                 (t (wasm-fail "SIMD instruction 0xfd~(~X~) is not supported" sub)))))
+      (push-ctrl #x00 '() return-types)
       (loop
         (when (= (fill-pointer ctrls) 0)
           (return))
@@ -467,12 +823,25 @@
                      (ctrl-unreachable frame) nil)
                (vector-push-extend frame ctrls)
                (push-vals (ctrl-start-types frame))))
+            (#x08
+             (let* ((index (wr-u32 r))
+                    (ft (tag-type index)))
+               (pop-vals (coerce (deftype-params ft) 'list))
+               (emit #x08)
+               (emit index)
+               (unreachable)))
+            (#x0A
+             (pop-expect :exnref)
+             (emit #x0A)
+             (unreachable))
             (#x0B
              (let ((frame (pop-ctrl)))
                (when (eql (ctrl-opcode frame) #x04)
-                 (unless (equal (ctrl-start-types frame) (ctrl-end-types frame))
+                 (unless (types-match (ctrl-start-types frame) (ctrl-end-types frame))
                    (wasm-fail "type mismatch in if without else"))
                  (setf (aref code (ctrl-else-fixup frame)) (pc)))
+               (when (eql (ctrl-opcode frame) #x1F)
+                 (push (cons (ctrl-start-pc frame) (pc)) tries))
                (dolist (place (ctrl-fixups frame))
                  (setf (aref code place) (pc)))
                (push-vals (ctrl-end-types frame))
@@ -488,7 +857,8 @@
             (#x0D
              (let ((frame (label (wr-u32 r))))
                (pop-expect :i32)
-               (push-vals (pop-vals (label-types frame)))
+               (pop-vals (label-types frame))
+               (push-vals (label-types frame))
                (emit #x0D)
                (emit-target frame)))
             (#x0E
@@ -509,38 +879,42 @@
                (emit-target default)
                (unreachable)))
             (#x0F
-             (pop-vals (ctrl-end-types (aref ctrls 0)))
+             (pop-vals return-types)
              (emit #x0F)
-             (emit (length (ctrl-end-types (aref ctrls 0))))
+             (emit (length return-types))
              (unreachable))
             (#x10
              (let ((index (wr-u32 r)))
-               (unless (< index (length func-types)) (wasm-fail "function index #~D is out of bounds" index))
-               (let ((ft (aref func-types index)))
-                 (pop-vals (coerce (wasm-functype-params ft) 'list))
-                 (push-vals (coerce (wasm-functype-results ft) 'list)))
+               (call-type (func-type index))
                (emit #x10)
                (emit index)))
-            (#x11
-             (let ((type-index (wr-u32 r))
-                   (table (wr-u32 r)))
-               (unless (< type-index (length types)) (wasm-fail "invalid signature index: ~D" type-index))
-               (unless (eq (table-type table) :funcref)
+            ((#x11 #x13)
+             (let* ((ft (wasm-kind-type types (wr-u32 r) :func))
+                    (table (wr-u32 r)))
+               (unless (wasm-subtype-p (table-type table) :funcref)
                  (wasm-fail "call_indirect: immediate table #~D is not of a function type" table))
                (pop-expect :i32)
-               (let ((ft (aref types type-index)))
-                 (pop-vals (coerce (wasm-functype-params ft) 'list))
-                 (push-vals (coerce (wasm-functype-results ft) 'list)))
-               (emit #x11)
-               (emit type-index)
+               (if (= op #x11) (call-type ft) (return-call-type ft))
+               (emit op)
+               (emit ft)
                (emit table)))
+            (#x12
+             (let ((index (wr-u32 r)))
+               (return-call-type (func-type index))
+               (emit #x12)
+               (emit index)))
+            ((#x14 #x15)
+             (let ((ft (wasm-kind-type types (wr-u32 r) :func)))
+               (pop-expect (make-ref-type ft t))
+               (if (= op #x14) (call-type ft) (return-call-type ft))
+               (emit op)))
             (#x1A (pop-val) (emit #x1A))
             (#x1B
              (pop-expect :i32)
              (let ((t1 (pop-val))
                    (t2 (pop-val)))
-               (unless (and (member t1 '(:i32 :i64 :f32 :f64 :unknown))
-                            (member t2 '(:i32 :i64 :f32 :f64 :unknown)))
+               (unless (and (or (eq t1 :unknown) (wasm-numeric-type-p t1))
+                            (or (eq t2 :unknown) (wasm-numeric-type-p t2)))
                  (wasm-fail "type mismatch in select"))
                (unless (or (eq t1 t2) (eq t1 :unknown) (eq t2 :unknown))
                  (wasm-fail "type mismatch in select"))
@@ -548,20 +922,46 @@
                (emit #x1B)))
             (#x1C
              (unless (= (wr-u32 r) 1) (wasm-fail "invalid number of types for select"))
-             (let ((type (wr-valtype r)))
+             (let ((type (wr-valtype r types)))
                (pop-expect :i32)
                (pop-expect type)
                (pop-expect type)
                (push-val type)
                (emit #x1B)))
+            (#x1F
+             (multiple-value-bind (in out) (block-type)
+               (let* ((n (wr-count r))
+                      (start (pc)))
+                 (emit #x1F)
+                 (emit n)
+                 (dotimes (i n)
+                   (let* ((kind (wr-byte r))
+                          (index (if (< kind 2) (wr-u32 r) nil))
+                          (tag (and index (tag-type index)))
+                          (frame (label (wr-u32 r)))
+                          (carried (append (and tag (coerce (deftype-params tag) 'list))
+                                           (and (oddp kind) (list (make-ref-type :exn nil))))))
+                     (unless (<= kind 3) (wasm-fail "invalid catch kind ~D" kind))
+                     (unless (types-match carried (label-types frame))
+                       (wasm-fail "type mismatch in catch of try_table"))
+                     (emit kind)
+                     (emit index)
+                     (emit-target frame)))
+                 (pop-vals in)
+                 (push-ctrl #x1F in out start))))
             ((#x20 #x21 #x22)
              (let ((index (wr-u32 r)))
                (unless (< index nlocals) (wasm-fail "invalid local index: ~D" index))
                (let ((type (aref local-types index)))
                  (case op
-                   (#x20 (push-val type))
+                   (#x20 (unless (svref local-set index)
+                           (wasm-fail "uninitialized non-defaultable local: ~D" index))
+                    (push-val type))
                    (#x21 (pop-expect type))
-                   (#x22 (pop-expect type) (push-val type))))
+                   (#x22 (pop-expect type) (push-val type)))
+                 (when (and (/= op #x20) (not (svref local-set index)))
+                   (setf (svref local-set index) t)
+                   (vector-push-extend index inits)))
                (emit op)
                (emit index)))
             ((#x23 #x24)
@@ -601,20 +1001,30 @@
              (let ((lo (wr-u32-le r)) (hi (wr-u32-le r)))
                (emit (make-double-from-bits hi lo)))
              (push-val :f64))
-            (#xD0 (push-val (wr-reftype r)) (emit op))
-            (#xD1
-             (let ((type (pop-val)))
-               (unless (member type '(:funcref :externref :unknown))
-                 (wasm-fail "ref.is_null: expected a reference")))
-             (push-val :i32)
-             (emit op))
+            (#xD0 (push-val (make-ref-type (wr-heaptype r types) t)) (emit op))
+            (#xD1 (pop-ref) (push-val :i32) (emit op))
             (#xD2
              (let ((index (wr-u32 r)))
-               (unless (< index (length func-types)) (wasm-fail "function index #~D is out of bounds" index))
                (unless (gethash index refs) (wasm-fail "undeclared reference to function #~D" index))
-               (push-val :funcref)
+               (push-val (make-ref-type (func-type index) nil))
                (emit op)
                (emit index)))
+            (#xD3 (pop-expect :eqref) (pop-expect :eqref) (push-val :i32) (emit op))
+            (#xD4 (push-val (non-null (pop-ref))) (emit op))
+            ((#xD5 #xD6)
+             (let* ((frame (label (wr-u32 r)))
+                    (lt (label-types frame))
+                    (ref (pop-ref)))
+               (if (= op #xD5)
+                   (progn (pop-vals lt) (push-vals lt) (push-val (non-null ref)))
+                   (progn
+                     (unless (and lt (wasm-subtype-p (non-null ref) (car (last lt))))
+                       (wasm-fail "type mismatch in br_on_non_null"))
+                     (pop-vals (butlast lt))
+                     (push-vals (butlast lt))))
+               (emit op)
+               (emit-target frame)))
+            (#xFB (validate-gc (wr-u32 r)))
             (#xFC
              (let ((sub (wr-u32 r)))
                (case sub
@@ -640,7 +1050,8 @@
                  (12 (let* ((elem (wr-u32 r))
                             (table (wr-u32 r))
                             (etype (check-elem elem)))
-                       (unless (eq etype (table-type table)) (wasm-fail "type mismatch in table.init"))
+                       (unless (wasm-subtype-p etype (table-type table))
+                         (wasm-fail "type mismatch in table.init"))
                        (pop-vals '(:i32 :i32 :i32))
                        (emit (+ #xE0 sub)) (emit elem) (emit table)))
                  (13 (let ((elem (wr-u32 r)))
@@ -648,7 +1059,7 @@
                        (emit (+ #xE0 sub)) (emit elem)))
                  (14 (let ((dst (wr-u32 r))
                            (src (wr-u32 r)))
-                       (unless (eq (table-type dst) (table-type src))
+                       (unless (wasm-subtype-p (table-type src) (table-type dst))
                          (wasm-fail "type mismatch in table.copy"))
                        (pop-vals '(:i32 :i32 :i32))
                        (emit (+ #xE0 sub)) (emit dst) (emit src)))
@@ -669,38 +1080,41 @@
                        (pop-expect :i32)
                        (emit (+ #xE0 sub)) (emit table)))
                  (t (wasm-fail "invalid numeric opcode: 0xfc~(~2,'0X~)" sub)))))
+            (#xFD (validate-simd (wr-u32 r)))
             (t
              (let ((sig (and (< op #xC5) (svref *wasm-op-signatures* op))))
                (unless sig (wasm-fail "invalid opcode 0x~(~X~)" op))
                (pop-vals (car sig))
                (push-val (cdr sig))
                (emit op)))))))
-    (values (coerce code 'simple-vector) (wv-max-height v))))
+    (values (coerce code 'simple-vector) (wv-max-height v) (coerce (nreverse tries) 'simple-vector))))
 
-;;; ---- the module
+;;; ---- decoding the module
 
 (defconstant +wasm-max-locals+ 50000)
 
 (defun wasm-section-rank (id)
   ;; the order of the sections: the data count section (12) comes between
-  ;; the element (9) and code (10) sections
+  ;; the element (9) and code (10) sections, the tag section (13) between
+  ;; the memory (5) and global (6) sections
   (case id
     (12 19/2)
+    (13 11/2)
     (t id)))
 
-(defun wasm-zero-value (type)
-  (case type
-    ((:i32 :i64) 0)
-    ((:f32 :f64) 0d0)
-    (t :null)))
+(defun wasm-note-refs (expr refs)
+  "Record the functions that the constant expression EXPR refers to."
+  (dolist (op expr)
+    (when (eql (car op) #xD2) (setf (gethash (cdr op) refs) t))))
 
 (defun decode-wasm-module (bytes)
   "Decode and validate the octets BYTES (a fresh (unsigned-byte 8) vector):
 a WASM-MODULE.  Throws %WASM-COMPILE-ERROR."
   (let ((r (make-wasm-reader :bytes bytes :pos 0 :end (length bytes)))
         (module (make-wasm-module :bytes bytes))
-        (types '()) (imports '()) (func-types '()) (defined-types '())
-        (tables '()) (memories '()) (globals '()) (exports '())
+        (types (make-array 16 :adjustable t :fill-pointer 0))
+        (imports '()) (func-types '()) (defined-types '())
+        (tables '()) (memories '()) (globals '()) (tags '()) (exports '())
         (elems '()) (datas '()) (data-count nil) (codes '())
         (last-rank 0)
         (refs (make-hash-table)))
@@ -712,19 +1126,41 @@ a WASM-MODULE.  Throws %WASM-COMPILE-ERROR."
     (unless (and (>= (length bytes) 8)
                  (= (wr-u32-le r) 1))
       (wasm-fail "expected version 01 00 00 00"))
-    (flet ((sync ()
-             ;; what the instructions and the expressions see while decoding
-             (setf (wasm-module-types module) (coerce (reverse types) 'simple-vector)
-                   (wasm-module-func-types module) (coerce (reverse func-types) 'simple-vector)
-                   (wasm-module-tables module) (coerce (reverse tables) 'simple-vector)
-                   (wasm-module-memories module) (coerce (reverse memories) 'simple-vector)
-                   (wasm-module-globals module) (coerce (reverse globals) 'simple-vector)
-                   (wasm-module-elems module) (coerce (reverse elems) 'simple-vector)
-                   (wasm-module-datas module) data-count))
-           (type-at (index)
-             (let ((v (wasm-module-types module)))
-               (unless (< index (length v)) (wasm-fail "signature index ~D out of bounds" index))
-               (aref v index))))
+    (labels ((sync ()
+               ;; what the instructions and the expressions see while decoding
+               (setf (wasm-module-types module) (coerce types 'simple-vector)
+                     (wasm-module-func-types module) (coerce (reverse func-types) 'simple-vector)
+                     (wasm-module-tables module) (coerce (reverse tables) 'simple-vector)
+                     (wasm-module-memories module) (coerce (reverse memories) 'simple-vector)
+                     (wasm-module-globals module) (coerce (reverse globals) 'simple-vector)
+                     (wasm-module-tags module) (coerce (reverse tags) 'simple-vector)
+                     (wasm-module-elems module) (coerce (reverse elems) 'simple-vector)
+                     (wasm-module-datas module) data-count))
+             (func-type-at (index)
+               (unless (< index (fill-pointer types))
+                 (wasm-fail "signature index ~D out of bounds" index))
+               (wasm-kind-type (wasm-module-types module) index :func))
+             (tag-type-at ()
+               (unless (= (wr-byte r) 0) (wasm-fail "invalid tag attribute"))
+               (let* ((index (wr-u32 r))
+                      (ft (func-type-at index)))
+                 (unless (= (length (deftype-results ft)) 0)
+                   (wasm-fail "tag type ~D has results" index))
+                 ft))
+             (table-entry ()
+               ;; (type min max init) of the table section
+               (let ((explicit (= (aref bytes (wr-pos r)) #x40)))
+                 (when explicit
+                   (wr-byte r)
+                   (unless (= (wr-byte r) 0) (wasm-fail "invalid table form")))
+                 (let ((tt (wr-tabletype r (wasm-module-types module))))
+                   (append tt
+                           (list (cond (explicit
+                                        (let ((init (wr-const-expr r module (first tt) (length globals))))
+                                          (wasm-note-refs init refs)
+                                          init))
+                                       ((ref-type-nullable (first tt)) nil)
+                                       (t (wasm-fail "table of a non-nullable type needs an initial value")))))))))
       (loop while (< (wr-pos r) (length bytes))
             do (let* ((id (wr-byte r))
                       (size (wr-u32 r))
@@ -734,7 +1170,7 @@ a WASM-MODULE.  Throws %WASM-COMPILE-ERROR."
                    (wasm-fail "section (code ~D) extends past end of the module (length ~D, remaining bytes ~D)"
                               id size (- (length bytes) start)))
                  (unless (= id 0)
-                   (unless (<= 1 id 12) (wasm-fail "unknown section code #x~(~X~)" id))
+                   (unless (<= 1 id 13) (wasm-fail "unknown section code #x~(~X~)" id))
                    (let ((rank (wasm-section-rank id)))
                      (unless (> rank last-rank) (wasm-fail "unexpected section <~D>" id))
                      (setf last-rank rank)))
@@ -745,55 +1181,65 @@ a WASM-MODULE.  Throws %WASM-COMPILE-ERROR."
                         (push (cons name (subseq bytes (wr-pos r) end)) (wasm-module-customs module))
                         (setf (wr-pos r) end)))
                    (1 (dotimes (i (wr-count r))
-                        (let ((form (wr-byte r)))
-                          (unless (= form #x60) (wasm-fail "invalid function type form 0x~(~X~)" form))
-                          (let ((params (loop repeat (wr-count r) collect (wr-valtype r)))
-                                (results (loop repeat (wr-count r) collect (wr-valtype r))))
-                            (push (make-wasm-functype params results) types)))))
+                        (let* ((b (wr-byte r))
+                               (group (if (= b #x4E)
+                                          (loop repeat (wr-count r) collect (wr-subtype r (wr-byte r)))
+                                          (list (wr-subtype r b)))))
+                          (loop for d across (wasm-canonical-group group (fill-pointer types)
+                                                                   (coerce types 'simple-vector))
+                                do (vector-push-extend d types)))))
                    (2 (dotimes (i (wr-count r))
                         (let ((mod (wr-name r))
                               (name (wr-name r))
-                              (kind (wr-byte r)))
+                              (kind (wr-byte r))
+                              (mtypes (wasm-module-types module)))
                           (sync)
                           (push
                            (case kind
-                             (0 (let ((ft (type-at (wr-u32 r))))
+                             (0 (let ((ft (func-type-at (wr-u32 r))))
                                   (push ft func-types)
                                   (make-wasm-import :module mod :name name :kind :function :desc ft)))
-                             (1 (let ((tt (wr-tabletype r)))
-                                  (push tt tables)
+                             (1 (let ((tt (wr-tabletype r mtypes)))
+                                  (push (append tt (list nil)) tables)
                                   (make-wasm-import :module mod :name name :kind :table :desc tt)))
                              (2 (let ((limits (wr-limits r +wasm-max-pages+ "memory")))
                                   (push limits memories)
                                   (make-wasm-import :module mod :name name :kind :memory :desc limits)))
-                             (3 (let ((gt (wr-globaltype r)))
+                             (3 (let ((gt (wr-globaltype r mtypes)))
                                   (push (list (car gt) (cdr gt) nil) globals)
                                   (make-wasm-import :module mod :name name :kind :global :desc gt)))
+                             (4 (let ((ft (tag-type-at)))
+                                  (push ft tags)
+                                  (make-wasm-import :module mod :name name :kind :tag :desc ft)))
                              (t (wasm-fail "invalid import kind ~D" kind)))
                            imports))))
                    (3 (dotimes (i (wr-count r))
-                        (let ((ft (type-at (wr-u32 r))))
+                        (let ((ft (func-type-at (wr-u32 r))))
                           (push ft func-types)
                           (push ft defined-types))))
                    (4 (dotimes (i (wr-count r))
-                        (push (wr-tabletype r) tables)))
+                        (sync)
+                        (push (table-entry) tables)))
                    (5 (dotimes (i (wr-count r))
                         (push (wr-limits r +wasm-max-pages+ "memory") memories)))
+                   (13 (dotimes (i (wr-count r))
+                         (push (tag-type-at) tags)))
                    (6 (dotimes (i (wr-count r))
                         (sync)
-                        (let* ((gt (wr-globaltype r))
+                        (let* ((gt (wr-globaltype r (wasm-module-types module)))
                                (init (wr-const-expr r module (car gt) (length globals))))
+                          (wasm-note-refs init refs)
                           (push (list (car gt) (cdr gt) init) globals))))
                    (7 (let ((names (make-hash-table :test 'equal)))
                         (dotimes (i (wr-count r))
                           (let* ((name (wr-name r))
                                  (kind (wr-byte r))
                                  (index (wr-u32 r))
-                                 (k (case kind (0 :function) (1 :table) (2 :memory) (3 :global)
+                                 (k (case kind (0 :function) (1 :table) (2 :memory) (3 :global) (4 :tag)
                                           (t (wasm-fail "invalid export kind ~D" kind))))
                                  (count (length (ecase k
                                                   (:function func-types) (:table tables)
-                                                  (:memory memories) (:global globals)))))
+                                                  (:memory memories) (:global globals) (:tag tags)))))
                             (unless (< index count)
                               (wasm-fail "~(~A~) index ~D out of bounds" k index))
                             (when (gethash name names) (wasm-fail "Duplicate export name '~A'" name))
@@ -803,8 +1249,8 @@ a WASM-MODULE.  Throws %WASM-COMPILE-ERROR."
                    (8 (let ((index (wr-u32 r)))
                         (unless (< index (length func-types)) (wasm-fail "start function index ~D out of bounds" index))
                         (let ((ft (nth (- (length func-types) 1 index) func-types)))
-                          (unless (and (= (length (wasm-functype-params ft)) 0)
-                                       (= (length (wasm-functype-results ft)) 0))
+                          (unless (and (= (length (deftype-params ft)) 0)
+                                       (= (length (deftype-results ft)) 0))
                             (wasm-fail "invalid start function: non-zero parameter or return count")))
                         (setf (wasm-module-start module) index)))
                    (9 (dotimes (i (wr-count r))
@@ -813,30 +1259,27 @@ a WASM-MODULE.  Throws %WASM-COMPILE-ERROR."
                    (12 (setf data-count (wr-u32 r)))
                    (10 (let ((n (wr-count r))
                              (nimported (- (length func-types) (length defined-types)))
-                             (dtypes (reverse defined-types)))
+                             (dtypes (reverse defined-types))
+                             (mtypes (wasm-module-types module)))
                          (unless (= n (length defined-types))
                            (wasm-fail "function body count ~D mismatch (~D expected)" n (length defined-types)))
-                         ;; the globals and the elements may also declare references
-                         (dolist (g globals)
-                           (dolist (op (third g))
-                             (when (eql (car op) #xD2) (setf (gethash (cdr op) refs) t))))
                          (dotimes (i n)
                            (let* ((size (wr-u32 r))
                                   (body-end (+ (wr-pos r) size)))
                              (when (> body-end end) (wasm-fail "function body extends past the section"))
                              (setf (wr-end r) body-end)
                              (let* ((ft (pop dtypes))
-                                    (params (wasm-functype-params ft))
+                                    (params (deftype-params ft))
                                     (locals (make-array (length params) :adjustable t
                                                                         :fill-pointer (length params)
                                                                         :initial-contents params)))
                                (dotimes (j (wr-count r))
                                  (let ((count (wr-u32 r))
-                                       (type (wr-valtype r)))
+                                       (type (wr-valtype r mtypes)))
                                    (when (> (+ count (fill-pointer locals)) +wasm-max-locals+)
                                      (wasm-fail "local count too large"))
                                    (dotimes (k count) (vector-push-extend type locals))))
-                               (multiple-value-bind (code height)
+                               (multiple-value-bind (code height tries)
                                    (wasm-validate-body r module ft (coerce locals 'simple-vector) refs)
                                  (unless (= (wr-pos r) body-end)
                                    (wasm-fail "operators remaining after end of function"))
@@ -844,7 +1287,8 @@ a WASM-MODULE.  Throws %WASM-COMPILE-ERROR."
                                         :type ft :nparams (length params) :nlocals (fill-pointer locals)
                                         :local-inits (map 'simple-vector #'wasm-zero-value
                                                           (subseq locals (length params)))
-                                        :code code :max-height height :index (+ nimported i))
+                                        :code code :max-height height :tries tries
+                                        :index (+ nimported i))
                                        codes)))
                              (setf (wr-end r) end)))))
                    (11 (let ((n (wr-count r)))
@@ -872,6 +1316,7 @@ a WASM-MODULE.  Throws %WASM-COMPILE-ERROR."
 (defun wasm-decode-elem (r module refs)
   (let ((flags (wr-u32 r))
         (nglobals (length (wasm-module-globals module)))
+        (types (wasm-module-types module))
         (elem (make-wasm-elem :type :funcref)))
     (unless (<= flags 7) (wasm-fail "illegal flag value ~D" flags))
     (setf (wasm-elem-mode elem)
@@ -883,7 +1328,7 @@ a WASM-MODULE.  Throws %WASM-COMPILE-ERROR."
     ;; the element kind (0: funcref) or the reference type
     (when (or (logbitp 0 flags) (logbitp 1 flags))
       (if (logbitp 2 flags)
-          (setf (wasm-elem-type elem) (wr-reftype r))
+          (setf (wasm-elem-type elem) (wr-reftype r types))
           (unless (= (wr-byte r) 0) (wasm-fail "invalid element kind"))))
     (let ((n (wr-count r))
           (nfuncs (length (wasm-module-func-types module))))
@@ -892,8 +1337,7 @@ a WASM-MODULE.  Throws %WASM-COMPILE-ERROR."
              (loop repeat n
                    collect (if (logbitp 2 flags)
                                (let ((expr (wr-const-expr r module (wasm-elem-type elem) nglobals)))
-                                 (dolist (op expr)
-                                   (when (eql (car op) #xD2) (setf (gethash (cdr op) refs) t)))
+                                 (wasm-note-refs expr refs)
                                  expr)
                                (let ((index (wr-u32 r)))
                                  (unless (< index nfuncs)
@@ -905,7 +1349,7 @@ a WASM-MODULE.  Throws %WASM-COMPILE-ERROR."
       (let ((tables (wasm-module-tables module))
             (table (wasm-elem-table elem)))
         (unless (< table (length tables)) (wasm-fail "out of bounds table index ~D" table))
-        (unless (eq (first (aref tables table)) (wasm-elem-type elem))
+        (unless (wasm-subtype-p (wasm-elem-type elem) (first (aref tables table)))
           (wasm-fail "type mismatch in element segment"))))
     elem))
 
