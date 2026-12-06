@@ -30,9 +30,12 @@
   // the internal slots of the objects of this realm; OWNERS (shared by the
   // realms) gives the methods of the realm of an object (IMPL, see the end)
   const ownSlots = new WeakMap();
-  const owners = $host.idbOwners(() => new WeakMap());
+  // (without a prototype: the map outlives the realm that made it, and must
+  // not keep that realm alive)
+  const owners = $host.idbOwners(() => Object.setPrototypeOf(new WeakMap(), null));
+  const { get: wmGet, set: wmSet, has: wmHas } = WeakMap.prototype;
   const impl = {};
-  const slotsOf = { get: (o) => ownSlots.get(o), set: (o, s) => { ownSlots.set(o, s); owners.set(o, impl); } };
+  const slotsOf = { get: (o) => ownSlots.get(o), set: (o, s) => { ownSlots.set(o, s); wmSet.call(owners, o, impl); } };
   const slot = (o, kind) => {
     const s = isObj(o) && slotsOf.get(o);
     if (!s || (kind && s.kind !== kind && !(kind === "request" && s.kind === "open"))) throw new TypeError("Illegal invocation");
@@ -1519,13 +1522,13 @@
         table[id] = f;
         const w = { m(...args) {
           // (an IDBFactory method called on anything else throws, or rejects)
-          if (iface === "IDBFactory" && !(isObj(this) && owners.has(this))) {
+          if (iface === "IDBFactory" && !(isObj(this) && wmHas.call(owners, this))) {
             const e = new TypeError("Illegal invocation");
             if (key === "databases") return Promise.reject(e);
             throw e;
           }
           if (isObj(this) && !ownSlots.has(this)) {
-            const other = owners.get(this);
+            const other = wmGet.call(owners, this);
             if (other && other !== impl && other[iface]) return Reflect.apply(other[iface][id], this, args);
           }
           return Reflect.apply(f, this, args);
