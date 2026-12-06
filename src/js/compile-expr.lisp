@@ -277,12 +277,22 @@
 
 (defun compile-index-get (object-fn key-fn &optional position)
   (declare (function object-fn key-fn))
-  (lambda (env)
-    (let ((o (funcall object-fn env))
-          (k (funcall key-fn env)))
-      (when (or (eq o :undefined) (eq o :null))
-        (mark-position-if position))
-      (index-load o k))))
+  ;; (the property key of the last string key: o[name] with the same
+  ;; string again does not hash it again; strings are not mutated)
+  (let ((last-string nil) (last-key nil))
+    (lambda (env)
+      (let ((o (funcall object-fn env))
+            (k (funcall key-fn env)))
+        (when (or (eq o :undefined) (eq o :null))
+          (mark-position-if position))
+        (if (and (simple-string-p k) (js-object-p o))
+            (js-get o (if (eq k last-string)
+                          last-key
+                          (let ((key (string-to-key k)))
+                            (setf last-string k last-key key)
+                            key))
+                    o)
+            (index-load o k))))))
 
 (defun index-set-slow (o k v strict)
   (cond ((js-object-p o)
