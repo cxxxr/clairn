@@ -114,6 +114,7 @@
   (ecase (wasm-heap-top heap)
     (:func :nofunc) (:extern :noextern) (:exn :noexn) (:any :none)))
 
+(declaim (inline deftype-subtype-p))
 (defun deftype-subtype-p (a b)
   "The deftype A is B or declares it among its supertypes."
   (or (eq a b)

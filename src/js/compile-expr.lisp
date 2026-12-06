@@ -9,9 +9,9 @@
                 #:accessor-setter #:clo-home #:fn-call #:fn-construct #:host-object-p #:intern-key
                 #:intrinsic #:js-array-length #:js-array-length-writable #:js-array-p
                 #:js-closure-p #:js-function-p #:js-object #:js-object-p #:js-symbol-p
-                #:js-typed-array-p #:key #:make-accessor #:make-js-bigint #:obj-elements
+                #:js-typed-array-p #:js-wrapper-p #:key #:make-accessor #:make-js-bigint #:obj-elements
                 #:obj-shape #:obj-slots #:pkey-name #:pkey-p #:realm #:realm-array-shape
-                #:realm-global #:realm-lexicals #:realm-object-shape #:realm-string-prototype
+                #:wrapper-value #:realm-global #:realm-lexicals #:realm-object-shape #:realm-string-prototype
                 #:shape #:shape-child-roots #:shape-count #:shape-dict #:shape-extensible
                 #:shape-lazy #:shape-proto #:shape-vtable #:smi-p #:source #:vm #:vm-proto-epoch)
   (:import-from :clairn/js/shapes #:%hole #:add-property #:array-push #:grow-slots #:info-index
@@ -120,11 +120,19 @@
                      (cond ((logtest info +attr-accessor+) (call-getter v o))
                            ((eq v '%lazy) (materialize-lazy holder key))
                            (t
-                            (when cacheable
-                              (if (and (eq holder o) (not (shape-dict shape)))
-                                  (ic-fill ic shape nil (info-index info) -1)
-                                  (ic-fill ic shape holder (info-index info)
-                                           (vm-proto-epoch vm))))
+                            (cond (cacheable
+                                   (if (and (eq holder o) (not (shape-dict shape)))
+                                       (ic-fill ic shape nil (info-index info) -1)
+                                       (ic-fill ic shape holder (info-index info)
+                                                (vm-proto-epoch vm))))
+                                  ;; an own property of a dictionary that
+                                  ;; cannot be deleted (as of an exports
+                                  ;; object of WebAssembly, frozen): its
+                                  ;; place in this shape does not change
+                                  ((and (eq holder o) (shape-dict shape)
+                                        (not (logtest info +attr-configurable+))
+                                        (not (shape-lazy shape)))
+                                   (ic-fill ic shape nil (info-index info) -1)))
                             v))))))
              (when (and (eq key (key "length")) (js-array-p holder))
                (return (norm-int (js-array-length holder))))
@@ -139,11 +147,16 @@
              ((and (eq (ic-shape ic) '%string) (= (ic-epoch ic) (vm-proto-epoch vm)))
               (svref (obj-slots (ic-holder ic)) (ic-index ic)))
              (t
-              ;; look on String.prototype and its prototypes
+              ;; look on String.prototype and its prototypes (String
+              ;; objects, as String.prototype, are exotic for their
+              ;; indices only: "length" is handled above)
               (let ((holder (realm-string-prototype *realm*)))
                 (loop
                   (let ((hs (obj-shape holder)))
-                    (when (shape-vtable hs) (return (exotic-get holder key o)))
+                    (when (and (shape-vtable hs)
+                               (not (and (not (integerp key)) (js-wrapper-p holder)
+                                         (stringp (wrapper-value holder)))))
+                      (return (exotic-get holder key o)))
                     (let ((info (shape-lookup hs key)))
                       (declare (fixnum info))
                       (when (>= info 0)
@@ -293,24 +306,42 @@
                (index-get-slow %o %k)))
          (index-get-slow %o %k))))
 
-(defun compile-index-get (object-fn key-fn &optional position)
+(defconstant +index-key-cache-size+ 4
+  "The string keys of an o[k] whose property keys it remembers.")
+
+(defun compile-index-get (object-fn key-fn &optional position object-slot key-slot)
+  "o[k]: OBJECT-FN and KEY-FN compute o and k; OBJECT-SLOT and KEY-SLOT,
+when not NIL, are the places of local variables o and k (see LOCAL-SLOT)."
   (declare (function object-fn key-fn))
-  ;; (the property key of the last string key: o[name] with the same
+  ;; (the property keys of the last string keys: o[name] with the same
   ;; string again does not hash it again; strings are not mutated)
-  (let ((last-string nil) (last-key nil))
-    (lambda (env)
-      (let ((o (funcall object-fn env))
-            (k (funcall key-fn env)))
-        (when (or (eq o :undefined) (eq o :null))
-          (mark-position-if position))
-        (if (and (simple-string-p k) (js-object-p o))
-            (js-get o (if (eq k last-string)
-                          last-key
-                          (let ((key (string-to-key k)))
-                            (setf last-string k last-key key)
-                            key))
-                    o)
-            (index-load o k))))))
+  (let ((strings (make-array +index-key-cache-size+ :initial-element nil))
+        (keys (make-array +index-key-cache-size+ :initial-element nil))
+        (next 0))
+    (declare (fixnum next))
+    (macrolet ((index-get (o-form k-form)
+                 `(lambda (env)
+                    (let ((o ,o-form)
+                          (k ,k-form))
+                      (when (or (eq o :undefined) (eq o :null))
+                        (mark-position-if position))
+                      (if (and (simple-string-p k) (or (js-object-p o) (stringp o)))
+                          (let ((key (dotimes (i +index-key-cache-size+
+                                                 (let ((key (string-to-key k)))
+                                                   (setf (svref strings next) k
+                                                         (svref keys next) key
+                                                         next (mod (1+ next) +index-key-cache-size+))
+                                                   key))
+                                       (when (eq (svref strings i) k) (return (svref keys i))))))
+                            (if (stringp o)
+                                (get-value-primitive o key)
+                                (js-get o key o)))
+                          (index-load o k))))))
+      (if (and object-slot key-slot)
+          (let ((i object-slot) (j key-slot))
+            (declare (fixnum i j))
+            (index-get (svref env i) (svref env j)))
+          (index-get (funcall object-fn env) (funcall key-fn env))))))
 
 (defun index-set-slow (o k v strict)
   (cond ((js-object-p o)
@@ -471,7 +502,8 @@
                   (lambda (env) (ic-load ic (svref env slot) vm)))
                 (compile-member-get (compile-expr (second node)) key (node-position node)))))
          (:index (compile-index-get (compile-expr (second node)) (compile-expr (third node))
-                                    (node-position node)))
+                                    (node-position node)
+                                    (local-slot (second node)) (local-slot (third node))))
          (:private-member
           (let ((object (compile-expr (second node)))
                 (name (compile-private-name (third node))))
@@ -843,7 +875,10 @@ closure computing the key or NIL."
                     (lambda (env) (js-negate (funcall x env)))))
                ((string= op "+") (lambda (env) (to-number (funcall x env))))
                ((string= op "~") (lambda (env) (js-bitnot (funcall x env))))
-               ((string= op "void") (lambda (env) (funcall x env) :undefined))
+               ((string= op "void")
+                (if (member (car arg) '(:num :str))
+                    (constant-closure :undefined)
+                    (lambda (env) (funcall x env) :undefined)))
                (t (error "unknown unary operator ~A" op))))))))
 
 (defun compile-delete (arg)
@@ -1013,6 +1048,8 @@ operands, specialized for operands that are local variables or constants."
   `(let ((%a ,a) (%b ,b))
      (cond ((and (smi-p %a) (smi-p %b)) (eql %a %b))
            ((eq %a %b) (if (floatp %a) (not (nan-p %a)) t))
+           ;; undefined, null and the booleans are symbols: equal when EQ
+           ((or (symbolp %a) (symbolp %b)) nil)
            (t (js-strict-equal %a %b)))))
 
 (defmacro loose-equal-inline (a b)
@@ -1035,6 +1072,18 @@ operands, specialized for operands that are local variables or constants."
       (if slot
           (lambda (env) (test (svref env slot)))
           (lambda (env) (test (funcall x env)))))))
+
+(defun compile-strict-nullish-comparison (operand-node null negate)
+  "x === null (NULL), or x === undefined (written void 0), and !== with NEGATE."
+  (let ((slot (local-slot operand-node))
+        (x (compile-expr operand-node))
+        (value (if null :null :undefined)))
+    (declare (function x))
+    (if slot
+        (let ((slot slot))
+          (declare (fixnum slot))
+          (lambda (env) (if (eq (svref env slot) value) (not negate) negate)))
+        (lambda (env) (if (eq (funcall x env) value) (not negate) negate)))))
 
 (defun nullish-literal-p (node)
   (or (eq (car node) :null)
@@ -1111,6 +1160,9 @@ loop, so that neither compiling nor running it recurses along the chain."
           ((string= op ">") (variants (js-greater a b)))
           ((string= op "<=") (variants (js-less-equal a b)))
           ((string= op ">=") (variants (js-greater-equal a b)))
+          ((and (member op '("===" "!==") :test #'string=) (nullish-literal-p right-node))
+           (compile-strict-nullish-comparison left-node (eq (car right-node) :null)
+                                              (string= op "!==")))
           ((string= op "===") (variants (strict-equal-inline a b)))
           ((string= op "!==") (variants (not (strict-equal-inline a b))))
           ((and (string= op "==") (nullish-literal-p right-node))

@@ -13,6 +13,7 @@
                                         #:command-line-arguments #:program-file #:read-file-octets
                                         #:write-file-octets #:file-exists-p #:ensure-directory
                                         #:move-file #:remove-file #:current-time-ms #:compile-native
+                                        #:compile-native-later
                                         #:random-octets
                                         #:pmap #:collect-garbage-when-idle #:run-in-background
                                         #:background-result #:network-error #:network-error-message
@@ -68,7 +69,7 @@
   #+(and clysm (not clysm-native)) (:import-from :clairn/platform/clysm-canvas)
   (:export #:exchange #:run-main #:exit #:getenv #:command-line-arguments #:program-file
            #:read-file-octets #:write-file-octets #:file-exists-p #:ensure-directory #:move-file
-           #:remove-file #:current-time-ms #:compile-native #:random-octets #:pmap #:collect-garbage-when-idle
+           #:remove-file #:current-time-ms #:compile-native #:compile-native-later #:random-octets #:pmap #:collect-garbage-when-idle
            #:run-in-background #:background-result #:network-error #:network-error-message #:font
            #:font-p #:font-key #:font-size #:font-ascent #:font-descent #:font-line-gap
            #:font-x-height #:font-cap-height #:font-underline-offset #:font-underline-thickness

@@ -53,7 +53,7 @@
   (:export #:+wasm-memory-limit+ #:js-to-wasm-value #:make-wasm-func #:wasm-func-index
            #:wasm-func-js #:wasm-func-p #:wasm-func-type #:wasm-instance-funcs
            #:wasm-func-code #:wasm-func-host #:wasm-func-instance #:wasm-func-run
-           #:wasm-func-native
+           #:wasm-func-native #:wasm-func-native-later
            #:wasm-instance-elems #:wasm-instance-datas #:wasm-gc-data #:wasm-gc-p #:wasm-gc-type
            #:make-wasm-gc #:wasm-tag-type #:wasm-exception-of #:wasm-rethrow #:*wasm-uncatchable*
            #:wasm-trap #:wasm-stack-overflow #:wasm-i32 #:wasm-i64 #:wasm-u32 #:wasm-u64
@@ -85,7 +85,8 @@
   (index 0)                             ; its index where it was made (the name of its JS function)
   (js nil)                              ; the Exported Function, once made
   (run nil)                             ; its code compiled (wasm-compile.lisp), once called
-  (native nil))                         ; its code compiled by the Lisp (wasm-native.lisp), once hot
+  (native nil)                          ; its code compiled by the Lisp (wasm-native.lisp), once hot
+  (native-later nil))                   ; whether that compilation was started on another thread
 
 (defstruct wasm-instance
   module
@@ -103,6 +104,7 @@
 
 ;;; ---- objects of GC and of the exceptions
 
+(declaim (inline %make-wasm-gc))
 (defstruct (wasm-gc (:include js-object) (:constructor %make-wasm-gc (shape slots type data)))
   ;; a structure or an array
   type                                  ; its DEFTYPE

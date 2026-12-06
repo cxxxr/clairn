@@ -4,7 +4,7 @@
   (:use :cl :clairn/util)
   (:import-from :clairn/platform/common #:*posted* #:*wake-window* #:background-result
                                         #:collect-garbage-when-idle #:command-line-arguments
-                                        #:compile-native #:current-time-ms #:ensure-directory #:exchange #:exit
+                                        #:compile-native #:compile-native-later #:current-time-ms #:ensure-directory #:exchange #:exit
                                         #:file-exists-p #:getenv #:move-file #:network-error #:pmap
                                         #:post #:program-file #:random-octets #:read-file-octets
                                         #:remove-file #:run-async #:run-in-background #:run-main
@@ -212,6 +212,41 @@ compiler are not for the user.)"
             (declare (ignore warnings-p))
             (if failure-p nil function))))
     (serious-condition () nil)))
+
+;;; The compilations of COMPILE-NATIVE-LATER: one thread compiles them in
+;;; their order, while the thread that asked goes on.
+(defvar *later-lock* (sb-thread:make-mutex :name "clairn compile-native-later"))
+(defvar *later-ready* (sb-thread:make-waitqueue))
+(defvar *later-jobs* '() "(form . done) not started, the last first.")
+(defvar *later-thread* nil)
+
+(defun compile-native-later (form done)
+  "Compile the lambda expression FORM, of no arguments, as COMPILE-NATIVE
+does, call the function, and call DONE with the list of its values (NIL
+when the compiler refuses FORM): on another thread, so that DONE runs while
+the caller goes on.  (The values are made before DONE publishes them.)"
+  (sb-thread:with-mutex (*later-lock*)
+    (push (cons form done) *later-jobs*)
+    (unless *later-thread*
+      (setf *later-thread* (sb-thread:make-thread #'compile-later-jobs
+                                                  :name "clairn compiler")))
+    (sb-thread:condition-notify *later-ready*))
+  nil)
+
+(defun compile-later-jobs ()
+  (loop
+    (let ((job (sb-thread:with-mutex (*later-lock*)
+                 (loop until *later-jobs*
+                       do (sb-thread:condition-wait *later-ready* *later-lock*))
+                 (let ((last (car (last *later-jobs*))))
+                   (setf *later-jobs* (butlast *later-jobs*))
+                   last))))
+      (handler-case
+          (let* ((maker (compile-native (car job)))
+                 (values (and maker (multiple-value-list (funcall maker)))))
+            (sb-thread:barrier (:write))
+            (funcall (cdr job) values))
+        (serious-condition () nil)))))
 
 (defun current-time-ms ()
   "Milliseconds since the Unix epoch."

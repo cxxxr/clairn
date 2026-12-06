@@ -147,7 +147,9 @@
                (princ-to-string (wasm-func-index func)) (length params)
                (let ((entry (make-js-entry func)))
                  (if entry
-                     (native (this &args args) (funcall (the function entry) args))
+                     (lambda (fn this argc a0 a1 a2 a3 rest)
+                       (declare (ignore fn this))
+                       (funcall (the function entry) argc a0 a1 a2 a3 rest))
                      (native (this &args args)
                        (let* ((wasm-args (loop for type across params
                                                for i from 0

@@ -50,7 +50,7 @@
                 #:js-has-property #:js-put #:js-set #:js-throw #:ordinary-define-own-property
                 #:ordinary-delete #:ordinary-own #:ordinary-own-keys #:ordinary-prevent-extensions
                 #:own-enumerable-string-keys #:own-property #:set-on-receiver)
-  (:import-from :clairn/js/convert #:display #:double-to-int32 #:flat #:get-value #:js-strict-equal
+  (:import-from :clairn/js/convert #:char-string #:display #:double-to-int32 #:flat #:get-value #:js-strict-equal
                 #:length-of #:make-wrapper #:norm-int #:norm-number #:relative-index
                 #:same-value-zero #:to-double #:to-index #:to-integer-or-infinity #:to-number
                 #:to-object #:to-primitive #:to-string #:truthy)
@@ -728,6 +728,30 @@ VALUE, stores it when INDEX is in bounds, returns VALUE."
           (vector-push-extend value values)))
       (coerce values 'simple-vector))))
 
+(defun string-iteration-values (string method)
+  "The values that iterating the simple STRING with its iterator METHOD would
+give (the strings of its code points), when nobody replaced the iterator
+methods of strings: else NIL."
+  (let ((realm *realm*))
+    (when (and (eq method (intrinsic :string-iterator realm))
+               (eq (get-slot-value (intrinsic :string-iterator-prototype realm) (key "next"))
+                   (intrinsic :string-iterator-next realm)))
+      (let* ((n (length string))
+             (values (make-array n))
+             (count 0))
+        (declare (simple-string string) (fixnum n count))
+        (do ((i 0)) ((>= i n))
+          (declare (fixnum i))
+          (let ((c (schar string i)))
+            (setf (svref values count)
+                  (if (and (high-surrogate-code-p (char-code c))
+                           (< (1+ i) n)
+                           (low-surrogate-code-p (char-code (schar string (1+ i)))))
+                      (prog1 (subseq string i (+ i 2)) (incf i 2))
+                      (prog1 (char-string c) (incf i))))
+            (incf count)))
+        (if (= count n) values (subseq values 0 count))))))
+
 (defun init-typed-array-from-object (kind proto object)
   (let ((using-iterator (get-method object *symbol-iterator*)))
     (cond ((eq using-iterator :undefined)
@@ -981,7 +1005,9 @@ Array built-ins have not defined it)."
     (when mapping (require-callback mapfn))
     (let ((using-iterator (get-method source *symbol-iterator*)))
       (if (not (eq using-iterator :undefined))
-          (let* ((values (iterator-method-to-vector source using-iterator))
+          (let* ((values (or (and (simple-string-p source)
+                                  (string-iteration-values source using-iterator))
+                             (iterator-method-to-vector source using-iterator)))
                  (len (length values))
                  (target (typed-array-create-from-constructor constructor (vector len))))
             (dotimes (k len)

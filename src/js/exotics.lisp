@@ -4,12 +4,13 @@
 
 (defpackage :clairn/js/exotics
   (:use :cl :clairn/util)
-  (:import-from :clairn/js/types #:*realm* #:+attr-enumerable+ #:+attr-none+ #:+no-slots+
+  (:import-from :clairn/js/types #:*realm* #:+attr-accessor+ #:+attr-enumerable+ #:+attr-none+ #:+no-slots+
                 #:accessor-descriptor-p #:arguments-env #:arguments-map #:copy-descriptor
                 #:desc-value #:desc-writable #:key #:make-descriptor #:make-js-wrapper
                 #:make-vtable #:present-p #:realm-string-prototype #:wrapper-value)
   (:import-from :clairn/js/shapes #:root-shape)
-  (:import-from :clairn/js/objects #:descriptor-from #:ordinary-define-own-property
+  (:import-from :clairn/js/objects #:call-getter #:descriptor-from #:js-get #:js-get-prototype-of
+                #:ordinary-define-own-property
                 #:ordinary-delete #:ordinary-own #:ordinary-own-keys
                 #:validate-and-apply-descriptor)
   (:import-from :clairn/js/convert #:char-string #:make-string-wrapper)
@@ -29,10 +30,25 @@
           (t (multiple-value-bind (value attrs) (ordinary-own object key)
                (and attrs (descriptor-from value attrs)))))))
 
+(defun string-wrapper-get (object key receiver)
+  "[[Get]] of a String object: as the ordinary one with STRING-WRAPPER-OWN,
+without making the descriptor."
+  (let ((string (wrapper-value object)))
+    (cond ((and (integerp key) (< key (length string)))
+           (char-string (char string key)))
+          ((eq key (key "length")) (length string))
+          (t (multiple-value-bind (value attrs) (ordinary-own object key)
+               (cond ((null attrs)
+                      (let ((parent (js-get-prototype-of object)))
+                        (if (eq parent :null) :undefined (js-get parent key receiver))))
+                     ((logtest attrs +attr-accessor+) (call-getter value receiver))
+                     (t value)))))))
+
 (defvar *string-wrapper-vtable*
   (make-vtable
    :name "String"
    :get-own-property #'string-wrapper-own
+   :get #'string-wrapper-get
    :define-own-property
    (lambda (object key desc)
      (let ((string (wrapper-value object)))

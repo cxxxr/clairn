@@ -27,7 +27,7 @@
 
 (defpackage :clairn/js/wasm-native
   (:use :cl :clairn/util)
-  (:import-from :clairn/platform #:compile-native)
+  (:import-from :clairn/platform #:compile-native #:compile-native-later)
   (:import-from :clairn/js/float #:double-to-float32-bits #:f64* #:f64+ #:f64- #:f64/
                 #:float32-bits-to-double #:js-fround #:nan-p)
   (:import-from :clairn/js/types #:arraybuffer-data #:fn-call #:js-function-p #:wasm-global-mutable #:wasm-global-type
@@ -45,17 +45,17 @@
                 #:wasm-call-host #:wasm-ctz #:wasm-div-s #:wasm-div-u #:wasm-exception-of
                 #:wasm-exception-payload #:wasm-exception-tag #:wasm-f64-bits #:wasm-fabs
                 #:wasm-fcopysign #:wasm-fint #:wasm-fmax #:wasm-fmin #:wasm-fneg #:wasm-fsqrt
-                #:js-to-wasm-value #:wasm-func-code #:wasm-func-host #:wasm-func-instance #:wasm-func-native #:wasm-func-p
+                #:js-to-wasm-value #:wasm-func-code #:wasm-func-host #:wasm-func-instance #:wasm-func-native #:wasm-func-native-later #:wasm-func-p
                 #:wasm-func-run #:wasm-func-type #:wasm-gc-data #:wasm-gc-p #:wasm-gc-type
                 #:wasm-instance-datas #:wasm-instance-elems #:wasm-instance-funcs
                 #:wasm-instance-globals #:wasm-instance-memories #:wasm-instance-tables
                 #:wasm-instance-tags #:wasm-integer-to-f32 #:wasm-integer-to-f64
                 #:wasm-memory-grow #:wasm-memory-pages #:wasm-pack #:wasm-packed-bits
                 #:wasm-read-elements #:wasm-ref-test #:wasm-rem-s #:wasm-rem-u #:wasm-rethrow
-                #:wasm-rotl #:wasm-sign-extend #:wasm-stack-overflow #:wasm-storage-size
+                #:wasm-rotl #:wasm-stack-overflow #:wasm-storage-size
                 #:wasm-table-grow #:wasm-tag-type #:wasm-to-js-value #:wasm-trap #:wasm-trunc #:wasm-u32 #:wasm-u64)
   (:import-from :clairn/js/wasm-compile #:+wasm-max-depth+ #:*wasm-depth* #:non-null #:run-call
-                #:wasm-native-compile #:wasm-step #:wasm-table-func #:with-callee-frame))
+                #:wasm-native-compile #:wasm-native-compile-later #:wasm-step #:wasm-table-func #:with-callee-frame))
 (in-package :clairn/js/wasm-native)
 
 ;;; ---- what the compiled code uses
@@ -73,6 +73,14 @@
     `(let ((,u (logand ,x #xFFFFFFFFFFFFFFFF)))
        (declare (type (unsigned-byte 64) ,u))
        (if (logbitp 63 ,u) (- ,u #x10000000000000000) ,u))))
+
+(defmacro sign-extend (x bits)
+  "The integer X sign-extended from its BITS (a constant) low bits: as
+WASM-SIGN-EXTEND, open-coded."
+  (let ((u (gensym "U")))
+    `(let ((,u (ldb (byte ,bits 0) (the integer ,x))))
+       (declare (type (unsigned-byte ,bits) ,u))
+       (if (logbitp ,(1- bits) ,u) (- ,u ,(ash 1 bits)) ,u))))
 
 (defmacro fcmp (op a b)
   "The comparison OP of the floats A and B: false with a NaN (but /=)."
@@ -972,15 +980,15 @@ parameters and 1 result) with the values of FORMS."
 (defload gen-29 #x29 8 :l (w64 u))
 (defload gen-2a #x2A 4 :f (float32-bits-to-double u))
 (defload gen-2b #x2B 8 :f (wasm-bits-f64 u))
-(defload gen-2c #x2C 1 :i (wasm-sign-extend u 8))
-(defload gen-30 #x30 1 :l (wasm-sign-extend u 8))
+(defload gen-2c #x2C 1 :i (sign-extend u 8))
+(defload gen-30 #x30 1 :l (sign-extend u 8))
 (defload gen-2d #x2D 1 :i u)
 (defload gen-31 #x31 1 :l u)
-(defload gen-2e #x2E 2 :i (wasm-sign-extend u 16))
-(defload gen-32 #x32 2 :l (wasm-sign-extend u 16))
+(defload gen-2e #x2E 2 :i (sign-extend u 16))
+(defload gen-32 #x32 2 :l (sign-extend u 16))
 (defload gen-2f #x2F 2 :i u)
 (defload gen-33 #x33 2 :l u)
-(defload gen-34 #x34 4 :l (wasm-sign-extend u 32))
+(defload gen-34 #x34 4 :l (sign-extend u 32))
 (defload gen-35 #x35 4 :l u)
 
 (defmacro defstore (name ops size kind form)
@@ -1063,7 +1071,7 @@ of OUT: of one operand A, or two A and B as the template uses B."
   (#x74 (w32 (ash (logand a #xFFFFFFFF) (logand b 31)))) (#x75 (ash a (- (logand b 31))))
   (#x76 (w32 (ash (logand a #xFFFFFFFF) (- (logand b 31)))))
   (#x77 (wasm-rotl a (logand b 31) 32)) (#x78 (wasm-rotl a (- 32 (logand b 31)) 32))
-  (#xC0 (wasm-sign-extend a 8)) (#xC1 (wasm-sign-extend a 16)))
+  (#xC0 (sign-extend a 8)) (#xC1 (sign-extend a 16)))
 
 (defnums :l :i (#xA7 (w32 a)))
 
@@ -1074,7 +1082,7 @@ of OUT: of one operand A, or two A and B as the template uses B."
   (#x86 (w64 (ash (logand a #xFFFFFFFFFFFFFFFF) (logand b 63)))) (#x87 (ash a (- (logand b 63))))
   (#x88 (w64 (ash (logand a #xFFFFFFFFFFFFFFFF) (- (logand b 63)))))
   (#x89 (wasm-rotl a (logand b 63) 64)) (#x8A (wasm-rotl a (- 64 (logand b 63)) 64))
-  (#xC2 (wasm-sign-extend a 8)) (#xC3 (wasm-sign-extend a 16)) (#xC4 (wasm-sign-extend a 32)))
+  (#xC2 (sign-extend a 8)) (#xC3 (sign-extend a 16)) (#xC4 (sign-extend a 32)))
 
 (defnums :i :l (#xAC a) (#xAD (logand a #xFFFFFFFF)))
 
@@ -1136,7 +1144,7 @@ of OUT: of one operand A, or two A and B as the template uses B."
 
 (defgen gen-103 (#x103)
   (let ((i (next g)) (bits (next g)))
-    (un :r :i (a) `(wasm-sign-extend (svref (gc-data ,a) ,i) ,bits))))
+    (un :r :i (a) `(sign-extend (svref (gc-data ,a) ,i) ,bits))))
 
 (defgen gen-105 (#x105)
   (let ((i (next g)) (bits (next g)))
@@ -1167,7 +1175,7 @@ of OUT: of one operand A, or two A and B as the template uses B."
 
 (defgen gen-10c (#x10C)
   (let ((bits (next g)) (i (val (pop-opnd g) :i)) (r (val (pop-opnd g) :r)))
-    (push-expr g `(wasm-sign-extend (array-get ,r ,i) ,bits) :i)))
+    (push-expr g `(sign-extend (array-get ,r ,i) ,bits) :i)))
 
 (defgen gen-10e (#x10E)
   (let ((bits (next g)))
@@ -1203,7 +1211,7 @@ of OUT: of one operand A, or two A and B as the template uses B."
 
 (defgen gen-11b (#x11B))
 
-(defgen gen-11c (#x11C) (un :i :r (a) `(wasm-sign-extend ,a 31)))
+(defgen gen-11c (#x11C) (un :i :r (a) `(sign-extend ,a 31)))
 
 (defgen gen-11e (#x11E) (un :r :i (a) `(logand (the integer (non-null ,a)) #x7FFFFFFF)))
 
@@ -1273,15 +1281,39 @@ wasm-compile.lisp that calls it.  NIL when an instruction is not translated."
   "The longest code (of the words of the IR) compiled: the compiler of the
 Lisp takes long on longer ones, which are seldom hot.")
 
+(defun native-form (func)
+  "The lambda expression that makes the compiled function of the WASM-FUNC
+FUNC (see TRANSLATE), or NIL when it is not translated."
+  (and (<= (length (wasm-code-code (wasm-func-code func))) +max-ir+)
+       (translate func)))
+
+(defun install-native (func nat run)
+  "Make NAT and RUN (what the lambda of NATIVE-FORM gives) the compiled
+function of FUNC, unless it has one already (compiled twice: once later,
+once at once for a tail call)."
+  (unless (wasm-func-native func)
+    (setf (wasm-func-native func) nat
+          (wasm-func-run func) run))
+  t)
+
 (defun wasm-native-compile (func)
   "Compile the WASM-FUNC FUNC (of a module) by the Lisp, if it can be: its
 WASM-FUNC-NATIVE and its RUN set; whether it was."
   (or (and (wasm-func-native func) t)
-      (let* ((form (and (<= (length (wasm-code-code (wasm-func-code func))) +max-ir+)
-                        (translate func)))
+      (let* ((form (native-form func))
              (maker (and form (compile-native form))))
         (when maker
           (multiple-value-bind (nat run) (funcall maker)
-            (setf (wasm-func-native func) nat
-                  (wasm-func-run func) run)
-            t)))))
+            (install-native func nat run))))))
+
+(defun wasm-native-compile-later (func)
+  "Compile FUNC as WASM-NATIVE-COMPILE does, but on another thread where
+there is one: FUNC runs as before until its compiled function is set."
+  (unless (or (wasm-func-native func) (wasm-func-native-later func))
+    (setf (wasm-func-native-later func) t)
+    (let ((form (native-form func)))
+      (when form
+        (compile-native-later form
+                              (lambda (values)
+                                (when values
+                                  (install-native func (first values) (second values)))))))))
