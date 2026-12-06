@@ -43,6 +43,11 @@
 ;;;; The exception handlers are found from the code: each WASM-CODE has the
 ;;;; regions of its try_table blocks, the innermost first (see WASM-RUN).
 ;;;;
+;;;; Frequent sequences of instructions become one (WASM-FUSE): the opcode of
+;;;; the first instruction is replaced by the opcode of the sequence (#x180
+;;;; and up), which reads the immediates where they are and goes on after the
+;;;; last.  The others stay as they were, for the branches to them.
+;;;;
 ;;;; Errors: DECODE-WASM-MODULE throws (with THROW) the tag
 ;;;; %WASM-COMPILE-ERROR with a message string; WASM-COMPILE catches it.
 
@@ -487,6 +492,7 @@ the most operands and the regions of the try_table blocks."
          (data-count (wasm-module-datas module)) ; an integer while decoding, or NIL
          (nelems (length (wasm-module-elems module)))
          (return-types (coerce (deftype-results functype) 'list))
+         (starts (make-array 64 :adjustable t :fill-pointer 0)) ; where the instructions begin
          (tries '()))
     (loop for i below (length (deftype-params functype)) do (setf (svref local-set i) t))
     (labels ((push-val (type)
@@ -669,14 +675,14 @@ the most operands and the regions of the try_table blocks."
                         (dotimes (i n) (pop-expect elem))
                         (push-val (ref d))
                         (op) (emit d) (emit n)))
-                   (9 (let* ((d (array-type))
+                   (9 (let  ((d (array-type))
                              (index (wr-u32 r)))
                         (numeric-elements d)
                         (check-data index)
                         (pop-vals '(:i32 :i32))
                         (push-val (ref d))
                         (op) (emit d) (emit index)))
-                   (10 (let* ((d (array-type))
+                   (10 (let  ((d (array-type))
                               (index (wr-u32 r)))
                          (unless (wasm-subtype-p (check-elem index) (field d 0))
                            (wasm-fail "type mismatch in array.new_elem"))
@@ -718,7 +724,7 @@ the most operands and the regions of the try_table blocks."
                          (pop-expect :i32)
                          (pop-expect (ref-null d1))
                          (op)))
-                   (18 (let* ((d (array-type))
+                   (18 (let  ((d (array-type))
                               (index (wr-u32 r)))
                          (mutable-field d 0)
                          (numeric-elements d)
@@ -726,7 +732,7 @@ the most operands and the regions of the try_table blocks."
                          (pop-vals '(:i32 :i32 :i32))
                          (pop-expect (ref-null d))
                          (op) (emit d) (emit index)))
-                   (19 (let* ((d (array-type))
+                   (19 (let  ((d (array-type))
                               (index (wr-u32 r)))
                          (unless (wasm-subtype-p (check-elem index) (mutable-field d 0))
                            (wasm-fail "type mismatch in array.init_elem"))
@@ -794,7 +800,8 @@ the most operands and the regions of the try_table blocks."
       (loop
         (when (= (fill-pointer ctrls) 0)
           (return))
-        (let ((op (wr-byte r)))
+        (let ((op (wr-byte r))
+              (start (pc)))
           (case op
             (#x00 (emit #x00) (unreachable))
             (#x01 nil)
@@ -889,7 +896,7 @@ the most operands and the regions of the try_table blocks."
                (emit #x10)
                (emit index)))
             ((#x11 #x13)
-             (let* ((ft (wasm-kind-type types (wr-u32 r) :func))
+             (let  ((ft (wasm-kind-type types (wr-u32 r) :func))
                     (table (wr-u32 r)))
                (unless (wasm-subtype-p (table-type table) :funcref)
                  (wasm-fail "call_indirect: immediate table #~D is not of a function type" table))
@@ -930,7 +937,7 @@ the most operands and the regions of the try_table blocks."
                (emit #x1B)))
             (#x1F
              (multiple-value-bind (in out) (block-type)
-               (let* ((n (wr-count r))
+               (let  ((n (wr-count r))
                       (start (pc)))
                  (emit #x1F)
                  (emit n)
@@ -1086,8 +1093,46 @@ the most operands and the regions of the try_table blocks."
                (unless sig (wasm-fail "invalid opcode 0x~(~X~)" op))
                (pop-vals (car sig))
                (push-val (cdr sig))
-               (emit op)))))))
-    (values (coerce code 'simple-vector) (wv-max-height v) (coerce (nreverse tries) 'simple-vector))))
+               (emit op))))
+          (when (> (pc) start)
+            (vector-push-extend start starts)))))
+    (values (wasm-fuse (coerce code 'simple-vector) starts)
+            (wv-max-height v)
+            (coerce (nreverse tries) 'simple-vector))))
+
+(defparameter *wasm-fusions*
+  ;; (opcodes of the sequence . the opcode of the sequence), the longer first
+  '(((#x20 #x41 #x6A) . #x181)            ; local.get X, i32.const C, i32.add
+    ((#x20 #x20) . #x180)                 ; local.get X, local.get Y
+    ((#x20 #x114) . #x183)                ; local.get X, ref.test H N
+    ((#x20 #x116) . #x188)                ; local.get X, ref.cast H N
+    ((#x20 #x102) . #x189)                ; local.get X, struct.get I
+    ((#x20 #x104) . #x189)
+    ((#x23 #x102) . #x182)                ; global.get G, struct.get I
+    ((#x23 #x104) . #x182)
+    ((#x23 #xD3) . #x186)                 ; global.get G, ref.eq
+    ((#x45 #x04) . #x184)                 ; i32.eqz, if T
+    ((#x114 #x04) . #x185)                ; ref.test H N, if T
+    ((#xD3 #x04) . #x18A)                 ; ref.eq, if T
+    ((#xD3 #x45) . #x18B)                 ; ref.eq, i32.eqz
+    ((#x21 #x20) . #x187)                 ; local.set X, local.get Y
+    ((#x41 #x24) . #x18D)))               ; i32.const C, global.set G
+
+(defun wasm-fuse (code starts)
+  "Give the first instruction of each frequent sequence in CODE (whose
+instructions begin at STARTS) the opcode of the sequence."
+  (let* ((n (length starts))
+         (ops (make-array n)))
+    (dotimes (i n)
+      (setf (svref ops i) (svref code (aref starts i))))
+    (dotimes (i n code)
+      (loop for (sequence . fused) in *wasm-fusions*
+            when (and (<= (+ i (length sequence)) n)
+                      (loop for op in sequence
+                            for k from i
+                            always (eql (svref ops k) op)))
+              do (setf (svref code (aref starts i)) fused)
+                 (return)))))
 
 ;;; ---- decoding the module
 
