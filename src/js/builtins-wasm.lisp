@@ -2,7 +2,8 @@
 ;;;;
 ;;;; WebAssembly 3.0 without shared memories, memory64, multiple memories
 ;;;; and most of SIMD: the decoder and validator are in wasm-module.lisp
-;;;; (the types in wasm-types.lisp), the interpreter in wasm-exec.lisp.
+;;;; (the types in wasm-types.lisp), the runtime in wasm-exec.lisp and the compiler
+;;;; of function bodies to closures in wasm-compile.lisp.
 ;;;; Here: Module, Instance, validate, compile, instantiate, Memory, Table,
 ;;;; Global, Tag, Exception and the errors CompileError, LinkError and
 ;;;; RuntimeError.  instantiateStreaming and compileStreaming are in the

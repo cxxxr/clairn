@@ -958,15 +958,17 @@ frame of the results (FRAME-P), else what MAKE-HOST-CALLER returns."
 (defop op-11 (#x11 #x14)
        (let ((type (next cc))
               (table (if (= op #x11) (svref (wasm-instance-tables inst) (next cc)) nil))
-              (g (arg-getter (pop-opnd cc))))
+              (o (pop-opnd cc)))
          ;; the arguments to their slots (they are computed before the function)
          (flush-exprs cc)
          (let ((gs (map 'simple-vector #'arg-getter (pop-opnds cc (length (deftype-params type))))))
            (call-result cc
-                        (if table
-                            (lambda (f) (wasm-call-func (wasm-table-func table (argv g f) type) f gs))
-                            (lambda (f) (wasm-call-func (non-null (argv g f)) f gs)))
-                        (length (deftype-results type)) t 1))))
+                        (let ((g (arg-getter o)))
+                          (if table
+                              (lambda (f) (wasm-call-func (wasm-table-func table (argv g f) type) f gs))
+                              (lambda (f) (wasm-call-func (non-null (argv g f)) f gs))))
+                        ;; the getter of the function is nested in the call
+                        (length (deftype-results type)) t (1+ (opnd-depth o))))))
 
 (defop op-12 (#x12)
        (let* ((callee (svref (wasm-instance-funcs inst) (next cc)))
