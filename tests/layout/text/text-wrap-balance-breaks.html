@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset=utf-8>
+<title>text-wrap: balance with forced breaks, floats and long words</title>
+<!-- Only the lines before the first forced break are balanced; floats
+     narrow the lines that are balanced; a word wider than its line (or
+     cut by overflow-wrap) leaves the lines unbalanced. -->
+<style>body{margin:0;font:16px/20px sans-serif} div{width:300px;text-wrap:balance;margin-bottom:5px;background:#eee} span{background:#ddd}</style>
+<div><span>aaa bbb<br>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm<br>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm</span></div>
+<div><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm<br>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm<br>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm</span></div>
+<div style="white-space:pre-line"><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm
+aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm</span></div>
+<div><b style="float:left;width:50px;height:30px;background:red"></b><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm</span></div>
+<div><b style="float:right;width:120px;height:15px;background:red"></b><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp</span></div>
+<div><b style="float:left;width:60px;height:45px;background:red"></b><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn ooo ppp qqq rrr sss ttt uuu</span></div>
+<div><span>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbb</span></div>
+<div style="overflow-wrap:anywhere"><span>aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa bbb</span></div>
+<div style="overflow-wrap:anywhere"><span>aaa xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx bbb ccc ddd eee fff</span></div>
+<div><span>aaa bbb ccc ddd eee fff ggg hhh iii&nbsp;jjj&nbsp;kkk&nbsp;lll&nbsp;mmm</span></div>
+<div style="width:500px;font-size:30px;line-height:40px"><span>aaa bbb ccc ddd eee fff ggg hhh iii jjj kkk lll mmm nnn</span></div>

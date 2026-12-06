@@ -547,6 +547,20 @@
     (is-equal "rgb(0, 0, 255)" (cv d "b" "background-color"))
     (is-equal "10px" (cv d "b" "margin-left"))))
 
+(deftest text-wrap-shorthand
+  ;; text-wrap sets text-wrap-mode and text-wrap-style, in any order; the
+  ;; style is inherited; an invalid value is dropped
+  (let ((d (styled "<!doctype html><div id=a><p id=b>x</p></div><p id=c>c</p><p id=d>d</p><p id=e>e</p>"
+                   :css "#a { text-wrap: balance } #c { text-wrap: nowrap } #d { text-wrap: pretty wrap } #e { text-wrap: nowrap; text-wrap: balance pretty }")))
+    (is-equal "wrap" (cv d "a" "text-wrap-mode"))
+    (is-equal "balance" (cv d "a" "text-wrap-style"))
+    (is-equal "balance" (cv d "b" "text-wrap-style"))
+    (is-equal "nowrap" (cv d "c" "text-wrap-mode"))
+    (is-equal "auto" (cv d "c" "text-wrap-style"))
+    (is-equal "pretty" (cv d "d" "text-wrap-style"))
+    (is-equal "nowrap" (cv d "e" "text-wrap-mode"))
+    (is-equal "auto" (cv d "e" "text-wrap-style"))))
+
 (deftest ua-defaults
   (let ((d (styled "<!doctype html><body id=body><h1 id=h>t</h1><pre id=pre>x</pre><a id=a href=x>l</a><table id=t><tr><td id=td>c</td></table><ul id=ul><li id=li>i</ul><font id=f color=red size=5>f</font>")))
     (is-equal "8px" (cv d "body" "margin-top"))
