@@ -24,7 +24,7 @@
   (:export #:%hole #:add-property #:array-dense-p #:array-push #:change-property-attrs
            #:element-keys #:element-own #:element-remove #:element-store #:get-slot-value
            #:grow-slots #:info-attrs #:info-index #:make-array-from-list #:make-array-from-vector
-           #:make-array-object #:make-dictionary-shape #:make-holes #:make-object #:obj-proto
+           #:make-array-object #:make-dictionary-shape #:make-closed-root-shape #:make-holes #:make-object #:obj-proto
            #:object-to-dictionary #:put #:put-accessor #:remove-property #:replace-dictionary-shape
            #:root-shape #:set-array-length #:set-object-shape-proto #:shape-extend
            #:shape-find-transition #:shape-key-list #:shape-lookup #:shape-transition))
@@ -149,7 +149,8 @@ transitions of SHAPE."
          (new (%make-shape :proto (shape-proto shape) :parent shape :key key
                            :info (make-info count attrs) :count (1+ count)
                            :lazy (shape-lazy shape)
-                           :vtable (shape-vtable shape))))
+                           :vtable (shape-vtable shape)
+                           :extensible (shape-extensible shape))))
     (cond ((hash-table-p tr) (push new (gethash key tr)))
           ((< (length tr) 8) (push new (shape-transitions shape)))
           (t (let ((table (make-hash-table :test 'eq)))
@@ -181,6 +182,12 @@ it may go past them."
   (let ((s (%make-shape :proto proto :vtable vtable)))
     ;; the root has a parent of NIL and a key of NIL
     s))
+
+(defun make-closed-root-shape (proto)
+  "A new root shape of objects that the program cannot extend: only the
+engine adds properties to them (private names), and the shapes it goes
+to stay not extensible."
+  (%make-shape :proto proto :extensible nil))
 
 (defun object-to-dictionary (object)
   "Give OBJECT a shape of its own."

@@ -1,14 +1,14 @@
 ;;;; Built-ins: the WebAssembly namespace (WebAssembly JavaScript Interface).
 ;;;;
-;;;; WebAssembly 1.0 with the features that came after it into the core
-;;;; specification and that compilers emit (multi-value, reference types,
-;;;; bulk memory, sign extension, non-trapping conversions): the decoder and
-;;;; validator are in wasm-module.lisp, the interpreter in wasm-exec.lisp.
+;;;; WebAssembly 3.0 without shared memories, memory64, multiple memories
+;;;; and most of SIMD: the decoder and validator are in wasm-module.lisp
+;;;; (the types in wasm-types.lisp), the interpreter in wasm-exec.lisp.
 ;;;; Here: Module, Instance, validate, compile, instantiate, Memory, Table,
-;;;; Global and the errors CompileError, LinkError and RuntimeError.
-;;;; instantiateStreaming and compileStreaming are in the prelude of the
-;;;; scripting (they need fetch's Response).  Not supported: shared
-;;;; memories, memory64, exceptions (Tag, Exception), SIMD, GC types.
+;;;; Global, Tag, Exception and the errors CompileError, LinkError and
+;;;; RuntimeError.  instantiateStreaming and compileStreaming are in the
+;;;; prelude of the scripting (they need fetch's Response).  The structures
+;;;; and arrays of GC are opaque to JavaScript (no properties, no
+;;;; prototype).
 ;;;;
 ;;;; A memory's buffer is an ArrayBuffer that cannot be transferred (its
 ;;;; detach key is :wasm-memory), and that grow() detaches and replaces.
@@ -42,7 +42,6 @@
   (:import-from :clairn/js/builtins-typedarray #:buffer-source-bytes #:make-array-buffer-object
                 #:wasm-new-module-object)
   (:import-from :clairn/js/wasm-module #:+wasm-max-pages+ #:+wasm-max-table-size+ #:wasm-compile
-                #:wasm-functype-key #:wasm-functype-params #:wasm-functype-results
                 #:wasm-import-desc #:wasm-import-kind #:wasm-import-module #:wasm-import-name
                 #:wasm-module-customs #:wasm-module-exports #:wasm-module-imports)
   (:import-from :clairn/js/wasm-exec #:+wasm-memory-limit+ #:js-to-wasm-value #:make-wasm-func
@@ -51,7 +50,12 @@
                 #:wasm-func-type #:wasm-instance-funcs #:wasm-instance-globals
                 #:wasm-instance-memories #:wasm-instance-module #:wasm-instance-tables
                 #:wasm-instantiate-module #:wasm-invoke #:wasm-memory-grow #:wasm-memory-new-buffer
-                #:wasm-memory-pages #:wasm-table-grow #:wasm-to-js-value))
+                #:wasm-memory-pages #:wasm-table-grow #:wasm-to-js-value #:make-wasm-exception-object
+                #:make-wasm-tag-object #:wasm-exception-p #:wasm-exception-payload
+                #:wasm-exception-tag #:wasm-instance-tags #:wasm-tag-p #:wasm-tag-type)
+  (:import-from :clairn/js/wasm-types #:deftype-params #:deftype-results #:deftype-subtype-p
+                #:wasm-func-deftype #:wasm-ref-type-p #:wasm-subtype-p #:wasm-type-string)
+  (:import-from :clairn/js/iteration #:iterable-to-list))
 (in-package :clairn/js/builtins-wasm)
 
 ;;; ---- conversions
@@ -84,9 +88,18 @@
     (or module (wasm-throw :wasm-compile-error-prototype context message))))
 
 (defun wasm-type-name (type)
-  (ecase type
-    (:i32 "i32") (:i64 "i64") (:f32 "f32") (:f64 "f64")
-    (:funcref "funcref") (:externref "externref")))
+  (wasm-type-string type))
+
+(defun wasm-parse-ref-type (s)
+  "The reference type named S in the JavaScript API, or NIL."
+  (cond ((or (string= s "anyfunc") (string= s "funcref")) :funcref)
+        ((string= s "externref") :externref)
+        ((string= s "anyref") :anyref)
+        ((string= s "eqref") :eqref)
+        ((string= s "i31ref") :i31ref)
+        ((string= s "structref") :structref)
+        ((string= s "arrayref") :arrayref)
+        (t nil)))
 
 (defun wasm-parse-value-type (value context)
   (let ((s (flat-string value)))
@@ -94,16 +107,15 @@
           ((string= s "i64") :i64)
           ((string= s "f32") :f32)
           ((string= s "f64") :f64)
-          ((or (string= s "anyfunc") (string= s "funcref")) :funcref)
-          ((string= s "externref") :externref)
+          ((wasm-parse-ref-type s))
           (t (throw-type-error "~A: Descriptor property 'value' must be a WebAssembly type" context)))))
 
 (defun wasm-default-value (type)
-  (ecase type
+  (case type
     ((:i32 :i64) 0)
     ((:f32 :f64) 0d0)
-    (:funcref :null)
-    (:externref :undefined)))
+    (:externref :undefined)
+    (t :null)))
 
 ;;; ---- objects for the runtime stores
 
@@ -126,8 +138,8 @@
   (or (wasm-func-js func)
       (setf (wasm-func-js func)
             (let* ((type (wasm-func-type func))
-                   (params (wasm-functype-params type))
-                   (results (wasm-functype-results type)))
+                   (params (deftype-params type))
+                   (results (deftype-results type)))
               (make-native-function
                (princ-to-string (wasm-func-index func)) (length params)
                (native (this &args args)
@@ -179,7 +191,7 @@ externs for WASM-INSTANTIATE-MODULE."
                                       i mod-name name))
                    (let ((f (and (js-native-p v) (native-data v))))
                      (if (wasm-func-p f)
-                         (if (eq (wasm-functype-key (wasm-func-type f)) (wasm-functype-key desc))
+                         (if (deftype-subtype-p (wasm-func-type f) desc)
                              f
                              (wasm-link-error context "Import #~D \"~A\" \"~A\": imported function does not match the expected type"
                                               i mod-name name))
@@ -187,11 +199,14 @@ externs for WASM-INSTANTIATE-MODULE."
                   (:global
                    (let ((type (car desc)) (mutable (cdr desc)))
                      (cond ((js-wasm-global-p v)
-                            (unless (and (eq (wasm-global-type v) type)
-                                         (eq (and (wasm-global-mutable v) t) (and mutable t)))
-                              (wasm-link-error context "Import #~D \"~A\" \"~A\": imported global does not match the expected ~A"
-                                               i mod-name name
-                                               (if (eq (wasm-global-type v) type) "mutability" "type")))
+                            (unless (eq (and (wasm-global-mutable v) t) (and mutable t))
+                              (wasm-link-error context "Import #~D \"~A\" \"~A\": imported global does not match the expected mutability"
+                                               i mod-name name))
+                            (unless (if mutable
+                                        (eq (wasm-global-type v) type)
+                                        (wasm-subtype-p (wasm-global-type v) type))
+                              (wasm-link-error context "Import #~D \"~A\" \"~A\": imported global does not match the expected type"
+                                               i mod-name name))
                             v)
                            (mutable
                             (wasm-link-error context "Import #~D \"~A\" \"~A\": imported mutable global must be a WebAssembly.Global object"
@@ -200,7 +215,7 @@ externs for WASM-INSTANTIATE-MODULE."
                             (make-wasm-global-object type nil (js-to-wasm-value type v)))
                            ((and (member type '(:i32 :f32 :f64)) (typep v 'js-number))
                             (make-wasm-global-object type nil (js-to-wasm-value type v)))
-                           ((member type '(:funcref :externref))
+                           ((wasm-ref-type-p type)
                             (let ((value (js-try (js-to-wasm-value type v)
                                                  (e) (progn e (wasm-link-error context "Import #~D \"~A\" \"~A\": global import must be a function or null"
                                                                                i mod-name name)))))
@@ -243,6 +258,14 @@ externs for WASM-INSTANTIATE-MODULE."
                          (when (> (wasm-table-maximum v) max)
                            (wasm-link-error context "Import #~D \"~A\" \"~A\": table import has a larger maximum size ~D than the module's declared maximum ~D"
                                             i mod-name name (wasm-table-maximum v) max)))))
+                   v)
+                  (:tag
+                   (unless (wasm-tag-p v)
+                     (wasm-link-error context "Import #~D \"~A\" \"~A\": tag import requires a WebAssembly.Tag"
+                                      i mod-name name))
+                   (unless (eq (wasm-tag-type v) desc)
+                     (wasm-link-error context "Import #~D \"~A\" \"~A\": imported tag does not match the expected type"
+                                      i mod-name name))
                    v))))))
       externs)))
 
@@ -255,7 +278,8 @@ externs for WASM-INSTANTIATE-MODULE."
                     (:function (wasm-exported-function (svref (wasm-instance-funcs inst) index)))
                     (:table (svref (wasm-instance-tables inst) index))
                     (:memory (svref (wasm-instance-memories inst) index))
-                    (:global (svref (wasm-instance-globals inst) index)))))
+                    (:global (svref (wasm-instance-globals inst) index))
+                    (:tag (svref (wasm-instance-tags inst) index)))))
     (set-integrity-level exports t)
     exports))
 
@@ -296,7 +320,8 @@ in a job; PROMISE gets the result of WRAP on the instance."
   (wasm-module-object-module value))
 
 (defun wasm-kind-name (kind)
-  (ecase kind (:function "function") (:table "table") (:memory "memory") (:global "global")))
+  (ecase kind (:function "function") (:table "table") (:memory "memory") (:global "global")
+    (:tag "tag")))
 
 ;;; ---- the realm
 
@@ -324,12 +349,16 @@ in a job; PROMISE gets the result of WRAP on the instance."
         (table-proto (make-object))
         (global-proto (make-object))
         (module-proto (make-object))
-        (instance-proto (make-object)))
+        (instance-proto (make-object))
+        (tag-proto (make-object))
+        (exception-proto (make-object)))
     (setf (intrinsic :wasm-memory-prototype realm) memory-proto
           (intrinsic :wasm-table-prototype realm) table-proto
           (intrinsic :wasm-global-prototype realm) global-proto
           (intrinsic :wasm-module-prototype realm) module-proto
-          (intrinsic :wasm-instance-prototype realm) instance-proto)
+          (intrinsic :wasm-instance-prototype realm) instance-proto
+          (intrinsic :wasm-tag-prototype realm) tag-proto
+          (intrinsic :wasm-exception-prototype realm) exception-proto)
     (defglobal "WebAssembly" namespace)
     (put namespace *symbol-to-string-tag* "WebAssembly" +attr-configurable+)
     ;; the errors
@@ -483,10 +512,8 @@ in a job; PROMISE gets the result of WRAP on the instance."
               (element-value (js-get descriptor (key "element")))
               (type (if (eq element-value :undefined)
                         (throw-type-error "~A: Descriptor property 'element' is required" context)
-                        (let ((s (flat-string element-value)))
-                          (cond ((or (string= s "anyfunc") (string= s "funcref")) :funcref)
-                                ((string= s "externref") :externref)
-                                (t (throw-type-error "~A: Descriptor property 'element' must be a WebAssembly reference type" context))))))
+                        (or (wasm-parse-ref-type (flat-string element-value))
+                            (throw-type-error "~A: Descriptor property 'element' must be a WebAssembly reference type" context))))
               (initial-value (js-get descriptor (key "initial")))
               (initial (if (eq initial-value :undefined)
                            (throw-type-error "~A: Property 'initial' is required" context)
@@ -562,7 +589,60 @@ in a job; PROMISE gets the result of WRAP on the instance."
         (throw-type-error "WebAssembly.Global.value: Can't set the value of an immutable global."))
       (setf (wasm-global-value this) (js-to-wasm-value (wasm-global-type this) value))
       :undefined)
+    ;; Tag
+    (make-wasm-interface
+     namespace "Tag" 1
+     (native (new-target descriptor)
+       (wasm-constructor-guard new-target "Tag")
+       (unless (js-object-p descriptor)
+         (throw-type-error "WebAssembly.Tag(): Argument 0 must be a tag type"))
+       (let ((parameters (js-get descriptor (key "parameters"))))
+         (unless (js-object-p parameters)
+           (throw-type-error "WebAssembly.Tag(): Argument 0 must be a tag type with 'parameters'"))
+         (make-wasm-tag-object
+          (wasm-func-deftype (mapcar (lambda (v) (wasm-parse-value-type v "WebAssembly.Tag()"))
+                                     (iterable-to-list parameters))
+                             '())
+          (get-prototype-from-constructor new-target :wasm-tag-prototype))))
+     tag-proto)
+    ;; Exception
+    (make-wasm-interface
+     namespace "Exception" 1
+     (native (new-target tag payload)
+       (wasm-constructor-guard new-target "Exception")
+       (unless (wasm-tag-p tag)
+         (throw-type-error "WebAssembly.Exception(): Argument 0 must be a WebAssembly tag"))
+       (unless (js-object-p payload)
+         (throw-type-error "WebAssembly.Exception(): Argument 1 must be an iterable object"))
+       (let ((values (iterable-to-list payload))
+             (params (deftype-params (wasm-tag-type tag))))
+         (unless (= (length values) (length params))
+           (throw-type-error "WebAssembly.Exception(): Number of exception values does not match signature length"))
+         (make-wasm-exception-object
+          tag
+          (map 'simple-vector #'js-to-wasm-value params values)
+          (get-prototype-from-constructor new-target :wasm-exception-prototype))))
+     exception-proto)
+    (defnative exception-proto "getArg" 2 (this tag index)
+      (unless (wasm-exception-p this)
+        (throw-type-error "WebAssembly.Exception.getArg(): Receiver is not a WebAssembly.Exception"))
+      (unless (wasm-tag-p tag)
+        (throw-type-error "WebAssembly.Exception.getArg(): Argument 0 must be a WebAssembly.Tag"))
+      (unless (eq (wasm-exception-tag this) tag)
+        (throw-type-error "WebAssembly.Exception.getArg(): First argument does not match the exception tag"))
+      (let ((i (wasm-enforce-range index "Argument 1" "WebAssembly.Exception.getArg()"))
+            (payload (wasm-exception-payload this)))
+        (unless (< i (length payload))
+          (throw-range-error "WebAssembly.Exception.getArg(): Index out of range"))
+        (wasm-to-js-value (svref (deftype-params (wasm-tag-type tag)) i) (svref payload i))))
+    (defnative exception-proto "is" 1 (this tag)
+      (unless (wasm-exception-p this)
+        (throw-type-error "WebAssembly.Exception.is(): Receiver is not a WebAssembly.Exception"))
+      (unless (wasm-tag-p tag)
+        (throw-type-error "WebAssembly.Exception.is(): Argument 0 must be a WebAssembly.Tag"))
+      (eq (wasm-exception-tag this) tag))
     (wasm-enumerable-members namespace "validate" "compile" "instantiate")
+    (wasm-enumerable-members exception-proto "getArg" "is")
     (wasm-enumerable-members (js-get namespace (key "Module")) "exports" "imports" "customSections")
     (wasm-enumerable-members instance-proto "exports")
     (wasm-enumerable-members memory-proto "grow" "buffer")
