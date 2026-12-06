@@ -553,18 +553,23 @@ with ARGS: the list of the results of FUNC."
         (cur (ws-cur st))
         (code (if start #() (wasm-code-code (ws-cur st)))))
     (declare (simple-vector stack frames code) (fixnum sp fp pc fsp))
-    (macrolet ((local (i) `(svref stack (+ fp (the fixnum ,i))))
+    ;; The validation keeps the operands and the locals of a function within
+    ;; the stack (ENTER makes room for them) and the code within the code, so
+    ;; those accesses are not checked (UNCHECKED).
+    (macrolet ((unchecked (form) `(locally (declare (optimize (safety 0))) ,form))
+               (local (i) `(unchecked (svref stack (+ fp (the fixnum ,i)))))
+               (set-local (i x) `(let ((v ,x)) (unchecked (setf (svref stack (+ fp (the fixnum ,i))) v))))
                (save ()
                  ;; before what may throw an exception that WebAssembly catches
                  `(setf (ws-stack st) stack (ws-frames st) frames (ws-sp st) sp (ws-fp st) fp
                         (ws-pc st) pc (ws-fsp st) fsp (ws-inst st) inst (ws-cur st) cur
                         (ws-saved st) t))
-               (vpush (x) `(let ((v ,x)) (setf (svref stack sp) v) (incf sp)))
-               (vpop () `(svref stack (decf sp)))
+               (vpush (x) `(let ((v ,x)) (unchecked (setf (svref stack sp) v)) (incf sp)))
+               (vpop () `(unchecked (svref stack (decf sp))))
                (vtop () `(svref stack (1- sp)))
-               (imm () `(prog1 (svref code pc) (incf pc)))
-               (unop (form) `(let ((a (vtop))) (setf (vtop) ,form)))
-               (binop (form) `(let ((b (vpop)) (a (vtop))) (setf (vtop) ,form)))
+               (imm () `(prog1 (unchecked (svref code pc)) (incf pc)))
+               (unop (form) `(let ((a (unchecked (vtop)))) (let ((r ,form)) (unchecked (setf (vtop) r)))))
+               (binop (form) `(let ((b (vpop)) (a (unchecked (vtop)))) (let ((r ,form)) (unchecked (setf (vtop) r)))))
                (bool (form) `(if ,form 1 0))
                (refresh-memory ()
                  `(let ((m (wasm-instance-memories inst)))
@@ -699,7 +704,7 @@ with ARGS: the list of the results of FUNC."
         (dolist (a args) (vpush a))
         (enter (wasm-func-code func)))
       (loop
-           (let ((op (svref code pc)))
+           (let ((op (unchecked (svref code pc))))
              (declare (fixnum op))
              (incf pc)
              (case op
@@ -732,9 +737,9 @@ with ARGS: the list of the results of FUNC."
                (#x1B (let ((c (vpop)) (b (vpop)))
                        (when (eql c 0) (setf (vtop) b))))
                (#x1F (setf pc (+ pc 1 (* 5 (the fixnum (svref code pc))))))
-               (#x20 (vpush (svref stack (+ fp (the fixnum (imm))))))
-               (#x21 (setf (svref stack (+ fp (the fixnum (imm)))) (vpop)))
-               (#x22 (setf (svref stack (+ fp (the fixnum (imm)))) (vtop)))
+               (#x20 (vpush (local (imm))))
+               (#x21 (set-local (imm) (vpop)))
+               (#x22 (set-local (imm) (unchecked (vtop))))
                (#x23 (vpush (wasm-global-value (svref (wasm-instance-globals inst) (imm)))))
                (#x24 (setf (wasm-global-value (svref (wasm-instance-globals inst) (imm))) (vpop)))
                (#x25 (let ((elements (wasm-table-entries (table (imm))))
@@ -1098,7 +1103,7 @@ with ARGS: the list of the results of FUNC."
                (#x186 (unop (bool (eql a (wasm-global-value
                                           (svref (wasm-instance-globals inst) (svref code pc))))))
                       (incf pc 2))
-               (#x187 (setf (local (svref code pc)) (vpop))
+               (#x187 (set-local (svref code pc) (vpop))
                       (vpush (local (svref code (+ pc 2))))
                       (incf pc 3))
                (#x188 (let ((v (local (svref code pc))))

@@ -3,7 +3,7 @@
 ;;;; A value type is
 ;;;;   :i32 :i64 :f32 :f64 :v128          the numbers and vectors
 ;;;;   :funcref :externref :anyref ...    a nullable reference to an abstract
-;;;;                                      heap type (+NULLABLE-ABSTRACT+)
+;;;;                                      heap type (*NULLABLE-ABSTRACT*)
 ;;;;   a WASM-REF                         any other reference: (ref ht) or
 ;;;;                                      (ref null $t), interned, so EQ
 ;;;; and while validating :UNKNOWN, the bottom of the stack of an
