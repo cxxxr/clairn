@@ -71,7 +71,25 @@
                                 ; for a store, the new shape of a transition
   (index 0 :type fixnum)
   (epoch -1 :type fixnum)
-  (position nil))               ; where the access is (for an exception), or NIL
+  (position nil)                ; where the access is (for an exception), or NIL
+  ;; for a load: the entry the one above replaced (a site that sees two shapes)
+  (shape2 nil)
+  (holder2 nil)
+  (index2 0 :type fixnum)
+  (epoch2 -1 :type fixnum))
+
+(defmacro ic-fill (ic shape holder index epoch)
+  "Make SHAPE the entry of the load cache IC, keeping the old entry as the second."
+  `(progn
+     (when (ic-shape ,ic)
+       (setf (ic-shape2 ,ic) (ic-shape ,ic)
+             (ic-holder2 ,ic) (ic-holder ,ic)
+             (ic-index2 ,ic) (ic-index ,ic)
+             (ic-epoch2 ,ic) (ic-epoch ,ic)))
+     (setf (ic-shape ,ic) ,shape
+           (ic-holder ,ic) ,holder
+           (ic-index ,ic) ,index
+           (ic-epoch ,ic) ,epoch)))
 
 (defun ic-get-miss (ic o)
   (declare (optimize speed))
@@ -83,6 +101,13 @@
               (cacheable (and (or (not (shape-dict shape)) (shape-child-roots shape))
                               (not (and (shape-lazy shape) (eq key (key "prototype"))))))
               (holder o))
+         (when (eq shape (ic-shape2 ic))
+           (let ((h (ic-holder2 ic)))
+             (cond ((null h) (return-from ic-get-miss (svref (obj-slots o) (ic-index2 ic))))
+                   ((/= (ic-epoch2 ic) (vm-proto-epoch vm)))
+                   ((eq h '%absent) (return-from ic-get-miss :undefined))
+                   (t (return-from ic-get-miss
+                        (svref (obj-slots (the js-object h)) (ic-index2 ic)))))))
          (loop
            (let ((hs (obj-shape holder)))
              (when (shape-vtable hs)
@@ -96,24 +121,17 @@
                            ((eq v '%lazy) (materialize-lazy holder key))
                            (t
                             (when cacheable
-                              (cond ((and (eq holder o) (not (shape-dict shape)))
-                                     (setf (ic-shape ic) shape
-                                           (ic-holder ic) nil
-                                           (ic-index ic) (info-index info)))
-                                    (t
-                                     (setf (ic-shape ic) shape
-                                           (ic-holder ic) holder
-                                           (ic-index ic) (info-index info)
-                                           (ic-epoch ic) (vm-proto-epoch vm)))))
+                              (if (and (eq holder o) (not (shape-dict shape)))
+                                  (ic-fill ic shape nil (info-index info) -1)
+                                  (ic-fill ic shape holder (info-index info)
+                                           (vm-proto-epoch vm))))
                             v))))))
              (when (and (eq key (key "length")) (js-array-p holder))
                (return (norm-int (js-array-length holder))))
              (let ((p (shape-proto hs)))
                (when (eq p :null)
                  (when (and cacheable (not (shape-dict shape)))
-                   (setf (ic-shape ic) shape
-                         (ic-holder ic) '%absent
-                         (ic-epoch ic) (vm-proto-epoch vm)))
+                   (ic-fill ic shape '%absent 0 (vm-proto-epoch vm)))
                  (return :undefined))
                (setf holder p))))))
       ((stringp o)
