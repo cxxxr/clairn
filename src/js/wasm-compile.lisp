@@ -38,16 +38,18 @@
 
 (defpackage :clairn/js/wasm-compile
   (:use :cl :clairn/util)
+  (:export #:make-js-entry)
   (:import-from :clairn/js/float #:double-to-float32-bits #:f64* #:f64+ #:f64- #:f64/
                 #:float32-bits-to-double #:js-fround #:nan-p)
   (:import-from :clairn/js/types #:*budget* #:arraybuffer-data #:fn-call #:js-function-p
                 #:wasm-global-mutable #:wasm-global-value #:wasm-memory-buffer
                 #:wasm-table-entries)
   (:import-from :clairn/js/objects #:js-throw #:js-try)
+  (:import-from :clairn/js/convert #:norm-int #:to-int32)
   (:import-from :clairn/js/function #:apply-vector #:run-interrupt-hook)
   (:import-from :clairn/js/builtins-typedarray #:*no-bytes* #:ta-bytes)
-  (:import-from :clairn/js/wasm-types #:deftype-defaults #:deftype-fields #:deftype-params
-                #:deftype-results #:deftype-subtype-p)
+  (:import-from :clairn/js/wasm-types #:deftype-defaults #:deftype-fields #:deftype-p
+                #:deftype-params #:deftype-results #:deftype-subtype-p)
   (:import-from :clairn/js/wasm-module #:wasm-code-code #:wasm-code-local-inits
                 #:wasm-code-max-height #:wasm-code-nlocals #:wasm-code-nparams)
   (:import-from :clairn/js/wasm-exec #:*wasm-uncatchable* #:js-to-wasm-value
@@ -55,7 +57,8 @@
                 #:wasm-array-data #:wasm-bits-f64 #:wasm-call-host #:wasm-ctz #:wasm-div-s
                 #:wasm-div-u #:wasm-exception-of #:wasm-exception-payload #:wasm-exception-tag
                 #:wasm-f64-bits #:wasm-fabs #:wasm-fcopysign #:wasm-fint #:wasm-fmax #:wasm-fmin
-                #:wasm-fneg #:wasm-fsqrt #:wasm-func-code #:wasm-func-host #:wasm-func-run
+                #:wasm-fneg #:wasm-fsqrt #:wasm-func-code #:wasm-func-p #:wasm-gc-p #:wasm-gc-type
+                #:wasm-func-host #:wasm-func-run
                 #:wasm-func-type #:wasm-gc-data #:wasm-i32 #:wasm-i64 #:wasm-instance-datas
                 #:wasm-instance-elems #:wasm-instance-funcs #:wasm-instance-globals
                 #:wasm-instance-memories #:wasm-instance-tables #:wasm-instance-tags
@@ -87,10 +90,13 @@
        nil)))
 
 (defmacro argv (g f)
-  "The value of the getter G in the frame F: a place of F, or a closure."
+  "The value of the getter G in the frame F: a place of F, a closure of F or
+the list of a constant."
   (let ((gv (gensym "G")))
     `(let ((,gv ,g))
-       (if (typep ,gv 'fixnum) (fref ,f ,gv) (funcall (the function ,gv) ,f)))))
+       (cond ((typep ,gv 'fixnum) (fref ,f ,gv))
+             ((functionp ,gv) (funcall ,gv ,f))
+             (t (car ,gv))))))
 
 (defun wasm-interrupt ()
   ;; what the hook throws (the watchdog) is not caught by WebAssembly
@@ -100,10 +106,14 @@
     (js-throw e)))
 
 (defmacro wasm-step ()
-  `(when (< (setf *budget* (1- *budget*)) 0) (wasm-interrupt)))
+  `(let ((b (1- (the fixnum *budget*))))
+     (declare (fixnum b))
+     (setf *budget* b)
+     (when (< b 0) (wasm-interrupt))))
 
+(declaim (inline frame-size))
 (defun frame-size (code)
-  (+ 3 (wasm-code-nlocals code) (wasm-code-max-height code)))
+  (the fixnum (+ 3 (the fixnum (wasm-code-nlocals code)) (the fixnum (wasm-code-max-height code)))))
 
 (defun wasm-execute (func frame)
   "Run the WASM-FUNC FUNC (of a module) in FRAME, its arguments set, and its
@@ -113,6 +123,13 @@ tail calls: the frame of the results."
       (if (eql (funcall (the function run) frame) -2)
           (setf func (svref frame 1) frame (svref frame 2))
           (return frame)))))
+
+(defmacro run-call (func nf)
+  "Run the WASM-FUNC FUNC in the frame NF (variables) as WASM-EXECUTE does,
+its first function without a call."
+  `(if (eql (funcall (the function (or (wasm-func-run ,func) (wasm-compile-function ,func))) ,nf) -2)
+       (wasm-execute (svref ,nf 1) (svref ,nf 2))
+       ,nf))
 
 (defun wasm-invoke (func args)
   "Call the WASM-FUNC FUNC with the list ARGS: the list of its results."
@@ -148,9 +165,10 @@ tail calls: the frame of the results."
          (replace ,nf inits :start1 (+ 3 (the fixnum (wasm-code-nparams c))))))
      ,nf))
 
-(defun make-wasm-caller (callee args)
+(defun make-wasm-caller (callee args &optional value)
   "A closure of the frame F that calls the WASM-FUNC CALLEE (of a module)
-with the values of the getters ARGS: the frame of its results."
+with the values of the getters ARGS: the frame of its results, or (VALUE)
+its first result."
   (let* ((c (wasm-func-code callee))
          (size (frame-size c))
          (inits (wasm-code-local-inits c))
@@ -168,7 +186,8 @@ with the values of the getters ARGS: the frame of its results."
                       (setf (svref nf 0) d)
                       (unless zero (replace nf inits :start1 start))
                       (wasm-step)
-                      (wasm-execute callee nf)))))
+                      (let ((rf (run-call callee nf)))
+                        (if value (svref rf 3) rf))))))
       (case n
         (0 (caller))
         (1 (let ((a0 (svref args 0)))
@@ -179,6 +198,63 @@ with the values of the getters ARGS: the frame of its results."
              (caller (setf (svref nf 3) (argv a0 f) (svref nf 4) (argv a1 f)
                            (svref nf 5) (argv a2 f)))))
         (t (caller (dotimes (i n) (setf (svref nf (+ 3 i)) (argv (svref args i) f)))))))))
+
+(defun value-kind (type)
+  "What TO-JS and TO-WASM do with a value of the value TYPE."
+  (case type
+    (:i32 :i32)
+    (:externref :extern)
+    (t :other)))
+
+(defmacro to-js (kind type v)
+  "ToJSValue of V of the TYPE of KIND (VALUE-KIND)."
+  `(let ((v ,v))
+     (case ,kind
+       (:i32 (norm-int v))
+       (:extern v)
+       (t (wasm-to-js-value ,type v)))))
+
+(defmacro to-wasm (kind type v)
+  "ToWebAssemblyValue of V to the TYPE of KIND (VALUE-KIND)."
+  `(let ((v ,v))
+     (case ,kind
+       (:i32 (to-int32 v))
+       (:extern v)
+       (t (js-to-wasm-value ,type v)))))
+
+(defun make-js-entry (func)
+  "The function of the arguments of a call from JavaScript (a simple-vector)
+that calls the WASM-FUNC FUNC: its result in JavaScript.  NIL when FUNC is
+a host function or has more than one result."
+  (let* ((type (wasm-func-type func))
+         (params (deftype-params type))
+         (results (deftype-results type))
+         (kinds (map 'simple-vector #'value-kind params))
+         (np (length params))
+         (rtype (if (= (length results) 1) (svref results 0) nil))
+         (rkind (value-kind rtype))
+         (c (wasm-func-code func)))
+    (declare (simple-vector params results kinds) (fixnum np))
+    (flet ((arg (args i)
+             (declare (simple-vector args) (fixnum i))
+             (to-wasm (svref kinds i) (svref params i)
+                      (if (< i (length args)) (svref args i) :undefined))))
+      (if (or (null c) (> (length results) 1))
+          nil
+          (let ((size (frame-size c))
+                (inits (wasm-code-local-inits c))
+                (start (+ 3 (wasm-code-nparams c))))
+            (declare (simple-vector inits) (fixnum size start))
+            (lambda (args)
+              (let ((nf (make-array size :initial-element 0))
+                    (d (1+ (the fixnum *wasm-depth*))))
+                (declare (fixnum d))
+                (dotimes (i np) (setf (svref nf (+ 3 i)) (arg args i)))
+                (when (> d +wasm-max-depth+) (wasm-stack-overflow))
+                (setf (svref nf 0) d)
+                (replace nf inits :start1 start)
+                (let ((rf (run-call func nf)))
+                  (if rtype (to-js rkind rtype (svref rf 3)) :undefined)))))))))
 
 (defun make-host-caller (callee args)
   "A closure of the frame F that calls the host function CALLEE with the
@@ -196,26 +272,28 @@ when more)."
             (let ((vals (loop for g across args collect (argv g f))))
               (let ((rs (let ((*wasm-depth* (fref f 0))) (wasm-call-host callee vals))))
                 (if one (first rs) rs)))))
-        (let ((rtype (if (= (length results) 1) (svref results 0) nil))
-              (t0 (if (> n 0) (svref params 0) nil))
-              (t1 (if (> n 1) (svref params 1) nil))
-              (t2 (if (> n 2) (svref params 2) nil))
-              (t3 (if (> n 3) (svref params 3) nil))
-              (g0 (if (> n 0) (svref args 0) nil))
-              (g1 (if (> n 1) (svref args 1) nil))
-              (g2 (if (> n 2) (svref args 2) nil))
-              (g3 (if (> n 3) (svref args 3) nil)))
+        (let* ((rtype (if (= (length results) 1) (svref results 0) nil))
+               (rkind (value-kind rtype))
+               (t0 (if (> n 0) (svref params 0) nil))
+               (t1 (if (> n 1) (svref params 1) nil))
+               (t2 (if (> n 2) (svref params 2) nil))
+               (t3 (if (> n 3) (svref params 3) nil))
+               (g0 (if (> n 0) (svref args 0) nil))
+               (g1 (if (> n 1) (svref args 1) nil))
+               (g2 (if (> n 2) (svref args 2) nil))
+               (g3 (if (> n 3) (svref args 3) nil))
+               (k0 (value-kind t0)) (k1 (value-kind t1)) (k2 (value-kind t2)) (k3 (value-kind t3)))
           (lambda (f)
-            (let* ((a0 (if g0 (wasm-to-js-value t0 (argv g0 f)) :undefined))
-                   (a1 (if g1 (wasm-to-js-value t1 (argv g1 f)) :undefined))
-                   (a2 (if g2 (wasm-to-js-value t2 (argv g2 f)) :undefined))
-                   (a3 (if g3 (wasm-to-js-value t3 (argv g3 f)) :undefined))
+            (let* ((a0 (if g0 (to-js k0 t0 (argv g0 f)) :undefined))
+                   (a1 (if g1 (to-js k1 t1 (argv g1 f)) :undefined))
+                   (a2 (if g2 (to-js k2 t2 (argv g2 f)) :undefined))
+                   (a3 (if g3 (to-js k3 t3 (argv g3 f)) :undefined))
                    (ret (let ((*wasm-depth* (fref f 0))
                               (c (and (js-function-p host) (fn-call host))))
                           (if c
                               (funcall (the function c) host :undefined n a0 a1 a2 a3 nil)
                               (apply-vector host :undefined (subseq (vector a0 a1 a2 a3) 0 n))))))
-              (and rtype (js-to-wasm-value rtype ret))))))))
+              (and rtype (to-wasm rkind rtype ret))))))))
 
 (defun host-results-frame (rs nres)
   "A frame of the results of a host function (what MAKE-HOST-CALLER returns)."
@@ -235,7 +313,7 @@ values of the getters ARGS: the frame of its results."
                    (dotimes (i (length args)) (setf (svref nf (+ 3 i)) (argv (svref args i) f))))))
         (when (> d +wasm-max-depth+) (wasm-stack-overflow))
         (wasm-step)
-        (wasm-execute callee nf))
+        (run-call callee nf))
       (host-results-frame (funcall (the function (make-host-caller callee args)) f)
                           (length (deftype-results (wasm-func-type callee))))))
 
@@ -268,6 +346,7 @@ calls it), or -1 when it is a host function (called, its results set)."
         (wasm-trap "null function or function signature mismatch"))
       fn)))
 
+(declaim (inline non-null))
 (defun non-null (r)
   (if (eq r :null) (wasm-trap "dereferencing a null pointer") r))
 
@@ -341,7 +420,10 @@ catches it (its values set in F), or -1 to return.  Else E goes on."
 
 (defun arg-getter (o)
   "A getter (see ARGV) of the operand O."
-  (if (eq (opnd-kind o) :ref) (opnd-value o) (getter o)))
+  (case (opnd-kind o)
+    (:ref (opnd-value o))
+    (:const (list (opnd-value o)))
+    (t (opnd-value o))))
 
 (defun tester (o)
   "A closure of the frame: whether the i32 operand O is not 0."
@@ -366,35 +448,44 @@ catches it (its values set in F), or -1 to return.  Else E goes on."
   "A closure of the frame F: BODY with A the value of the operand O."
   (let ((k (gensym "K")) (g (gensym "G")) (oo (gensym "O")))
     `(let ((,oo ,o))
-       (if (eq (opnd-kind ,oo) :ref)
-           (let ((,k (opnd-value ,oo)))
-             (lambda (f) (let ((,a (fref f ,k))) ,@(type-decl type (list a)) ,@body)))
-           (let ((,g (getter ,oo)))
-             (declare (function ,g))
-             (lambda (f) (let ((,a (funcall ,g f))) ,@(type-decl type (list a)) ,@body)))))))
+       (case (opnd-kind ,oo)
+         (:ref (let ((,k (opnd-value ,oo)))
+                 (lambda (f) (let ((,a (fref f ,k))) ,@(type-decl type (list a)) ,@body))))
+         (:const (let ((,k (opnd-value ,oo)))
+                   (lambda (f)
+                     (declare (ignorable f))
+                     (let ((,a ,k)) ,@(type-decl type (list a)) ,@body))))
+         (t (let ((,g (opnd-value ,oo)))
+              (declare (function ,g))
+              (lambda (f) (let ((,a (funcall ,g f))) ,@(type-decl type (list a)) ,@body))))))))
 
 (defmacro lambda2 ((a b oa ob type) &body body)
   "A closure of the frame F: BODY with A and B the values of the operands OA and OB."
-  (let ((i (gensym "I")) (j (gensym "J")) (ga (gensym "GA")) (gb (gensym "GB"))
-        (y (gensym "Y")) (o1 (gensym "O1")) (o2 (gensym "O2")))
-    (flet ((fn (fa fb)
-             `(lambda (f) (let ((,a ,fa) (,b ,fb)) ,@(type-decl type (list a b)) ,@body))))
+  (let ((o1 (gensym "O1")) (o2 (gensym "O2")) (x (gensym "X")) (y (gensym "Y")))
+    (labels ((access (kind v)
+               (ecase kind (:ref `(fref f ,v)) (:const v) (:expr `(funcall ,v f))))
+             (bind (kind o v form)
+               `(let ((,v (opnd-value ,o)))
+                  ,@(if (eq kind :expr) `((declare (function ,v))) '())
+                  ,form))
+             (fn (ka kb)
+               (bind ka o1 x
+                     (bind kb o2 y
+                           `(lambda (f)
+                              (declare (ignorable f))
+                              (let ((,a ,(access ka x)) (,b ,(access kb y)))
+                                ,@(type-decl type (list a b))
+                                ,@body)))))
+             (inner (ka)
+               `(case (opnd-kind ,o2)
+                  (:ref ,(fn ka :ref))
+                  (:const ,(fn ka :const))
+                  (t ,(fn ka :expr)))))
       `(let ((,o1 ,oa) (,o2 ,ob))
-         (if (eq (opnd-kind ,o1) :ref)
-             (let ((,i (opnd-value ,o1)))
-               (case (opnd-kind ,o2)
-                 (:ref (let ((,j (opnd-value ,o2))) ,(fn `(fref f ,i) `(fref f ,j))))
-                 (:const (let ((,y (opnd-value ,o2))) ,(fn `(fref f ,i) y)))
-                 (t (let ((,gb (getter ,o2)))
-                      (declare (function ,gb))
-                      ,(fn `(fref f ,i) `(funcall ,gb f))))))
-             (let ((,ga (getter ,o1)))
-               (declare (function ,ga))
-               (case (opnd-kind ,o2)
-                 (:const (let ((,y (opnd-value ,o2))) ,(fn `(funcall ,ga f) y)))
-                 (t (let ((,gb (getter ,o2)))
-                      (declare (function ,gb))
-                      ,(fn `(funcall ,ga f) `(funcall ,gb f)))))))))))
+         (case (opnd-kind ,o1)
+           (:ref ,(inner :ref))
+           (:const ,(inner :const))
+           (t ,(inner :expr)))))))
 
 ;;; ---- compiling: the state
 
@@ -564,11 +655,10 @@ the block keeps them so), the NP parameters their slots."
 (defmacro stmt-n (n (&rest vars) &body body)
   "Pop N operands; emit the statement BODY of their values VARS (the deepest first)."
   (let ((gs (loop repeat n collect (gensym "G"))))
-    `(destructuring-bind ,gs (mapcar #'getter (pop-opnds cc ,n))
-       (declare (function ,@gs))
+    `(destructuring-bind ,gs (mapcar #'arg-getter (pop-opnds cc ,n))
        (flush-exprs cc)
        (emit cc (lambda (f)
-                  (let* ,(loop for v in vars for g in gs collect `(,v (funcall ,g f)))
+                  (let* ,(loop for v in vars for g in gs collect `(,v (argv ,g f)))
                     ,@body)
                   nil)))))
 
@@ -598,6 +688,25 @@ take more of the stack."
      (declare (type (integer 0 #xFFFFFFFF) offset))
      ,@body))
 
+(defmacro with-ref-test ((heap nullable) &body body)
+  "BODY (that makes closures) with (TEST V), whether the reference V is of
+the type (ref NULLABLE HEAP): of a defined type or an i31 without a call."
+  `(let ((heap ,heap) (nullable ,nullable))
+     (cond ((deftype-p heap)
+            (macrolet ((test (v)
+                         `(let ((v ,v))
+                            (cond ((wasm-gc-p v)
+                                   (let ((d (wasm-gc-type v))) (or (eq d heap) (deftype-subtype-p d heap))))
+                                  ((eq v :null) nullable)
+                                  ((wasm-func-p v) (deftype-subtype-p (wasm-func-type v) heap))
+                                  (t nil)))))
+              ,@body))
+           ((eq heap :i31)
+            (macrolet ((test (v) `(let ((v ,v)) (if (eq v :null) nullable (integerp v)))))
+              ,@body))
+           (t (macrolet ((test (v) `(wasm-ref-test ,v heap nullable)))
+                ,@body)))))
+
 ;;; ---- compiling: branches
 
 (defun label-arity (ctl)
@@ -607,12 +716,30 @@ take more of the stack."
   "The place of the first value of a branch to CTL."
   (if (eq (ctl-kind ctl) :func) 3 (slot cc (ctl-height ctl))))
 
+(defmacro move1-lambda (o k &body tail)
+  "A closure of the frame F that sets its place K to the operand O, then TAIL."
+  `(let ((o ,o) (k ,k))
+     (ecase (opnd-kind o)
+       (:const (let ((v (opnd-value o))) (lambda (f) (set-fref f k v) ,@tail)))
+       (:ref (let ((j (opnd-value o))) (lambda (f) (set-fref f k (fref f j)) ,@tail)))
+       (:expr (let ((g (opnd-value o)))
+                (declare (function g))
+                (lambda (f) (set-fref f k (funcall g f)) ,@tail))))))
+
 (defun branch-to (cc ctl srcs)
   "A closure of the frame that moves the operands SRCS to the label CTL and
 returns the place to go on at (-1: return)."
   (let* ((base (label-base cc ctl))
          (mv (movers (loop for i from 0 below (length srcs) collect (+ base i)) srcs))
-         (cell (ctl-cell ctl)))
+         (cell (ctl-cell ctl))
+         (o (first srcs)))
+    (when (and mv (null (rest srcs)))
+      ;; one value: moved by the closure itself
+      (return-from branch-to
+        (case (ctl-kind ctl)
+          (:func (move1-lambda o base -1))
+          (:loop (move1-lambda o base (wasm-step) (car cell)))
+          (t (move1-lambda o base (car cell))))))
     (case (ctl-kind ctl)
       (:func (if mv
                  (lambda (f) (funcall (the function mv) f) -1)
@@ -719,8 +846,8 @@ frame of the results (FRAME-P), else what MAKE-HOST-CALLER returns."
 (defop op-0e (#x0E)
        (let* ((n (next cc))
               (depths (loop repeat (1+ n) collect (next cc)))
-              (g (getter (pop-opnd cc))))
-         (declare (function g) (fixnum n))
+              (g (arg-getter (pop-opnd cc))))
+         (declare (fixnum n))
          (flush-exprs cc)
          (let ((brs (map 'simple-vector
                          (lambda (d)
@@ -728,7 +855,7 @@ frame of the results (FRAME-P), else what MAKE-HOST-CALLER returns."
                              (branch-to cc ctl (top-opnds cc (label-arity ctl)))))
                          depths)))
            (emit cc (lambda (f)
-                      (let ((k (wasm-u32 (funcall g f))))
+                      (let ((k (wasm-u32 (argv g f))))
                         (funcall (the function (svref brs (if (< k n) k n))) f)))
                  t))
          (unreachable cc)))
@@ -753,10 +880,9 @@ frame of the results (FRAME-P), else what MAKE-HOST-CALLER returns."
          (unreachable cc)))
 
 (defop op-0a (#x0A)
-       (let ((g (getter (pop-opnd cc))))
-         (declare (function g))
+       (let ((g (arg-getter (pop-opnd cc))))
          (flush-exprs cc)
-         (emit cc (lambda (f) (wasm-rethrow (non-null (funcall g f)))) t)
+         (emit cc (lambda (f) (wasm-rethrow (non-null (argv g f)))) t)
          (unreachable cc)))
 
 (defop op-1f (#x1F)
@@ -791,10 +917,10 @@ frame of the results (FRAME-P), else what MAKE-HOST-CALLER returns."
                  (declare (function br))
                  (emit cc (case op
                             (#xD6 (lambda (f) (if (eq (argv r f) :null) nil (funcall br f))))
-                            (#x118 (lambda (f)
-                                     (if (wasm-ref-test (argv r f) heap nullable) (funcall br f) nil)))
-                            (t (lambda (f)
-                                 (if (wasm-ref-test (argv r f) heap nullable) nil (funcall br f)))))
+                            (#x118 (with-ref-test (heap nullable)
+                                     (lambda (f) (if (test (argv r f)) (funcall br f) nil))))
+                            (t (with-ref-test (heap nullable)
+                                 (lambda (f) (if (test (argv r f)) nil (funcall br f))))))
                        t)
                  (when (= op #xD6) (pop-opnd cc)))))))
 
@@ -809,10 +935,10 @@ frame of the results (FRAME-P), else what MAKE-HOST-CALLER returns."
 (defop op-1b (#x1B)
        (let* ((c (pop-opnd cc)) (ob (pop-opnd cc)) (oa (pop-opnd cc))
               (test (tester c))
-              (ga (getter oa)) (gb (getter ob)))
-         (declare (function test ga gb))
+              (ga (arg-getter oa)) (gb (arg-getter ob)))
+         (declare (function test))
          (push-expr cc (lambda (f)
-                         (let ((x (funcall ga f)) (y (funcall gb f)))
+                         (let ((x (argv ga f)) (y (argv gb f)))
                            (if (funcall test f) x y)))
                     (1+ (max-depth (list c oa ob))))))
 
@@ -822,21 +948,24 @@ frame of the results (FRAME-P), else what MAKE-HOST-CALLER returns."
               (args (pop-opnds cc (length (deftype-params type))))
               (gs (map 'simple-vector #'arg-getter args))
               (code (wasm-func-code callee)))
-         (call-result cc (if code (make-wasm-caller callee gs) (make-host-caller callee gs))
-                      (length (deftype-results type)) code (1+ (max-depth args)))))
+         (call-result cc (if code
+                             (make-wasm-caller callee gs (= (length (deftype-results type)) 1))
+                             (make-host-caller callee gs))
+                      (length (deftype-results type))
+                      (and code (/= (length (deftype-results type)) 1))
+                      (1+ (max-depth args)))))
 
 (defop op-11 (#x11 #x14)
        (let ((type (next cc))
               (table (if (= op #x11) (svref (wasm-instance-tables inst) (next cc)) nil))
-              (g (getter (pop-opnd cc))))
-         (declare (function g))
+              (g (arg-getter (pop-opnd cc))))
          ;; the arguments to their slots (they are computed before the function)
          (flush-exprs cc)
          (let ((gs (map 'simple-vector #'arg-getter (pop-opnds cc (length (deftype-params type))))))
            (call-result cc
                         (if table
-                            (lambda (f) (wasm-call-func (wasm-table-func table (funcall g f) type) f gs))
-                            (lambda (f) (wasm-call-func (non-null (funcall g f)) f gs)))
+                            (lambda (f) (wasm-call-func (wasm-table-func table (argv g f) type) f gs))
+                            (lambda (f) (wasm-call-func (non-null (argv g f)) f gs)))
                         (length (deftype-results type)) t 1))))
 
 (defop op-12 (#x12)
@@ -868,13 +997,12 @@ frame of the results (FRAME-P), else what MAKE-HOST-CALLER returns."
 (defop op-13 (#x13 #x15)
        (let ((type (next cc))
               (table (if (= op #x13) (svref (wasm-instance-tables inst) (next cc)) nil))
-              (g (getter (pop-opnd cc))))
-         (declare (function g))
+              (g (arg-getter (pop-opnd cc))))
          (flush-exprs cc)
          (let ((gs (map 'simple-vector #'arg-getter (pop-opnds cc (length (deftype-params type))))))
            (emit cc (if table
-                        (lambda (f) (wasm-tail-call-func (wasm-table-func table (funcall g f) type) f gs))
-                        (lambda (f) (wasm-tail-call-func (non-null (funcall g f)) f gs)))
+                        (lambda (f) (wasm-tail-call-func (wasm-table-func table (argv g f) type) f gs))
+                        (lambda (f) (wasm-tail-call-func (non-null (argv g f)) f gs)))
                  t))
          (unreachable cc)))
 
@@ -1337,11 +1465,26 @@ SIZE octets at ADDR + OFFSET, checked."
                         (map 'simple-vector (lambda (i) (wasm-packed-bits type i))
                              (loop for i below n collect i))
                         (make-array n :initial-element (wasm-packed-bits type 0)))))
-         (push-expr cc (lambda (f)
-                         (let ((data (make-array n)))
-                           (dotimes (i n)
-                             (setf (svref data i) (wasm-pack (argv (svref gs i) f) (svref bits i))))
-                           (make-wasm-gc type data)))
+         (push-expr cc (if (and (<= 1 n 4) (every #'null bits))
+                           ;; nothing packed: the data allocated inline
+                           (let ((g0 (svref gs 0))
+                                 (g1 (if (> n 1) (svref gs 1) '(0)))
+                                 (g2 (if (> n 2) (svref gs 2) '(0)))
+                                 (g3 (if (> n 3) (svref gs 3) '(0))))
+                             (case n
+                               (1 (lambda (f) (make-wasm-gc type (vector (argv g0 f)))))
+                               (2 (lambda (f) (make-wasm-gc type (vector (argv g0 f) (argv g1 f)))))
+                               (3 (lambda (f)
+                                    (make-wasm-gc type (vector (argv g0 f) (argv g1 f) (argv g2 f)))))
+                               (t (lambda (f)
+                                    (make-wasm-gc type (vector (argv g0 f) (argv g1 f)
+                                                               (argv g2 f) (argv g3 f)))))))
+                           (lambda (f)
+                             (let ((data (make-array n)))
+                               (dotimes (i n)
+                                 (setf (svref data i)
+                                       (wasm-pack (argv (svref gs i) f) (svref bits i))))
+                               (make-wasm-gc type data))))
                     (1+ (max-depth args)))))
 
 (defop op-101 (#x101) (let ((type (next cc)))
@@ -1441,13 +1584,10 @@ SIZE octets at ADDR + OFFSET, checked."
                    (when (> (+ s n) (length segment)) (wasm-trap "element segment out of bounds"))
                    (replace data segment :start1 d :start2 s :end2 (+ s n))))))
 
-(defop op-114 (#x114) (let ((heap (next cc)) (nullable (next cc)))
-               (cmp1 nil (a) (wasm-ref-test a heap nullable))))
+(defop op-114 (#x114) (with-ref-test ((next cc) (next cc)) (cmp1 nil (a) (test a))))
 
-(defop op-116 (#x116) (let ((heap (next cc)) (nullable (next cc)))
-               (un nil (a)
-                 (unless (wasm-ref-test a heap nullable) (wasm-trap "illegal cast"))
-                 a)))
+(defop op-116 (#x116) (with-ref-test ((next cc) (next cc))
+                        (un nil (a) (unless (test a) (wasm-trap "illegal cast")) a)))
 
 (defop op-11a (#x11A) (un nil (a) (wasm-any-from-extern a)))
 
@@ -1493,6 +1633,13 @@ SIZE octets at ADDR + OFFSET, checked."
       (3 (let ((a (svref stmts 0)) (b (svref stmts 1)) (c (svref stmts 2)))
            (declare (function a b c))
            (lambda (f) (funcall a f) (funcall b f) (funcall c f))))
+      (4 (let ((a (svref stmts 0)) (b (svref stmts 1)) (c (svref stmts 2)) (d (svref stmts 3)))
+           (declare (function a b c d))
+           (lambda (f) (funcall a f) (funcall b f) (funcall c f) (funcall d f))))
+      (5 (let ((a (svref stmts 0)) (b (svref stmts 1)) (c (svref stmts 2)) (d (svref stmts 3))
+               (e (svref stmts 4)))
+           (declare (function a b c d e))
+           (lambda (f) (funcall a f) (funcall b f) (funcall c f) (funcall d f) (funcall e f))))
       (t (let ((last (svref stmts (1- n)))
                (m (1- n)))
            (declare (function last))
@@ -1540,4 +1687,9 @@ of the regions renumbered: (values statements regions)."
                (funcall (the function fn) cc op)))
     (emit cc (lambda (f) (declare (ignore f)) (error "wasm: the end of the code was run")) t)
     (multiple-value-bind (stmts regions) (assemble cc)
-      (setf (wasm-func-run func) (make-runner stmts regions)))))
+      (setf (wasm-func-run func)
+            (if (and (= (length stmts) 2) (null regions)
+                     (notany (lambda (c) (eql (car c) 0)) (cc-cells cc)))
+                ;; one block that does not jump back: it returns
+                (svref stmts 0)
+                (make-runner stmts regions))))))

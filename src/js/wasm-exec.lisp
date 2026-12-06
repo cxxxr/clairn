@@ -111,6 +111,7 @@
 (defvar *wasm-gc-shape* nil
   "The shape of every WASM-GC: no prototype, no properties, not extensible.")
 
+(declaim (inline make-wasm-gc))
 (defun make-wasm-gc (type data)
   (%make-wasm-gc (or *wasm-gc-shape*
                      (setf *wasm-gc-shape* (make-closed-root-shape :null)))

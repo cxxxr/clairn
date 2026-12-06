@@ -53,6 +53,7 @@
                 #:wasm-memory-pages #:wasm-table-grow #:wasm-to-js-value #:make-wasm-exception-object
                 #:make-wasm-tag-object #:wasm-exception-p #:wasm-exception-payload
                 #:wasm-exception-tag #:wasm-instance-tags #:wasm-tag-p #:wasm-tag-type)
+  (:import-from :clairn/js/wasm-compile #:make-js-entry)
   (:import-from :clairn/js/wasm-types #:deftype-params #:deftype-results #:deftype-subtype-p
                 #:wasm-func-deftype #:wasm-ref-type-p #:wasm-subtype-p #:wasm-type-string)
   (:import-from :clairn/js/iteration #:iterable-to-list))
@@ -142,19 +143,22 @@
                    (results (deftype-results type)))
               (make-native-function
                (princ-to-string (wasm-func-index func)) (length params)
-               (native (this &args args)
-                 (let* ((wasm-args (loop for type across params
-                                         for i from 0
-                                         collect (js-to-wasm-value
-                                                  type (if (< i (length args)) (svref args i) :undefined))))
-                        (ret (wasm-invoke func wasm-args)))
-                   (case (length results)
-                     (0 :undefined)
-                     (1 (wasm-to-js-value (svref results 0) (first ret)))
-                     (t (make-array-from-list
-                         (loop for type across results
-                               for v in ret
-                               collect (wasm-to-js-value type v)))))))
+               (let ((entry (make-js-entry func)))
+                 (if entry
+                     (native (this &args args) (funcall (the function entry) args))
+                     (native (this &args args)
+                       (let* ((wasm-args (loop for type across params
+                                               for i from 0
+                                               collect (js-to-wasm-value
+                                                        type (if (< i (length args)) (svref args i) :undefined))))
+                              (ret (wasm-invoke func wasm-args)))
+                         (case (length results)
+                           (0 :undefined)
+                           (1 (wasm-to-js-value (svref results 0) (first ret)))
+                           (t (make-array-from-list
+                               (loop for type across results
+                                     for v in ret
+                                     collect (wasm-to-js-value type v)))))))))
                :data func)))))
 
 ;;; ---- instantiation
