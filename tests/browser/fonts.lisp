@@ -47,6 +47,29 @@
                 clairn/browser/fonts::*registered-fonts*))))
 
 #-(and clysm (not clysm-native))
+(deftest web-fonts-not-for-text-not-shown
+  ;; the text under display: none (a script, a hidden element) loads no
+  ;; face, as in Chrome (a page with megabytes of data in a script spent
+  ;; its time noting the characters of it)
+  (let ((browser (clairn-tests/browser/window::open-test-browser
+                  (concatenate
+                   'string
+                   "<style>"
+                   (font-face-rule "T" +font-a+ "U+E000")
+                   (font-face-rule "T" +font-b+ "U+E100-E1FF" "hidden=1;")
+                   "body{margin:0;font-size:40px;font-family:T}</style>"
+                   "<span id=s>&#xE000;</span>"
+                   "<div style='display:none'>&#xE100;</div>"
+                   ;; (no character reference in a script: the character)
+                   "<script type=application/json>\"" (string (code-char #xE101))
+                   "\"</script>"))))
+    (is-equal "40"
+              (clairn-tests/browser/window::browser-js
+               browser "String(Math.round(s.getBoundingClientRect().width))"))
+    (is (notany (lambda (key) (search "hidden=1" (first key)))
+                clairn/browser/fonts::*registered-fonts*))))
+
+#-(and clysm (not clysm-native))
 (deftest emoji-sequences-are-one-glyph
   ;; ZWJ sequences, VS16, keycaps, skin tones, flags and tag sequences are
   ;; shaped by the color emoji font into one glyph, as wide as one emoji,
