@@ -54,6 +54,7 @@
                 #:make-uint8-array #:structured-clone)
   (:import-from :clairn/js/wasm-module)
   (:import-from :clairn/js/wasm-exec)
+  (:import-from :clairn/js/wasm-compile)
   (:import-from :clairn/js/builtins-wasm)
   (:import-from :clairn/js/builtins-json)
   (:import-from :clairn/js/builtins-date)

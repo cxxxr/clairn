@@ -1,5 +1,5 @@
-;;;; WebAssembly: decoding and validating the binary format, and compiling
-;;;; the function bodies for the interpreter (wasm-exec.lisp).
+;;;; WebAssembly: decoding and validating the binary format, and translating
+;;;; the function bodies to the code that wasm-compile.lisp compiles.
 ;;;;
 ;;;; What is accepted: WebAssembly 3.0 without memory64, multiple memories,
 ;;;; threads (a shared memory) and most of SIMD.  That is 1.0 (MVP) with
@@ -13,40 +13,31 @@
 ;;;;
 ;;;; DECODE-WASM-MODULE validates as it decodes (the algorithm of the
 ;;;; appendix of the specification: a stack of operand types and a stack of
-;;;; control frames) and compiles each function body at once to a simple
-;;;; vector, the code of the interpreter.  An instruction there is its
-;;;; opcode followed by its immediates: the byte of the binary format, and
-;;;; for the prefixed ones 0xFC N is #xE0 + N, 0xFB N (GC) is #x100 + N and
-;;;; the SIMD instructions are #x140 and up.  block, loop and end vanish:
-;;;; the branches carry their target (an index in the code), the number of
-;;;; values they carry and the height of the stack of the frame (locals
-;;;; included) at the label, all known statically.  So the interpreter keeps
-;;;; no stack of labels.
+;;;; control frames) and translates each function body at once to a simple
+;;;; vector, which wasm-compile.lisp compiles to closures when the function
+;;;; is first called.  An instruction there is its opcode followed by its
+;;;; immediates: the byte of the binary format, and for the prefixed ones
+;;;; 0xFC N is #xE0 + N, 0xFB N (GC) is #x100 + N and the SIMD instructions
+;;;; are #x140 and up.  The blocks stay; the code that cannot be reached
+;;;; (after br, return, unreachable... until the end of the block) is left
+;;;; out, so the operands of each instruction there are known.
 ;;;;
-;;;;   #x04 if          ELSE-PC (where to go when the condition is 0)
-;;;;   #x05 else        END-PC (a jump: the end of the then branch)
-;;;;   #x0C br          TARGET ARITY HEIGHT
-;;;;   #x0D br_if       TARGET ARITY HEIGHT
-;;;;   #x0E br_table    N, then N + 1 triples TARGET ARITY HEIGHT (the default last)
-;;;;   #x0F return      ARITY (also at the end of the body)
+;;;;   #x02 block, #x03 loop, #x04 if   NPARAMS NRESULTS
+;;;;   #x05 else, #x0B end              (end also ends the body)
+;;;;   #x0C br, #x0D br_if   DEPTH (of the label)
+;;;;   #x0E br_table    N, then N + 1 depths (the default last)
+;;;;   #x0F return
 ;;;;   #x1B select      (select with types too)
 ;;;;   #x08 throw       TAG (its index)
-;;;;   #x1F try_table   N, then N handlers KIND TAG TARGET ARITY HEIGHT (KIND 0 catch,
-;;;;                    1 catch_ref, 2 catch_all, 3 catch_all_ref); its body follows
-;;;;   #xD5 br_on_null, #xD6 br_on_non_null   TARGET ARITY HEIGHT
-;;;;   #x118 br_on_cast, #x119 br_on_cast_fail  TARGET ARITY HEIGHT HEAP NULLABLE
+;;;;   #x1F try_table   NPARAMS NRESULTS N, then N handlers KIND TAG DEPTH (KIND 0
+;;;;                    catch, 1 catch_ref, 2 catch_all, 3 catch_all_ref)
+;;;;   #x14 call_ref, #x15 return_call_ref   the DEFTYPE of the function
+;;;;   #xD5 br_on_null, #xD6 br_on_non_null   DEPTH
+;;;;   #x118 br_on_cast, #x119 br_on_cast_fail  DEPTH HEAP NULLABLE
 ;;;;   #x114 ref.test, #x116 ref.cast   HEAP NULLABLE (both forms)
 ;;;;   loads, stores    OFFSET
 ;;;;   the others       their indices or constants, decoded; a type index is
 ;;;;                    replaced by its DEFTYPE
-;;;;
-;;;; The exception handlers are found from the code: each WASM-CODE has the
-;;;; regions of its try_table blocks, the innermost first (see WASM-RUN).
-;;;;
-;;;; Frequent sequences of instructions become one (WASM-FUSE): the opcode of
-;;;; the first instruction is replaced by the opcode of the sequence (#x180
-;;;; and up), which reads the immediates where they are and goes on after the
-;;;; last.  The others stay as they were, for the branches to them.
 ;;;;
 ;;;; Errors: DECODE-WASM-MODULE throws (with THROW) the tag
 ;;;; %WASM-COMPILE-ERROR with a message string; WASM-COMPILE catches it.
@@ -55,7 +46,7 @@
   (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:float32-bits-to-double #:make-double-from-bits)
   (:import-from :clairn/js/unicode #:utf8-decode-to-utf16)
-  (:import-from :clairn/js/types #:code #:key)
+  (:import-from :clairn/js/types #:code)
   (:import-from :clairn/js/compile-core #:label)
   (:import-from :clairn/js/wasm-types #:deftype-array-p #:deftype-defaultable #:deftype-fields
                 #:deftype-func-p #:deftype-mutables #:deftype-params #:deftype-results
@@ -65,7 +56,7 @@
                 #:wasm-unpacked #:wasm-zero-value)
   (:export #:+wasm-max-pages+ #:+wasm-max-table-size+ #:+wasm-page-size+ #:wasm-code-code
            #:wasm-code-local-inits #:wasm-code-max-height #:wasm-code-nlocals #:wasm-code-nparams
-           #:wasm-code-tries #:wasm-code-type #:wasm-compile #:wasm-data-bytes #:wasm-data-memory
+           #:wasm-code-type #:wasm-compile #:wasm-data-bytes #:wasm-data-memory
            #:wasm-data-mode #:wasm-data-offset #:wasm-elem-inits #:wasm-elem-mode
            #:wasm-elem-offset #:wasm-elem-table #:wasm-import-desc #:wasm-import-kind
            #:wasm-import-module #:wasm-import-name #:wasm-module-codes #:wasm-module-customs
@@ -84,7 +75,6 @@
   (local-inits #())                     ; the initial values of the locals after the parameters
   (code #())                            ; the instructions (see the head of the file)
   (max-height 0)                        ; the most operands on the stack at once
-  (tries #())                           ; (start . end) of each try_table, the innermost first
   (index 0))                            ; its index in the function index space
 
 (defstruct wasm-import
@@ -452,9 +442,7 @@
   start-types end-types                 ; lists
   (height 0)                            ; of the operand stack at the start
   (unreachable nil)
-  (start-pc 0)                          ; loop: the target of its branches; try_table: its #x1F
-  (fixups '())                          ; places in the code to set to the end
-  (else-fixup nil)                      ; if: the place to set to the else branch
+  (dead nil)                            ; in code that cannot be reached: none of it is kept
   (init-height 0))                      ; of the stack of the locals set in the block
 
 (defstruct (wasm-validator (:conc-name wv-))
@@ -474,8 +462,8 @@
 (defconstant +simd-extmul-high+ #x146)
 
 (defun wasm-validate-body (r module functype local-types refs)
-  "Validate and compile the expression of a body at R.  Returns the code,
-the most operands and the regions of the try_table blocks."
+  "Validate and translate the expression of a body at R.  Returns the code
+and the most operands."
   (let* ((v (make-wasm-validator))
          (vals (wv-vals v))
          (ctrls (wv-ctrls v))
@@ -491,9 +479,7 @@ the most operands and the regions of the try_table blocks."
          (has-memory (> (length (wasm-module-memories module)) 0))
          (data-count (wasm-module-datas module)) ; an integer while decoding, or NIL
          (nelems (length (wasm-module-elems module)))
-         (return-types (coerce (deftype-results functype) 'list))
-         (starts (make-array 64 :adjustable t :fill-pointer 0)) ; where the instructions begin
-         (tries '()))
+         (return-types (coerce (deftype-results functype) 'list)))
     (loop for i below (length (deftype-params functype)) do (setf (svref local-set i) t))
     (labels ((push-val (type)
                (vector-push-extend type vals)
@@ -525,10 +511,9 @@ the most operands and the regions of the try_table blocks."
              (reset-inits (height)
                (loop while (> (fill-pointer inits) height)
                      do (setf (svref local-set (vector-pop inits)) nil)))
-             (push-ctrl (opcode in out &optional (start-pc (fill-pointer code)))
+             (push-ctrl (opcode in out)
                (vector-push-extend (make-wasm-ctrl :opcode opcode :start-types in :end-types out
                                                    :height (fill-pointer vals)
-                                                   :start-pc start-pc
                                                    :init-height (fill-pointer inits))
                                    ctrls)
                (push-vals in))
@@ -550,13 +535,13 @@ the most operands and the regions of the try_table blocks."
              (label (depth)
                (unless (< depth (fill-pointer ctrls)) (wasm-fail "invalid branch depth: ~D" depth))
                (aref ctrls (- (fill-pointer ctrls) 1 depth)))
-             (emit-target (frame)
-               ;; TARGET ARITY HEIGHT for a branch to FRAME
-               (if (eql (ctrl-opcode frame) #x03)
-                   (emit (ctrl-start-pc frame))
-                   (progn (push (pc) (ctrl-fixups frame)) (emit 0)))
-               (emit (length (label-types frame)))
-               (emit (+ nlocals (ctrl-height frame))))
+             (read-label ()
+               ;; the frame of the label read at R, its depth emitted
+               (let ((depth (wr-u32 r)))
+                 (prog1 (label depth) (emit depth))))
+             (emit-block (in out)
+               (emit (length in))
+               (emit (length out)))
              (types-match (from to)
                (and (= (length from) (length to))
                     (every #'wasm-subtype-p from to)))
@@ -747,7 +732,7 @@ the most operands and the regions of the try_table blocks."
                       (emit (if (< sub 22) #x114 #x116)) (emit heap) (emit nullable)))
                    ((24 25)
                     (let* ((flags (wr-byte r))
-                           (frame (label (wr-u32 r)))
+                           (frame (progn (op) (read-label)))
                            (h1 (wr-heaptype r types))
                            (h2 (wr-heaptype r types))
                            (n1 (logbitp 0 flags))
@@ -766,7 +751,7 @@ the most operands and the regions of the try_table blocks."
                       (pop-vals (butlast lt))
                       (push-vals (butlast lt))
                       (push-val (if (= sub 24) diff rt2))
-                      (op) (emit-target frame) (emit h2) (emit n2)))
+                      (emit h2) (emit n2)))
                    (26 (let ((a (pop-expect :externref)))
                          (push-val (make-ref-type :any (ref-type-nullable a)))
                          (op)))
@@ -800,33 +785,32 @@ the most operands and the regions of the try_table blocks."
       (loop
         (when (= (fill-pointer ctrls) 0)
           (return))
-        (let ((op (wr-byte r))
-              (start (pc)))
+        (let* ((op (wr-byte r))
+               (start (pc))
+               (top (top-ctrl))
+               (skip (or (ctrl-dead top) (ctrl-unreachable top))))
           (case op
             (#x00 (emit #x00) (unreachable))
             (#x01 nil)
             ((#x02 #x03)
              (multiple-value-bind (in out) (block-type)
                (pop-vals in)
-               (push-ctrl op in out)))
+               (push-ctrl op in out)
+               (emit op)
+               (emit-block in out)))
             (#x04
              (multiple-value-bind (in out) (block-type)
                (pop-expect :i32)
                (pop-vals in)
                (push-ctrl op in out)
                (emit #x04)
-               (setf (ctrl-else-fixup (top-ctrl)) (pc))
-               (emit 0)))
+               (emit-block in out)))
             (#x05
              (let ((frame (top-ctrl)))
                (unless (eql (ctrl-opcode frame) #x04) (wasm-fail "else does not match an if"))
                (pop-ctrl)
-               (emit #x05)
-               (push (pc) (ctrl-fixups frame))
-               (emit 0)
-               (setf (aref code (ctrl-else-fixup frame)) (pc)
-                     (ctrl-else-fixup frame) nil
-                     (ctrl-opcode frame) #x05
+               (unless (ctrl-dead frame) (emit #x05))
+               (setf (ctrl-opcode frame) #x05
                      (ctrl-unreachable frame) nil)
                (vector-push-extend frame ctrls)
                (push-vals (ctrl-start-types frame))))
@@ -845,33 +829,25 @@ the most operands and the regions of the try_table blocks."
              (let ((frame (pop-ctrl)))
                (when (eql (ctrl-opcode frame) #x04)
                  (unless (types-match (ctrl-start-types frame) (ctrl-end-types frame))
-                   (wasm-fail "type mismatch in if without else"))
-                 (setf (aref code (ctrl-else-fixup frame)) (pc)))
-               (when (eql (ctrl-opcode frame) #x1F)
-                 (push (cons (ctrl-start-pc frame) (pc)) tries))
-               (dolist (place (ctrl-fixups frame))
-                 (setf (aref code place) (pc)))
-               (push-vals (ctrl-end-types frame))
-               (when (= (fill-pointer ctrls) 0)
-                 (emit #x0F)
-                 (emit (length (ctrl-end-types frame))))))
+                   (wasm-fail "type mismatch in if without else")))
+               (unless (ctrl-dead frame) (emit #x0B))
+               (push-vals (ctrl-end-types frame))))
             (#x0C
-             (let ((frame (label (wr-u32 r))))
+             (emit #x0C)
+             (let ((frame (read-label)))
                (pop-vals (label-types frame))
-               (emit #x0C)
-               (emit-target frame)
                (unreachable)))
             (#x0D
-             (let ((frame (label (wr-u32 r))))
+             (emit #x0D)
+             (let ((frame (read-label)))
                (pop-expect :i32)
                (pop-vals (label-types frame))
-               (push-vals (label-types frame))
-               (emit #x0D)
-               (emit-target frame)))
+               (push-vals (label-types frame))))
             (#x0E
              (let* ((n (wr-count r))
                     (depths (loop repeat n collect (wr-u32 r)))
-                    (default (label (wr-u32 r)))
+                    (default-depth (wr-u32 r))
+                    (default (label default-depth))
                     (arity (length (label-types default))))
                (pop-expect :i32)
                (emit #x0E)
@@ -881,14 +857,13 @@ the most operands and the regions of the try_table blocks."
                    (unless (= (length (label-types frame)) arity)
                      (wasm-fail "type mismatch in br_table target"))
                    (push-vals (pop-vals (label-types frame)))
-                   (emit-target frame)))
+                   (emit depth)))
                (pop-vals (label-types default))
-               (emit-target default)
+               (emit default-depth)
                (unreachable)))
             (#x0F
              (pop-vals return-types)
              (emit #x0F)
-             (emit (length return-types))
              (unreachable))
             (#x10
              (let ((index (wr-u32 r)))
@@ -914,7 +889,8 @@ the most operands and the regions of the try_table blocks."
              (let ((ft (wasm-kind-type types (wr-u32 r) :func)))
                (pop-expect (make-ref-type ft t))
                (if (= op #x14) (call-type ft) (return-call-type ft))
-               (emit op)))
+               (emit op)
+               (emit ft)))
             (#x1A (pop-val) (emit #x1A))
             (#x1B
              (pop-expect :i32)
@@ -937,25 +913,22 @@ the most operands and the regions of the try_table blocks."
                (emit #x1B)))
             (#x1F
              (multiple-value-bind (in out) (block-type)
-               (let  ((n (wr-count r))
-                      (start (pc)))
+               (let ((n (wr-count r)))
                  (emit #x1F)
+                 (emit-block in out)
                  (emit n)
                  (dotimes (i n)
                    (let* ((kind (wr-byte r))
                           (index (if (< kind 2) (wr-u32 r) nil))
                           (tag (and index (tag-type index)))
-                          (frame (label (wr-u32 r)))
+                          (frame (progn (emit kind) (emit index) (read-label)))
                           (carried (append (and tag (coerce (deftype-params tag) 'list))
                                            (and (oddp kind) (list (make-ref-type :exn nil))))))
                      (unless (<= kind 3) (wasm-fail "invalid catch kind ~D" kind))
                      (unless (types-match carried (label-types frame))
-                       (wasm-fail "type mismatch in catch of try_table"))
-                     (emit kind)
-                     (emit index)
-                     (emit-target frame)))
+                       (wasm-fail "type mismatch in catch of try_table"))))
                  (pop-vals in)
-                 (push-ctrl #x1F in out start))))
+                 (push-ctrl #x1F in out))))
             ((#x20 #x21 #x22)
              (let ((index (wr-u32 r)))
                (unless (< index nlocals) (wasm-fail "invalid local index: ~D" index))
@@ -1019,7 +992,8 @@ the most operands and the regions of the try_table blocks."
             (#xD3 (pop-expect :eqref) (pop-expect :eqref) (push-val :i32) (emit op))
             (#xD4 (push-val (non-null (pop-ref))) (emit op))
             ((#xD5 #xD6)
-             (let* ((frame (label (wr-u32 r)))
+             (emit op)
+             (let* ((frame (read-label))
                     (lt (label-types frame))
                     (ref (pop-ref)))
                (if (= op #xD5)
@@ -1028,9 +1002,7 @@ the most operands and the regions of the try_table blocks."
                      (unless (and lt (wasm-subtype-p (non-null ref) (car (last lt))))
                        (wasm-fail "type mismatch in br_on_non_null"))
                      (pop-vals (butlast lt))
-                     (push-vals (butlast lt))))
-               (emit op)
-               (emit-target frame)))
+                     (push-vals (butlast lt))))))
             (#xFB (validate-gc (wr-u32 r)))
             (#xFC
              (let ((sub (wr-u32 r)))
@@ -1094,45 +1066,16 @@ the most operands and the regions of the try_table blocks."
                (pop-vals (car sig))
                (push-val (cdr sig))
                (emit op))))
-          (when (> (pc) start)
-            (vector-push-extend start starts)))))
-    (values (wasm-fuse (coerce code 'simple-vector) starts)
-            (wv-max-height v)
-            (coerce (nreverse tries) 'simple-vector))))
-
-(defparameter *wasm-fusions*
-  ;; (opcodes of the sequence . the opcode of the sequence), the longer first
-  '(((#x20 #x41 #x6A) . #x181)            ; local.get X, i32.const C, i32.add
-    ((#x20 #x20) . #x180)                 ; local.get X, local.get Y
-    ((#x20 #x114) . #x183)                ; local.get X, ref.test H N
-    ((#x20 #x116) . #x188)                ; local.get X, ref.cast H N
-    ((#x20 #x102) . #x189)                ; local.get X, struct.get I
-    ((#x20 #x104) . #x189)
-    ((#x23 #x102) . #x182)                ; global.get G, struct.get I
-    ((#x23 #x104) . #x182)
-    ((#x23 #xD3) . #x186)                 ; global.get G, ref.eq
-    ((#x45 #x04) . #x184)                 ; i32.eqz, if T
-    ((#x114 #x04) . #x185)                ; ref.test H N, if T
-    ((#xD3 #x04) . #x18A)                 ; ref.eq, if T
-    ((#xD3 #x45) . #x18B)                 ; ref.eq, i32.eqz
-    ((#x21 #x20) . #x187)                 ; local.set X, local.get Y
-    ((#x41 #x24) . #x18D)))               ; i32.const C, global.set G
-
-(defun wasm-fuse (code starts)
-  "Give the first instruction of each frequent sequence in CODE (whose
-instructions begin at STARTS) the opcode of the sequence."
-  (let* ((n (length starts))
-         (ops (make-array n)))
-    (dotimes (i n)
-      (setf (svref ops i) (svref code (aref starts i))))
-    (dotimes (i n code)
-      (loop for (sequence . fused) in *wasm-fusions*
-            when (and (<= (+ i (length sequence)) n)
-                      (loop for op in sequence
-                            for k from i
-                            always (eql (svref ops k) op)))
-              do (setf (svref code (aref starts i)) fused)
-                 (return)))))
+          ;; the code that cannot be reached is left out, and so are the
+          ;; blocks in it
+          (case op
+            ((#x05 #x0B) nil)
+            ((#x02 #x03 #x04 #x1F)
+             (when skip
+               (setf (fill-pointer code) start
+                     (ctrl-dead (top-ctrl)) t)))
+            (t (when skip (setf (fill-pointer code) start)))))))
+    (values (coerce code 'simple-vector) (wv-max-height v))))
 
 ;;; ---- decoding the module
 
@@ -1324,7 +1267,7 @@ a WASM-MODULE.  Throws %WASM-COMPILE-ERROR."
                                    (when (> (+ count (fill-pointer locals)) +wasm-max-locals+)
                                      (wasm-fail "local count too large"))
                                    (dotimes (k count) (vector-push-extend type locals))))
-                               (multiple-value-bind (code height tries)
+                               (multiple-value-bind (code height)
                                    (wasm-validate-body r module ft (coerce locals 'simple-vector) refs)
                                  (unless (= (wr-pos r) body-end)
                                    (wasm-fail "operators remaining after end of function"))
@@ -1332,7 +1275,7 @@ a WASM-MODULE.  Throws %WASM-COMPILE-ERROR."
                                         :type ft :nparams (length params) :nlocals (fill-pointer locals)
                                         :local-inits (map 'simple-vector #'wasm-zero-value
                                                           (subseq locals (length params)))
-                                        :code code :max-height height :tries tries
+                                        :code code :max-height height
                                         :index (+ nimported i))
                                        codes)))
                              (setf (wr-end r) end)))))
