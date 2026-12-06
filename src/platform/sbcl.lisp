@@ -93,7 +93,7 @@ and returns NIL to close the connection; EXCHANGE then returns NIL."
                        (cffi:foreign-funcall "SSL_set_options"
                                              :pointer (cl+ssl::ssl-stream-handle stream)
                                              :uint64 #x80 :uint64)
-                     (serious-condition () nil)))
+                     (error () nil)))
                  (write-sequence request stream)
                  (finish-output stream)
                  (handler-case (if receive
