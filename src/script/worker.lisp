@@ -122,6 +122,20 @@
 
 (defvar *shared-workers* '() "The shared workers that run.")
 
+(defvar *reserved-worker-clients* '()
+  "The clients of workers whose scripts are being fetched (the reserved
+clients of Service Workers: clients.get() of the resultingClientId finds
+them): (client-id worker messages), MESSAGES those that service workers
+posted to it meanwhile, newest first (see SERVICE-WORKER-CLIENT-POST).")
+
+(defun release-reserved-client (worker)
+  "WORKER is no longer fetching its script: the messages that service
+workers posted to its reserved client, oldest first."
+  (let ((entry (find worker *reserved-worker-clients* :key #'second)))
+    (when entry
+      (setf *reserved-worker-clients* (remove entry *reserved-worker-clients*))
+      (reverse (third entry)))))
+
 (defun find-worker (id &optional (window *window*))
   (find id (wdata :workers window) :key #'worker-id))
 
@@ -196,26 +210,32 @@ URL: that of its script."
   "Run SOURCE, the script of WORKER fetched from URL, in a new worker
 global; then the messages that the page posted meanwhile.  CONTROLLER:
 the service worker that controls the worker global; CLIENT-ID: its id as
-a client (that of the fetch of its script)."
-  (unless (or (worker-terminated worker) (window-closed (worker-parent worker)))
-    (let ((window (make-worker-window worker url)))
-      (setf (worker-window worker) window)
-      (when controller
-        (setf (wdata :controller window) controller))
-      (when client-id
-        (setf (wdata :client-id window) client-id))
-      (with-window (window)
-        (if (eq (worker-type worker) :module)
-            (run-module-script source url)
-            (js-entry (evaluate source :name url))))
-      (setf (worker-started worker) t)
-      (dolist (message (reverse (worker-pending worker)))
-        (if (eq (car message) :connect)
-            (connect-to-worker worker (cdr message))
-            (deliver-to-worker worker (car message) (cdr message))))
-      (setf (worker-pending worker) '()))))
+a client (that of the fetch of its script).  The messages that service
+workers posted to that client meanwhile come after the script ran (its
+client message queue is enabled then)."
+  (let ((client-messages (release-reserved-client worker)))
+    (unless (or (worker-terminated worker) (window-closed (worker-parent worker)))
+      (let ((window (make-worker-window worker url)))
+        (setf (worker-window worker) window)
+        (when controller
+          (setf (wdata :controller window) controller))
+        (when client-id
+          (setf (wdata :client-id window) client-id))
+        (with-window (window)
+          (if (eq (worker-type worker) :module)
+              (run-module-script source url)
+              (js-entry (evaluate source :name url))))
+        (setf (worker-started worker) t)
+        (dolist (message (reverse (worker-pending worker)))
+          (if (eq (car message) :connect)
+              (connect-to-worker worker (cdr message))
+              (deliver-to-worker worker (car message) (cdr message))))
+        (setf (worker-pending worker) '())
+        (dolist (message client-messages)
+          (apply #'service-worker-client-post window message))))))
 
 (defun worker-load-failed (worker &optional (kind "loaderror") status)
+  (release-reserved-client worker)
   (when (string= kind "loaderror")
     (with-window ((worker-parent worker))
       (console-output :error (format nil "Failed to load the worker script ~A" (worker-url worker)))))
@@ -307,6 +327,7 @@ or undefined) and start it."
     (if (nullish source)
         (let ((fetch (host-fetch (window-host parent)))
               (client-id (make-client-id)))
+          (push (list client-id worker '()) *reserved-worker-clients*)
           ;; the script's request goes to the service worker whose scope
           ;; its URL is under, and again after a redirect that a service
           ;; worker answered with (one from the network is followed there);
@@ -324,7 +345,8 @@ or undefined) and start it."
                                                (cdr (assoc "location" headers
                                                            :test (lambda (name key)
                                                                    (string= name (ascii-downcase key))))))))
-                            (cond ((or (window-closed parent) (worker-terminated worker)))
+                            (cond ((or (window-closed parent) (worker-terminated worker))
+                                   (release-reserved-client worker))
                                   ((and location (< hops 20))
                                    (from (handler-case
                                              (clairn/url:url-string
@@ -1478,7 +1500,7 @@ integrity attribute).  Waits for the response."
 ;;; non-service workers): clients.matchAll() gives those it controls (or
 ;;; all of them), clients.claim() makes it the controller of those under
 ;;; its scope, Client.postMessage() posts to navigator.serviceWorker of the
-;;; window.
+;;; window or the worker.
 
 (defun client-type (window)
   "The ClientType of WINDOW: \"window\", \"worker\" or \"sharedworker\"."
@@ -1582,10 +1604,31 @@ TYPE: the ClientType (\"window\", \"worker\", \"sharedworker\" or \"all\")."
                   (mapcar (lambda (w) (client-info-js (client-info w)))
                           (worker-clients-of worker (value-to-boolean all) type))))))
 
+(defun find-reserved-client (worker id)
+  "The entry of *RESERVED-WORKER-CLIENTS* of the client ID of a worker of the
+origin of the service WORKER, whose script is being fetched."
+  (let ((entry (find id *reserved-worker-clients* :key #'first :test #'string=)))
+    (and entry
+         (let ((client (second entry)))
+           (and (not (worker-terminated client))
+                (not (window-closed (worker-parent client)))
+                (equal (window-origin (worker-parent client))
+                       (registration-origin (worker-registration worker)))))
+         entry)))
+
 (defnative "serviceWorkerClientGet" ((id :str))
+  ;; (also a worker whose script is being fetched: the resultingClientId
+  ;; of the fetch event of its script, as Chrome)
   (let* ((worker (this-service-worker))
-         (window (and worker (find-client worker id "all"))))
-    (if window (client-info-js (client-info window)) :null)))
+         (window (and worker (find-client worker id "all")))
+         (reserved (and worker (null window) (find-reserved-client worker id))))
+    (cond (window (client-info-js (client-info window)))
+          (reserved
+           (let ((client (second reserved)))
+             (client-info-js (list id (worker-url client) "none" nil "visible"
+                                   (window-origin (worker-parent client))
+                                   (if (worker-shared client) "sharedworker" "worker")))))
+          (t :null))))
 
 (defnative "serviceWorkerClaim" ()
   ;; -> false when this worker is not the active version
@@ -1727,17 +1770,29 @@ a while (a notificationclick)."
                  (funcall (context-focus-fn context))))
              (client-info-js (client-info window))))))
 
+(defun service-worker-client-post (window data ports info origin)
+  "Queue a task in the client WINDOW (a window or the global of a worker):
+the message event of its navigator.serviceWorker, with DATA and PORTS
+\(cloned in the service worker), whose source is the service worker of
+INFO (of WORKER-INFO) and whose origin is ORIGIN."
+  (queue-task (lambda ()
+                (unless (window-closed window)
+                  (js-entry (call-helper "serviceWorkerMessage" data
+                                         (if (js-object-p ports) ports (js-list '()))
+                                         (info-js info) (js-string origin)))))
+              window))
+
 (defnative "serviceWorkerClientPost" ((id :str) data ports)
-  ;; post DATA (cloned here) to navigator.serviceWorker of the client ID
+  ;; post DATA (cloned here) to navigator.serviceWorker of the client ID: a
+  ;; window or a worker; a worker whose script is being fetched gets it
+  ;; once its script ran
   (let* ((worker (this-service-worker))
-         (window (and worker (find-client worker id)))
-         (info (and worker (worker-info worker))))
-    (when window
-      (queue-task (lambda ()
-                    (unless (window-closed window)
-                      (js-entry (call-helper "serviceWorkerMessage" data
-                                             (if (js-object-p ports) ports (js-list '()))
-                                             (info-js info)
-                                             (js-string (window-origin (worker-window worker)))))))
-                  window)))
+         (window (and worker (find-client worker id "all")))
+         (reserved (and worker (null window) (find-reserved-client worker id))))
+    (when (or window reserved)
+      (let ((message (list data ports (worker-info worker)
+                           (window-origin (worker-window worker)))))
+        (if window
+            (apply #'service-worker-client-post window message)
+            (push message (third reserved))))))
   :undefined)
