@@ -673,9 +673,10 @@ the frame of a call, or NIL when there is nothing to do."
                           (declare (ignore fn this) (fixnum argc))
                           (let ((all (collect-args argc a0 a1 a2 a3 rest)))
                             (funcall (the function bind) env
-                                     (if (> argc index)
-                                         (make-array-from-vector all index argc)
-                                         (make-array-object 0 nil))))))))
+                                     (cond ((<= argc index) (make-array-object 0 nil))
+                                           ;; (ALL is fresh: the Array takes it)
+                                           ((= index 0) (make-array-object argc all))
+                                           (t (make-array-from-vector all index argc)))))))))
                 (t
                  (let ((bind (compile-binding-pattern p :init)))
                    (add (lambda (env fn this argc a0 a1 a2 a3 rest)
