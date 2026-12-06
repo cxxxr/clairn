@@ -22,15 +22,14 @@
 
 (defpackage :clairn/js/wasm-exec
   (:use :cl :clairn/util)
-  (:import-from :clairn/js/float #:+nan+ #:double-bits #:double-to-float32-bits #:f64* #:f64+
-                #:f64- #:f64/ #:finite-p #:float32-bits-to-double #:infinite-p #:js-fround
+  (:import-from :clairn/js/float #:+nan+ #:double-bits #:finite-p #:float32-bits-to-double #:infinite-p #:js-fround
                 #:make-double-from-bits #:nan-p)
   (:import-from :clairn/js/numconv #:integer-to-double)
   (:import-from :clairn/js/types #:+no-slots+ #:js-object #:arraybuffer-data #:arraybuffer-detach-key #:code #:intrinsic
-                #:js-bigint-value #:js-native-p #:js-object-p #:js-wasm-table #:make-js-bigint
+                #:js-bigint-value #:js-native-p #:js-object-p #:make-js-bigint
                 #:native-data #:wasm-global-value #:wasm-memory-buffer #:wasm-memory-maximum
                 #:wasm-table-entries #:wasm-table-maximum)
-  (:import-from :clairn/js/objects #:js-throw #:js-try)
+  (:import-from :clairn/js/objects #:js-throw)
   (:import-from :clairn/js/convert #:norm-int #:norm-number #:to-double #:to-int32)
   (:import-from :clairn/js/function #:apply-vector #:make-error-object
                 #:make-js-error-of #:throw-type-error)
@@ -40,8 +39,7 @@
   (:import-from :clairn/js/builtins-typedarray #:*no-bytes* #:buffer-length #:detach-array-buffer
                 #:make-array-buffer-object #:make-byte-block #:ta-bytes)
   (:import-from :clairn/js/wasm-module #:+wasm-max-pages+ #:+wasm-max-table-size+
-                #:+wasm-page-size+ #:wasm-code-code #:wasm-code-local-inits #:wasm-code-max-height
-                #:wasm-code-nlocals #:wasm-code-nparams #:wasm-code-type #:wasm-data-bytes
+                #:+wasm-page-size+ #:wasm-code-type #:wasm-data-bytes
                 #:wasm-data-memory #:wasm-data-mode #:wasm-data-offset #:wasm-elem-inits
                 #:wasm-elem-mode #:wasm-elem-offset #:wasm-elem-table
                 #:wasm-import-kind #:wasm-module-codes #:wasm-module-datas #:wasm-module-elems
@@ -55,6 +53,7 @@
   (:export #:+wasm-memory-limit+ #:js-to-wasm-value #:make-wasm-func #:wasm-func-index
            #:wasm-func-js #:wasm-func-p #:wasm-func-type #:wasm-instance-funcs
            #:wasm-func-code #:wasm-func-host #:wasm-func-instance #:wasm-func-run
+           #:wasm-func-native
            #:wasm-instance-elems #:wasm-instance-datas #:wasm-gc-data #:wasm-gc-p #:wasm-gc-type
            #:make-wasm-gc #:wasm-tag-type #:wasm-exception-of #:wasm-rethrow #:*wasm-uncatchable*
            #:wasm-trap #:wasm-stack-overflow #:wasm-i32 #:wasm-i64 #:wasm-u32 #:wasm-u64
@@ -85,7 +84,8 @@
   host                                  ; the JavaScript function of a host function
   (index 0)                             ; its index where it was made (the name of its JS function)
   (js nil)                              ; the Exported Function, once made
-  (run nil))                            ; its code compiled (wasm-compile.lisp), once called
+  (run nil)                             ; its code compiled (wasm-compile.lisp), once called
+  (native nil))                         ; its code compiled by the Lisp (wasm-native.lisp), once hot
 
 (defstruct wasm-instance
   module

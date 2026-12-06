@@ -39,6 +39,12 @@
 (defpackage :clairn/js/wasm-compile
   (:use :cl :clairn/util)
   (:export #:make-js-entry)
+  ;; for wasm-native.lisp, which compiles the hot functions by the Lisp
+  (:export #:+wasm-max-depth+ #:*wasm-depth* #:*wasm-native-threshold* #:frame-size
+           #:non-null #:run-call #:wasm-step #:wasm-table-func #:with-callee-frame)
+  ;; Forward declaration: defined in wasm-native.lisp, which imports it from here.
+  (:export #:wasm-native-compile)
+  (:import-from :clairn/platform #:compile-native)
   (:import-from :clairn/js/float #:double-to-float32-bits #:f64* #:f64+ #:f64- #:f64/
                 #:float32-bits-to-double #:js-fround #:nan-p)
   (:import-from :clairn/js/types #:*budget* #:arraybuffer-data #:fn-call #:js-function-p
@@ -349,6 +355,37 @@ calls it), or -1 when it is a host function (called, its results set)."
 (declaim (inline non-null))
 (defun non-null (r)
   (if (eq r :null) (wasm-trap "dereferencing a null pointer") r))
+
+;;; ---- the hot functions compiled by the Lisp
+;;;
+;;; Where the Lisp compiles at run time (SBCL), a function called more than
+;;; *WASM-NATIVE-THRESHOLD* times is compiled again by wasm-native.lisp, to
+;;; Lisp code that the Lisp compiles: its RUN becomes the call of that.
+
+(defvar *wasm-native-threshold* 1000
+  "The calls of a function before it is compiled by the Lisp.")
+
+(defvar *native-compiler* :unknown
+  "Whether the Lisp compiles at run time (:UNKNOWN until it is asked).")
+
+(defun native-compiler-p ()
+  (when (eq *native-compiler* :unknown)
+    (setf *native-compiler* (and (compile-native '(lambda () nil)) t)))
+  *native-compiler*)
+
+(defun counting-runner (func run)
+  "RUN, which counts the calls of FUNC: past the threshold, FUNC is compiled
+by the Lisp (or, when it cannot be, runs RUN without counting)."
+  (declare (function run))
+  (let ((calls 0)
+        (threshold *wasm-native-threshold*))
+    (declare (fixnum calls threshold))
+    (lambda (f)
+      (if (< calls threshold)
+          (progn (incf calls) (funcall run f))
+          (progn (setf (wasm-func-run func) run)
+                 (wasm-native-compile func)
+                 (funcall (the function (wasm-func-run func)) f))))))
 
 ;;; ---- running the statements
 
@@ -1689,9 +1726,10 @@ of the regions renumbered: (values statements regions)."
                (funcall (the function fn) cc op)))
     (emit cc (lambda (f) (declare (ignore f)) (error "wasm: the end of the code was run")) t)
     (multiple-value-bind (stmts regions) (assemble cc)
-      (setf (wasm-func-run func)
-            (if (and (= (length stmts) 2) (null regions)
-                     (notany (lambda (c) (eql (car c) 0)) (cc-cells cc)))
-                ;; one block that does not jump back: it returns
-                (svref stmts 0)
-                (make-runner stmts regions))))))
+      (let ((run (if (and (= (length stmts) 2) (null regions)
+                          (notany (lambda (c) (eql (car c) 0)) (cc-cells cc)))
+                     ;; one block that does not jump back: it returns
+                     (svref stmts 0)
+                     (make-runner stmts regions))))
+        (setf (wasm-func-run func)
+              (if (native-compiler-p) (counting-runner func run) run))))))
