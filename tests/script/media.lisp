@@ -202,6 +202,13 @@ t.onload = () => log.push('load'); t.onerror = () => log.push('error');
     (is-equal '(("https://example.com/good.vtt" nil :same-origin)
                 ("https://example.com/bad.vtt" nil :same-origin))
               (funcall requests))
+    ;; src changes while the file loads: that load ends in an error (as
+    ;; Chrome and Firefox), the new one loads
+    (js w "log = []; t.src = 'other.vtt'; Promise.resolve().then(() => { t.src = 'good.vtt'; }); 'x'")
+    (is-equal "error,load 2 2" (js w "[log.join(), t.readyState, tt.cues.length].join(' ')"))
+    ;; src removed while it loads: one error, the empty URL's
+    (js w "log = []; t.src = 'other.vtt'; Promise.resolve().then(() => { t.removeAttribute('src'); }); 'x'")
+    (is-equal "error 3 0" (js w "[log.join(), t.readyState, tt.cues.length].join(' ')"))
     ;; addTextTrack (an addtrack event follows) and VTTCue
     (is-equal "2 hidden 1 x TypeError TypeError"
               (js w "var added = []; v.textTracks.onaddtrack = (ev) => added.push(ev instanceof TrackEvent && ev.track === v.textTracks[1]);
@@ -252,8 +259,11 @@ v.currentTime = 0.1; 'x'")
              (getf (clairn/dom:node-plist
                     (clairn/dom:get-element-by-id (clairn/script:window-document w) "v"))
                    :cues)))
-      (is-equal '(("one & two" 0d0 100d0 1d0 0d0 100d0 0d0)
-                  ("b" 30d0 40d0 0d0 1d0 -2d0 0d0))
+      (is-equal '(((("one" (255 255 255 1d0) (0 0 0 0.8d0) t nil nil "")
+                    (" & two" (255 255 255 1d0) (0 0 0 0.8d0) nil nil nil ""))
+                   0d0 100d0 1d0 0d0 100d0 0d0 0d0 0d0 100d0 3d0 0d0 100d0 0d0 100d0 0d0)
+                  ((("b" (255 255 255 1d0) (0 0 0 0.8d0) nil nil nil ""))
+                   30d0 40d0 0d0 1d0 -2d0 0d0 0d0 0d0 100d0 3d0 0d0 100d0 0d0 100d0 0d0))
                 (cues))
       ;; hidden: nothing to show
       (js w "t.mode = 'hidden'; 'x'")
@@ -285,6 +295,38 @@ v.textTracks.onremovetrack = (e) => log.push('removetrack ' + (e.track === t.tra
 try { c[0].region = {}; } catch (x) { e2 = x.name; } [e1, e2, q.lines].join(' ')"))
     ;; an empty cue: one empty Text (as Chrome)
     (is-equal "1 #text" (js w "var f = new VTTCue(0, 0, '').getCueAsHTML(); f.childNodes.length + ' ' + f.firstChild.nodeName"))))
+
+;; the white and the 80% black of a cue
+(defparameter +cue-white+ '(255 255 255 1d0))
+(defparameter +cue-black+ '(0 0 0 0.8d0))
+
+(deftest cue-markup-and-styles-go-to-paint
+  ;; b, i, u, a ruby and the ::cue rules of the STYLE blocks and of the
+  ;; document (by class, voice, element and the cue's id); a cue in a
+  ;; region with the region's box
+  (let ((w (served-window
+            "<!doctype html><style>video::cue(i) { font-weight: bold } audio::cue { color: red }
+::cue(#c1) { background-color: rgb(0, 0, 255) }</style><body></body>"
+            (lambda (url range)
+              (declare (ignore range))
+              (if (search ".webm" url)
+                  (values 200 '(("content-type" . "video/webm"))
+                          (clairn/platform:read-file-octets "tests/data/media/rgb100.webm"))
+                  (values 200 '(("content-type" . "text/vtt"))
+                          (format nil "WEBVTT~%~%REGION~%id:r width:40% lines:2 regionanchor:10%,90% viewportanchor:20%,80%~%~%STYLE~%::cue(.y) { color: rgb(255, 255, 0) }~%::cue(v[voice=\"Bob\"]) { text-decoration: underline }~%~%c1~%00:00.000 --> 00:01.000 region:r~%<i>a</i><u>b</u><c.y>c</c><v Bob>d</v><ruby>e<rt>f</rt></ruby>~%")))))))
+    (js w "var v = document.createElement('video'), t = document.createElement('track');
+v.id = 'v'; v.muted = true; v.src = 'v.webm'; t.src = 'x.vtt'; t.kind = 'captions'; v.appendChild(t); document.body.appendChild(v);
+t.track.mode = 'showing'; 'x'")
+    (js w "v.currentTime = 0.5; 'x'")
+    (is-equal `(((("a" ,+cue-white+ (0 0 255 1d0) t t nil "")
+                  ("b" ,+cue-white+ (0 0 255 1d0) nil nil t "")
+                  ("c" (255 255 0 1d0) (0 0 255 1d0) nil nil nil "")
+                  ("d" ,+cue-white+ (0 0 255 1d0) nil nil t "")
+                  ("e" ,+cue-white+ (0 0 255 1d0) nil nil nil "f"))
+                 0d0 100d0 1d0 0d0 100d0 0d0 0d0 1d0 40d0 2d0 10d0 90d0 20d0 80d0 0d0))
+              (getf (clairn/dom:node-plist
+                     (clairn/dom:get-element-by-id (clairn/script:window-document w) "v"))
+                    :cues))))
 
 (deftest media-data-come-in-ranges
   ;; a server that answers 206 with a part is asked for the rest

@@ -1773,55 +1773,298 @@ bullet is 1px in it)."
 ;;;
 ;;; As WebVTT's rendering rules with Chrome's defaults: the text in a
 ;;; sans-serif of 5% of the video's smaller side, white on black at 80%
-;;; under each line; a cue with line auto above the bottom (the later ones
-;;; above the earlier), with a line number that many lines from the top
-;;; (from the bottom when negative), with a percentage there as its line
-;;; alignment says; and moved back inside the video when it would leave it.
+;;; under each line (b bold, i italic, u underlined, a ruby's annotation
+;;; above its base at half the size, and the colors and fonts of the ::cue
+;;; rules, as the prelude's cueRuns gives them); a cue with line auto above
+;;; the bottom (the later ones above the earlier), with a line number that
+;;; many lines from the top (from the bottom when negative), with a
+;;; percentage there as its line alignment says; and moved back inside the
+;;; video when it would leave it.  The cues of a region are in its box (its
+;;; width, its lines high, its anchor at the viewport anchor), at its
+;;; bottom, the earlier ones above.  A vertical cue is in columns, from the
+;;; right growing left or from the left growing right, its wide characters
+;;; upright and the others turned clockwise; with line auto at the end of
+;;; its lines (the left side growing left: as Chrome).
 
-(defun cue-rows (text font width)
-  "The lines of TEXT in FONT, its line breaks kept and its words wrapped
-at WIDTH."
-  (let ((rows '()))
-    (dolist (line (split-string text #\Newline) (nreverse rows))
-      (let ((row ""))
-        (dolist (word (split-string line #\Space))
-          (let ((next (if (string= row "") word (concatenate 'string row " " word))))
-            (if (and (string/= row "") (> (clairn/platform:text-width font next) width))
-                (progn (push row rows) (setf row word))
-                (setf row next))))
-        (push row rows)))))
+(defun cue-font (size bold italic)
+  (clairn/platform:open-font '(:sans-serif) size (if bold 700 400) italic))
+
+(defun cue-color (rgba default)
+  (if rgba
+      (destructuring-bind (r g b a) rgba (make-color r g b a))
+      default))
+
+(defun cue-items (runs size)
+  "The words of RUNS at SIZE px, between them :space and a piece for its
+style, and :newline at the line breaks.  A word is a list of pieces, each
+(TEXT FONT COLOR BACKGROUND UNDERLINE RUBY-TEXT)."
+  (let ((items '()) (word '()))
+    (flet ((end-word ()
+             (when word (push (reverse word) items) (setf word '()))))
+      (dolist (run runs)
+        (destructuring-bind (text color back bold italic underline ruby) run
+          (let ((font (cue-font size bold italic))
+                (color (cue-color color (make-color 255 255 255 1d0)))
+                (back (cue-color back nil)))
+            (if (plusp (length ruby))
+                (push (list text font color back underline ruby) word)
+                (let ((start 0) (n (length text)))
+                  (loop for i from 0 to n
+                        for c = (and (< i n) (char text i))
+                        when (or (null c) (member c '(#\Space #\Tab #\Newline)))
+                          do (when (> i start)
+                               (push (list (subseq text start i) font color back underline "") word))
+                             (when c
+                               (end-word)
+                               (push (if (char= c #\Newline)
+                                         :newline
+                                         (list :space " " font color back underline ""))
+                                     items))
+                             (setf start (1+ i))))))))
+      (end-word))
+    (nreverse items)))
+
+(defun ruby-font (font)
+  (cue-font (/ (clairn/platform:font-size font) 2) nil nil))
+
+(defun piece-width (piece)
+  (destructuring-bind (text font color back underline ruby) piece
+    (declare (ignore color back underline))
+    (let ((width (clairn/platform:text-width font text)))
+      (if (plusp (length ruby))
+          (max width (clairn/platform:text-width (ruby-font font) ruby))
+          width))))
+
+(defun vertical-parts (font text)
+  "TEXT in a vertical line in FONT: its parts (START END UPRIGHT LENGTH), a
+wide character upright alone (1em), the others turned clockwise together."
+  (let ((parts '()) (i 0) (n (length text)) (size (clairn/platform:font-size font)))
+    (loop while (< i n)
+          do (let* ((upright (upright-char-p (char text i) :mixed font))
+                    (j (if upright
+                           (1+ i)
+                           (or (position-if (lambda (c) (upright-char-p c :mixed font))
+                                            text :start i)
+                               n))))
+               (push (list i j upright
+                           (if upright size (clairn/platform:text-width font text i j)))
+                     parts)
+               (setf i j)))
+    (nreverse parts)))
+
+(defun piece-length (piece)
+  "The length of PIECE in a vertical line."
+  (reduce #'+ (vertical-parts (second piece) (first piece)) :key #'fourth))
+
+(defun cue-rows (items width &optional (measure #'piece-width))
+  "The ITEMS (as CUE-ITEMS makes them) in rows of pieces: the line breaks
+kept, the words wrapped at WIDTH (as MEASURE gives the pieces) and the
+spaces collapsed."
+  (let ((rows '()) (row '()) (row-width 0) (space nil))
+    (dolist (item items)
+      (cond ((eq item :newline)
+             (push (nreverse row) rows)
+             (setf row '() row-width 0 space nil))
+            ((eq (car item) :space)
+             (when row (setf space (cdr item))))
+            (t
+             (let ((w (reduce #'+ item :key measure))
+                   (sw (if space (funcall measure space) 0)))
+               (cond ((and row (> (+ row-width sw w) width))
+                      (push (nreverse row) rows)
+                      (setf row (reverse item) row-width w))
+                     (t
+                      (when space (push space row))
+                      (dolist (piece item) (push piece row))
+                      (incf row-width (+ sw w))))
+               (setf space nil)))))
+    (push (nreverse row) rows)
+    (nreverse rows)))
+
+(defun cue-row-height (row step ruby-step)
+  (if (find-if (lambda (piece) (plusp (length (sixth piece)))) row)
+      (+ step ruby-step)
+      step))
+
+(defun paint-cue-rows (rows x width align top step ruby-step)
+  "The ROWS of a cue in its box from X, WIDTH wide (ALIGN 0 left, 1 center,
+2 right), the first at TOP."
+  (let ((ry top))
+    (dolist (row rows)
+      (let* ((rh (cue-row-height row step ruby-step))
+             (extra (- rh step))
+             (tw (reduce #'+ row :key #'piece-width))
+             (px (case (round align)
+                   (0 x)
+                   (1 (+ x (/ (- width tw) 2)))
+                   (t (- (+ x width) tw)))))
+        (dolist (piece row)
+          (destructuring-bind (text font color back underline ruby) piece
+            (let* ((pw (piece-width piece))
+                   (base-width (clairn/platform:text-width font text))
+                   (bx (+ px (/ (- pw base-width) 2)))
+                   (baseline (+ ry extra (clairn/platform:font-ascent font))))
+              (when (and back (plusp (color-a back)))
+                (emit :rect px ry pw rh back))
+              (when (plusp (length text))
+                (emit :text bx (+ ry extra) base-width step text 0 (length text) font color
+                      baseline))
+              (when underline
+                (emit :rect bx (ffloor (+ baseline (max 1d0 (clairn/platform:font-underline-offset
+                                                            font))))
+                      base-width (max 1d0 (fround (/ (clairn/platform:font-size font) 16d0)))
+                      color))
+              (when (plusp (length ruby))
+                (let* ((rfont (ruby-font font))
+                       (rw (clairn/platform:text-width rfont ruby))
+                       (rx (+ px (/ (- pw rw) 2))))
+                  (emit :text rx ry rw ruby-step ruby 0 (length ruby) rfont color
+                        (+ ry (clairn/platform:font-ascent rfont)))))
+              (incf px pw))))
+        (incf ry rh)))))
+
+(defun paint-cue-columns (columns x width top height align step growing-left)
+  "The COLUMNS (rows of CUE-ROWS) of a vertical cue in its box X, TOP,
+WIDTH, HEIGHT (ALIGN 0 top, 1 center, 2 bottom), the first on the right
+when GROWING-LEFT."
+  (loop for column in columns
+        for k from 0
+        for cx = (if growing-left (- (+ x width) (* (1+ k) step)) (+ x (* k step)))
+        do (let* ((length (reduce #'+ column :key #'piece-length))
+                  (cy (case (round align)
+                        (0 top)
+                        (1 (+ top (/ (- height length) 2)))
+                        (t (- (+ top height) length)))))
+             (dolist (piece column)
+               (destructuring-bind (text font color back underline ruby) piece
+                 (declare (ignore ruby))
+                 (let ((pl (piece-length piece))
+                       (y cy)
+                       (baseline-x (+ cx (/ (- step (+ (clairn/platform:font-ascent font)
+                                                       (clairn/platform:font-descent font)))
+                                            2)
+                                      (clairn/platform:font-descent font)))
+                       (size (clairn/platform:font-size font)))
+                   (when (and back (plusp (color-a back)))
+                     (emit :rect cx cy step pl back))
+                   (dolist (part (vertical-parts font text))
+                     (destructuring-bind (i j upright length) part
+                       (if upright
+                           (let ((glyph (clairn/platform:text-width font text i j))
+                                 (base (+ y (/ length 2) (* 0.38d0 size))))
+                             (emit :text (+ cx (/ (- step glyph) 2)) (- base (* 0.88d0 size))
+                                   glyph size text i j (vertical-font font) color base))
+                           (progn
+                             ;; (as paint-vertical-text: on a line from
+                             ;; (CX, Y) to the right, turned around that point)
+                             (emit :transform cx (- y step) length step 0d0 1d0 -1d0 0d0 cx y)
+                             (emit :text cx (- y step) length step text i j font color
+                                   (- y (- baseline-x cx)))
+                             (emit :untransform)))
+                       (incf y length)))
+                   (when underline
+                     (emit :rect cx cy (max 1d0 (fround (/ size 16d0))) pl color))
+                   (incf cy pl)))))))
 
 (defun paint-video-cues (cues x y w h)
   "The CUES (as clairn/script/media keeps them) over the video's content
 box X, Y, W, H."
-  (let* ((font (clairn/platform:open-font '(:sans-serif) (max 1d0 (* 0.05d0 (min w h))) 400 nil))
-         (ascent (clairn/platform:font-ascent font))
-         (step (+ ascent (clairn/platform:font-descent font)))
+  (let* ((size (max 1d0 (* 0.05d0 (min w h))))
+         (font (cue-font size nil nil))
+         (step (+ (clairn/platform:font-ascent font) (clairn/platform:font-descent font)))
+         (rfont (ruby-font font))
+         (ruby-step (+ (clairn/platform:font-ascent rfont) (clairn/platform:font-descent rfont)))
          (bottom h)
-         (back (make-color 0 0 0 0.8d0))
-         (ink (make-color 255 255 255 1d0)))
+         ;; (where the next vertical cue with line auto goes: growing left
+         ;; from the left edge, growing right from the right edge)
+         (left-edge 0d0)
+         (right-edge w)
+         ;; (the boxes of the vertical cues so far: X Y W H)
+         (columns-boxes '())
+         (regions '()))
     (dolist (cue cues)
-      (destructuring-bind (text left width align placement line line-align) cue
-        (let* ((bx (+ x (/ (* w left) 100)))
-               (bw (/ (* w width) 100))
-               (rows (cue-rows text font bw))
-               (bh (* step (length rows)))
-               (top (case (round placement)
-                      (0 (setf bottom (- bottom bh)))
-                      (1 (if (minusp line) (+ h (* line step)) (* line step)))
-                      (t (- (/ (* h line) 100)
-                            (case (round line-align) (0 0) (1 (/ bh 2)) (t bh)))))))
-          (setf top (max 0d0 (min top (- h bh))))
-          (loop for row in rows
-                for ry from (+ y top) by step
-                for tw = (clairn/platform:text-width font row)
-                for rx = (case (round align)
-                           (0 bx)
-                           (1 (+ bx (/ (- bw tw) 2)))
-                           (t (- (+ bx bw) tw)))
-                when (plusp (length row))
-                  do (emit :rect rx ry tw step back)
-                     (emit :text rx ry tw step row 0 (length row) font ink (+ ry ascent))))))))
+      (destructuring-bind (runs left width align placement line line-align vertical
+                           &optional (region 0d0) &rest region-box)
+          cue
+        (cond
+          ((plusp vertical)
+           (let* ((growing-left (< vertical 1.5d0))
+                  (by (+ y (/ (* h left) 100)))
+                  (bh (/ (* h width) 100))
+                  (columns (cue-rows (cue-items runs size) bh #'piece-length))
+                  (bw (* step (length columns)))
+                  (from (+ (if (minusp line) w 0) (* line step)))
+                  (bx (case (round placement)
+                        (0 (if growing-left
+                               (prog1 left-edge (incf left-edge bw))
+                               (decf right-edge bw)))
+                        (1 (if growing-left (- w from bw) from))
+                        (t (- (/ (* w line) 100)
+                              (case (round line-align)
+                                (0 (if growing-left bw 0))
+                                (1 (/ bw 2))
+                                (t (if growing-left 0 bw))))))))
+             (setf bx (max 0d0 (min bx (- w bw))))
+             ;; (a cue at a line number that would cover another moves a
+             ;; line on, away from where its lines start, while it can)
+             (when (= (round placement) 1)
+               (let ((dx (if (eq growing-left (minusp line)) step (- step))))
+                 (loop while (and (find-if (lambda (o)
+                                             (destructuring-bind (ox oy ow oh) o
+                                               (and (< bx (+ ox ow)) (< ox (+ bx bw))
+                                                    (< by (+ oy oh)) (< oy (+ by bh)))))
+                                           columns-boxes)
+                                  (<= 0 (+ bx dx) (- w bw)))
+                       do (incf bx dx))))
+             (push (list bx by bw bh) columns-boxes)
+             (paint-cue-columns columns (+ x bx) bw by bh align step growing-left)))
+          ((plusp region)
+           ;; (the cues of a region: painted with the region's last)
+           (let ((entry (assoc region regions)))
+             (if entry
+                 (push cue (cddr entry))
+                 (push (list* region region-box (list cue)) regions))))
+          (t
+           (let* ((bx (+ x (/ (* w left) 100)))
+                  (bw (/ (* w width) 100))
+                  (rows (cue-rows (cue-items runs size) bw))
+                  (bh (reduce #'+ rows :key (lambda (row) (cue-row-height row step ruby-step))))
+                  (top (case (round placement)
+                         (0 (setf bottom (- bottom bh)))
+                         (1 (if (minusp line) (+ h (* line step)) (* line step)))
+                         (t (- (/ (* h line) 100)
+                               (case (round line-align) (0 0) (1 (/ bh 2)) (t bh)))))))
+             (setf top (max 0d0 (min top (- h bh))))
+             (paint-cue-rows rows bx bw align (+ y top) step ruby-step))))))
+    (dolist (entry (reverse regions))
+      (destructuring-bind (region-width lines anchor-x anchor-y viewport-x viewport-y
+                           &optional scroll)
+          (second entry)
+        (declare (ignore scroll))
+        (let* ((rw (/ (* w region-width) 100))
+               (rh (* lines step))
+               (rx (- (+ x (/ (* w viewport-x) 100)) (/ (* rw anchor-x) 100)))
+               (ry (- (+ y (/ (* h viewport-y) 100)) (/ (* rh anchor-y) 100)))
+               (laid (mapcar (lambda (cue)
+                               (destructuring-bind (runs left width align &rest more) cue
+                                 (declare (ignore more))
+                                 (let ((bw (/ (* rw width) 100)))
+                                   (list (cue-rows (cue-items runs size) bw)
+                                         (+ rx (/ (* rw left) 100)) bw align))))
+                             (reverse (cddr entry))))
+               (total (reduce #'+ laid
+                              :key (lambda (cue)
+                                     (reduce #'+ (first cue)
+                                             :key (lambda (row)
+                                                    (cue-row-height row step ruby-step))))))
+               (top (+ ry (- rh total))))
+          (emit :clip rx ry rw rh)
+          (dolist (cue laid)
+            (destructuring-bind (rows bx bw align) cue
+              (paint-cue-rows rows bx bw align top step ruby-step)
+              (incf top (reduce #'+ rows
+                                :key (lambda (row) (cue-row-height row step ruby-step))))))
+          (emit :unclip))))))
 
 ;;; ---- the controls of <video> and <audio>
 

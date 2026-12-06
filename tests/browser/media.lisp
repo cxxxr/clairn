@@ -278,3 +278,19 @@ v.currentTime = 0.01;</script>" webm))))
       (clairn/browser::browser-run-loop browser)
       (is (not (white-near-p 370 400)))
       (is (not (dark-p 2 395))))))
+
+#-(and clysm (not clysm-native))
+(deftest vertical-cues-are-painted-in-columns
+  ;; vertical:rl with line auto: a column at the left edge (as Chrome), its
+  ;; text from the middle of the height; a yellow ::cue rule colors it
+  (let* ((webm (media-data-url "2x2-green.webm" "video/webm"))
+         (browser (open-test-browser
+                   (format nil "<style>::cue { color: rgb(255, 255, 0) }</style><body style='margin:0'><video id=v src='~A' width=400 height=400></video>
+<script>var t = v.addTextTrack('subtitles'); t.mode = 'showing';
+var c = new VTTCue(0, 100, '縦書きの字幕'); c.vertical = 'rl'; t.addCue(c);
+v.currentTime = 0.01;</script>" webm))))
+    (clairn/browser::browser-run-loop browser)
+    (flet ((yellow-p (x y) (= (page-pixel browser x y) #xFFFF00)))
+      (is (loop for y from 140 below 260 thereis (loop for x from 0 below 22 thereis (yellow-p x y))))
+      (is (not (loop for y from 140 below 260 thereis (loop for x from 30 below 400 thereis (yellow-p x y)))))
+      (is (not (loop for y from 360 below 400 thereis (loop for x from 0 below 400 thereis (yellow-p x y))))))))
