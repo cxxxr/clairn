@@ -55,6 +55,7 @@
                 #:make-wasm-tag-object #:wasm-exception-p #:wasm-exception-payload
                 #:wasm-exception-tag #:wasm-instance-tags #:wasm-tag-p #:wasm-tag-type)
   (:import-from :clairn/js/wasm-compile #:make-js-entry)
+  (:import-from :clairn/js/wasm-native)
   (:import-from :clairn/js/wasm-types #:deftype-params #:deftype-results #:deftype-subtype-p
                 #:wasm-func-deftype #:wasm-ref-type-p #:wasm-subtype-p #:wasm-type-string)
   (:import-from :clairn/js/iteration #:iterable-to-list))

@@ -55,7 +55,8 @@
                 #:wasm-ref-type-p #:wasm-storage-bits #:wasm-subtype-p #:wasm-type-string
                 #:wasm-unpacked #:wasm-zero-value)
   (:export #:+wasm-max-pages+ #:+wasm-max-table-size+ #:+wasm-page-size+ #:wasm-code-code
-           #:wasm-code-local-inits #:wasm-code-max-height #:wasm-code-nlocals #:wasm-code-nparams
+           #:wasm-code-local-inits #:wasm-code-local-types #:wasm-code-max-height
+           #:wasm-code-nlocals #:wasm-code-nparams
            #:wasm-code-type #:wasm-compile #:wasm-data-bytes #:wasm-data-memory
            #:wasm-data-mode #:wasm-data-offset #:wasm-elem-inits #:wasm-elem-mode
            #:wasm-elem-offset #:wasm-elem-table #:wasm-import-desc #:wasm-import-kind
@@ -73,6 +74,7 @@
   (nparams 0)
   (nlocals 0)                           ; parameters included
   (local-inits #())                     ; the initial values of the locals after the parameters
+  (local-types #())                     ; the types of the locals, parameters included
   (code #())                            ; the instructions (see the head of the file)
   (max-height 0)                        ; the most operands on the stack at once
   (index 0))                            ; its index in the function index space
@@ -1275,6 +1277,7 @@ a WASM-MODULE.  Throws %WASM-COMPILE-ERROR."
                                         :type ft :nparams (length params) :nlocals (fill-pointer locals)
                                         :local-inits (map 'simple-vector #'wasm-zero-value
                                                           (subseq locals (length params)))
+                                        :local-types (coerce locals 'simple-vector)
                                         :code code :max-height height
                                         :index (+ nimported i))
                                        codes)))

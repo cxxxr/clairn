@@ -96,12 +96,18 @@
   (is-equal "'2,23,TypeError'"
             (js "var Q=M(S(1,[1,0x60,1,0x7f,1,0x7f]),S(2,[1,1,109,1,104,0,0]),S(3,[1,0]),S(7,[1,1,102,0,1]),S(10,[1,9,0,0x20,0,0x10,0,0x41,1,0x6a,0x0b])); var q=I(Q,{m:{h:function(x){if(x>0)return q(x-1)*2;return 1}}}).f; [q(0),q(3),E(()=>I(Q,{m:{h:function(){throw new TypeError('x')}}}).f(1))].join()")))
 
+(defparameter *wb*
+  "function E(f){try{return String(f())}catch(e){return e.constructor.name}}; function L(n){var r=[];do{var b=n&127;n>>>=7;if(n)b|=128;r.push(b)}while(n);return r}; function S(id,c){return [id].concat(L(c.length),c)}; function V(a){var r=L(a.length);a.forEach(function(x){r=r.concat(x)});return r}; function N(s){var n=[];for(var i=0;i<s.length;i++)n.push(s.charCodeAt(i));return L(n.length).concat(n)}; function WB(o){var b=[0,97,115,109,1,0,0,0].concat(S(1,V(o.types)));if(o.imports)b=b.concat(S(2,V(o.imports)));b=b.concat(S(3,V(o.funcs.map(function(f){return L(f[0])}))));if(o.tags)b=b.concat(S(13,V(o.tags.map(function(t){return [0,t]}))));b=b.concat(S(7,V(o.exports.map(function(e){return N(e[0]).concat([e[1]],L(e[2]))}))),S(10,V(o.funcs.map(function(f){var c=V((f[1]||[]).map(function(t){return [1].concat(t)})).concat(f[2],[0x0b]);return L(c.length).concat(c)}))));return new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(b)),o.env).exports}; "
+  "The JS that defines E (a call, or the name of the error it throws) and WB,
+which assembles and instantiates a module of the types, imports, tags,
+functions and exports it is given.")
+
 ;; GC (structures, arrays, i31, casts), the exceptions with Tag and Exception,
 ;; tail calls, call_ref and the SIMD that compilers of Lisp use.  The expected
 ;; values were recorded from V8 (Node 24).
 (deftest wasm-gc-and-exceptions
   (is-equal "'ok'"
-            (js "function E(f){try{return String(f())}catch(e){return e.constructor.name}}; function L(n){var r=[];do{var b=n&127;n>>>=7;if(n)b|=128;r.push(b)}while(n);return r}; function S(id,c){return [id].concat(L(c.length),c)}; function V(a){var r=L(a.length);a.forEach(function(x){r=r.concat(x)});return r}; function N(s){var n=[];for(var i=0;i<s.length;i++)n.push(s.charCodeAt(i));return L(n.length).concat(n)}; function WB(o){var b=[0,97,115,109,1,0,0,0].concat(S(1,V(o.types)));if(o.imports)b=b.concat(S(2,V(o.imports)));b=b.concat(S(3,V(o.funcs.map(function(f){return L(f[0])}))));if(o.tags)b=b.concat(S(13,V(o.tags.map(function(t){return [0,t]}))));b=b.concat(S(7,V(o.exports.map(function(e){return N(e[0]).concat([e[1]],L(e[2]))}))),S(10,V(o.funcs.map(function(f){var c=V((f[1]||[]).map(function(t){return [1].concat(t)})).concat(f[2],[0x0b]);return L(c.length).concat(c)}))));return new WebAssembly.Instance(new WebAssembly.Module(new Uint8Array(b)),o.env).exports}; 'ok'"))
+            (js (format nil "~A'ok'" *wb*)))
   (is-equal "'42,3254,RuntimeError,-1,-1073741824,2147483647,4,2,1,0,0,0,RuntimeError,object,,0'"
             (js "var G=WB({types:[[0x5f,1,0x7f,1],[0x5e,0x78,1],[0x60,0,1,0x7f],[0x60,1,0x7f,1,0x7f],[0x60,1,0x6e,1,0x7f],[0x60,0,1,0x64,0]], funcs:[[2,[[0x63,0]],[0xfb,1,0,0x21,0,0x20,0,0x41,41,0xfb,5,0,0,0x20,0,0xfb,2,0,0,0x41,1,0x6a]], [3,[[0x63,1]],[0x41,0x7f,0x20,0,0xfb,6,1,0x21,1,0x20,1,0x41,0,0xfb,13,1,0x20,1,0xfb,15,0x41,0xe8,0x07,0x6c,0x6a,0x20,1,0x41,0,0xfb,12,1,0x6a]], [3,[],[0x20,0,0xfb,28,0xfb,29]], [3,[],[0x20,0,0xfb,28,0xfb,30]], [4,[],[0x20,0,0xfb,20,0,0x41,4,0x6c,0x20,0,0xfb,20,0x6c,0x41,2,0x6c,0x6a,0x20,0,0xd1,0x6a]], [5,[],[0xfb,1,0]], [4,[],[0x20,0,0xfb,22,0,0xfb,2,0,0]]], exports:[['s',0,0],['a',0,1],['i',0,2],['iu',0,3],['c',0,4],['mk',0,5],['cc',0,6]]}); [G.s(),G.a(3),E(()=>G.a(0)),G.i(-1),G.i(0x40000000),G.iu(-1),G.c(G.mk()),G.c(5),G.c(null),G.c({}),G.c('x'),G.cc(G.mk()),E(()=>G.cc(5)),typeof G.mk(),Object.getPrototypeOf(G.mk()),Object.keys(G.mk()).length].join()"))
   (is-equal "'42,true,true,false,5,7,Error,true,Exception,9,true,TypeError,3'"
@@ -115,8 +121,21 @@
 ;; try_table that do not catch it, a trap and the overflow of the stack that
 ;; no handler catches.  The expected values were recorded from V8 (Node 24).
 (deftest wasm-compiled-code
+  (js *wb*)
   (is-equal "'6,705082704,1005,1002,RuntimeError,100,RangeError,96,1015,1010,-1'"
             (js "var C=WB({types:[[0x60,1,0x7f,1,0x7f],[0x60,2,0x7f,0x7f,1,0x7f],[0x60,1,0x7f,2,0x7f,0x7f],[0x60,1,0x7f,0]], tags:[3,3], funcs:[[0,[0x7f],[0x03,0x40,0x20,1,0x20,0,0x6a,0x21,1,0x20,0,0x41,1,0x6b,0x22,0,0x0d,0,0x0b,0x20,1]], [3,[],[0x20,0,0x45,0x04,0x40,0x00,0x0b,0x20,0,0x41,0,0x48,0x04,0x40,0x20,0,0x08,1,0x0b,0x20,0,0x08,0]], [0,[],[0x41,7,0x02,0x7f,0x1f,0x7f,1,0x00,1,0,0x20,0,0x10,1,0x41,0,0x0b,0x0b,0x6a]], [0,[],[0x02,0x7f,0x1f,0x7f,1,0x00,0,0,0x20,0,0x10,2,0x0b,0x0b,0x41,0xe8,0x07,0x6a]], [0,[],[0x02,0x40,0x1f,0x40,1,0x02,0,0x20,0,0x10,3,0x0f,0x0b,0x0b,0x41,0x7f]], [0,[],[0x20,0,0x45,0x04,0x40,0x41,0,0x0f,0x0b,0x02,0x40,0x1f,0x40,1,0x02,0,0x20,0,0x41,1,0x6b,0x10,5,0x41,1,0x6a,0x0f,0x0b,0x0b,0x41,0x7f]], [2,[],[0x20,0,0x41,1,0x6a,0x20,0,0x41,2,0x6c]], [0,[],[0x41,0xe4,0x00,0x20,0,0x10,6,0x6b,0x6a]], [0,[],[0x41,0xe8,0x07,0x02,0x7f,0x02,0x7f,0x41,10,0x20,0,0x0e,1,0,1,0x0b,0x41,5,0x6a,0x0b,0x6a]], [0,[],[0x20,0,0x20,0,0x41,1,0x6a,0x21,0,0x20,0,0x6b]]], exports:[['sum',0,0],['th',0,4],['d',0,5],['mv',0,7],['bt',0,8],['ord',0,9]]}); [C.sum(3),C.sum(100000),C.th(5),C.th(-5),E(()=>C.th(0)),C.d(100),E(()=>C.d(1e8)),C.mv(5),C.bt(0),C.bt(1),C.ord(5)].join()"))
   ;; 100000 call_ref in a row, each calling the function the previous returned
   (is-equal "'7,7'"
             (js "var body=[0xd2,0]; for(var i=0;i<100000;i++)body.push(0x14,0); body.push(0x1a,0x41,7); var R=WB({types:[[0x60,0,1,0x64,0],[0x60,0,1,0x7f]], funcs:[[0,[],[0xd2,0]],[1,[],body]], exports:[['f',0,0],['g',0,1]]}); [R.g(),R.g()].join()")))
+
+;; The functions compiled by the Lisp (wasm-native.lisp), from their first
+;; call: the tests above again, a deep recursion and a mutual tail recursion
+;; a million deep.
+(deftest wasm-native-code
+  (let ((clairn/js/wasm-compile:*wasm-native-threshold* 0))
+    (wasm-numeric)
+    (wasm-gc-and-exceptions)
+    (wasm-compiled-code)
+    (js *wb*)
+    (is-equal "'125250,RangeError,1,0'"
+              (js "var N=WB({types:[[0x60,1,0x7f,1,0x7f]], funcs:[[0,[],[0x20,0,0x45,0x04,0x7f,0x41,0,0x05,0x20,0,0x20,0,0x41,1,0x6b,0x10,0,0x6a,0x0b]], [0,[],[0x20,0,0x45,0x04,0x40,0x41,0,0x0f,0x0b,0x20,0,0x41,1,0x6b,0x12,2]], [0,[],[0x20,0,0x45,0x04,0x40,0x41,1,0x0f,0x0b,0x20,0,0x41,1,0x6b,0x12,1]]], exports:[['sum',0,0],['odd',0,1]]}); [N.sum(500),E(()=>N.sum(100000)),N.odd(1000001),N.odd(1000000)].join()"))))

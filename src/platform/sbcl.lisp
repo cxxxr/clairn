@@ -4,7 +4,7 @@
   (:use :cl :clairn/util)
   (:import-from :clairn/platform/common #:*posted* #:*wake-window* #:background-result
                                         #:collect-garbage-when-idle #:command-line-arguments
-                                        #:current-time-ms #:ensure-directory #:exchange #:exit
+                                        #:compile-native #:current-time-ms #:ensure-directory #:exchange #:exit
                                         #:file-exists-p #:getenv #:move-file #:network-error #:pmap
                                         #:post #:program-file #:random-octets #:read-file-octets
                                         #:remove-file #:run-async #:run-in-background #:run-main
@@ -200,6 +200,18 @@ it (* ? [ are characters of the name, not wildcards)."
   "Delete the file PATH."
   (delete-file (native-pathname path))
   t)
+
+(defun compile-native (form)
+  "Compile the lambda expression FORM to machine code; the function, or NIL
+when the compiler refuses it.  (The callers generate FORM; the notes of the
+compiler are not for the user.)"
+  (handler-case
+      (handler-bind ((warning #'muffle-warning))
+        (let ((*error-output* (make-broadcast-stream)))
+          (multiple-value-bind (function warnings-p failure-p) (compile nil form)
+            (declare (ignore warnings-p))
+            (if failure-p nil function))))
+    (serious-condition () nil)))
 
 (defun current-time-ms ()
   "Milliseconds since the Unix epoch."

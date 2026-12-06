@@ -4,7 +4,7 @@
   (:use :cl :clairn/util)
   (:import-from :clairn/platform/common #:*posted* #:*wake-window* #:background-result
                                         #:collect-garbage-when-idle #:command-line-arguments
-                                        #:current-time-ms #:ensure-directory #:exchange #:exit
+                                        #:compile-native #:current-time-ms #:ensure-directory #:exchange #:exit
                                         #:file-exists-p #:getenv #:move-file #:network-error #:pmap
                                         #:post #:program-file #:random-octets #:read-file-octets
                                         #:remove-file #:run-async #:run-in-background #:run-main
@@ -167,6 +167,11 @@ collection: called while the program waits (a window between its
 frames), so that the collections come there and not in a frame.  True
 when it collected."
   ;; (the JavaScript host collects by itself)
+  nil)
+
+(defun compile-native (form)
+  "No compiler at run time here: NIL (the callers keep what they have)."
+  (declare (ignore form))
   nil)
 
 (defun current-time-ms ()
