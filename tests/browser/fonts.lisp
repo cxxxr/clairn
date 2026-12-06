@@ -96,6 +96,24 @@
               (clairn-tests/browser/window::browser-js
                browser "[s, d].map(e => Math.round(e.getBoundingClientRect().width)).join(' ')"))))
 
+#-(and clysm (not clysm-native))
+(deftest ch-unit-is-the-advance-of-zero
+  ;; ch is the advance of "0" in the first font of the element that has it
+  ;; (Z has no "0": sans-serif's), not half an em
+  (let ((browser (clairn-tests/browser/window::open-test-browser
+                  (concatenate
+                   'string
+                   "<style>"
+                   (font-face-rule "Z" +font-b+ "U+E001")
+                   "body{margin:0}</style>"
+                   "<div id=a style='font:16px Z,sans-serif;width:10ch'></div>"
+                   "<span id=b style='font:16px sans-serif'>0000000000</span><br>"
+                   "<div id=c style='font:bold 24px monospace;width:4ch'></div>"
+                   "<span id=d style='font:bold 24px monospace'>0000</span>"))))
+    (is-equal "true true"
+              (clairn-tests/browser/window::browser-js
+               browser "[[a, b], [c, d]].map(([x, y]) => Math.abs(x.getBoundingClientRect().width - y.getBoundingClientRect().width) < 0.1).join(' ')"))))
+
 ;;; A variable font (made by a script): U+E000 is a box 1/2 em wide at
 ;;; wght 400 and opsz 10, 1 em at wght 900, 1/4 em at opsz 40.
 (defparameter +font-variable+
