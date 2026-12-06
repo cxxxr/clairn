@@ -35,7 +35,7 @@
                 #:scope #:scope-body-copies #:scope-body-scope #:scope-depth #:scope-dynamic-slot
                 #:scope-env-scope #:scope-find #:scope-fname #:scope-function #:scope-functions
                 #:scope-has-env #:scope-kind #:scope-param-count #:scope-parent #:scope-size
-                #:scope-tdz-slots #:special-var #:var #:var-cell #:var-depth #:var-index #:var-kind
+                #:scope-tdz-slots #:special-var #:var #:var-depth #:var-index #:var-kind
                 #:var-name)
   (:export #:%make-ctx #:%return #:%tdz #:*cscope* #:*ctx* #:*labels* #:*pending-labels*
            #:*set-position* #:anonymous-function-definition-p #:compile-block
@@ -257,13 +257,18 @@ BINDING); when none has it, FALLBACK."
 
 ;;; ---- reading a variable
 
+(defun global-lexical-cell (var)
+  "The BINDING of the global let, const or class VAR in the realm compiled
+for (the scope of a cached script is that of every realm that runs it)."
+  (values (gethash (var-name var) (realm-lexicals (ctx-realm *ctx*)))))
+
 (defun compile-var-get (var depth check)
   (let ((i (var-index var))
         (name (var-name var)))
     (declare (type (or null fixnum) i))
     (ecase (var-kind var)
       (:global-lexical
-       (let ((cell (var-cell var)))
+       (let ((cell (global-lexical-cell var)))
          (if cell
              (lambda (env)
                (declare (ignore env))
@@ -328,7 +333,7 @@ INIT: this is the initialization of the binding (no checks)."
         (pos *set-position*))
     (ecase (var-kind var)
       (:global-lexical
-       (let ((cell (var-cell var)))
+       (let ((cell (global-lexical-cell var)))
          (cond ((null cell) (compile-global-set name))
                (init (lambda (env value) (declare (ignore env))
                        (setf (binding-value cell) value)))
@@ -801,12 +806,14 @@ the function."
       (3 (make-entry-3 size prologue body vm realm))
       (t (make-entry-4 size prologue body vm realm)))))
 
-(defun compile-code-entry (code)
-  "Compile the function CODE: its CALL function."
+(defun compile-code-entry (code &optional realm)
+  "Compile the function CODE: its CALL function, for the closures of REALM
+\(by default that of its source)."
   (let* ((node (code-node code))
          (scope (code-scope code))
          (*ctx* (%make-ctx :code code :fscope scope :strict (code-strict code)
-                           :realm (or (and (code-source code) (source-realm (code-source code)))
+                           :realm (or realm
+                                      (and (code-source code) (source-realm (code-source code)))
                                       *realm*)
                            :ret (list nil)
                            :resumable (or (code-generator code) (code-async code))
