@@ -23,14 +23,14 @@
                 #:+attr-configurable+ #:+attr-hidden+ #:+attr-none+ #:+attr-writable+ #:+no-slots+
                 #:accessor-getter #:accessor-p #:accessor-setter #:bound-target #:clo-code #:code
                 #:code-async #:code-entry #:code-generator #:code-kind #:code-line #:code-name
-                #:code-param-count #:code-shape-cache #:code-source #:code-uses-new-target
+                #:code-param-count #:code-shape-cache #:code-shared #:code-source #:code-uses-new-target
                 #:error-stack #:fn-call #:fn-construct #:fn-realm #:intrinsic #:js-bound-p
                 #:js-closure-p #:js-function-p #:js-object-p #:js-proxy-p #:js-string-p
                 #:js-symbol-p #:key #:make-js-closure #:make-js-error #:make-js-native #:obj-shape
                 #:obj-slots #:pkey-name #:pkey-p #:proxy-handler #:proxy-target #:realm
                 #:realm-array-prototype #:realm-async-function-prototype
                 #:realm-async-generator-function-prototype #:realm-async-generator-prototype
-                #:realm-boolean-prototype #:realm-closure-shape #:realm-error-prototype
+                #:realm-boolean-prototype #:realm-closure-shape #:realm-code-entries #:realm-error-prototype
                 #:realm-eval-error-prototype #:realm-function-prototype #:realm-function-shape
                 #:realm-generator-function-prototype #:realm-generator-prototype #:realm-global
                 #:realm-number-prototype #:realm-object-prototype #:realm-promise-prototype
@@ -48,8 +48,8 @@
                 #:js-typeof)
   (:export #:%a0 #:%a1 #:%a2 #:%a3 #:%argc #:%construct #:%rest #:&argc #:&args #:&fn
            #:*native-frame* #:apply-vector #:closure-shape #:collect-args #:construct-vector
-           #:count-step #:defgetter #:defnative #:defsetter #:display-callee #:ensure-code-entry
-           #:error-stack-string #:function-name-for-key #:function-name-string #:function-realm
+           #:constructed-shape #:count-step #:defgetter #:defnative #:defsetter #:display-callee
+           #:ensure-code-entry #:error-stack-string #:function-name-for-key #:function-name-string #:function-realm
            #:function-shape-for #:get-prototype-from-constructor #:make-closure #:make-error-object
            #:make-js-error-of #:make-native-constructor #:make-native-function #:materialize-lazy
            #:native #:ordinary-create-from-constructor #:run-interrupt-hook #:set-function-name
@@ -532,14 +532,42 @@ generator; 4: constructor; 5: class."
 
 (defun lazy-closure-entry (fn this argc a0 a1 a2 a3 rest)
   "The CALL of a closure whose code is not compiled yet."
-  (let ((entry (ensure-code-entry (clo-code fn))))
+  (let ((entry (ensure-code-entry (clo-code fn) (fn-realm fn))))
     (when (eq (fn-call fn) #'lazy-closure-entry)
       (setf (fn-call fn) entry))
     (funcall (the function entry) fn this argc a0 a1 a2 a3 rest)))
 
-(defun ensure-code-entry (code)
-  (or (code-entry code)
-      (setf (code-entry code) (compile-code-entry code))))
+(defun code-entry-in (code realm)
+  "The compiled entry of CODE for the closures of REALM; NIL before it is compiled."
+  (if (code-shared code)
+      (let ((table (realm-code-entries realm)))
+        (and table (gethash code table)))
+      (code-entry code)))
+
+(defun ensure-code-entry (code &optional (realm *realm*))
+  "The compiled entry of CODE for the closures of REALM, compiled at the first call."
+  (cond ((not (code-shared code))
+         (or (code-entry code)
+             (setf (code-entry code) (compile-code-entry code))))
+        ((code-entry-in code realm))
+        (t
+         (let ((entry (compile-code-entry code realm)))
+           (setf (gethash code (or (realm-code-entries realm)
+                                   (setf (realm-code-entries realm)
+                                         (make-hash-table :test 'eq))))
+                 entry)))))
+
+(defun constructed-shape (code proto)
+  "The shape of a new object of the constructor CODE whose prototype is PROTO."
+  (if (code-shared code)
+      ;; (the code of the cache of scripts keeps no object of a realm)
+      (root-shape proto)
+      (let ((cache (code-shape-cache code)))
+        (if (and cache (eq (car cache) proto))
+            (cdr cache)
+            (let ((s (root-shape proto)))
+              (setf (code-shape-cache code) (cons proto s))
+              s)))))
 
 (defun construct-closure (fn new-target argc a0 a1 a2 a3 rest)
   "[[Construct]] of an ordinary function (not a class)."
@@ -549,15 +577,9 @@ generator; 4: constructor; 5: class."
                       (when (eq p '%lazy) (setf p (materialize-lazy fn (key "prototype"))))
                       (if (js-object-p p) p (realm-object-prototype (fn-realm fn))))
                     (get-prototype-from-constructor new-target :object)))
-         (cache (code-shape-cache code))
-         (object (%make-object (if (and cache (eq (car cache) proto))
-                                   (cdr cache)
-                                   (let ((s (root-shape proto)))
-                                     (setf (code-shape-cache code) (cons proto s))
-                                     s))
-                               +no-slots+)))
+         (object (%make-object (constructed-shape code proto) +no-slots+)))
     (when (code-uses-new-target code) (setf *new-target* new-target))
-    (let ((result (funcall (the function (ensure-code-entry code))
+    (let ((result (funcall (the function (ensure-code-entry code (fn-realm fn)))
                            fn object argc a0 a1 a2 a3 rest)))
       (if (js-object-p result) result object))))
 
@@ -570,7 +592,7 @@ generator; 4: constructor; 5: class."
                      :slots (if (>= index 2)
                                 (vector (code-param-count code) (code-name code) '%lazy)
                                 (vector (code-param-count code) (code-name code)))
-                     :call (or (code-entry code) #'lazy-closure-entry)
+                     :call (or (code-entry-in code realm) #'lazy-closure-entry)
                      :construct (if (= index 4) #'construct-closure nil)
                      :realm realm :code code :env env)))
 

@@ -266,6 +266,69 @@
                        (run-jobs)
                        (evaluate "got")))))
 
+;; the parsed and analyzed scripts are kept for the next run of the same
+;; text (the frames of a page, the page loaded again): each realm still has
+;; its own bindings, prototypes and functions
+(defparameter *shared-script*
+  "let count = 0;
+   const proto = Object.prototype;
+   class C { get kind() { return 'c'; } }
+   function f() { return ++count; }
+   function make() { return new C(); }
+   function lazy() { return [Object.getPrototypeOf({}) === Object.prototype,
+                             Object.getPrototypeOf([]) === Array.prototype,
+                             Object.getPrototypeOf(make()) === C.prototype,
+                             (() => { try { null.x } catch (e) { return e instanceof TypeError } })()]; }
+   [f(), f(), make().kind]")
+
+(deftest api-same-script-in-realms
+  (let ((a (make-realm)) (b (make-realm)))
+    (dolist (realm (list a b))
+      (with-realm (realm)
+        (is-equal '(1 2 "c")
+                  (mapcar (lambda (v) (if (numberp v) v (lisp-string v)))
+                          (js-array-to-list (evaluate *shared-script* :name "shared.js"))))))
+    ;; (the functions of B are compiled first in B, those of A after)
+    (with-realm (b)
+      (is-equal '(t t t t) (js-array-to-list (evaluate "lazy()"))))
+    (with-realm (a)
+      (is-equal '(t t t t) (js-array-to-list (evaluate "lazy()")))
+      (is-equal 3 (evaluate "f()")))
+    (with-realm (b)
+      (is-equal 3 (evaluate "f()"))
+      ;; a function of A called from B uses the bindings of A
+      (let ((fa (with-realm (a) (property (global-object) "f"))))
+        (is-equal 4 (call-function fa :undefined))
+        (is-equal 4 (evaluate "f()")))
+      (is (eq t (evaluate "proto === Object.prototype"))))
+    (with-realm (a)
+      (is-equal 4 (evaluate "count"))))
+  ;; a direct eval: its script is not shared, and works in each realm
+  (dolist (realm (list (make-realm) (make-realm)))
+    (with-realm (realm)
+      (is-equal 3 (evaluate "var x = 1; eval('var y = 2'); x + y" :name "eval.js")))))
+
+(deftest api-same-module-in-realms
+  (flet ((load-in (realm)
+           (setf (module-loader realm)
+                 (lambda (specifier referrer)
+                   (declare (ignore specifier referrer))
+                   (values "export let count = 0; export function inc() { return ++count; }"
+                           "counter.js")))
+           (with-realm (realm)
+             (property (evaluate-module
+                        "import {count, inc} from './counter.js';
+                         export function next() { return inc() + count * 10; }"
+                        :name "main.js")
+                       "next"))))
+    (let* ((a (make-realm)) (b (make-realm))
+           (next-a (load-in a)) (next-b (load-in b)))
+      (with-realm (a)
+        (is-equal 11 (call-function next-a :undefined))
+        (is-equal 22 (call-function next-a :undefined)))
+      (with-realm (b)
+        (is-equal 11 (call-function next-b :undefined))))))
+
 (deftest api-global-missing-hook
   (with-fresh-realm (realm)
     (setf (realm-hook realm :global-missing)

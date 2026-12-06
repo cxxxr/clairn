@@ -5,7 +5,7 @@
   (:import-from :clairn/js/types #:%make-code #:%make-object #:*new-target* #:+attr-accessor+
                 #:+attr-hidden+ #:+attr-none+ #:+attr-writable+ #:+no-slots+ #:accessor
                 #:accessor-getter #:accessor-setter #:clo-code #:clo-fields #:code #:code-data
-                #:code-end #:code-param-count #:code-shape-cache #:code-start #:fn-construct
+                #:code-end #:code-param-count #:code-start #:fn-construct #:fn-realm
                 #:js-closure-p #:js-object-p #:js-symbol-p #:js-symbol-registry-key #:key
                 #:make-accessor #:make-descriptor #:make-js-closure #:make-js-symbol #:pkey-name
                 #:realm #:realm-object-prototype #:source)
@@ -14,8 +14,8 @@
                 #:create-data-property-or-throw #:js-define-own-property #:js-get
                 #:js-get-prototype-of)
   (:import-from :clairn/js/convert #:display)
-  (:import-from :clairn/js/function #:closure-shape #:ensure-code-entry #:function-name-for-key
-                #:function-name-string #:get-prototype-from-constructor #:set-function-name
+  (:import-from :clairn/js/function #:closure-shape #:constructed-shape #:ensure-code-entry
+                #:function-name-for-key #:function-name-string #:get-prototype-from-constructor #:set-function-name
                 #:throw-type-error)
   (:import-from :clairn/js/scope #:function-node-code #:name-key #:scope #:scope-find
                 #:scope-has-env #:scope-size #:scope-vars #:var-index #:var-kind #:var-name)
@@ -76,27 +76,20 @@
                     (function-name-string fn)))
 
 (defun class-instance (fn new-target)
-  (let* ((code (clo-code fn))
-         (proto (get-prototype-from-constructor new-target :object))
-         (cache (code-shape-cache code)))
-    (%make-object (if (and cache (eq (car cache) proto))
-                      (cdr cache)
-                      (let ((s (root-shape proto)))
-                        (setf (code-shape-cache code) (cons proto s))
-                        s))
-                  +no-slots+)))
+  (let ((proto (get-prototype-from-constructor new-target :object)))
+    (%make-object (constructed-shape (clo-code fn) proto) +no-slots+)))
 
 (defun construct-base-class (fn new-target argc a0 a1 a2 a3 rest)
   (let ((object (class-instance fn new-target)))
     (when (clo-fields fn) (initialize-instance-elements object fn))
     (setf *new-target* new-target)
-    (let ((result (funcall (the function (ensure-code-entry (clo-code fn)))
+    (let ((result (funcall (the function (ensure-code-entry (clo-code fn) (fn-realm fn)))
                            fn object argc a0 a1 a2 a3 rest)))
       (if (js-object-p result) result object))))
 
 (defun construct-derived-class (fn new-target argc a0 a1 a2 a3 rest)
   (setf *new-target* new-target)
-  (funcall (the function (ensure-code-entry (clo-code fn)))
+  (funcall (the function (ensure-code-entry (clo-code fn) (fn-realm fn)))
            fn '%tdz argc a0 a1 a2 a3 rest))
 
 (defun construct-default-base (fn new-target argc a0 a1 a2 a3 rest)

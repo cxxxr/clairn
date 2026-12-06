@@ -29,15 +29,16 @@
                 #:pkey-name #:source)
   (:import-from :clairn/js/regex-adapter #:regex-compile-or-syntax-error)
   (:import-from :clairn/js/lift #:analysis-error #:lift-function-body #:pattern-names)
-  (:export #:%make-scope #:*current-source* #:*loop-depth* #:*scope* #:analysis-error
-           #:analyze-function #:analyze-program #:annotate-id #:function-like-p
+  (:export #:%make-scope #:*current-source* #:*loop-depth* #:*scope* #:*shared-code*
+           #:analysis-error #:analyze-function #:analyze-program #:annotate-id #:function-like-p
            #:function-node-code #:id-check #:id-dynamics #:id-var #:layout-function
            #:lexical-kind-p #:name-key #:pattern-names #:resolve-private #:scope
            #:scope-annexb-names #:scope-annexb-skipped #:scope-arrow #:scope-body-copies
-           #:scope-body-scope #:scope-children #:scope-depth #:scope-dynamic-slot #:scope-env-scope
+           #:scope-body-scope #:scope-children #:scope-code #:scope-contains-eval #:scope-depth
+           #:scope-dynamic-slot #:scope-env-scope
            #:scope-exports #:scope-find #:scope-fname #:scope-function #:scope-functions
            #:scope-global-functions #:scope-global-vars #:scope-has-env #:scope-imports
-           #:scope-indirect-exports #:scope-kind #:scope-module #:scope-node #:scope-offsets
+           #:scope-indirect-exports #:scope-kind #:scope-node #:scope-offsets
            #:scope-param-count #:scope-parent #:scope-size #:scope-star-exports #:scope-strict
            #:scope-tdz-slots #:scope-vars #:special-var #:var #:var-cell #:var-data #:var-depth
            #:var-index #:var-kind #:var-name #:var-scope))
@@ -70,7 +71,6 @@
   (global-functions nil) ; and (name . function-node) of the top-level functions
   (imports nil) (exports nil) (star-exports nil) (indirect-exports nil)
   (temps nil)
-  (module nil)
   (annexb-names nil)    ; scripts, evals: the vars that exist only for Annex B block functions
   (annexb-skipped nil)  ; and those of them that could not be declared
   (body-scope nil)      ; functions with parameter expressions: the scope of the body
@@ -137,6 +137,10 @@ is the same: the elements stay in the order of their last occurrences."
 (defvar *scope* nil)
 (defvar *loop-depth* 0)
 (defvar *current-source* nil)
+
+(defvar *shared-code* nil
+  "True while a program for the cache of scripts is analyzed: its codes are
+CODE-SHARED (compiled for each realm).")
 
 (defun analysis-error (control &rest args)
   (error 'js-syntax-error :message (apply #'format nil control args)
@@ -865,7 +869,7 @@ NAME lexically."
                               :strict strict :generator (getf plist :generator)
                               :async (getf plist :async)
                               :param-count (expected-argument-count params)
-                              :source *current-source*
+                              :source *current-source* :shared *shared-code*
                               :start (getf plist :start 0) :end (getf plist :end 0)
                               :line (getf plist :line 0))))
         (setf (scope-code scope) code)

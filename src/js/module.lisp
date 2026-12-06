@@ -16,16 +16,14 @@
   (:use :cl :clairn/util)
   (:import-from :clairn/js/unicode #:lisp-string-to-utf16 #:utf16-to-lisp-string)
   (:import-from :clairn/js/lexer #:js-syntax-error)
-  (:import-from :clairn/js/parser #:*ps-offsets*)
   (:import-from :clairn/js/parser-stmt #:parse-module)
   (:import-from :clairn/js/types #:%absent #:*realm* #:*symbol-to-string-tag* #:+attr-none+
                 #:+no-slots+ #:accessor-descriptor-p #:desc-configurable #:desc-enumerable
                 #:desc-value #:desc-writable #:js-promise-p #:js-symbol-p #:key #:make-descriptor
-                #:make-js-module-namespace #:make-source-with-offsets #:make-vtable
+                #:make-js-module-namespace #:make-vtable
                 #:namespace-exports #:pkey-name #:pkey-p #:present-p #:promise-handled
                 #:promise-result #:promise-state #:realm #:realm-hooks #:realm-module-loader
-                #:realm-modules #:source #:source-column-offset #:source-line-offset #:source-name
-                #:source-offsets)
+                #:realm-modules #:realm-scope-modules #:source #:source-name)
   (:import-from :clairn/js/shapes #:add-property #:make-dictionary-shape #:make-object)
   (:import-from :clairn/js/objects #:create-data-property #:descriptor-from #:js-throw #:js-try
                 #:ordinary-define-own-property #:ordinary-delete #:ordinary-own #:ordinary-own-keys)
@@ -33,9 +31,9 @@
   (:import-from :clairn/js/function #:make-closure #:throw-syntax-error #:throw-type-error)
   (:import-from :clairn/js/promise #:new-promise #:promise-then-native #:reject-promise
                 #:resolve-promise)
-  (:import-from :clairn/js/scope #:*current-source* #:analyze-program #:function-node-code
+  (:import-from :clairn/js/scope #:*current-source* #:function-node-code
                 #:name-key #:scope #:scope-exports #:scope-find #:scope-functions #:scope-imports
-                #:scope-indirect-exports #:scope-module #:scope-size #:scope-star-exports
+                #:scope-indirect-exports #:scope-size #:scope-star-exports
                 #:scope-tdz-slots #:scope-vars #:var #:var-cell #:var-index #:var-kind #:var-scope)
   (:import-from :clairn/js/compile-core #:%make-ctx #:%tdz #:*cscope* #:*ctx* #:*labels*
                 #:*pending-labels* #:ctx-realm #:ctx-source #:outermost-scope #:resolve-import-var
@@ -44,7 +42,7 @@
   (:import-from :clairn/js/compile-resumable #:*suspend-memo* #:async-step #:co-object #:co-ret
                 #:compile-rstatements #:contains-suspend-in-list #:make-body-starter
                 #:make-coroutine)
-  (:import-from :clairn/js/eval #:compile-top-level #:syntax-error-to-js #:with-syntax-errors)
+  (:import-from :clairn/js/eval #:compile-top-level #:parse-and-analyze #:syntax-error-to-js)
   (:export #:module-namespace-object #:run-module))
 (in-package :clairn/js/module)
 
@@ -72,19 +70,22 @@
 (defun make-module-from-source (text name realm &optional (line 1) (column 1))
   "Parse and analyze the module TEXT (UTF-16) named NAME.  LINE and COLUMN:
 where TEXT starts in its file."
-  (let* ((source (let ((s (make-source-with-offsets text name)))
-                   (setf (source-line-offset s) (1- line)
-                         (source-column-offset s) (1- column))
-                   s))
-         (*current-source* source)
-         (program (with-syntax-errors
-                    (let ((*ps-offsets* (source-offsets source))) (parse-module text))))
-         (scope (with-syntax-errors (analyze-program program :module :source source)))
-         (m (%make-module-record :name name :realm realm :scope scope
-                                 :body (second program) :source source)))
-    (setf (scope-module scope) m)
-    (setf (gethash name (realm-modules realm)) m)
-    m))
+  (multiple-value-bind (scope body source)
+      (let ((*realm* realm))
+        (parse-and-analyze :module text name line column #'parse-module))
+    (let ((m (%make-module-record :name name :realm realm :scope scope
+                                  :body body :source source)))
+      ;; (the scope of a cached module is that of a record in each realm)
+      (setf (gethash scope (or (realm-scope-modules realm)
+                               (setf (realm-scope-modules realm) (make-hash-table :test 'eq))))
+            m)
+      (setf (gethash name (realm-modules realm)) m)
+      m)))
+
+(defun scope-module-record (scope realm)
+  "The module record of REALM whose scope is the module SCOPE."
+  (let ((table (realm-scope-modules realm)))
+    (and table (gethash scope table))))
 
 (defun load-module (realm specifier referrer-name)
   "The module record for SPECIFIER imported from the module REFERRER-NAME,
@@ -171,11 +172,11 @@ namespace, NIL when there is none, :ambiguous."
               (push n names))))
         names)))
 
-(defun resolve-import-var (var)
-  "For the compiler: where the import binding VAR reads its value.  Two
-values: an environment vector and a slot index; or :namespace and the
-namespace object."
-  (let* ((m (scope-module (var-scope var)))
+(defun resolve-import-var (var &optional (realm (if *ctx* (ctx-realm *ctx*) *realm*)))
+  "For the compiler: where the import binding VAR (of a module of REALM)
+reads its value.  Two values: an environment vector and a slot index; or
+:namespace and the namespace object."
+  (let* ((m (scope-module-record (var-scope var) realm))
          (target (var-cell var))
          (r (resolve-import-target m (car target) (cdr target) nil)))
     (cond ((or (null r) (eq r :ambiguous))
@@ -201,7 +202,7 @@ namespace object."
     ;; the imports must exist
     (dolist (v (scope-vars scope))
       (when (eq (var-kind v) :import)
-        (resolve-import-var v)))
+        (resolve-import-var v (module-realm m))))
     (dolist (indirect (scope-indirect-exports scope))
       (let ((r (resolve-import-target m (second indirect) (third indirect) nil)))
         (when (or (null r) (eq r :ambiguous))
@@ -451,8 +452,8 @@ the second value is :done or the promise of its evaluation."
 (defun compile-import-meta (node)
   (declare (ignore node))
   (let* ((scope (outermost-scope *cscope*))
-         (m (scope-module scope))
-         (realm (ctx-realm *ctx*)))
+         (realm (ctx-realm *ctx*))
+         (m (scope-module-record scope realm)))
     (lambda (env)
       (declare (ignore env))
       (or (and m (module-meta m))

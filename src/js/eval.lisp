@@ -9,6 +9,7 @@
                 #:+attr-enumerable+ #:+attr-writable+ #:binding-value #:code #:fn-realm
                 #:js-string-p #:key #:make-binding #:make-descriptor #:make-source-with-offsets
                 #:obj-shape #:pkey-name #:realm #:realm-global #:realm-lexicals #:shape-proto
+                #:code-shared #:source-realm
                 #:source #:source-column-offset #:source-line-offset #:source-offsets)
   (:import-from :clairn/js/shapes #:replace-dictionary-shape #:set-object-shape-proto)
   (:import-from :clairn/js/objects #:has-own-property #:js-define-own-property #:js-is-extensible
@@ -17,17 +18,19 @@
   (:import-from :clairn/js/function #:get-prototype-from-constructor #:make-closure
                 #:throw-syntax-error #:throw-type-error)
   (:import-from :clairn/js/scope #:%make-scope #:*current-source* #:*loop-depth* #:*scope*
+                #:*shared-code* #:scope-children #:scope-code #:scope-contains-eval
                 #:analyze-function #:analyze-program #:function-like-p #:function-node-code
                 #:layout-function #:lexical-kind-p #:name-key #:pattern-names #:scope
                 #:scope-annexb-names #:scope-annexb-skipped #:scope-arrow #:scope-body-scope
                 #:scope-depth #:scope-dynamic-slot #:scope-find #:scope-function #:scope-functions
                 #:scope-global-functions #:scope-global-vars #:scope-kind #:scope-node
                 #:scope-parent #:scope-size #:scope-strict #:scope-tdz-slots #:scope-vars #:var
-                #:var-cell #:var-data #:var-index #:var-kind #:var-name #:var-scope)
+                #:var-data #:var-index #:var-kind #:var-name #:var-scope)
   (:import-from :clairn/js/compile-core #:%make-ctx #:%tdz #:*cscope* #:*ctx* #:*labels*
                 #:*pending-labels* #:compile-statements #:env-up)
   (:import-from :clairn/js/compile-expr #:concat-strings #:direct-eval)
-  (:export #:compile-top-level #:create-dynamic-function #:indirect-eval #:run-script
+  (:export #:compile-top-level #:create-dynamic-function #:indirect-eval #:parse-and-analyze
+           #:run-script
            #:syntax-error-to-js #:with-syntax-errors))
 (in-package :clairn/js/eval)
 
@@ -142,8 +145,8 @@ completion value, and the prologue (lambda (env)) that prepares ENV."
     (let ((new-lexical nil))
       (dolist (v (scope-vars scope))
         (when (eq (var-kind v) :global-lexical)
+          ;; (the compiler finds the cell there: GLOBAL-LEXICAL-CELL)
           (let ((cell (make-binding '%tdz (not (eq (var-data v) :const)))))
-            (setf (var-cell v) cell)
             (setf (gethash (var-name v) lexicals) cell)
             (setf new-lexical t))))
       (when new-lexical
@@ -164,22 +167,86 @@ completion value, and the prologue (lambda (env)) that prepares ENV."
           (let ((v (scope-find scope (name-key (second id)))))
             (when v (setf (var-data v) :const))))))))
 
+(defvar *script-cache* (make-hash-table :test 'equal)
+  "The parsed and analyzed scripts, for the next run of the same text (a page
+loaded again, the frames of a page): text -> list of SCRIPT-CACHE-ENTRY.")
+
+(defvar *script-cache-units* 0 "The code units of the texts in *SCRIPT-CACHE*.")
+
+(defparameter *script-cache-limit* (* 8 1024 1024)
+  "At most this many code units of text are kept in *SCRIPT-CACHE*.")
+
+(defstruct (script-cache-entry
+            (:constructor make-script-cache-entry (kind name line column scope body source)))
+  kind name line column scope body source)
+
+(defun cached-script (kind text name line column)
+  (find-if (lambda (e) (and (eq (script-cache-entry-kind e) kind)
+                            (equal (script-cache-entry-name e) name)
+                            (eql (script-cache-entry-line e) line)
+                            (eql (script-cache-entry-column e) column)))
+           (gethash text *script-cache*)))
+
+(defun cache-script (text entry)
+  (when (> (+ *script-cache-units* (length text)) *script-cache-limit*)
+    (clrhash *script-cache*)
+    (setf *script-cache-units* 0))
+  (unless (gethash text *script-cache*)
+    (incf *script-cache-units* (length text)))
+  (push entry (gethash text *script-cache*)))
+
+(defun parse-and-analyze (kind text name line column parse)
+  "The analyzed scope, the body and the source of the program TEXT (KIND:
+:script or :module; PARSE: the function that parses TEXT): from the cache,
+or parsed (and kept there when its analysis is the same in every realm)."
+  (let ((entry (cached-script kind text name line column)))
+    (if entry
+        (values (script-cache-entry-scope entry) (script-cache-entry-body entry)
+                (script-cache-entry-source entry))
+        ;; (the source of a program that may be cached belongs to no realm:
+        ;; its code is compiled for the realm of each closure)
+        (let* ((source (let ((s (make-source-with-offsets text name)))
+                         (setf (source-realm s) nil
+                               (source-line-offset s) (1- line)
+                               (source-column-offset s) (1- column))
+                         s))
+               (*current-source* source)
+               (*shared-code* t))
+          (multiple-value-bind (scope body)
+              (with-syntax-errors
+                (let* ((program (let ((*ps-offsets* (source-offsets source)))
+                                  (funcall parse text)))
+                       (scope (analyze-program program kind :source source)))
+                  (values scope (second program))))
+            (when (eq kind :script) (mark-const-lexicals scope body))
+            ;; a direct eval adds to the scopes as it runs, and the Annex B
+            ;; functions are declared or not by what the realm has: those
+            ;; programs are not kept
+            (if (or (scope-contains-eval scope) (scope-annexb-names scope))
+                (progn (setf (source-realm source) *realm*)
+                       (unshare-codes scope))
+                (cache-script text (make-script-cache-entry kind name line column
+                                                            scope body source)))
+            (values scope body source))))))
+
+(defun unshare-codes (scope)
+  "Make the codes of the functions under SCOPE those of the realm of the
+script (not CODE-SHARED)."
+  (labels ((walk (s)
+             (let ((code (scope-code s)))
+               (when code (setf (code-shared code) nil)))
+             (mapc #'walk (scope-children s))))
+    (walk scope)))
+
 (defun run-script (text &key (name "script") (realm *realm*) (line 1) (column 1))
   "Evaluate the script TEXT (a UTF-16 string) in REALM; returns its
 completion value.  Throws JavaScript exceptions (also for syntax errors).
 LINE and COLUMN: where TEXT starts in its file."
-  (let* ((*realm* realm)
-         (source (make-source-with-offsets text name))
-         (*current-source* source))
-    (setf (source-line-offset source) (1- line)
-          (source-column-offset source) (1- column))
-    (multiple-value-bind (scope body)
-        (with-syntax-errors
-          (let* ((program (let ((*ps-offsets* (source-offsets source))) (parse-script text)))
-                 (scope (analyze-program program :script :source source)))
-            (values scope (second program))))
-      (mark-const-lexicals scope body)
-      (let ((env (make-array (scope-size scope) :initial-element :undefined)))
+  (let ((*realm* realm))
+    (multiple-value-bind (scope body source)
+        (parse-and-analyze :script text name line column #'parse-script)
+      (let ((*current-source* source)
+            (env (make-array (scope-size scope) :initial-element :undefined)))
         (setf (svref env 0) nil)
         (global-declaration-instantiation realm scope env)
         (multiple-value-bind (run prepare) (compile-top-level scope body :script)

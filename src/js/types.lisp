@@ -31,7 +31,7 @@
            #:binding-value #:bound-args #:bound-target #:bound-this #:clo-code #:clo-env
            #:clo-fields #:clo-home #:code #:code-async #:code-data #:code-end #:code-entry
            #:code-generator #:code-kind #:code-line #:code-name #:code-node #:code-param-count
-           #:code-scope #:code-shape-cache #:code-source #:code-start #:code-strict
+           #:code-scope #:code-shape-cache #:code-shared #:code-source #:code-start #:code-strict
            #:code-uses-new-target #:copy-descriptor #:copy-shape #:data-descriptor-p
            #:dataview-buffer #:dataview-length #:dataview-offset #:date-time #:desc-configurable
            #:desc-enumerable #:desc-getter #:desc-setter #:desc-value #:desc-writable #:descriptor
@@ -69,7 +69,8 @@
            #:realm-function-shape #:realm-generator-function-prototype #:realm-generator-prototype
            #:realm-global #:realm-global-this #:realm-hooks #:realm-iterator-prototype
            #:realm-lexicals #:realm-microtasks-head #:realm-microtasks-tail #:realm-module-loader
-           #:realm-modules #:realm-number-prototype #:realm-object-prototype #:realm-object-shape
+           #:realm-code-entries #:realm-modules #:realm-number-prototype #:realm-object-prototype
+           #:realm-object-shape #:realm-scope-modules
            #:realm-promise-constructor #:realm-promise-prototype #:realm-range-error-prototype
            #:realm-reference-error-prototype #:realm-regexp-prototype #:realm-string-prototype
            #:realm-symbol-prototype #:realm-syntax-error-prototype #:realm-time-zone-offset-hook
@@ -234,7 +235,10 @@
   (start 0) (end 0) (line 0)
   (shape-cache nil)             ; (prototype-object . root-shape) of the last `new`
   (uses-new-target nil)
-  (data nil))
+  (data nil)
+  ;; true: its program is kept for other realms (in the cache of scripts),
+  ;; so its compiled entries are those of each realm (REALM-CODE-ENTRIES)
+  (shared nil))
 
 (defvar *realm* nil "The current realm.")
 
@@ -453,6 +457,8 @@
   (symbol-registry (make-hash-table :test 'equal))
   (template-cache nil)
   (modules (make-hash-table :test 'equal))
+  (code-entries nil)                    ; NIL or code -> compiled entry, for the shared codes
+  (scope-modules nil)                   ; NIL or scope -> module record, for the shared scopes
   (module-loader nil)                   ; (lambda (specifier referrer-name)) -> (values source name)
   (hooks nil)                           ; plist of embedder hooks
   ;; NIL, or (lambda (thunk native)): how the embedder enters this realm
