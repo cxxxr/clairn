@@ -758,10 +758,14 @@ the function."
                                            (lambda ()
                                              (funcall (the function self)
                                                       fn this argc a0 a1 a2 a3 rest)))))
-                        (let ((env (make-array size :initial-element :undefined))
+                        (let ((env (make-array size))
                               (d (vm-depth vm)))
                           (declare (type (integer 0 100000) d))
+                          ;; (a loop, not :INITIAL-ELEMENT: the environments
+                          ;; are small, and filling calls out of line)
                           (setf (svref env 0) (clo-env fn))
+                          (loop for i of-type fixnum from 1 below size
+                                do (setf (svref env i) :undefined))
                           ,@stores
                           (when (>= d (the fixnum (vm-max-depth vm))) (throw-stack-overflow))
                           (setf (vm-depth vm) (1+ d))
