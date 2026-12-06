@@ -232,11 +232,14 @@ or parsed (and kept there when its analysis is the same in every realm)."
 (defun unshare-codes (scope)
   "Make the codes of the functions under SCOPE those of the realm of the
 script (not CODE-SHARED)."
-  (labels ((walk (s)
-             (let ((code (scope-code s)))
-               (when code (setf (code-shared code) nil)))
-             (mapc #'walk (scope-children s))))
-    (walk scope)))
+  ;; (a list of the scopes to visit, not a recursion: the scopes may nest deeply)
+  (let ((pending (list scope)))
+    (loop while pending
+          do (let* ((s (pop pending))
+                    (code (scope-code s)))
+               (when code (setf (code-shared code) nil))
+               (dolist (child (scope-children s))
+                 (push child pending))))))
 
 (defun run-script (text &key (name "script") (realm *realm*) (line 1) (column 1))
   "Evaluate the script TEXT (a UTF-16 string) in REALM; returns its
