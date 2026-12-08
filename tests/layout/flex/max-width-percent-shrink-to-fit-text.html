@@ -1,0 +1,13 @@
+<!doctype html><meta charset=utf-8>
+<!-- A block with max-width: 100% in a flex item that is as wide as its
+     text (max-content): the text still fits on one line (Yahoo! JAPAN's
+     「もっと見る」, 「ホームページに設定する」) -->
+<style>
+body { font-family: sans-serif; margin: 0; font-size: 14px }
+.f { display: flex }
+a { display: block; max-width: 100% }
+</style>
+<div class=f><div><a href="#">もっと見る</a></div></div>
+<div class=f><div><a href="#" style="font-size: 11px">ホームページに設定する</a></div></div>
+<ul class=f style="list-style: none; padding: 0"><li><span style="display: block"><a href="#">もっと見る</a></span></li><li><span style="display: block"><a href="#">トピックス一覧</a></span></li></ul>
+<div class=f><div><a href="#" style="font-size: 16px">もっと見る</a></div></div>

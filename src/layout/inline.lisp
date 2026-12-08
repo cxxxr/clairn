@@ -2703,7 +2703,11 @@ under edge.  Returns the content height."
            (setf min (max min (outer-intrinsic-width (seg-box segment) :min))
                  max (max max (outer-intrinsic-width (seg-box segment) :max))))))
       (end-run) (end-line))
-    (values min max)))
+    ;; rounded up to 1/64px, as Chrome keeps them (LayoutUnit): a
+    ;; percentage of the width they give (max-width: 100%), which is cut
+    ;; down to 1/64px, still holds the text
+    (flet ((up (x) (/ (fceiling (* x 64d0)) 64d0)))
+      (values (up min) (up max)))))
 (setf *inline-intrinsic-widths* #'inline-intrinsic-widths)
 
 (defun widest-char-width (segment)
