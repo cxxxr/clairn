@@ -245,3 +245,27 @@
                       String.prototype[Symbol.iterator] = function*(){ yield 9; yield 8 };
                       return J(bytes.join(), size + ':' + codes.join(), Uint8Array.from('123').join())
                     } finally { String.prototype[Symbol.iterator] = iterator }")))
+
+(deftest code-unit-copy
+  (is-equal "'0,255,65|255,65|0,255,65,0|7,7,7|3'"
+            (ta-js "function copy(s,n,start=0) {
+                      const a = new Uint8Array(n);
+                      for (let i=start; i<n; ++i) a[i]=s.charCodeAt(i);
+                      return a.slice(start).join()
+                    }
+                    const s = atob(' A P9B ');
+                    const x=copy(s,3), y=copy(s,3,1), z=copy(s,4);
+                    const orig = String.prototype.charCodeAt;
+                    let calls=0;
+                    try {
+                      String.prototype.charCodeAt = () => { calls++; return 7 };
+                      return J(x,y,z,copy(s,3),calls)
+                    } finally { String.prototype.charCodeAt=orig }"))
+  (is-equal "'65,12354|2|0|TypeError'"
+            (ta-js "const s='Aあ', a=new Uint16Array(2);
+                    let i;
+                    for (i=0;i<s.length;i++) a[i]=s.charCodeAt(i);
+                    function invalid() {
+                      for (const j=0;j<s.length;j++) a[j]=s.charCodeAt(j)
+                    }
+                    return J(a.join(),i,atob('').length,E(invalid))")))

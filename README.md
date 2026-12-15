@@ -41,6 +41,17 @@ Headless commands (the same for `scripts/clairn-sbcl` and `scripts/clairn-clysm`
 | `eval URL EXPR` | Load the page, then evaluate a JavaScript expression |
 | `open URL COMMAND...` | Drive the browser without a window (`click X Y`, `click-on SELECTOR`, `type TEXT`, `key Enter`, `scroll DY`, `back`, `forward`, `eval EXPR`, `screenshot FILE`, `print-url`, ...) |
 
+### Local code maps
+
+For gzip-packed HTML exported by [code-map](https://github.com/rooms-dev/code-contractor) (data version 9), open the file with Python 3 and the SBCL browser:
+
+```sh
+scripts/clairn-code-map repo-map.html
+scripts/clairn-code-map repo-map.html -o expanded.html
+```
+
+The first command opens a temporary HTML file and removes it when Clairn exits. The second saves a standalone copy for repeated viewing. The original stays intact. The copy takes more space because the tool expands the compressed JSON and the viewer's embedded XZ module, and prepares source rows for repository maps. Use the original for sharing or importing into code-map. The copy has its own file URL.
+
 ## Desktop applications
 
 **Stele**: programs written with Stele's GUI framework (`stele/ui/`, modelled on CAPI and CLIM; it was clysm's `ui`) can be built into one executable drawn by Clairn, with no browser, Electron or Node.js at run time: `bin/stele new`, `run --watch`, `build` and `package`. See [docs/desktop-apps.md](docs/desktop-apps.md) and, for a new machine, [docs/stele-setup.md](docs/stele-setup.md) (Japanese) and [chapter 18 of Stele's manual](docs/stele/guide/18-native.md) (Japanese; the whole manual is [docs/stele/](docs/stele/README.md)).

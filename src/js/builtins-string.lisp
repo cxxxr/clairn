@@ -18,7 +18,8 @@
                 #:js-object-p #:js-regexp-p #:js-string-p #:js-symbol-p #:js-wrapper-p #:key
                 #:make-js-iterator-object #:realm #:realm-iterator-prototype
                 #:realm-string-prototype #:rope-p #:wrapper-value)
-  (:import-from :clairn/js/shapes #:make-array-object #:make-holes #:make-object #:put #:root-shape)
+  (:import-from :clairn/js/shapes #:get-slot-value #:make-array-object #:make-holes #:make-object
+                #:put #:root-shape)
   (:import-from :clairn/js/objects #:call1 #:call2 #:call3 #:callable-p #:get-method #:js-get
                 #:key-display)
   (:import-from :clairn/js/convert #:char-string #:flat #:flatten-rope #:integer-to-js-string
@@ -754,6 +755,7 @@ string of `this`."
   (let ((proto (realm-string-prototype realm)))
     (init-string-constructor realm proto)
     (init-string-access proto)
+    (setf (intrinsic :string-char-code-at realm) (get-slot-value proto (key "charCodeAt")))
     (init-string-search proto)
     (init-string-transform proto)
     (init-string-regexp proto)

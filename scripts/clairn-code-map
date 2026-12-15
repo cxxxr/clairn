@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""Open a local code-map in Clairn, or save an expanded standalone copy."""
+import argparse
+import base64
+import gzip
+import io
+import json
+import lzma
+from pathlib import Path
+import re
+import subprocess
+import tempfile
+import zlib
+
+DATA = b'<script type="application/json" id="code-map-data">'
+MODULE = re.compile(rb'  var embedded = "([A-Za-z0-9+/=]+)";')
+XZ_CALL = b'bytesOfBase642(embedded)'
+
+
+def expand_data(block):
+    wrapper = json.loads(block)
+    if (not isinstance(wrapper, dict) or len(wrapper) != 1
+            or not isinstance(wrapper.get("codeMapGzip"), str)):
+        raise ValueError("Expected a gzip-packed code-map data block")
+    packed = base64.b64decode(wrapper["codeMapGzip"], validate=True)
+    with gzip.GzipFile(fileobj=io.BytesIO(packed)) as stream:
+        limit = 128 * 1024**2
+        raw = stream.read(limit + 1)
+        if len(raw) > limit:
+            raise ValueError("Expanded map exceeds 128 MiB")
+    data = json.loads(raw.decode("utf-8"))
+    if not isinstance(data, dict) or not isinstance(data.get("files"), list):
+        raise ValueError("Expected map data with a files array")
+    # Materialize the viewer's file-rows representation once. Leave PR
+    # diffs, including both line numbers and their annotations, intact.
+    if data.get("mode") == "repo":
+        for file in data["files"]:
+            if not isinstance(file, dict):
+                raise ValueError("Expected file objects")
+            if isinstance(file.get("lines"), list) and not file.get("rows"):
+                file["rows"] = [["c", None, i, text]
+                                for i, text in enumerate(file.pop("lines"), 1)]
+        raw = json.dumps(data, ensure_ascii=False, allow_nan=False,
+                         separators=(",", ":")).encode("utf-8", "backslashreplace")
+    # Source code may itself contain an HTML end tag.
+    return raw.replace(b"<", br"\u003c")
+
+
+def expand_viewer(tail):
+    # Use the loader's own uncompressed byte reader. Do not rewrite the
+    # source inside the data block, or the separately packed debug data.
+    module = MODULE.search(tail)
+    if not module or tail.count(XZ_CALL) != 2 or b"function bytesOfBase64(text)" not in tail:
+        return tail
+    if tail.count(XZ_CALL, module.end()) != 2 or MODULE.search(tail, module.end()):
+        return tail
+    decoder = lzma.LZMADecompressor(format=lzma.FORMAT_XZ, memlimit=128 * 1024**2)
+    wasm = decoder.decompress(base64.b64decode(module[1], validate=True),
+                              max_length=32 * 1024**2)
+    if not decoder.eof or decoder.unused_data or not wasm.startswith(b"\0asm"):
+        raise ValueError("Invalid or oversized embedded WebAssembly module")
+    return (tail[:module.start(1)] + base64.b64encode(wasm)
+            + tail[module.end(1):].replace(XZ_CALL, b"bytesOfBase64(embedded)"))
+
+
+def prepare(source, dest):
+    head, marker, rest = source.read_bytes().partition(DATA)
+    block, close, tail = rest.partition(b"</script>")
+    if not marker or not close or b'<meta name="code-map-data" content="9">' not in head:
+        raise ValueError("Expected code-map HTML with data version 9")
+    data = expand_data(block)
+    viewer = expand_viewer(tail)
+    with dest.open("xb") as out:
+        out.writelines((head, marker, data, close, viewer))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("file", type=Path)
+    parser.add_argument("-o", "--output", type=Path, help="write a new HTML file instead of opening it")
+    args = parser.parse_args()
+    try:
+        if args.output:
+            prepare(args.file, args.output)
+            return
+        with tempfile.TemporaryDirectory(prefix="clairn-map-") as tmp:
+            dest = Path(tmp).resolve() / "map.html"
+            prepare(args.file, dest)
+            browser = Path(__file__).resolve().with_name("clairn-sbcl")
+            return subprocess.call([browser, "open", dest.as_uri()])
+    except (OSError, ValueError, EOFError, lzma.LZMAError, zlib.error) as error:
+        parser.error(str(error))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

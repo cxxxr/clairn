@@ -4,10 +4,11 @@
   (:use :cl :clairn/util)
   (:import-from :clairn/js/parser #:offset-log-entries)
   (:import-from :clairn/js/types #:*realm* #:*vm* #:+attr-enumerable+ #:intrinsic #:js-array-length
-                #:js-array-p #:js-symbol-p #:key #:obj-elements #:obj-shape #:pkey-name #:realm
+                #:js-array-p #:js-symbol-p #:js-typed-array-p #:key #:obj-elements #:obj-shape
+                #:pkey-name #:realm #:realm-string-prototype #:ta-kind #:vm-max-depth
                 #:realm-global #:realm-object-prototype #:shape-vtable #:source #:vm #:vm-budget
                 #:vm-depth #:vm-exception #:vm-positions #:vm-proto-epoch)
-  (:import-from :clairn/js/shapes #:obj-proto)
+  (:import-from :clairn/js/shapes #:get-slot-value #:obj-proto)
   (:import-from :clairn/js/objects #:%js-throw #:%thrown #:js-get-prototype-of #:js-own-keys
                 #:js-set #:js-throw #:key-to-value #:mark-position-if #:own-enumerable-string-keys
                 #:own-property)
@@ -28,7 +29,7 @@
                 #:label-continue-marker #:make-label #:node-position #:scope-entry-actions
                 #:sequence-closure #:statement-position #:with-compile-scope)
   (:import-from :clairn/js/compile-expr #:compile-expr #:compile-simple-assign #:index-load
-                #:local-slot)
+                #:local-slot #:typed-array-set)
   (:import-from :clairn/js/compile-pattern #:*pattern-initializer* #:compile-binding-pattern
                 #:iterable-site)
   (:export #:%break #:%continue #:compile-for-head #:compile-stmt #:continue-markers
@@ -450,6 +451,58 @@ continue; ON-BREAK for break; ON-ABRUPT (with C) otherwise."
         (unless (truthy (funcall test env)) (return nil))
         (when (< (the fixnum (setf (vm-budget vm) (1- (the fixnum (vm-budget vm))))) 0) (run-interrupt-hook))))))
 
+(defun copy-code-units (env vm i src dst end)
+  "Copy while no user code can run. After each interrupt recheck all
+guards, leaving the induction variable ready to resume the normal loop."
+  (declare (simple-vector env) (fixnum i src dst) (optimize speed))
+  (loop
+    (let ((s (svref env src)) (a (svref env dst)) (start (svref env i)))
+      (unless (and (simple-string-p s) (js-typed-array-p a)
+                   (member (ta-kind a) '(:uint8 :int8 :uint16 :int16))
+                   (typep start 'fixnum) (<= 0 start)
+                   (< (vm-depth vm) (vm-max-depth vm))
+                   (eq (get-slot-value (realm-string-prototype *realm*) (key "charCodeAt"))
+                       (intrinsic :string-char-code-at)))
+        (return))
+      (let ((n (if end (svref env end) (length s))))
+        (unless (and (typep n 'fixnum) (< start n) (<= n (length s))) (return))
+        (loop for k of-type fixnum from start below n
+              do (typed-array-set a k (char-code (schar s k)))
+                 (when (minusp (decf (vm-budget vm)))
+                   (setf (svref env i) (1+ k))
+                   (run-interrupt-hook)
+                   (return))
+              finally (setf (svref env i) n)
+                      (return-from copy-code-units nil))))))
+
+(defun compile-code-unit-copy (test update body)
+  "Recognize i < n (or i < s.length), i++, a[i] = s.charCodeAt(i).
+Only unchecked locals qualify. Leave the ordinary loop in place for
+non-string sources, modified methods, and limits past the string."
+  (when (and (eq (car test) :binary) (equal (second test) "<")
+             (eq (car update) :update) (equal (second update) "++")
+             (eq (car body) :expr) (eq (car (second body)) :assign)
+             (equal (second (second body)) "="))
+    (let ((i (local-slot (third test)))
+          (limit (fourth test))
+          (target (third (second body)))
+          (call (fourth (second body))))
+      (when (and i (eql i (local-slot (fourth update)))
+                 (eq (car (third test)) :id)
+                 (member (var-kind (id-var (third test))) '(:var :param :let))
+                 (eq (car target) :index) (eql i (local-slot (third target)))
+                 (eq (car call) :call) (eq (car (second call)) :member)
+                 (eq (name-key (third (second call))) (key "charCodeAt"))
+                 (= (length (third call)) 1) (eql i (local-slot (first (third call)))))
+        (let ((src (local-slot (second (second call))))
+              (dst (local-slot (second target)))
+              (end (local-slot limit)))
+          (when (and src dst (not (eql i end))
+                     (or end (and (eq (car limit) :member)
+                                  (eq (name-key (third limit)) (key "length"))
+                                  (eql src (local-slot (second limit))))))
+            (lambda (env vm) (copy-code-units env vm i src dst end))))))))
+
 (defun compile-for (node labels)
   (destructuring-bind (init test update body scope) (cdr node)
     (with-compile-scope (scope)
@@ -463,6 +516,8 @@ continue; ON-BREAK for break; ON-ABRUPT (with C) otherwise."
             (update-fn (and update (compile-expr update)))
             (body-fn (or (compile-stmt body) (noop-statement)))
             (per-iteration (and scope (scope-has-env scope)))
+            (copy (unless (or (ctx-completion *ctx*) (and scope (scope-has-env scope)))
+                    (compile-code-unit-copy test update body)))
             (size (if scope (scope-size scope) 0))
             (actions (and scope (scope-entry-actions scope)))
             (vm *vm*)
@@ -477,6 +532,7 @@ continue; ON-BREAK for break; ON-ABRUPT (with C) otherwise."
                        env)))
             (when actions (funcall (the function actions) e))
             (when init-fn (funcall (the function init-fn) e))
+            (when copy (funcall (the function copy) e vm))
             (loop
               (when test-fn
                 (unless (truthy (funcall (the function test-fn) e)) (return nil)))
