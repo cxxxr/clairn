@@ -80,3 +80,19 @@
 (deftest promise-try-no-wrap
   (is-equal "'truetruefalse'"
             (js "(function(){var p=Promise.resolve(1);class S extends Promise{}var s=S.resolve(2);return ''+(Promise.try(function(){return p})===p)+(S.try(function(){return s})===s)+(S.try(function(){return p})===p)})()")))
+
+(deftest apply-array-arguments
+  ;; Spare capacity is not an argument. The callee can change the source
+  ;; array even before it reads arguments passed beyond the fourth.
+  (is-equal "'0|7|123456|8'"
+            (js "(() => {
+              const a = [], count = (...xs) => xs.length;
+              const empty = Reflect.apply(count, null, a);
+              a.push(7);
+              const first = Reflect.apply(x => x, null, a);
+              const b = [1,2,3,4,5,6];
+              function read(){ b.fill(0); return Array.from(arguments).join('') }
+              const sparse = [,];
+              Object.setPrototypeOf(sparse, {get 0(){return 8}});
+              return [empty, first, read.apply(null,b), Reflect.apply(x=>x,null,sparse)].join('|')
+            })()")))

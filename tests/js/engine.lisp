@@ -78,3 +78,14 @@
 (deftest engine-long-operator-chains
   (is-equal "'ok'" (js "var chain2 = 'false'; for (var cj = 0; cj < 20000; cj++) chain2 += '||false'; eval(chain2 + '||7') === 7 ? 'ok' : 'bad'"))
   (is-equal "20000" (js "var chain3 = '\\'\\''; for (var ck = 0; ck < 20000; ck++) chain3 += '+\\'x\\''; eval(chain3).length")))
+
+(deftest function-parameter-slots
+  (is-equal "'1,2,3,4,5|1,2,,,|42|undefined'"
+            (js "(() => {
+              function args(a,b,c,d,e){ return [a,b,c,d,e].join() }
+              function local(a){ var x; return typeof x }
+              const capture = (a,b,c,d) => () => a+b+c+d;
+              const f = capture(10,10,10,12);
+              capture(1,2,3,4);
+              return [args(1,2,3,4,5), args(1,2), f(), local(3)].join('|')
+            })()")))

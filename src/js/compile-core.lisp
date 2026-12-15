@@ -750,7 +750,7 @@ the function."
                (car ret)
                :undefined)))))))
 
-(defmacro define-plain-entry (name stores)
+(defmacro define-plain-entry (name &rest params)
   (flet ((entry (with-prologue)
            `(let ((self nil))
               (setf self
@@ -764,15 +764,19 @@ the function."
                                            (lambda ()
                                              (funcall (the function self)
                                                       fn this argc a0 a1 a2 a3 rest)))))
-                        (let ((env (make-array size))
+                        ;; A function with only parameters needs no loop to
+                        ;; initialize locals. Missing arguments are :undefined.
+                        (let ((env (if (= size ,(1+ (length params)))
+                                       (vector (clo-env fn) ,@params)
+                                       (let ((v (make-array size)))
+                                         (setf (svref v 0) (clo-env fn))
+                                         ,@(loop for arg in params for i from 1
+                                                 collect `(setf (svref v ,i) ,arg))
+                                         (loop for i of-type fixnum from ,(1+ (length params)) below size
+                                               do (setf (svref v i) :undefined))
+                                         v)))
                               (d (vm-depth vm)))
                           (declare (type (integer 0 100000) d))
-                          ;; (a loop, not :INITIAL-ELEMENT: the environments
-                          ;; are small, and filling calls out of line)
-                          (setf (svref env 0) (clo-env fn))
-                          (loop for i of-type fixnum from 1 below size
-                                do (setf (svref env i) :undefined))
-                          ,@stores
                           (when (>= d (the fixnum (vm-max-depth vm))) (throw-stack-overflow))
                           (setf (vm-depth vm) (1+ d))
                           (setf (svref (vm-stack vm) (1+ d)) fn
@@ -790,12 +794,11 @@ the function."
            ,(entry t)
            ,(entry nil)))))
 
-(define-plain-entry make-entry-0 ())
-(define-plain-entry make-entry-1 ((setf (svref env 1) a0)))
-(define-plain-entry make-entry-2 ((setf (svref env 1) a0 (svref env 2) a1)))
-(define-plain-entry make-entry-3 ((setf (svref env 1) a0 (svref env 2) a1 (svref env 3) a2)))
-(define-plain-entry make-entry-4 ((setf (svref env 1) a0 (svref env 2) a1 (svref env 3) a2
-                                        (svref env 4) a3)))
+(define-plain-entry make-entry-0)
+(define-plain-entry make-entry-1 a0)
+(define-plain-entry make-entry-2 a0 a1)
+(define-plain-entry make-entry-3 a0 a1 a2)
+(define-plain-entry make-entry-4 a0 a1 a2 a3)
 
 (defun make-plain-entry (size nparams prologue body)
   (let ((vm *vm*)

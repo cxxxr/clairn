@@ -11,8 +11,8 @@
   (:import-from :clairn/js/objects #:%js-throw #:%thrown #:call0 #:callable-p #:get-method
                 #:get-named #:js-get #:js-throw #:js-try #:mark-position-if)
   (:import-from :clairn/js/convert #:display #:js-typeof #:length-of #:truthy)
-  (:import-from :clairn/js/function #:throw-type-error)
-  (:export #:%done #:array-iteration-pristine-p #:array-to-vector #:do-iterator #:get-iterator
+  (:import-from :clairn/js/function #:apply-vector #:throw-type-error)
+  (:export #:%done #:apply-array-like #:array-iteration-pristine-p #:array-to-vector #:do-iterator #:get-iterator
            #:get-iterator-from-method #:iterable-to-list #:iterator-close #:iterator-close-quietly
            #:iterator-step #:make-iter-result)
   ;; Forward declarations: this file calls these first; their definitions are in compile-expr.lisp,
@@ -169,3 +169,14 @@ its elements in order: nobody replaced the iterator methods."
             (v (make-array n)))
        (dotimes (i n v)
          (setf (svref v i) (js-get array i array)))))))
+
+(defun apply-array-like (target this array)
+  "Call TARGET with the elements of ARRAY. APPLY-VECTOR reads the first
+four arguments and copies the rest before entering the callee, so a dense
+array needs no intermediate copy, even if the callee changes it."
+  (if (and (js-array-p array) (array-dense-p array))
+      (let ((n (js-array-length array)))
+        (if (eql n 0)
+            (call0 target this)
+            (apply-vector target this (obj-elements array) 0 n)))
+      (apply-vector target this (array-to-vector array))))

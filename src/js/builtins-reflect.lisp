@@ -22,12 +22,12 @@
                 #:validate-and-apply-descriptor)
   (:import-from :clairn/js/convert #:display #:length-of #:norm-int #:ordinary-has-instance
                 #:same-value #:to-integer-or-infinity #:to-number #:to-property-key #:truthy)
-  (:import-from :clairn/js/function #:&argc #:&args #:&fn #:*native-frame* #:apply-vector
+  (:import-from :clairn/js/function #:&argc #:&args #:&fn #:*native-frame*
                 #:collect-args #:construct-vector #:defnative #:display-callee
                 #:make-native-constructor #:make-native-function #:native
                 #:ordinary-create-from-constructor #:throw-range-error #:throw-type-error
                 #:with-call-depth)
-  (:import-from :clairn/js/iteration #:%done #:array-to-vector #:iterator-close
+  (:import-from :clairn/js/iteration #:%done #:apply-array-like #:array-to-vector #:iterator-close
                 #:iterator-close-quietly #:iterator-step #:make-iter-result)
   (:import-from :clairn/js/realm #:defglobal #:define-realm-initializer)
   (:import-from :clairn/js/builtins-object #:from-property-descriptor #:to-property-descriptor))
@@ -792,7 +792,7 @@ it fails."
       (defnative reflect "apply" 3 (this target this-argument arguments)
         (unless (callable-p target)
           (throw-type-error "~A is not a function" (display-callee target)))
-        (apply-vector target this-argument (array-to-vector arguments))))
+        (apply-array-like target this-argument arguments)))
       (let ((*native-frame* nil))
       (defnative reflect "construct" 2 (this target arguments new-target &argc argc)
         (unless (constructor-p target)

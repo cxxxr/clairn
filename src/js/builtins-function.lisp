@@ -21,7 +21,7 @@
   (:import-from :clairn/js/function #:%a1 #:%a2 #:%a3 #:%rest #:&argc #:&args #:*native-frame*
                 #:apply-vector #:collect-args #:construct-vector #:defnative #:function-name-string
                 #:make-native-constructor #:make-native-function #:native #:throw-type-error)
-  (:import-from :clairn/js/iteration #:array-to-vector)
+  (:import-from :clairn/js/iteration #:apply-array-like)
   (:import-from :clairn/js/realm #:defglobal #:define-realm-initializer)
   (:import-from :clairn/js/eval #:create-dynamic-function))
 (in-package :clairn/js/builtins-function)
@@ -95,7 +95,7 @@
         (throw-type-error "Function.prototype.apply was called on a non-function"))
       (if (or (eq arg-array :undefined) (eq arg-array :null))
           (call0 this this-arg)
-          (apply-vector this this-arg (array-to-vector arg-array)))))
+          (apply-array-like this this-arg arg-array))))
     (let ((*native-frame* nil))
       (defnative proto "bind" 1 (this this-arg &args args)
       (unless (callable-p this) (throw-type-error "Bind must be called on a function"))

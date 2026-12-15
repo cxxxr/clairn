@@ -1260,7 +1260,7 @@ wasm-compile.lisp that calls it.  NIL when an instruction is not translated."
            (results (loop for i below nres collect (gensym "R"))))
       `(lambda ()
          (labels ((nat (d ,@params)
-                    (declare (optimize (speed 1) (safety 1) (debug 0) (compilation-speed 2))
+                    (declare (optimize (speed 3) (safety 1) (debug 0) (compilation-speed 1))
                              (fixnum d)
                              ,@(funcall decl (loop for k below np
                                                    collect (list (svref locals k) (svref kinds k)))))
