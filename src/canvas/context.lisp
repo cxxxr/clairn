@@ -157,6 +157,10 @@
   (state (make-state))
   (stack '())
   (path (make-path))
+  (colors (make-hash-table :test 'equal))
+  (fonts (make-hash-table :test 'equal))
+  (text-masks (make-hash-table :test 'equal))
+  (mask-bytes 0)
   owner)                     ; what the binding keeps (its canvas object)
 
 (defun make-context (bitmap) (%make-context bitmap))
@@ -239,14 +243,27 @@ compute, and as it is given back; NIL when it is not one."
       (setf (state-word-spacing (context-state context)) text
             (state-word-spacing-length (context-state context)) length))))
 
+(defun cached-style (table string parse)
+  ;; Style setters often alternate between a handful of colors and fonts.
+  (if (> (length string) 256)
+      (funcall parse string)
+      (or (gethash string table)
+          (when-let (style (funcall parse string))
+            (when (>= (hash-table-count table) 128) (clrhash table))
+            (setf (gethash (copy-seq string) table) style)))))
+
 (defun set-fill-style (context value)
   "VALUE: a color string, a CANVAS-GRADIENT or a CANVAS-PATTERN; anything
 else is ignored."
-  (let ((style (if (stringp value) (parse-canvas-color value) value)))
+  (let ((style (if (stringp value)
+                   (cached-style (context-colors context) value #'parse-canvas-color)
+                   value)))
     (when style (setf (fill-style context) style))))
 
 (defun set-stroke-style (context value)
-  (let ((style (if (stringp value) (parse-canvas-color value) value)))
+  (let ((style (if (stringp value)
+                   (cached-style (context-colors context) value #'parse-canvas-color)
+                   value)))
     (when style (setf (stroke-style context) style))))
 
 (defun set-shadow-color (context string)
@@ -765,7 +782,7 @@ or NIL when it is not one."
         string)))
 
 (defun set-context-font (context string)
-  (let ((spec (parse-font string)))
+  (let ((spec (cached-style (context-fonts context) string #'parse-font)))
     (when spec
       (setf (state-font (context-state context)) (font-serialization string)
             (state-font-spec (context-state context)) spec))))
@@ -902,6 +919,25 @@ instead; NIL when the platform cannot stroke them."
     (values (spacing-px (state-letter-spacing-length state) font-size)
             (spacing-px (state-word-spacing-length state) font-size))))
 
+(defun fill-text-mask (context font text letter word)
+  ;; Keep untransformed coverage only. Color, alignment, clipping and the
+  ;; destination may all change when the same label moves across the canvas.
+  (let* ((cache (context-text-masks context))
+         (key (and (<= (length text) 256) (list font text letter word)))
+         (hit (and key (gethash key cache))))
+    (if hit
+        (values-list hit)
+        (multiple-value-bind (data w h x y)
+            (text-mask font text :letter-spacing letter :word-spacing word)
+          (when (and key data (<= (length data) 65536))
+            (when (or (>= (hash-table-count cache) 512)
+                      (> (+ (context-mask-bytes context) (length data)) 1048576))
+              (clrhash cache)
+              (setf (context-mask-bytes context) 0))
+            (incf (context-mask-bytes context) (length data))
+            (setf (gethash key cache) (list data w h x y)))
+          (values data w h x y)))))
+
 (defun draw-text (context text x y max-width stroke)
   (let* ((text (text-for-canvas text))
          (spec (font-spec context))
@@ -925,8 +961,7 @@ instead; NIL when the platform cannot stroke them."
                (multiple-value-list
               (let ((stroke-width (and stroke (* scale (line-width context)))))
                 (multiple-value-bind (data mw mh ox oy)
-                    (text-mask font text :letter-spacing (* scale letter-spacing)
-                                         :word-spacing (* scale word-spacing))
+                    (fill-text-mask context font text (* scale letter-spacing) (* scale word-spacing))
                   (when (and data stroke-width)
                     ;; no outlines: a ring around the glyphs as wide as the line
                     (let* ((out (max 1 (floor (+ (/ stroke-width 2) 1/2))))
@@ -1019,8 +1054,10 @@ origin; NIL when the platform cannot tell."
             (setf (gethash key *ink-cache*) result)
             (values-list result))))))
 
-(defun measure-text (context text)
-  "measureText: a plist of the TextMetrics, or NIL when there is no font."
+(defun measure-text (context text &key defer-ink)
+  "measureText: a plist of the TextMetrics, or NIL when there is no font.
+With DEFER-INK, return the actual bounds separately as a thunk, so that
+reading just the advance width never has to rasterize the glyphs."
   (let* ((text (text-for-canvas text))
          (spec (font-spec context))
          (font (and spec (open-spec-font spec 1))))
@@ -1031,17 +1068,20 @@ origin; NIL when the platform cannot tell."
              (descent (clairn/platform:font-descent font))
              (shift (baseline-offset context font))
              (align (align-offset context width)))
-        (multiple-value-bind (left right ink-ascent ink-descent)
-            (if (plusp (length text))
-                (ink-bounds font text letter-spacing word-spacing)
-                (values 0 0 0 0))
-         (multiple-value-bind (em-ascent em-descent) (em-box font)
-          (let ((left (or left 0)) (right (or right width))
-                (ink-ascent (or ink-ascent ascent)) (ink-descent (or ink-descent descent)))
-            (list :width width
-                  :actual-left (- left align) :actual-right (+ right align)
-                  :actual-ascent (- ink-ascent shift) :actual-descent (+ ink-descent shift)
-                  :font-ascent (- ascent shift) :font-descent (+ descent shift)
-                  :em-ascent (- em-ascent shift) :em-descent (+ em-descent shift)
-                  :hanging (- (* 0.8d0 ascent) shift) :alphabetic (- shift)
-                  :ideographic (- (- em-descent) shift))))))))))
+        ;; Capture all state at measurement time, including alignment and baseline.
+        (flet ((bounds ()
+                 (multiple-value-bind (left right top bottom)
+                     (if (plusp (length text))
+                         (ink-bounds font text letter-spacing word-spacing)
+                         (values 0 0 0 0))
+                   (list :actual-left (- (or left 0) align)
+                         :actual-right (+ (or right width) align)
+                         :actual-ascent (- (or top ascent) shift)
+                         :actual-descent (+ (or bottom descent) shift)))))
+          (multiple-value-bind (em-ascent em-descent) (em-box font)
+            (let ((metrics (list :width width
+                                 :font-ascent (- ascent shift) :font-descent (+ descent shift)
+                                 :em-ascent (- em-ascent shift) :em-descent (+ em-descent shift)
+                                 :hanging (- (* 0.8d0 ascent) shift) :alphabetic (- shift)
+                                 :ideographic (- (- em-descent) shift))))
+              (if defer-ink (values metrics #'bounds) (nconc metrics (bounds)))))))))))

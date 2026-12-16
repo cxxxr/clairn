@@ -6996,7 +6996,7 @@
   def("WebKitCSSMatrix", DOMMatrix);
   helpers.makeMatrix = (a, b, c, d, e, f) => new DOMMatrix([a, b, c, d, e, f]);
 
-  // ---- canvas: ImageData, TextMetrics, ImageBitmap, OffscreenCanvas
+  // ---- canvas: ImageData, ImageBitmap, OffscreenCanvas
   // (CanvasRenderingContext2D, CanvasGradient, CanvasPattern and Path2D
   // are in src/script/canvas.lisp)
   class ImageData {
@@ -7022,16 +7022,6 @@
   }
   def("ImageData", ImageData);
   helpers.makeImageData = (bytes, w, h) => new ImageData(new Uint8ClampedArray(bytes.buffer), w, h);
-  class TextMetrics {}
-  def("TextMetrics", TextMetrics);
-  helpers.makeTextMetrics = (v) => {
-    const m = Object.create(TextMetrics.prototype);
-    ["width", "actualBoundingBoxLeft", "actualBoundingBoxRight", "actualBoundingBoxAscent",
-      "actualBoundingBoxDescent", "fontBoundingBoxAscent", "fontBoundingBoxDescent",
-      "emHeightAscent", "emHeightDescent", "hangingBaseline", "alphabeticBaseline",
-      "ideographicBaseline"].forEach((k, i) => { m[k] = v[i]; });
-    return m;
-  };
   helpers.makeBlob = (bytes, type) => new G.Blob([bytes], { type });
   // an ImageBitmap and an OffscreenCanvas keep their pixels in a canvas
   // element of their own

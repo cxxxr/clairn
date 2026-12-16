@@ -1,5 +1,5 @@
 ;;;; <canvas> and its 2D context: CanvasRenderingContext2D, CanvasGradient,
-;;;; CanvasPattern and Path2D over clairn/canvas.  ImageData, TextMetrics,
+;;;; CanvasPattern and Path2D over clairn/canvas.  ImageData,
 ;;;; ImageBitmap and OffscreenCanvas are in the prelude.
 
 (defpackage :clairn/script/canvas
@@ -489,6 +489,31 @@ RangeError) when they are wrong."
               (member-of "d" "m22" 1d0) (member-of "e" "m41" 0d0) (member-of "f" "m42" 0d0)))
       (list 1d0 0d0 0d0 1d0 0d0 0d0)))
 
+;;; ---- TextMetrics
+
+(defstruct text-metrics metrics bounds)
+
+(defun actual-bound (m key)
+  (when (text-metrics-bounds m)
+    (setf (text-metrics-metrics m)
+          (nconc (text-metrics-metrics m) (funcall (text-metrics-bounds m)))
+          (text-metrics-bounds m) nil))
+  (getf (text-metrics-metrics m) key))
+
+(definterface "TextMetrics" (:type text-metrics)
+  (:get "width" :num (m) (getf (text-metrics-metrics m) :width))
+  (:get "actualBoundingBoxLeft" :num (m) (actual-bound m :actual-left))
+  (:get "actualBoundingBoxRight" :num (m) (actual-bound m :actual-right))
+  (:get "actualBoundingBoxAscent" :num (m) (actual-bound m :actual-ascent))
+  (:get "actualBoundingBoxDescent" :num (m) (actual-bound m :actual-descent))
+  (:get "fontBoundingBoxAscent" :num (m) (getf (text-metrics-metrics m) :font-ascent))
+  (:get "fontBoundingBoxDescent" :num (m) (getf (text-metrics-metrics m) :font-descent))
+  (:get "emHeightAscent" :num (m) (getf (text-metrics-metrics m) :em-ascent))
+  (:get "emHeightDescent" :num (m) (getf (text-metrics-metrics m) :em-descent))
+  (:get "hangingBaseline" :num (m) (getf (text-metrics-metrics m) :hanging))
+  (:get "alphabeticBaseline" :num (m) (getf (text-metrics-metrics m) :alphabetic))
+  (:get "ideographicBaseline" :num (m) (getf (text-metrics-metrics m) :ideographic)))
+
 ;;; ---- CanvasGradient, CanvasPattern
 
 (definterface "CanvasGradient" (:type clairn/canvas/context::canvas-gradient)
@@ -679,19 +704,14 @@ RangeError) when they are wrong."
         (unless (and (not (eq max-width :undefined)) (or (null max) (<= max 0)))
           (clairn/canvas:stroke-text c text x y max)))))
   (:method "measureText" :any (c (text :str))
-    (let ((m (or (clairn/canvas:measure-text c text)
-                 ;; (no fonts: a guess)
-                 (let ((w (* 6d0 (length text))))
-                   (list :width w :actual-left 0 :actual-right w :actual-ascent 8 :actual-descent 2
-                         :font-ascent 9 :font-descent 3 :em-ascent 8 :em-descent 2 :hanging 7
-                         :alphabetic 0 :ideographic -2)))))
-      (call-helper "makeTextMetrics"
-                   (js-list (mapcar #'jnum
-                                    (loop for k in '(:width :actual-left :actual-right
-                                                     :actual-ascent :actual-descent :font-ascent
-                                                     :font-descent :em-ascent :em-descent
-                                                     :hanging :alphabetic :ideographic)
-                                          collect (getf m k)))))))
+    (multiple-value-bind (metrics bounds) (clairn/canvas:measure-text c text :defer-ink t)
+      (unless metrics
+        ;; No fonts available.
+        (let ((w (* 6d0 (length text))))
+          (setf metrics (list :width w :actual-left 0 :actual-right w :actual-ascent 8
+                              :actual-descent 2 :font-ascent 9 :font-descent 3 :em-ascent 8
+                              :em-descent 2 :hanging 7 :alphabetic 0 :ideographic -2))))
+      (make-wrapper "TextMetrics" (make-text-metrics :metrics metrics :bounds bounds))))
   ;; images
   (:method "drawImage" :void (c image &args args)
     (let ((n (length args)))

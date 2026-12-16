@@ -310,7 +310,7 @@ bitmap: a MASK, or NIL when nothing is covered."
         (when (or (<= w 0) (<= h 0)) (return-from polygon-mask nil))
         (let* ((edges (polygon-edges polygons))
                (count (length edges))
-               (next 0)
+               (next 0) (repeat-end 0)
                (active '())
                ;; the crossings of a line, in order of x, and their directions
                (xs (make-array 16 :element-type 'double-float :initial-element 0d0))
@@ -325,7 +325,7 @@ bitmap: a MASK, or NIL when nothing is covered."
                ;; the part of ACC and RUN that the spans of the row touched
                (lo (+ w 2)) (hi -1)
                (any nil))
-          (declare (simple-vector edges) (fixnum count next nxs w h lo hi)
+          (declare (simple-vector edges) (fixnum count next repeat-end nxs w h lo hi)
                    (type (simple-array double-float (*)) xs)
                    (type (simple-array fixnum (*)) dirs acc run)
                    (type octets data) (double-float left right))
@@ -346,7 +346,10 @@ bitmap: a MASK, or NIL when nothing is covered."
                                (decf (aref run ib) +unit+)
                                (incf (aref acc ib) (round (* (- b ib) +unit+))))))))))
             (loop for py of-type fixnum from y0 below y1
-                  do (dotimes (k +subsamples+)
+                  if (< py repeat-end)
+                    do (let ((base (* (- py y0) w)))
+                         (replace data data :start1 base :end1 (+ base w) :start2 (- base w)))
+                  else do (dotimes (k +subsamples+)
                        (let ((sy (+ py (/ (+ k 0.5d0) +subsamples+))))
                          (declare (double-float sy))
                          (loop while (and (< next count)
@@ -356,6 +359,18 @@ bitmap: a MASK, or NIL when nothing is covered."
                          (setf active (delete-if (lambda (e)
                                                    (<= (the double-float (svref e 1)) sy))
                                                  active))
+                         ;; A band bounded by vertical edges has identical rows.
+                         ;; Stop before the first row where any edge starts or ends.
+                         (when (zerop k)
+                           (let ((end (if (< next count)
+                                          (min y1 (floor (svref (svref edges next) 0)))
+                                          y1)))
+                             (dolist (edge active)
+                               (unless (zerop (the double-float (svref edge 3)))
+                                 (setf end py)
+                                 (return))
+                               (setf end (min end (floor (svref edge 1)))))
+                             (setf repeat-end end)))
                          (setf nxs 0)
                          (dolist (e active)
                            (let ((x (+ (the double-float (svref e 2))
@@ -654,6 +669,11 @@ transparent black gets no tile, one not covered is not changed)."
                                                   (sa (if full sa0 (div255 (* sa0 m)))))
                                              (declare (type (integer 0 255) sr sg sb sa))
                                              (cond
+                                               ((= sa 255)
+                                                ;; Fully covered opaque pixels replace the destination.
+                                                (unless tile (setf tile (ensure-tile bitmap index)))
+                                                (setf (aref tile o) sr (aref tile (+ o 1)) sg
+                                                      (aref tile (+ o 2)) sb (aref tile (+ o 3)) 255))
                                                (tile
                                                 (let* ((fb (- 255 sa))
                                                        (ra (min 255 (div255 (+ (* sa 255)

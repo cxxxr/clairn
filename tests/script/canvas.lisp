@@ -33,6 +33,14 @@ function clear() { x.reset(); }
     ;; half a pixel covered: half opaque
     "clear(); x.fillStyle = 'black'; x.fillRect(0, 0, 10.5, 5); px(10, 2).split(':')[3]" "128"))
 
+(deftest canvas-vertical-bands
+  ;; Repeated rows must stop at the fractional top and bottom of the hole.
+  (js-all +canvas-page+
+    "x.fillStyle='blue'; x.fillRect(0,0,100,60); x.rect(0,0,100,60); x.rect(10,10.4,20,20); x.fillStyle='red'; x.fill('evenodd'); [9,10,11,29,30,31].map(y=>px(15,y)).join(' ')"
+    "255:0:0:255 102:0:153:255 0:0:255:255 0:0:255:255 153:0:102:255 255:0:0:255"
+    "x.beginPath(); x.moveTo(0,0); x.lineTo(50,50); x.lineTo(0,50); x.fillStyle='white'; x.fill(); px(40,35)+' '+px(40,45)"
+    "255:0:0:255 255:255:255:255"))
+
 (deftest canvas-styles
   (js-all +canvas-page+
     "x.fillStyle = 'red'; x.fillStyle" "#ff0000"
@@ -180,6 +188,17 @@ function clear() { x.reset(); }
     "clear(); x.font = '20px sans-serif'; x.textAlign = 'right'; x.fillText('Hi', 50, 30); Array.from(x.getImageData(52, 0, 48, 60).data).some(Boolean) + ',' + Array.from(x.getImageData(30, 0, 20, 60).data).some(Boolean)"
     "false,true"
     "var m = x.measureText('Hi'); (m.actualBoundingBoxAscent > 10) + ',' + (m.fontBoundingBoxAscent > m.actualBoundingBoxDescent)" "true,true"))
+
+#-(and clysm (not clysm-native))
+(deftest canvas-text-snapshot
+  (js-all +canvas-page+
+    "x.font='18px sans-serif'; x.textAlign='right'; var m=x.measureText('Map'), ref=x.measureText('Map'); m instanceof TextMetrics && m.width===ref.width"
+    "true"
+    "function bounds(t){return [t.actualBoundingBoxLeft,t.actualBoundingBoxRight,t.actualBoundingBoxAscent,t.actualBoundingBoxDescent].join(',')} var expected=bounds(ref); x.reset(); x.textBaseline='top'; x.letterSpacing='3px'; bounds(m)===expected && bounds(x.measureText('Map'))!==expected"
+    "true"
+    ;; Reuse the same coverage at another position with a different paint.
+    "clear(); x.font='18px sans-serif'; x.fillStyle='red'; x.fillText('Map',2,22); x.fillStyle='blue'; x.fillText('Map',52,22); var a=x.getImageData(0,0,50,30).data,b=x.getImageData(50,0,50,30).data; a.some(Boolean) && a.every((v,i)=>v===b[i+(i%4===0?2:i%4===2?-2:0)])"
+    "true"))
 
 (deftest canvas-blend-modes
   ;; rgba(30, 160, 220, 0.6) over rgba(200, 100, 50, 0.8); Chrome's pixels,
