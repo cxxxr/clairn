@@ -36,13 +36,14 @@
   (:import-from :clairn/js/convert #:norm-int #:to-int32)
   (:import-from :clairn/js/function #:apply-vector)
   (:import-from :clairn/js/builtins-typedarray #:*no-bytes* #:ta-bytes)
-  (:import-from :clairn/js/wasm-types #:deftype-defaults #:deftype-fields #:deftype-final
+  (:import-from :clairn/js/wasm-types #:float-box-type-p #:deftype-defaults #:deftype-fields #:deftype-final
                 #:deftype-func-p #:deftype-p
                 #:deftype-params #:deftype-results #:deftype-subtype-p)
   (:import-from :clairn/js/wasm-module #:wasm-code-code #:wasm-code-local-inits
                 #:wasm-code-local-types #:wasm-code-nparams)
   (:import-from :clairn/js/wasm-exec #:*wasm-uncatchable* #:make-wasm-exception-object
-                #:make-wasm-gc-array #:make-wasm-record #:make-wasm-struct #:wasm-field #:wasm-struct-from-vector
+                #:make-wasm-gc-array #:make-wasm-record #:make-float-box
+                #:make-wasm-struct #:wasm-field #:wasm-struct-from-vector
                 #:wasm-any-from-extern #:wasm-array-data #:wasm-bits-f64
                 #:wasm-call-host #:wasm-ctz #:wasm-div-s #:wasm-div-u #:wasm-exception-of
                 #:wasm-exception-payload #:wasm-exception-tag #:wasm-f64-bits #:wasm-fabs
@@ -1136,6 +1137,7 @@ of OUT: of one operand A, or two A and B as the template uses B."
          (args (loop for o in (pop-opnds g n) for i from 0
                      collect (packed (val o :r) (wasm-packed-bits type (if (= op #x100) i 0))))))
     (push-expr g (cond ((= op #x108) `(make-wasm-gc-array ',type (vector ,@args)))
+                       ((float-box-type-p type) `(make-float-box ',type ,(first args)))
                        ((< n 2) `(make-wasm-struct ',type ,(first args)))
                        (t `(make-wasm-record ',type ,(first args) ,(second args)
                                              ,(if (cddr args) `(vector ,@(cddr args)) #()))))
@@ -1145,7 +1147,9 @@ of OUT: of one operand A, or two A and B as the template uses B."
   (let ((type (next g)))
     (push-expr g `(wasm-struct-from-vector ',type (deftype-defaults ',type)) :r)))
 
-(defgen gen-102 (#x102 #x104) (let ((i (next g))) (un :r :r (a) `(wasm-field (non-null ,a) ,i))))
+(defgen gen-102 (#x102 #x104)
+  (let ((i (next g)))
+    (un :r (if (eq i :float) :f :r) (a) `(wasm-field (non-null ,a) ,i))))
 
 (defgen gen-103 (#x103)
   (let ((i (next g)) (bits (next g)))

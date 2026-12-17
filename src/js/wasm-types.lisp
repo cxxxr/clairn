@@ -21,7 +21,7 @@
 
 (defpackage :clairn/js/wasm-types
   (:use :cl :clairn/util)
-  (:export #:deftype-array-p #:deftype-defaultable #:deftype-defaults #:deftype-fields
+  (:export #:float-box-type-p #:deftype-array-p #:deftype-defaultable #:deftype-defaults #:deftype-fields
            #:deftype-final #:deftype-func-p #:deftype-kind #:deftype-mutables #:deftype-p
            #:deftype-packed #:deftype-params #:deftype-results #:deftype-struct-p
            #:deftype-super #:deftype-subtype-p #:make-ref-type #:ref-type-heap
@@ -64,6 +64,13 @@
 (defun deftype-func-p (d) (eq (deftype-kind d) :func))
 (defun deftype-struct-p (d) (eq (deftype-kind d) :struct))
 (defun deftype-array-p (d) (eq (deftype-kind d) :array))
+
+(defun float-box-type-p (type)
+  "A struct with just one floating-point field and no possible access
+through a supertype or subtype. Its field can be stored unboxed."
+  (and (deftype-struct-p type) (deftype-final type) (null (deftype-super type))
+       (= (length (deftype-fields type)) 1)
+       (member (svref (deftype-fields type) 0) '(:f32 :f64))))
 
 ;;; ---- reference types
 

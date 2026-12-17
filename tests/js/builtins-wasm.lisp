@@ -141,6 +141,15 @@ functions and exports it is given.")
                   0x20,0,0xfb,21,1,0x41,4,0x6c,0x6a]]],
                 exports:[['make',0,0],['test',0,1]]});
                 [Casts.test(Casts.make()),Casts.test(null)].join()"))
+  ;; The float field must preserve negative zero through new, set and get.
+  (is-equal "'true,true,1.25,0,true'"
+            (js "var Floats=WB({types:[[0x5f,1,0x7c,1],[0x5f,1,0x7d,0],
+                  [0x60,1,0x7c,1,0x7c],[0x60,1,0x7d,1,0x7d],[0x60,0,1,0x7c]],
+                funcs:[[2,[[0x63,0]],[0xfb,1,0,0x21,1,0x20,1,0x20,0,0xfb,5,0,0,0x20,1,0xfb,2,0,0]],
+                  [3,[],[0x20,0,0xfb,0,1,0xfb,2,1,0]],[4,[],[0xfb,1,0,0xfb,2,0,0]]],
+                exports:[['double',0,0],['single',0,1],['zero',0,2]]});
+                [Object.is(Floats.double(-0),-0),Object.is(Floats.single(-0),-0),
+                 Floats.double(1.25),Floats.zero(),Number.isNaN(Floats.single(NaN))].join()"))
   (is-equal "'42,3254,RuntimeError,-1,-1073741824,2147483647,4,2,1,0,0,0,RuntimeError,object,,0'"
             (js "var G=WB({types:[[0x5f,1,0x7f,1],[0x5e,0x78,1],[0x60,0,1,0x7f],[0x60,1,0x7f,1,0x7f],[0x60,1,0x6e,1,0x7f],[0x60,0,1,0x64,0]], funcs:[[2,[[0x63,0]],[0xfb,1,0,0x21,0,0x20,0,0x41,41,0xfb,5,0,0,0x20,0,0xfb,2,0,0,0x41,1,0x6a]], [3,[[0x63,1]],[0x41,0x7f,0x20,0,0xfb,6,1,0x21,1,0x20,1,0x41,0,0xfb,13,1,0x20,1,0xfb,15,0x41,0xe8,0x07,0x6c,0x6a,0x20,1,0x41,0,0xfb,12,1,0x6a]], [3,[],[0x20,0,0xfb,28,0xfb,29]], [3,[],[0x20,0,0xfb,28,0xfb,30]], [4,[],[0x20,0,0xfb,20,0,0x41,4,0x6c,0x20,0,0xfb,20,0x6c,0x41,2,0x6c,0x6a,0x20,0,0xd1,0x6a]], [5,[],[0xfb,1,0]], [4,[],[0x20,0,0xfb,22,0,0xfb,2,0,0]]], exports:[['s',0,0],['a',0,1],['i',0,2],['iu',0,3],['c',0,4],['mk',0,5],['cc',0,6]]}); [G.s(),G.a(3),E(()=>G.a(0)),G.i(-1),G.i(0x40000000),G.iu(-1),G.c(G.mk()),G.c(5),G.c(null),G.c({}),G.c('x'),G.cc(G.mk()),E(()=>G.cc(5)),typeof G.mk(),Object.getPrototypeOf(G.mk()),Object.keys(G.mk()).length].join()"))
   (is-equal "'42,true,true,false,5,7,Error,true,Exception,9,true,TypeError,3'"

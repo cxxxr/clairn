@@ -48,7 +48,7 @@
   (:import-from :clairn/js/unicode #:utf8-decode-to-utf16)
   (:import-from :clairn/js/types #:code)
   (:import-from :clairn/js/compile-core #:label)
-  (:import-from :clairn/js/wasm-types #:deftype-array-p #:deftype-defaultable #:deftype-fields
+  (:import-from :clairn/js/wasm-types #:float-box-type-p #:deftype-array-p #:deftype-defaultable #:deftype-fields
                 #:deftype-func-p #:deftype-mutables #:deftype-params #:deftype-results
                 #:deftype-struct-p #:make-ref-type #:ref-type-heap #:ref-type-nullable
                 #:wasm-canonical-group #:wasm-defaultable-p #:wasm-heap-top #:wasm-numeric-type-p
@@ -637,14 +637,15 @@ and the most operands."
                               (packed-check storage (/= sub 2))
                               (pop-expect (ref-null d))
                               (push-val (wasm-unpacked storage))
-                              (op) (emit i)
+                              ;; The field operand also selects the unboxed layout.
+                              (op) (emit (if (float-box-type-p d) :float i))
                               (when (= sub 3) (emit (wasm-storage-bits storage)))))
                    (5 (let* ((d (struct-type))
                              (i (wr-u32 r))
                              (storage (mutable-field d i)))
                         (pop-expect (wasm-unpacked storage))
                         (pop-expect (ref-null d))
-                        (op) (emit i) (emit (wasm-storage-bits storage))))
+                        (op) (emit (if (float-box-type-p d) :float i)) (emit (wasm-storage-bits storage))))
                    (6 (let ((d (array-type)))
                         (pop-expect :i32)
                         (pop-expect (wasm-unpacked (field d 0)))

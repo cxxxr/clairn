@@ -46,7 +46,7 @@
                 #:wasm-module-func-types #:wasm-module-globals #:wasm-module-imports
                 #:wasm-module-memories #:wasm-module-start #:wasm-module-tables #:wasm-module-tags
                 #:wasm-module-types)
-  (:import-from :clairn/js/wasm-types #:deftype-array-p #:deftype-defaults #:deftype-fields
+  (:import-from :clairn/js/wasm-types #:float-box-type-p #:deftype-array-p #:deftype-defaults #:deftype-fields
                 #:deftype-p #:deftype-packed #:deftype-params #:deftype-results
                 #:deftype-struct-p #:deftype-subtype-p #:ref-type-heap #:ref-type-nullable
                 #:wasm-heap-top)
@@ -55,7 +55,7 @@
            #:wasm-func-code #:wasm-func-host #:wasm-func-instance #:wasm-func-run
            #:wasm-func-native #:wasm-func-native-later
            #:wasm-instance-elems #:wasm-instance-datas #:wasm-gc-array-data #:wasm-gc-p #:wasm-gc-type
-           #:make-wasm-struct #:make-wasm-record #:wasm-struct-from-vector #:wasm-field
+           #:make-wasm-struct #:make-wasm-record #:make-float-box #:wasm-struct-from-vector #:wasm-field
            #:make-wasm-gc-array #:wasm-tag-type #:wasm-exception-of #:wasm-rethrow #:*wasm-uncatchable*
            #:wasm-trap #:wasm-stack-overflow #:wasm-i32 #:wasm-i64 #:wasm-u32 #:wasm-u64
            #:wasm-sign-extend #:wasm-ctz #:wasm-rotl #:wasm-div-s #:wasm-div-u #:wasm-rem-s
@@ -143,23 +143,35 @@
 (defun make-wasm-record (type first second rest)
   (%make-wasm-record (gc-shape) +no-slots+ type first second rest))
 
+(declaim (inline %make-float-box make-float-box))
+(defstruct (float-box (:include wasm-gc)
+                      (:constructor %make-float-box (shape slots type value)))
+  (value 0d0 :type double-float))
+
+(defun make-float-box (type value)
+  (%make-float-box (gc-shape) +no-slots+ type value))
+
 (defun wasm-struct-from-vector (type data)
   (declare (simple-vector data))
   (case (length data)
     (0 (make-wasm-struct type nil))
-    (1 (make-wasm-struct type (svref data 0)))
+    (1 (if (float-box-type-p type)
+           (make-float-box type (svref data 0))
+           (make-wasm-struct type (svref data 0))))
     (t (make-wasm-record type (svref data 0) (svref data 1)
                          (if (= (length data) 2) #() (subseq data 2))))))
 
 (declaim (inline wasm-field (setf wasm-field)))
 (defun wasm-field (object i)
   (case i
+    (:float (float-box-value object))
     (0 (wasm-struct-first object))
     (1 (wasm-record-second object))
     (t (svref (wasm-record-rest object) (- i 2)))))
 
 (defun (setf wasm-field) (value object i)
   (case i
+    (:float (setf (float-box-value object) value))
     (0 (setf (wasm-struct-first object) value))
     (1 (setf (wasm-record-second object) value))
     (t (setf (svref (wasm-record-rest object) (- i 2)) value))))

@@ -54,12 +54,13 @@
   (:import-from :clairn/js/convert #:norm-int #:to-int32)
   (:import-from :clairn/js/function #:apply-vector #:run-interrupt-hook)
   (:import-from :clairn/js/builtins-typedarray #:*no-bytes* #:ta-bytes)
-  (:import-from :clairn/js/wasm-types #:deftype-defaults #:deftype-fields #:deftype-p
+  (:import-from :clairn/js/wasm-types #:float-box-type-p #:deftype-defaults #:deftype-fields #:deftype-p
                 #:deftype-params #:deftype-results #:deftype-subtype-p)
   (:import-from :clairn/js/wasm-module #:wasm-code-code #:wasm-code-local-inits
                 #:wasm-code-max-height #:wasm-code-nlocals #:wasm-code-nparams)
   (:import-from :clairn/js/wasm-exec #:*wasm-uncatchable* #:js-to-wasm-value
-                #:make-wasm-exception-object #:make-wasm-gc-array #:make-wasm-record #:make-wasm-struct #:wasm-field #:wasm-struct-from-vector
+                #:make-wasm-exception-object #:make-wasm-gc-array #:make-wasm-record #:make-float-box
+                #:make-wasm-struct #:wasm-field #:wasm-struct-from-vector
                 #:wasm-any-from-extern
                 #:wasm-array-data #:wasm-bits-f64 #:wasm-call-host #:wasm-ctz #:wasm-div-s
                 #:wasm-div-u #:wasm-exception-of #:wasm-exception-payload #:wasm-exception-tag
@@ -1595,7 +1596,10 @@ SIZE octets at ADDR + OFFSET, checked."
                                                          ,(if (cddr vals) `(vector ,@(cddr vals)) #()))))
                                (lambda (f) (make-wasm-gc-array type (vector ,@vals))))))))
            (push-expr cc
-                      (cond ((and (<= 1 n 4) (every #'null bits))
+                      (cond ((and struct-p (float-box-type-p type))
+                             (let ((g (svref gs 0)))
+                               (lambda (f) (make-float-box type (argv g f)))))
+                            ((and (<= 1 n 4) (every #'null bits))
                              (case n (1 (small 1)) (2 (small 2)) (3 (small 3)) (t (small 4))))
                             (struct-p
                              (lambda (f)
