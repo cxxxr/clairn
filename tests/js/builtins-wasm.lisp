@@ -155,3 +155,27 @@ functions and exports it is given.")
     (js *wb*)
     (is-equal "'125250,RangeError,1,0,1,0'"
               (js "var N=WB({types:[[0x60,1,0x7f,1,0x7f]], funcs:[[0,[],[0x20,0,0x45,0x04,0x7f,0x41,0,0x05,0x20,0,0x20,0,0x41,1,0x6b,0x10,0,0x6a,0x0b]], [0,[],[0x20,0,0x45,0x04,0x40,0x41,0,0x0f,0x0b,0x20,0,0x41,1,0x6b,0x12,2]], [0,[],[0x20,0,0x45,0x04,0x40,0x41,1,0x0f,0x0b,0x20,0,0x41,1,0x6b,0x12,1]]], exports:[['sum',0,0],['odd',0,1]]}); var r=[N.sum(500),E(()=>N.sum(100000)),N.odd(1000001),N.odd(1000000)]; for(var i=0;i<200;i++){N.odd(1001);N.sum(50);} r.push(N.odd(1000001),N.odd(1000000)); r.join()"))))
+
+(deftest wasm-mixed-calls
+  ;; Warm up the subtraction before its caller, then pass two expressions
+  ;; from a caller that is still running as closures.
+  (let ((clairn/js/wasm-compile:*wasm-native-threshold* 1)
+        (clairn/js/wasm-compile:*wasm-native-later* nil))
+    (js *wb*)
+    (is-equal "'7,7,11,11'"
+              (js "var M=WB({types:[[0x60,2,0x7f,0x7f,1,0x7f]],
+                funcs:[[0,[],[0x20,0,0x20,1,0x6b]],
+                       [0,[],[0x20,0,0x41,2,0x6c,0x20,1,0x41,1,0x6a,0x10,0]]],
+                exports:[['sub',0,0],['call',0,1]]});
+                [M.sub(9,2),M.sub(9,2),M.call(8,4),M.call(8,4)].join()"))))
+
+(deftest wasm-large-background-function
+  ;; The closure runner must still work after the background compiler
+  ;; declines a large body, including subsequent calls.
+  (let ((clairn/js/wasm-compile:*wasm-native-threshold* 0)
+        (clairn/js/wasm-compile:*wasm-native-later* t))
+    (js *wb*)
+    (is-equal "'1803,1804'"
+              (js "var body=[0x20,0]; for(var i=0;i<1800;i++)body.push(0x41,1,0x6a);
+                var M=WB({types:[[0x60,1,0x7f,1,0x7f]],funcs:[[0,[],body]],exports:[['f',0,0]]});
+                [M.f(3),M.f(4)].join()"))))

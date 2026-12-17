@@ -1281,10 +1281,15 @@ wasm-compile.lisp that calls it.  NIL when an instruction is not translated."
   "The longest code (of the words of the IR) compiled: the compiler of the
 Lisp takes long on longer ones, which are seldom hot.")
 
-(defun native-form (func)
+(defconstant +max-background-ir+ 5000
+  "Limit speculative compilation. Large functions can keep the compiler
+busy for seconds and cause long GC pauses on the rendering thread.
+Synchronous compilation (including tail calls) retains the full limit.")
+
+(defun native-form (func &optional (limit +max-ir+))
   "The lambda expression that makes the compiled function of the WASM-FUNC
 FUNC (see TRANSLATE), or NIL when it is not translated."
-  (and (<= (length (wasm-code-code (wasm-func-code func))) +max-ir+)
+  (and (<= (length (wasm-code-code (wasm-func-code func))) limit)
        (translate func)))
 
 (defun install-native (func nat run)
@@ -1311,7 +1316,7 @@ WASM-FUNC-NATIVE and its RUN set; whether it was."
 there is one: FUNC runs as before until its compiled function is set."
   (unless (or (wasm-func-native func) (wasm-func-native-later func))
     (setf (wasm-func-native-later func) t)
-    (let ((form (native-form func)))
+    (let ((form (native-form func +max-background-ir+)))
       (when form
         (compile-native-later form
                               (lambda (values)
