@@ -41,12 +41,13 @@
   (:import-from :clairn/js/wasm-module #:wasm-code-code #:wasm-code-local-inits
                 #:wasm-code-local-types #:wasm-code-nparams)
   (:import-from :clairn/js/wasm-exec #:*wasm-uncatchable* #:make-wasm-exception-object
-                #:make-wasm-gc #:wasm-any-from-extern #:wasm-array-data #:wasm-bits-f64
+                #:make-wasm-gc-array #:make-wasm-record #:make-wasm-struct #:wasm-field #:wasm-struct-from-vector
+                #:wasm-any-from-extern #:wasm-array-data #:wasm-bits-f64
                 #:wasm-call-host #:wasm-ctz #:wasm-div-s #:wasm-div-u #:wasm-exception-of
                 #:wasm-exception-payload #:wasm-exception-tag #:wasm-f64-bits #:wasm-fabs
                 #:wasm-fcopysign #:wasm-fint #:wasm-fmax #:wasm-fmin #:wasm-fneg #:wasm-fsqrt
                 #:js-to-wasm-value #:wasm-func-code #:wasm-func-host #:wasm-func-instance #:wasm-func-native #:wasm-func-native-later #:wasm-func-p
-                #:wasm-func-run #:wasm-func-type #:wasm-gc-data #:wasm-gc-p #:wasm-gc-type
+                #:wasm-func-run #:wasm-func-type #:wasm-gc-array-data #:wasm-gc-p #:wasm-gc-type
                 #:wasm-instance-datas #:wasm-instance-elems #:wasm-instance-funcs
                 #:wasm-instance-globals #:wasm-instance-memories #:wasm-instance-tables
                 #:wasm-instance-tags #:wasm-integer-to-f32 #:wasm-integer-to-f64
@@ -127,7 +128,7 @@ WASM-SIGN-EXTEND, open-coded."
        nil)))
 
 (defmacro gc-data (form)
-  `(the simple-vector (wasm-gc-data (non-null ,form))))
+  `(the simple-vector (wasm-gc-array-data (non-null ,form))))
 
 (defmacro array-get (r i)
   (let ((d (gensym "D")) (k (gensym "K")))
@@ -298,14 +299,14 @@ A0 to A3: its value."
     (when (> (+ s (* n (wasm-storage-size storage))) (length segment))
       (wasm-trap "data segment out of bounds"))
     (wasm-array-data n 0)
-    (make-wasm-gc type (wasm-read-elements segment s n storage))))
+    (make-wasm-gc-array type (wasm-read-elements segment s n storage))))
 
 (defun array-new-elem (inst type index s n)
   (let ((segment (svref (wasm-instance-elems inst) index))
         (n (wasm-u32 n)) (s (wasm-u32 s)))
     (declare (simple-vector segment))
     (when (> (+ s n) (length segment)) (wasm-trap "element segment out of bounds"))
-    (make-wasm-gc type (subseq segment s (+ s n)))))
+    (make-wasm-gc-array type (subseq segment s (+ s n)))))
 
 (defun array-fill (r i v n bits)
   (let ((data (gc-data r)) (i (wasm-u32 i)) (n (wasm-u32 n)))
@@ -1129,36 +1130,37 @@ of OUT: of one operand A, or two A and B as the template uses B."
 (defgen gen-100 (#x100 #x108)
   (let* ((type (next g))
          (n (if (= op #x100) (length (deftype-fields type)) (next g)))
-         (args (pop-opnds g n)))
-    (push-expr g `(make-wasm-gc ',type (vector ,@(loop for o in args
-                                                       for i from 0
-                                                       collect (packed (val o :r)
-                                                                       (wasm-packed-bits type (if (= op #x100) i 0))))))
+         (args (loop for o in (pop-opnds g n) for i from 0
+                     collect (packed (val o :r) (wasm-packed-bits type (if (= op #x100) i 0))))))
+    (push-expr g (cond ((= op #x108) `(make-wasm-gc-array ',type (vector ,@args)))
+                       ((< n 2) `(make-wasm-struct ',type ,(first args)))
+                       (t `(make-wasm-record ',type ,(first args) ,(second args)
+                                             ,(if (cddr args) `(vector ,@(cddr args)) #()))))
                :r)))
 
 (defgen gen-101 (#x101)
   (let ((type (next g)))
-    (push-expr g `(make-wasm-gc ',type (copy-seq (deftype-defaults ',type))) :r)))
+    (push-expr g `(wasm-struct-from-vector ',type (deftype-defaults ',type)) :r)))
 
-(defgen gen-102 (#x102 #x104) (let ((i (next g))) (un :r :r (a) `(svref (gc-data ,a) ,i))))
+(defgen gen-102 (#x102 #x104) (let ((i (next g))) (un :r :r (a) `(wasm-field (non-null ,a) ,i))))
 
 (defgen gen-103 (#x103)
   (let ((i (next g)) (bits (next g)))
-    (un :r :i (a) `(sign-extend (svref (gc-data ,a) ,i) ,bits))))
+    (un :r :i (a) `(sign-extend (wasm-field (non-null ,a) ,i) ,bits))))
 
 (defgen gen-105 (#x105)
   (let ((i (next g)) (bits (next g)))
-    (stmt-n (:r :r) (r v) `(progn (setf (svref (gc-data ,r) ,i) ,(packed v bits)) nil))))
+    (stmt-n (:r :r) (r v) `(progn (setf (wasm-field (non-null ,r) ,i) ,(packed v bits)) nil))))
 
 (defgen gen-106 (#x106)
   (let* ((type (next g)) (bits (wasm-packed-bits type 0)))
     (bin :r :r (init n)
-         `(make-wasm-gc ',type (wasm-array-data (logand (the (signed-byte 32) ,n) #xFFFFFFFF)
+         `(make-wasm-gc-array ',type (wasm-array-data (logand (the (signed-byte 32) ,n) #xFFFFFFFF)
                                                 ,(packed init bits))))))
 
 (defgen gen-107 (#x107)
   (let ((type (next g)))
-    (un :i :r (n) `(make-wasm-gc ',type (wasm-array-data (logand ,n #xFFFFFFFF)
+    (un :i :r (n) `(make-wasm-gc-array ',type (wasm-array-data (logand ,n #xFFFFFFFF)
                                                          (svref (deftype-defaults ',type) 0))))))
 
 (defgen gen-109 (#x109)

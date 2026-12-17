@@ -54,8 +54,9 @@
            #:wasm-func-js #:wasm-func-p #:wasm-func-type #:wasm-instance-funcs
            #:wasm-func-code #:wasm-func-host #:wasm-func-instance #:wasm-func-run
            #:wasm-func-native #:wasm-func-native-later
-           #:wasm-instance-elems #:wasm-instance-datas #:wasm-gc-data #:wasm-gc-p #:wasm-gc-type
-           #:make-wasm-gc #:wasm-tag-type #:wasm-exception-of #:wasm-rethrow #:*wasm-uncatchable*
+           #:wasm-instance-elems #:wasm-instance-datas #:wasm-gc-array-data #:wasm-gc-p #:wasm-gc-type
+           #:make-wasm-struct #:make-wasm-record #:wasm-struct-from-vector #:wasm-field
+           #:make-wasm-gc-array #:wasm-tag-type #:wasm-exception-of #:wasm-rethrow #:*wasm-uncatchable*
            #:wasm-trap #:wasm-stack-overflow #:wasm-i32 #:wasm-i64 #:wasm-u32 #:wasm-u64
            #:wasm-sign-extend #:wasm-ctz #:wasm-rotl #:wasm-div-s #:wasm-div-u #:wasm-rem-s
            #:wasm-rem-u #:wasm-fneg #:wasm-fabs #:wasm-fcopysign #:wasm-fmin #:wasm-fmax
@@ -104,20 +105,64 @@
 
 ;;; ---- objects of GC and of the exceptions
 
-(declaim (inline %make-wasm-gc))
-(defstruct (wasm-gc (:include js-object) (:constructor %make-wasm-gc (shape slots type data)))
-  ;; a structure or an array
-  type                                  ; its DEFTYPE
-  (data #() :type simple-vector))       ; the fields or the elements (a packed one unsigned)
+(defstruct (wasm-gc (:include js-object) (:constructor nil))
+  type)                                ; its DEFTYPE
 
 (defvar *wasm-gc-shape* nil
   "The shape of every WASM-GC: no prototype, no properties, not extensible.")
 
-(declaim (inline make-wasm-gc))
-(defun make-wasm-gc (type data)
-  (%make-wasm-gc (or *wasm-gc-shape*
-                     (setf *wasm-gc-shape* (make-closed-root-shape :null)))
-                 +no-slots+ type data))
+(declaim (inline gc-shape))
+(defun gc-shape ()
+  (or *wasm-gc-shape* (setf *wasm-gc-shape* (make-closed-root-shape :null))))
+
+(declaim (inline %make-wasm-gc-array %make-wasm-struct %make-wasm-record
+                 make-wasm-gc-array make-wasm-struct make-wasm-record))
+
+;; Arrays always have a vector, even when their length happens to be one.
+(defstruct (wasm-gc-array (:include wasm-gc)
+                          (:constructor %make-wasm-gc-array (shape slots type data)))
+  (data #() :type simple-vector))
+
+(defun make-wasm-gc-array (type data)
+  (%make-wasm-gc-array (gc-shape) +no-slots+ type data))
+
+;; Keep the common boxes and pairs in one allocation. A subtype can add
+;; fields, so the first two offsets must be independent of the total size.
+(defstruct (wasm-struct (:include wasm-gc)
+                        (:constructor %make-wasm-struct (shape slots type first)))
+  first)
+
+(defun make-wasm-struct (type first)
+  (%make-wasm-struct (gc-shape) +no-slots+ type first))
+
+(defstruct (wasm-record (:include wasm-struct)
+                        (:constructor %make-wasm-record (shape slots type first second rest)))
+  second
+  (rest #() :type simple-vector))
+
+(defun make-wasm-record (type first second rest)
+  (%make-wasm-record (gc-shape) +no-slots+ type first second rest))
+
+(defun wasm-struct-from-vector (type data)
+  (declare (simple-vector data))
+  (case (length data)
+    (0 (make-wasm-struct type nil))
+    (1 (make-wasm-struct type (svref data 0)))
+    (t (make-wasm-record type (svref data 0) (svref data 1)
+                         (if (= (length data) 2) #() (subseq data 2))))))
+
+(declaim (inline wasm-field (setf wasm-field)))
+(defun wasm-field (object i)
+  (case i
+    (0 (wasm-struct-first object))
+    (1 (wasm-record-second object))
+    (t (svref (wasm-record-rest object) (- i 2)))))
+
+(defun (setf wasm-field) (value object i)
+  (case i
+    (0 (setf (wasm-struct-first object) value))
+    (1 (setf (wasm-record-second object) value))
+    (t (setf (svref (wasm-record-rest object) (- i 2)) value))))
 
 (defstruct (wasm-tag (:include js-object) (:constructor %make-wasm-tag (shape slots type)))
   ;; a WebAssembly.Tag: TYPE is a DEFTYPE of a function without results
@@ -481,20 +526,20 @@ when it cannot.  The old buffer is detached."
                         (data (make-array n)))
                    (loop for i from (1- n) downto 0
                          do (setf (svref data i) (wasm-pack (pop stack) (wasm-packed-bits x i))))
-                   (push (make-wasm-gc x data) stack)))
-          (#x101 (push (make-wasm-gc x (copy-seq (deftype-defaults x))) stack))
+                   (push (wasm-struct-from-vector x data) stack)))
+          (#x101 (push (wasm-struct-from-vector x (deftype-defaults x)) stack))
           (#x106 (let  ((n (wasm-u32 (pop stack)))
                         (init (wasm-pack (pop stack) (wasm-packed-bits x 0))))
-                   (push (make-wasm-gc x (wasm-array-data n init)) stack)))
+                   (push (make-wasm-gc-array x (wasm-array-data n init)) stack)))
           (#x107 (let ((n (wasm-u32 (pop stack))))
-                   (push (make-wasm-gc x (wasm-array-data n (svref (deftype-defaults x) 0))) stack)))
+                   (push (make-wasm-gc-array x (wasm-array-data n (svref (deftype-defaults x) 0))) stack)))
           (#x108 (let* ((type (car x))
                         (n (cdr x))
                         (bits (wasm-packed-bits type 0))
                         (data (make-array n)))
                    (loop for i from (1- n) downto 0
                          do (setf (svref data i) (wasm-pack (pop stack) bits)))
-                   (push (make-wasm-gc type data) stack)))
+                   (push (make-wasm-gc-array type data) stack)))
           (#x11A (push (wasm-any-from-extern (pop stack)) stack))
           (#x11B nil)
           (#x11C (push (wasm-sign-extend (pop stack) 31) stack))
