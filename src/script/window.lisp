@@ -143,22 +143,37 @@
         do (setf window (wdata :parent-window window)))
   window)
 
+(defun frame-delay (elapsed start end)
+  ;; Times are relative to the top window. A slow frame may have missed
+  ;; a display tick. Serve the next request in that tick promptly, whether
+  ;; from a callback or input queued while drawing. Still yield to timers.
+  (if (and start (>= (- (or end elapsed) start) 16)
+           (or (null end) (= (floor end 16) (floor elapsed 16))))
+      1
+      (max 1 (ceiling (- 16 (mod elapsed 16))))))
+
 (defun request-rendering-update (&optional (window *window*))
   "WINDOW has something for the next frame (UPDATE-THE-RENDERING): one is
-scheduled for its frame tree, at the next 16 ms from its time origin."
+scheduled for its frame tree, accounting for an overrun of the current frame."
   (let ((top (top-window window)))
     (unless (or (wdata :rendering-update-queued top) (null (window-loop top)))
       (setf (wdata :rendering-update-queued top) t)
-      (let* ((elapsed (- (now-ms) (window-start-time top)))
-             (delay (max 1 (ceiling (- 16 (mod elapsed 16))))))
+      (let ((delay (frame-delay (- (now-ms) (window-start-time top))
+                                (wdata :frame-start top) (wdata :frame-end top))))
         (set-window-timer (lambda () (update-the-rendering top)) delay nil top)))))
 
 (defun update-the-rendering (top)
   "A frame for the frame tree of the window TOP (REQUEST-RENDERING-UPDATE)."
-  (setf (wdata :rendering-update-queued top) nil)
+  (let ((now (now-ms)) (origin (window-start-time top)))
+    (setf (wdata :rendering-update-queued top) nil
+          (wdata :frame-start top) (- now origin)
+          (wdata :frame-end top) nil)
+    (unwind-protect (render-frame-tree top now)
+      (setf (wdata :frame-end top) (- (now-ms) origin)))))
+
+(defun render-frame-tree (top now)
   (let ((windows (frame-tree-windows top))
-        (resized '())
-        (now (now-ms)))
+        (resized '()))
     (flet ((each (function)
              (dolist (w windows)
                (unless (window-closed w)

@@ -63,6 +63,18 @@
     (let ((w (make-test-window "<!doctype html><body></body>" :url "https://other.example/")))
       (is-equal "0" (js w "localStorage.length")))))
 
+(deftest rendering-frame-delay
+  ;; Idle requests and short callbacks keep their phase. A late callback
+  ;; yields to the task queue without waiting for another display period.
+  (is-equal 16 (clairn/script/window::frame-delay 32 nil nil))
+  (is-equal 12 (clairn/script/window::frame-delay 36 32 nil))
+  (is-equal 1 (clairn/script/window::frame-delay 32 16 nil))
+  (is-equal 1 (clairn/script/window::frame-delay 100 51 nil))
+  ;; Input waiting on a long frame can catch up until the next tick.
+  (is-equal 1 (clairn/script/window::frame-delay 104 51 100))
+  (is-equal 16 (clairn/script/window::frame-delay 112 51 100))
+  (is-equal 8 (clairn/script/window::frame-delay 104 96 100)))
+
 ;;; The order of a timer and a frame (requestAnimationFrame) depends on the
 ;;; time between them, in Chrome as here: a frame due while the script runs
 ;;; comes first.  The timers are set before the frame is asked for, and the
