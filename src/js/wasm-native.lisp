@@ -36,7 +36,8 @@
   (:import-from :clairn/js/convert #:norm-int #:to-int32)
   (:import-from :clairn/js/function #:apply-vector)
   (:import-from :clairn/js/builtins-typedarray #:*no-bytes* #:ta-bytes)
-  (:import-from :clairn/js/wasm-types #:deftype-defaults #:deftype-fields #:deftype-p
+  (:import-from :clairn/js/wasm-types #:deftype-defaults #:deftype-fields #:deftype-final
+                #:deftype-func-p #:deftype-p
                 #:deftype-params #:deftype-results #:deftype-subtype-p)
   (:import-from :clairn/js/wasm-module #:wasm-code-code #:wasm-code-local-inits
                 #:wasm-code-local-types #:wasm-code-nparams)
@@ -146,17 +147,18 @@ WASM-SIGN-EXTEND, open-coded."
 (defmacro ref-test (form heap nullable)
   "Whether the reference FORM is of the type (ref NULLABLE HEAP) (HEAP and
 NULLABLE constants)."
-  (let ((v (gensym "V")) (d (gensym "D")))
-    (cond ((deftype-p heap)
-           `(let ((,v ,form))
-              (cond ((wasm-gc-p ,v)
-                     (let ((,d (wasm-gc-type ,v))) (or (eq ,d ',heap) (deftype-subtype-p ,d ',heap))))
-                    ((eq ,v :null) ,nullable)
-                    ((wasm-func-p ,v) (deftype-subtype-p (wasm-func-type ,v) ',heap))
-                    (t nil))))
-          ((eq heap :i31)
-           `(let ((,v ,form)) (if (eq ,v :null) ,nullable (integerp ,v))))
-          (t `(wasm-ref-test ,form ',heap ,nullable)))))
+  ;; The target determines the family. A final type has no subtypes,
+  ;; so its canonical identity suffices even for a failed cast.
+  (let* ((v (gensym "V"))
+         (test (cond ((deftype-p heap)
+                      (let ((check (if (deftype-final heap) 'eq 'deftype-subtype-p)))
+                        (if (deftype-func-p heap)
+                            `(and (wasm-func-p ,v) (,check (wasm-func-type ,v) ',heap))
+                            `(and (wasm-gc-p ,v) (,check (wasm-gc-type ,v) ',heap)))))
+                     ((eq heap :i31) `(integerp ,v)))))
+    (if test
+        `(let ((,v ,form)) ,(if nullable `(or (eq ,v :null) ,test) test))
+        `(wasm-ref-test ,form ',heap ,nullable))))
 
 (defun call-slow (callee d &rest args)
   "Call the WASM-FUNC CALLEE, which has no compiled function, from the depth D
@@ -1115,7 +1117,8 @@ of OUT: of one operand A, or two A and B as the template uses B."
   (#xE7 (w64 (wasm-trunc a 0 18446744073709551615 t))))
 
 (defnums :i :f (#xB2 (wasm-integer-to-f32 a)) (#xB3 (wasm-integer-to-f32 (logand a #xFFFFFFFF)))
-  (#xB7 (wasm-integer-to-f64 a)) (#xB8 (wasm-integer-to-f64 (logand a #xFFFFFFFF)))
+  ;; Both signed and unsigned i32 fit exactly in the f64 significand.
+  (#xB7 (float a 1d0)) (#xB8 (float (logand a #xFFFFFFFF) 1d0))
   (#xBE (float32-bits-to-double (logand a #xFFFFFFFF))))
 
 (defnums :l :f (#xB4 (wasm-integer-to-f32 a)) (#xB5 (wasm-integer-to-f32 (wasm-u64 a)))
