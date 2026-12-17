@@ -41,6 +41,34 @@ function clear() { x.reset(); }
     "x.beginPath(); x.moveTo(0,0); x.lineTo(50,50); x.lineTo(0,50); x.fillStyle='white'; x.fill(); px(40,35)+' '+px(40,45)"
     "255:0:0:255 255:255:255:255"))
 
+(deftest canvas-changing-active-edges
+  ;; More than 16 crossings. The shorter bars end before a new row of
+  ;; bars begins, while the taller bars remain active.
+  (js-all +canvas-page+
+    "for(let i=0;i<10;i++){x.rect(10*i,0,4,i%2?30:10); x.rect(10*i+4,15,4,10)} x.fill('evenodd'); [5,12,20,27,32].map(y=>[2,6,12,16].map(t=>x.getImageData(t,y,1,1).data[3]?1:0).join('')).join(' ')"
+    "1010 0010 0111 0010 0000"
+    ;; Both edges of the inner triangle meet exactly on a sample line.
+    "clear(); x.rect(.1,0,1.1,4); x.moveTo(.2,.1); x.lineTo(.2,3); x.lineTo(1.2,3); x.closePath(); x.fill(); px(0,0)"
+    "0:0:0:194"))
+
+(deftest canvas-full-background-and-lines
+  (js-all +canvas-page+
+    ;; Cover multiple tiles, including the partial tiles at the edges.
+    "c.width=260; c.height=140; x.fillStyle='#123456'; x.fillRect(0,0,260,140); px(0,0)+' '+px(259,139)"
+    "18:52:86:255 18:52:86:255"
+    "x.fillStyle='blue'; x.fillRect(0,0,260,140); x.fillStyle='red'; x.fillRect(127,127,2,2); px(128,128)+' '+px(0,0)"
+    "255:0:0:255 0:0:255:255"
+    "x.save(); x.rect(0,0,1,1); x.clip(); x.fillRect(0,0,260,140); x.restore(); px(0,0)+' '+px(259,139)"
+    "255:0:0:255 0:0:255:255"
+    ;; A narrow diagonal crossing two tile boundaries in a mostly empty mask.
+    "clear(); x.lineWidth=4; x.beginPath(); x.moveTo(-10,-5); x.lineTo(270,135); x.stroke(); px(128,64)+' '+px(256,128)+' '+px(30,80)"
+    "0:0:0:255 0:0:0:255 0:0:0:0"
+    ;; An offscreen centerline may still paint, and hit tests extend beyond the bitmap.
+    "clear(); x.lineWidth=6; x.beginPath(); x.moveTo(-2,0); x.lineTo(-2,100); x.stroke(); px(0,50)+' '+px(1,50)"
+    "0:0:0:255 0:0:0:0"
+    "x.beginPath(); x.moveTo(-40,0); x.lineTo(-40,100); x.stroke(); x.isPointInStroke(-40,50)"
+    "true"))
+
 (deftest canvas-styles
   (js-all +canvas-page+
     "x.fillStyle = 'red'; x.fillStyle" "#ff0000"

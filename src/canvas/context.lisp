@@ -4,7 +4,7 @@
 (defpackage :clairn/canvas/context
   (:use :cl :clairn/util)
   (:import-from :clairn/canvas/raster #:bitmap #:bitmap-width #:bitmap-height #:div255
-                #:bitmap-rgba #:put-rgba #:color-paint #:mask #:make-mask #:mask-x #:mask-y
+                #:bitmap-rgba #:fill-bitmap #:put-rgba #:color-paint #:mask #:make-mask #:mask-x #:mask-y
                 #:mask-width #:mask-height #:mask-data #:polygon-mask #:point-in-polygons-p
                 #:intersect-clip #:blur-mask #:*unbounded-operations* #:composite)
   (:import-from :clairn/canvas/path #:identity-transform #:multiply-transform #:invert-transform
@@ -617,16 +617,17 @@ alpha and the operation of the state."
                              (bitmap-width bitmap) (bitmap-height bitmap))
                (style-paint context (fill-style context)))))
 
-(defun current-stroke-polygons (context)
+(defun current-stroke-polygons (context &optional bitmap)
   (let ((state (context-state context)))
     (stroke-polygons (context-path context) (state-transform state) (state-line-width state)
                      (state-line-cap state) (state-line-join state) (state-miter-limit state)
-                     (state-dashes state) (state-dash-offset state))))
+                     (state-dashes state) (state-dash-offset state)
+                     (and bitmap (bitmap-width bitmap)) (and bitmap (bitmap-height bitmap)))))
 
 (defun stroke-path (context)
   (let ((bitmap (context-bitmap context)))
     (draw-mask context
-               (polygon-mask (current-stroke-polygons context) :nonzero
+               (polygon-mask (current-stroke-polygons context bitmap) :nonzero
                              (bitmap-width bitmap) (bitmap-height bitmap))
                (style-paint context (stroke-style context)))))
 
@@ -655,12 +656,21 @@ alpha and the operation of the state."
     out))
 
 (defun fill-rect (context x y w h)
-  (let ((bitmap (context-bitmap context)))
-    (unless (or (zerop w) (zerop h))
-      (draw-mask context
-                 (polygon-mask (list (rect-polygon context x y w h)) :nonzero
-                               (bitmap-width bitmap) (bitmap-height bitmap))
-                 (style-paint context (fill-style context))))))
+  (unless (or (zerop w) (zerop h))
+    (let* ((bitmap (context-bitmap context))
+           (bw (bitmap-width bitmap)) (bh (bitmap-height bitmap))
+           (state (context-state context))
+           (paint (style-paint context (fill-style context)))
+           (rect (rect-polygon context x y w h)))
+      ;; A new frame often starts by painting the entire background.
+      (if (and (plusp bw) (plusp bh)
+               (vectorp paint) (= (svref paint 3) 255)
+               (eq (state-composite state) :source-over) (= (state-global-alpha state) 1)
+               (not (or (state-clip state) (state-filter-steps state) (shadow-visible-p state)))
+               (= (svref rect 0) (svref rect 6) 0) (= (svref rect 1) (svref rect 3) 0)
+               (= (svref rect 2) (svref rect 4) bw) (= (svref rect 5) (svref rect 7) bh))
+          (fill-bitmap bitmap paint)
+          (draw-mask context (polygon-mask (list rect) :nonzero bw bh) paint)))))
 
 (defun stroke-rect (context x y w h)
   (let ((saved (swap-path context nil)))

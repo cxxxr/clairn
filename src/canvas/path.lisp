@@ -145,13 +145,13 @@ turn at most)."
                      (* (aref polygon (* 2 j)) (aref polygon (1+ (* 2 i))))))))))
 
 (defun oriented (polygon)
-  "POLYGON going round the positive way (so that strokes add up)."
-  (if (minusp (polygon-area polygon))
-      (let ((n (floor (length polygon) 2)) (out (make-array (length polygon))))
-        (dotimes (i n out)
-          (setf (svref out (* 2 i)) (aref polygon (* 2 (- n 1 i)))
-                (svref out (1+ (* 2 i))) (aref polygon (1+ (* 2 (- n 1 i)))))))
-      polygon))
+  "Orient a fresh stroke polygon in place so that overlapping strokes add."
+  (when (minusp (polygon-area polygon))
+    (loop for i from 0 by 2 for j downfrom (- (length polygon) 2) by 2
+          while (< i j)
+          do (rotatef (svref polygon i) (svref polygon j))
+             (rotatef (svref polygon (1+ i)) (svref polygon (1+ j)))))
+  polygon)
 
 (defun circle-polygon (cx cy r scale)
   (let* ((n (max 8 (min 256 (* 4 (ceiling (sqrt (max 1d0 (* r scale 4))))))))
@@ -185,8 +185,10 @@ the polyline POINTS (user space) with half width HW."
       (decf n))
     (flet ((px (i) (aref points (* 2 (mod i n))))
            (py (i) (aref points (1+ (* 2 (mod i n)))))
-           (emit (&rest coordinates) (push (oriented (coerce coordinates 'simple-vector))
-                                           (car out))))
+           (emit (x0 y0 x1 y1 x2 y2 &optional x3 y3)
+             (push (oriented (if x3 (vector x0 y0 x1 y1 x2 y2 x3 y3)
+                                 (vector x0 y0 x1 y1 x2 y2)))
+                   (car out))))
       (cond
         ((zerop n))
         ((= n 1)
@@ -296,15 +298,53 @@ the polyline POINTS (user space) with half width HW."
         (finish)))
     (nreverse result)))
 
-(defun stroke-polygons (path transform width cap join miter-limit dashes dash-offset)
+(defun line-stroke (points hw)
+  "A single open segment with butt caps has no joins or winding conflicts.
+Use the same normal and duplicate-point tolerance as STROKE-POLYLINE."
+  (let* ((x (aref points 0)) (y (aref points 1))
+         (u (aref points 2)) (v (aref points 3))
+         (dx (- u x)) (dy (- v y)))
+    (unless (and (< (abs dx) 1d-9) (< (abs dy) 1d-9))
+      (let* ((len (sqrt (+ (* dx dx) (* dy dy))))
+             (nx (* (- (/ dy len)) hw)) (ny (* (/ dx len) hw)))
+        (list (vector (- x nx) (- y ny) (- u nx) (- v ny)
+                      (+ u nx) (+ v ny) (+ x nx) (+ y ny)))))))
+
+(defun outside-stroke-p (points margin width height)
+  "True if every point lies beyond the same side of the padded bitmap."
+  (let ((right (+ width margin)) (bottom (+ height margin)) (low (- margin)))
+    (or (loop for i from 0 below (length points) by 2 always (< (aref points i) low))
+        (loop for i from 0 below (length points) by 2 always (> (aref points i) right))
+        (loop for i from 1 below (length points) by 2 always (< (aref points i) low))
+        (loop for i from 1 below (length points) by 2 always (> (aref points i) bottom)))))
+
+(defun stroke-polygons (path transform width cap join miter-limit dashes dash-offset
+                        &optional bitmap-width bitmap-height)
   "The polygons (in pixels) that stroking PATH with the current TRANSFORM
 covers."
-  (let ((inverse (invert-transform transform))
-        (out (list '())))
-    (when (and inverse (> width 0))
-      (let ((hw (/ width 2d0)) (scale (transform-scale transform))
-            (identity (equalp transform #(1 0 0 1 0 0))))
-        (dolist (subpath (reverse (path-subpaths path)))
+  (let* ((identity (equalp transform #(1 0 0 1 0 0)))
+         (inverse (unless identity (invert-transform transform)))
+         (subpaths (path-subpaths path))
+         (out (list '())))
+    (when (and (or identity inverse) (> width 0))
+      (let ((hw (/ width 2d0)) (scale (if identity 1d0 (transform-scale transform))))
+        ;; Cull only a whole path. Removing individual subpaths can change
+        ;; the rasterizer's bounds and the rounding of edge coverage.
+        (when (and identity subpaths (null (cdr subpaths)))
+          (let* ((sub (car subpaths))
+                 (points (subpath-points sub))
+                 (line (and (eq cap :butt) (zerop (length dashes))
+                            (not (subpath-closed sub)) (= (path-point-count sub) 2))))
+            ;; Allow two half-widths for square caps and the miter limit
+            ;; for sharp joins. Hit tests have no bitmap bounds.
+            (when (and bitmap-width bitmap-height
+                       (outside-stroke-p points
+                                         (if (and (not line) (eq join :miter))
+                                             (* hw (max 2 miter-limit)) width)
+                                         bitmap-width bitmap-height))
+              (return-from stroke-polygons nil))
+            (when line (return-from stroke-polygons (line-stroke points hw)))))
+        (dolist (subpath (reverse subpaths))
           (let* ((device (subpath-points subpath))
                  (user (if identity device (transform-polygon inverse device))))
             (if (and dashes (plusp (length dashes)))

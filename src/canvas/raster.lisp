@@ -5,7 +5,7 @@
   (:import-from :clairn/css)
   (:import-from :clairn/platform)
   (:export #:bitmap #:make-bitmap #:bitmap-p #:bitmap-width #:bitmap-height #:bitmap-generation
-           #:bitmap-on-change #:resize-bitmap #:bitmap-empty-p #:bitmap-tile-count #:div255
+           #:bitmap-on-change #:fill-bitmap #:resize-bitmap #:bitmap-empty-p #:bitmap-tile-count #:div255
            #:bitmap-rgba #:bitmap-pixels #:put-rgba #:image-premultiplied #:color-paint
            #:bitmap-image #:mask #:make-mask #:mask-x #:mask-y #:mask-width #:mask-height
            #:mask-data #:polygon-mask #:point-in-polygons-p #:intersect-clip #:blur-mask
@@ -87,6 +87,20 @@
 (defun ensure-tile (bitmap index)
   (or (svref (bitmap-tiles bitmap) index)
       (setf (svref (bitmap-tiles bitmap) index) (make-octets +tile-octets+))))
+
+(defun fill-bitmap (bitmap paint)
+  "Cover a nonempty bitmap with one opaque color. Build a single tile
+by doubling the initialized prefix, then copy it to the other tiles."
+  (let ((tiles (bitmap-tiles bitmap))
+        (first (ensure-tile bitmap 0)))
+    (declare (type octets first))
+    (replace first paint :end1 4)
+    (loop for n = 4 then (* 2 n) while (< n +tile-octets+)
+          do (replace first first :start1 n :end1 (* 2 n) :end2 n))
+    (loop for i from 1 below (length tiles)
+          do (replace (the octets (ensure-tile bitmap i)) first))
+    (setf (bitmap-empty bitmap) nil)
+    (bitmap-changed bitmap)))
 
 (defun bitmap-tile-count (bitmap)
   "How many tiles of BITMAP have pixels (made since it was cleared)."
@@ -247,6 +261,8 @@ shown through a smaller image."
 (defstruct (mask (:constructor make-mask (x y width height data)))
   (x 0 :type fixnum) (y 0 :type fixnum)
   (width 0 :type fixnum) (height 0 :type fixnum)
+  ;; Optional [start,end) pixel ranges for sparse scan lines.
+  (ranges nil)
   (data (make-octets 0) :type octets))     ; coverage 0..255, WIDTH x HEIGHT
 
 ;;; ---- the rasterizer
@@ -274,14 +290,18 @@ shown through a smaller image."
 (defun finite-polygons (polygons)
   "POLYGONS without those that have a point that is not a finite number."
   (remove-if-not (lambda (polygon)
-                   (every (lambda (v) (and (realp v) (< (abs v) 1d9))) polygon))
+                   (every (lambda (v) (and (realp v) (< -1d9 v 1d9))) polygon))
                  polygons))
 
+(defstruct (edge (:constructor make-edge (top bottom x slope direction)))
+  (top 0d0 :type double-float)
+  (bottom 0d0 :type double-float)
+  (x 0d0 :type double-float)
+  (slope 0d0 :type double-float)
+  (direction 1 :type fixnum))
+
 (defun polygon-edges (polygons)
-  "The edges of POLYGONS (each closed) that are not horizontal, as vectors
-#(top bottom x-at-top dx/dy direction), sorted by top.  The numbers are
-double floats (POLYGON-MASK computes with them and the double float of its
-lines: the same as with the rationals)."
+  "The non-horizontal edges of the closed POLYGONS, sorted by top."
   (let ((edges '()))
     (dolist (polygon polygons)
       (let ((n (floor (length polygon) 2)))
@@ -293,9 +313,10 @@ lines: the same as with the rationals)."
               (unless (= y0 y1)
                 (flet ((d (x) (coerce x 'double-float)))
                   (if (< y0 y1)
-                      (push (vector (d y0) (d y1) (d x0) (d (/ (- x1 x0) (- y1 y0))) 1) edges)
-                      (push (vector (d y1) (d y0) (d x1) (d (/ (- x0 x1) (- y0 y1))) -1) edges)))))))))
-    (sort (coerce edges 'simple-vector) #'< :key (lambda (e) (svref e 0)))))
+                      (push (make-edge (d y0) (d y1) (d x0) (d (/ (- x1 x0) (- y1 y0))) 1) edges)
+                      (push (make-edge (d y1) (d y0) (d x1) (d (/ (- x0 x1) (- y0 y1))) -1) edges)))))))))
+    (sort (coerce edges 'simple-vector)
+          (lambda (a b) (< (edge-top a) (edge-top b))))))
 
 (defun polygon-mask (polygons rule width height)
   "The coverage of POLYGONS (vectors x0 y0 x1 y1 ..., in pixels, each
@@ -311,7 +332,7 @@ bitmap: a MASK, or NIL when nothing is covered."
         (let* ((edges (polygon-edges polygons))
                (count (length edges))
                (next 0) (repeat-end 0)
-               (active '())
+               (active 0)
                ;; the crossings of a line, in order of x, and their directions
                (xs (make-array 16 :element-type 'double-float :initial-element 0d0))
                (dirs (make-array 16 :element-type 'fixnum :initial-element 0))
@@ -319,13 +340,16 @@ bitmap: a MASK, or NIL when nothing is covered."
                (acc (make-array (+ w 2) :element-type 'fixnum :initial-element 0))
                (run (make-array (+ w 2) :element-type 'fixnum :initial-element 0))
                (data (make-octets (* w h)))
+               ;; Long diagonal lines cover only a few pixels per row.
+               (ranges (and (>= w 32) (>= (* w h) 4096)
+                            (make-array (* h 2) :element-type 'fixnum)))
                (left (coerce x0 'double-float))
                (right (coerce x1 'double-float))
                (evenodd (eq rule :evenodd))
                ;; the part of ACC and RUN that the spans of the row touched
                (lo (+ w 2)) (hi -1)
                (any nil))
-          (declare (simple-vector edges) (fixnum count next repeat-end nxs w h lo hi)
+          (declare (simple-vector edges) (fixnum count next repeat-end active nxs w h lo hi)
                    (type (simple-array double-float (*)) xs)
                    (type (simple-array fixnum (*)) dirs acc run)
                    (type octets data) (double-float left right))
@@ -348,35 +372,47 @@ bitmap: a MASK, or NIL when nothing is covered."
             (loop for py of-type fixnum from y0 below y1
                   if (< py repeat-end)
                     do (let ((base (* (- py y0) w)))
-                         (replace data data :start1 base :end1 (+ base w) :start2 (- base w)))
+                         (replace data data :start1 base :end1 (+ base w) :start2 (- base w))
+                         (when ranges
+                           (let ((i (* 2 (- py y0))))
+                             (setf (aref ranges i) (aref ranges (- i 2))
+                                   (aref ranges (1+ i)) (aref ranges (1- i))))))
                   else do (dotimes (k +subsamples+)
                        (let ((sy (+ py (/ (+ k 0.5d0) +subsamples+))))
                          (declare (double-float sy))
+                         ;; Keep active edges in the consumed prefix of EDGES.
+                         ;; No list or predicate closure per sample line.
                          (loop while (and (< next count)
-                                          (<= (the double-float (svref (svref edges next) 0)) sy))
-                               do (push (svref edges next) active)
+                                          (<= (edge-top (svref edges next)) sy))
+                               do (setf (svref edges active) (svref edges next))
+                                  (incf active)
                                   (incf next))
-                         (setf active (delete-if (lambda (e)
-                                                   (<= (the double-float (svref e 1)) sy))
-                                                 active))
+                         (let ((keep 0))
+                           (dotimes (i active)
+                             (let ((edge (svref edges i)))
+                               (when (> (edge-bottom edge) sy)
+                                 (setf (svref edges keep) edge)
+                                 (incf keep))))
+                           (setf active keep))
                          ;; A band bounded by vertical edges has identical rows.
                          ;; Stop before the first row where any edge starts or ends.
                          (when (zerop k)
                            (let ((end (if (< next count)
-                                          (min y1 (floor (svref (svref edges next) 0)))
+                                          (min y1 (floor (edge-top (svref edges next))))
                                           y1)))
-                             (dolist (edge active)
-                               (unless (zerop (the double-float (svref edge 3)))
+                             (loop for i below active for edge = (svref edges i) do
+                               (unless (zerop (edge-slope edge))
                                  (setf end py)
                                  (return))
-                               (setf end (min end (floor (svref edge 1)))))
+                               (setf end (min end (floor (edge-bottom edge)))))
                              (setf repeat-end end)))
                          (setf nxs 0)
-                         (dolist (e active)
-                           (let ((x (+ (the double-float (svref e 2))
-                                       (* (- sy (the double-float (svref e 0)))
-                                          (the double-float (svref e 3)))))
-                                 (dir (svref e 4)))
+                         ;; Newest first, as ties at a shared vertex can split
+                         ;; a span and affect the rounding of its coverage.
+                         (loop for j downfrom (1- active) to 0 do
+                           (let* ((e (svref edges j))
+                                  (x (+ (edge-x e) (* (- sy (edge-top e)) (edge-slope e))))
+                                  (dir (edge-direction e)))
                              (declare (double-float x) (fixnum dir))
                              (when (= nxs (length xs))
                                (setf xs (replace (make-array (* 2 nxs) :element-type 'double-float
@@ -406,6 +442,9 @@ bitmap: a MASK, or NIL when nothing is covered."
                      ;; ACC and RUN are 0)
                      (let ((running 0) (base (* (- py y0) w)))
                        (declare (fixnum running) (type index base))
+                       (when ranges
+                         (let ((i (* 2 (- py y0))))
+                           (setf (aref ranges i) lo (aref ranges (1+ i)) (min w (1+ hi)))))
                        (loop for i of-type fixnum from lo to hi
                              do (when (< i w)
                                   (incf running (aref run i))
@@ -416,7 +455,10 @@ bitmap: a MASK, or NIL when nothing is covered."
                                       (setf (aref data (+ base i)) (min 255 c)))))
                                 (setf (aref acc i) 0 (aref run i) 0))
                        (setf lo (+ w 2) hi -1))))
-          (and any (make-mask x0 y0 w h data)))))))
+          (when any
+            (let ((mask (make-mask x0 y0 w h data)))
+              (setf (mask-ranges mask) ranges)
+              mask)))))))
 
 (defun point-in-polygons-p (polygons rule x y)
   "True when the point X Y is inside POLYGONS by the fill RULE."
@@ -634,6 +676,7 @@ transparent black gets no tile, one not covered is not changed)."
   (let ((tiles (bitmap-tiles bitmap))
         (bw (bitmap-width bitmap)) (bh (bitmap-height bitmap))
         (mx (mask-x mask)) (my (mask-y mask))
+        (ranges (mask-ranges mask))
         (mw (mask-width mask)) (mdata (mask-data mask)))
     (declare (simple-vector tiles) (fixnum bw bh mx my mw) (type octets mdata))
     ;; (not a mask wholly outside, such as a shadow far away: its offsets
@@ -645,6 +688,9 @@ transparent black gets no tile, one not covered is not changed)."
                      (end (min mw (- bw mx)))
                      (mbase (* row mw)))
                  (declare (fixnum py col end) (type index mbase))
+                 (when ranges
+                   (setf col (max col (aref ranges (* 2 row)))
+                         end (min end (aref ranges (1+ (* 2 row))))))
                  (loop while (< col end)
                        do (let* ((px (+ mx col))
                                  ;; the pixels of this row in this tile
@@ -676,12 +722,11 @@ transparent black gets no tile, one not covered is not changed)."
                                                       (aref tile (+ o 2)) sb (aref tile (+ o 3)) 255))
                                                (tile
                                                 (let* ((fb (- 255 sa))
-                                                       (ra (min 255 (div255 (+ (* sa 255)
-                                                                               (* (aref tile (+ o 3)) fb))))))
+                                                       (ra (+ sa (div255 (* (aref tile (+ o 3)) fb)))))
                                                   (declare (type (integer 0 255) fb ra))
                                                   (flet ((channel (s d)
                                                            (declare (type (integer 0 255) s d))
-                                                           (min ra 255 (div255 (+ (* s 255) (* d fb))))))
+                                                           (min ra (+ s (div255 (* d fb))))))
                                                     (declare (inline channel))
                                                     (setf (aref tile o) (channel sr (aref tile o))
                                                           (aref tile (+ o 1)) (channel sg (aref tile (+ o 1)))
