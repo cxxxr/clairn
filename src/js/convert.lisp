@@ -23,7 +23,7 @@
   (:export #:+two31+ #:+two32+ #:char-string #:display #:double-to-int32 #:flat #:flatten-rope
            #:get-value #:get-value-primitive #:integer-to-js-string #:is-array #:is-htmldda
            #:js-concat #:js-instance-of #:js-loose-equal #:js-strict-equal #:js-string-compare
-           #:js-string-length #:js-string< #:js-string= #:js-typeof #:length-of #:make-wrapper
+           #:js-string-length #:js-string< #:js-string= #:js-typeof #:js-type-tag #:typeof-tag #:length-of #:make-wrapper
            #:norm-int #:norm-number #:ordinary-has-instance #:ordinary-to-primitive #:put-value
            #:relative-index #:same-value #:same-value-zero #:string-to-key #:throw-not-coercible
            #:to-boolean #:to-double #:to-index #:to-int32 #:to-integer-or-infinity #:to-js-string
@@ -482,19 +482,31 @@ methods like slice; DEFAULT when VALUE is undefined."
 
 ;;; ---- typeof
 
-(defun js-typeof (value)
+(defparameter *typeof-names*
+  #("number" "string" "function" "object" "symbol" "bigint" "boolean" "undefined"))
+
+(defun typeof-tag (name)
+  "The internal tag of a possible typeof result, or NIL."
+  (position name *typeof-names* :test #'equal))
+
+(declaim (inline js-type-tag))
+(defun js-type-tag (value)
+  "Index in *TYPEOF-NAMES*, for dispatch without string comparisons."
   (typecase value
-    (number "number")
-    (string "string")
-    (js-function (if (fn-call value) "function" "object"))
-    (js-object "object")
-    (rope "string")
-    (js-symbol "symbol")
-    (js-bigint "bigint")
+    (number 0)
+    (string 1)
+    (js-function (if (fn-call value) 2 3))
+    (js-object 3)
+    (rope 1)
+    (js-symbol 4)
+    (js-bigint 5)
     (t (case value
-         ((t nil) "boolean")
-         (:undefined "undefined")
-         (t "object")))))
+         ((t nil) 6)
+         (:undefined 7)
+         (t 3)))))
+
+(defun js-typeof (value)
+  (svref *typeof-names* (js-type-tag value)))
 
 ;;; ---- equality
 

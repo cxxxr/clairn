@@ -30,11 +30,12 @@
   (:import-from :clairn/platform #:compile-native #:compile-native-later)
   (:import-from :clairn/js/float #:double-to-float32-bits #:f64* #:f64+ #:f64- #:f64/
                 #:float32-bits-to-double #:js-fround #:nan-p)
-  (:import-from :clairn/js/types #:arraybuffer-data #:fn-call #:js-function-p #:wasm-global-mutable #:wasm-global-type
+  (:import-from :clairn/js/types #:%absent #:*realm* #:*vm* #:fn-realm #:vm-depth #:vm-max-depth
+                #:arraybuffer-data #:fn-call #:js-function-p #:wasm-global-mutable #:wasm-global-type
                 #:wasm-global-value #:wasm-memory-buffer #:wasm-table-entries)
   (:import-from :clairn/js/objects #:js-throw #:js-try)
   (:import-from :clairn/js/convert #:norm-int #:to-int32)
-  (:import-from :clairn/js/function #:apply-vector)
+  (:import-from :clairn/js/function #:apply-vector #:with-native-frame #:throw-stack-overflow)
   (:import-from :clairn/js/builtins-typedarray #:*no-bytes* #:ta-bytes)
   (:import-from :clairn/js/wasm-types #:float-box-type-p #:deftype-defaults #:deftype-fields #:deftype-final
                 #:deftype-func-p #:deftype-p
@@ -48,7 +49,7 @@
                 #:wasm-call-host #:wasm-ctz #:wasm-div-s #:wasm-div-u #:wasm-exception-of
                 #:wasm-exception-payload #:wasm-exception-tag #:wasm-f64-bits #:wasm-fabs
                 #:wasm-fcopysign #:wasm-fint #:wasm-fmax #:wasm-fmin #:wasm-fneg #:wasm-fsqrt
-                #:js-to-wasm-value #:wasm-func-code #:wasm-func-host #:wasm-func-instance #:wasm-func-native #:wasm-func-native-later #:wasm-func-p
+                #:js-to-wasm-value #:wasm-func-code #:wasm-func-host #:wasm-func-host-form #:wasm-func-instance #:wasm-func-native #:wasm-func-native-later #:wasm-func-p
                 #:wasm-func-run #:wasm-func-type #:wasm-gc-array-data #:wasm-gc-p #:wasm-gc-type
                 #:wasm-instance-datas #:wasm-instance-elems #:wasm-instance-funcs
                 #:wasm-instance-globals #:wasm-instance-memories #:wasm-instance-tables
@@ -426,6 +427,7 @@ A0 to A3: its value."
   (tails '())                           ; (tag form) of the tail calls in try_table
   (tries 0)                             ; the try_tables around
   (done nil)                            ; the CTL of the function, at its end
+  (host-budget 3)                       ; limit the growth of the native caller
   (inline-budget 64)                    ; IR words of small callees per caller
   (exprs 0)                             ; the expressions pushed since the last flush
   (reachable t))
@@ -829,11 +831,36 @@ when it is known), of the DEFTYPE TYPE, with the operands ARGS."
            `(nat ,(if tail 'd '(1+ d)) ,@forms))
           ((and (wasm-func-p fn-form) (null (wasm-func-code fn-form))
                 (<= (length forms) 4) (<= (length (deftype-results type)) 1))
-           (host-call-form fn-form type forms))
+           (host-call-form g fn-form type forms))
           ((and (not tail) (wasm-func-p fn-form) (inline-leaf g fn-form forms)))
           (t `(call-native ,(if (wasm-func-p fn-form) `',fn-form fn-form) d ,tail ,@forms)))))
 
-(defun host-call-form (callee type forms)
+(defun js-invocation (g callee n args)
+  "ARGS have already been converted in order. A pure body has no way to
+observe a JS frame or to reenter Wasm. Keep the depth check even then."
+  (let* ((host (wasm-func-host callee))
+         (slow `(let ((*wasm-depth* d)) (call-js ',host ,n ,@args)))
+         (template (wasm-func-host-form callee)))
+    (if (and template (plusp (gen-host-budget g)))
+        (destructuring-bind (mode body) template
+          (decf (gen-host-budget g))
+          (let ((call `(,body vm ,@args)))
+            `(if (eq *realm* ',(fn-realm host))
+                 (let ((vm *vm*))
+                   ,(if (member mode '(:pure :retry))
+                        `(progn
+                           (when (>= (the fixnum (vm-depth vm)) (the fixnum (vm-max-depth vm)))
+                             (throw-stack-overflow))
+                           ,(if (eq mode :retry)
+                                `(let ((value ,call))
+                                   (if (eq value '%absent) ,slow value))
+                                call))
+                        `(let ((*wasm-depth* d))
+                           (with-native-frame (vm ',host :undefined) ,call))))
+                 ,slow)))
+        slow)))
+
+(defun host-call-form (g callee type forms)
   "The form of a call of the host function CALLEE (of no more than 4
 parameters and 1 result) with the values of FORMS."
   (let* ((params (deftype-params type))
@@ -843,11 +870,9 @@ parameters and 1 result) with the values of FORMS."
                                for v in vars
                                for p across params
                                collect (list v (to-js-form p f)))
-                       (ret (let ((*wasm-depth* d))
-                              (call-js ',(wasm-func-host callee) ,(length forms)
-                                       ,@(loop for v in vars
-                                               for i from 0
-                                               collect (if (< i (length forms)) v :undefined))))))
+                       (ret ,(js-invocation g callee (length forms)
+                                            (loop for v in vars for i from 0
+                                                  collect (if (< i (length forms)) v :undefined)))))
                   (declare (ignorable ret))
                   ,(if (= (length results) 1) (to-wasm-form (svref results 0) 'ret) '(values)))))
     call))

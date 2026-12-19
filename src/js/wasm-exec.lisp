@@ -52,7 +52,7 @@
                 #:wasm-heap-top)
   (:export #:+wasm-memory-limit+ #:js-to-wasm-value #:make-wasm-func #:wasm-func-index
            #:wasm-func-js #:wasm-func-p #:wasm-func-type #:wasm-instance-funcs
-           #:wasm-func-code #:wasm-func-host #:wasm-func-instance #:wasm-func-run
+           #:wasm-func-code #:wasm-func-host #:wasm-func-host-form #:wasm-func-instance #:wasm-func-run
            #:wasm-func-native #:wasm-func-native-later
            #:wasm-instance-elems #:wasm-instance-datas #:wasm-gc-array-data #:wasm-gc-p #:wasm-gc-type
            #:make-wasm-struct #:make-wasm-record #:make-float-box #:wasm-struct-from-vector #:wasm-field
@@ -83,6 +83,7 @@
   instance                              ; the WASM-INSTANCE (NIL for a host function)
   code                                  ; WASM-CODE, or NIL for a host function
   host                                  ; the JavaScript function of a host function
+  host-form                             ; optional inline JS body for direct calls
   (index 0)                             ; its index where it was made (the name of its JS function)
   (js nil)                              ; the Exported Function, once made
   (run nil)                             ; its code compiled (wasm-compile.lisp), once called

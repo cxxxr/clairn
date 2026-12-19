@@ -833,9 +833,10 @@ NIL disables compilation, zero compiles synchronously for testing.")
       (3 (make-entry-3 size prologue body vm realm form))
       (t (make-entry-4 size prologue body vm realm form)))))
 
-(defun compile-code-entry (code &optional realm)
+(defun compile-code-entry (code &optional realm for-import)
   "Compile the function CODE: its CALL function, for the closures of REALM
-\(by default that of its source)."
+\(by default that of its source). For an import, only produce a small
+lambda suitable for embedding in a native caller, or NIL."
   (let* ((node (code-node code))
          (scope (code-scope code))
          (*ctx* (%make-ctx :code code :fscope scope :strict (code-strict code)
@@ -853,7 +854,10 @@ NIL disables compilation, zero compiles synchronously for testing.")
          (size (scope-size scope))
          (nparams (scope-param-count scope)))
     (let ((*cscope* (or (scope-body-scope scope) scope)))
-      (cond ((or (code-generator code) (code-async code))
+      (cond (for-import
+             (and (null prologue) (<= nparams 4) (= size (1+ nparams))
+                  (hot-body-form body size nparams t)))
+            ((or (code-generator code) (code-async code))
              (compile-resumable-entry code scope prologue body))
             (t
              (make-plain-entry size nparams prologue (compile-function-body code body)

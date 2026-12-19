@@ -244,3 +244,37 @@ functions and exports it is given.")
                              [0,[],[0x20,0,0x10,0]]],
                       exports:[['square',0,1]]});
                    [F.square(2.5),1/F.square(-0)].join()"))))
+
+(deftest wasm-small-js-imports
+  (let ((clairn/js/wasm-compile:*wasm-native-threshold* 0)
+        (clairn/js/wasm-compile:*wasm-native-later* nil))
+    (js *wb*)
+    ;; Forward two externrefs to JS. Force compilation on the first call
+    ;; where supported, and run the same checks on the closure backend.
+    (js "function forward(h) {
+           return WB({types:[[96,2,111,111,1,111]], imports:[[1,109,1,104,0,0]],
+                      env:{m:{h}}, funcs:[[0,[],[32,0,32,1,16,0]]],
+                      exports:[['f',0,1]]}).f
+         }")
+    (is-equal "'undefined,7,TypeError,3,2'"
+              (js "var read=forward((o,k)=>o===null?void 0:o[k]), hits=0;
+                   var obj={get a(){hits++;return read({x:7},'x')}};
+                   [String(read(null,'x')),read(obj,'a'),E(()=>read(undefined,'a')),
+                    read({get a(){hits++;return 3}},'a'),hits].join()"))
+    (is-equal "'1,2,3,4,5,6,7,8,8,2'"
+              (js "var calls=0;
+                   var classify=forward(x=>{
+                     switch(typeof x) {
+                       case 'number':return 1; case 'string':return 2;
+                       case 'boolean':return 3; case 'function':return 4;
+                       case 'symbol':return 5; case 'bigint':return 6;
+                       case 'undefined':return 7; default:return slow(x);
+                     }
+                   });
+                   function slow(x){calls++;return 8}
+                   [1,'a',true,()=>1,Symbol(),1n,undefined,{},null].map(x=>classify(x)).concat(calls).join()"))
+    (is-equal "'4,5,6,TypeError,9'"
+              (js "var cap=4, inc=forward(x=>x+1);
+                   [forward(()=>cap)(),forward((a,b,c)=>c===void 0?5:0)(),
+                    forward((a=6)=>a)(),E(()=>forward(class {})()),
+                    inc({valueOf(){return inc(7)}})].join()"))))
