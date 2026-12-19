@@ -13,6 +13,7 @@
 
 (defpackage :clairn/js/compile-core
   (:use :cl :clairn/util)
+  (:import-from :clairn/platform #:compile-native #:compile-native-later)
   (:import-from :clairn/js/types #:%absent #:*realm* #:*symbol-iterator* #:*symbol-unscopables*
                 #:*vm* #:+attr-accessor+ #:+attr-hidden+ #:+attr-writable+ #:arguments-env
                 #:arguments-map #:binding #:binding-mutable #:binding-value #:clo-env #:code
@@ -49,7 +50,7 @@
   ;; Forward declarations: this file calls these first; their definitions are in compile-expr.lisp,
   ;; compile-pattern.lisp, compile-stmt.lisp, compile-class.lisp, compile-resumable.lisp,
   ;; module.lisp (which import them from here).
-  (:export #:compile-binding-pattern #:compile-class #:compile-expr #:compile-resumable-entry
+  (:export #:*hot-call-threshold* #:hot-body-form #:compile-binding-pattern #:compile-class #:compile-expr #:compile-resumable-entry
            #:compile-stmt #:node-position #:resolve-import-var #:statement-position))
 (in-package :clairn/js/compile-core)
 
@@ -750,6 +751,10 @@ the function."
                (car ret)
                :undefined)))))))
 
+(defvar *hot-call-threshold* (and (compile-native '(lambda () nil)) 1024)
+  "Calls before requesting compilation of a small local function.
+NIL disables compilation, zero compiles synchronously for testing.")
+
 (defmacro define-plain-entry (name &rest params)
   (flet ((entry (with-prologue)
            `(let ((self nil))
@@ -766,16 +771,21 @@ the function."
                                                       fn this argc a0 a1 a2 a3 rest)))))
                         ;; A function with only parameters needs no loop to
                         ;; initialize locals. Missing arguments are :undefined.
-                        (let ((env (if (= size ,(1+ (length params)))
-                                       (vector (clo-env fn) ,@params)
-                                       (let ((v (make-array size)))
-                                         (setf (svref v 0) (clo-env fn))
-                                         ,@(loop for arg in params for i from 1
-                                                 collect `(setf (svref v ,i) ,arg))
-                                         (loop for i of-type fixnum from ,(1+ (length params)) below size
-                                               do (setf (svref v i) :undefined))
-                                         v)))
-                              (d (vm-depth vm)))
+                        ;; The compiler publishes the new body asynchronously.
+                        ;; Use one snapshot for both allocation and invocation.
+                        (let* ((direct ,(unless with-prologue 'native))
+                               (env (cond (direct nil)
+                                          ((= size ,(1+ (length params)))
+                                           (vector (clo-env fn) ,@params))
+                                          (t
+                                           (let ((v (make-array size)))
+                                             (setf (svref v 0) (clo-env fn))
+                                             ,@(loop for arg in params for i from 1
+                                                     collect `(setf (svref v ,i) ,arg))
+                                             (loop for i of-type fixnum from ,(1+ (length params))
+                                                   below size do (setf (svref v i) :undefined))
+                                             v))))
+                               (d (vm-depth vm)))
                           (declare (type (integer 0 100000) d))
                           (when (>= d (the fixnum (vm-max-depth vm))) (throw-stack-overflow))
                           (setf (vm-depth vm) (1+ d))
@@ -784,15 +794,28 @@ the function."
                                 (svref (vm-receivers vm) (1+ d)) this)
                           ,@(when with-prologue
                               '((funcall (the function prologue) env fn this argc a0 a1 a2 a3 rest)))
-                          (let ((result (funcall body env)))
+                          ,@(unless with-prologue
+                              '((when (and form (zerop (decf remaining)))
+                                  (let ((request form))
+                                    (setf form nil)
+                                    (compile-native-later request
+                                      (lambda (results) (setf native (first results))))))))
+                          (let ((result ,(if with-prologue '(funcall body env)
+                                             '(if direct
+                                                  (funcall (the function direct) vm a0 a1 a2 a3)
+                                                  (funcall body env)))))
                             (setf (vm-depth vm) d)
                             result)))))
               self)))
-    `(defun ,name (size prologue body vm realm)
+    `(defun ,name (size prologue body vm realm form)
        (declare (fixnum size) (function body))
        (if prologue
            ,(entry t)
-           ,(entry nil)))))
+           (let* ((remaining *hot-call-threshold*)
+                  (maker (and form (zerop remaining) (compile-native form)))
+                  (native (and maker (funcall maker))))
+             (when maker (setf form nil))
+             ,(entry nil))))))
 
 (define-plain-entry make-entry-0)
 (define-plain-entry make-entry-1 a0)
@@ -800,15 +823,15 @@ the function."
 (define-plain-entry make-entry-3 a0 a1 a2)
 (define-plain-entry make-entry-4 a0 a1 a2 a3)
 
-(defun make-plain-entry (size nparams prologue body)
+(defun make-plain-entry (size nparams prologue body form)
   (let ((vm *vm*)
         (realm (ctx-realm *ctx*)))
     (case nparams
-      (0 (make-entry-0 size prologue body vm realm))
-      (1 (make-entry-1 size prologue body vm realm))
-      (2 (make-entry-2 size prologue body vm realm))
-      (3 (make-entry-3 size prologue body vm realm))
-      (t (make-entry-4 size prologue body vm realm)))))
+      (0 (make-entry-0 size prologue body vm realm form))
+      (1 (make-entry-1 size prologue body vm realm form))
+      (2 (make-entry-2 size prologue body vm realm form))
+      (3 (make-entry-3 size prologue body vm realm form))
+      (t (make-entry-4 size prologue body vm realm form)))))
 
 (defun compile-code-entry (code &optional realm)
   "Compile the function CODE: its CALL function, for the closures of REALM
@@ -833,4 +856,7 @@ the function."
       (cond ((or (code-generator code) (code-async code))
              (compile-resumable-entry code scope prologue body))
             (t
-             (make-plain-entry size nparams prologue (compile-function-body code body)))))))
+             (make-plain-entry size nparams prologue (compile-function-body code body)
+                               (and *hot-call-threshold* (null prologue) (<= nparams 4) (<= size 16)
+                                    (not (member (code-kind code) '(:derived-constructor :field-init)))
+                                    (hot-body-form body size nparams))))))))
