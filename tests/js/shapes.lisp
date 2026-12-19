@@ -48,3 +48,22 @@ transitions (the limit of a shape that is not a dictionary)."
                            "const r = new R('a', 'g'); r.lastIndex + ' ' + r.test('a') + ' ' + r.lastIndex"
                            "class R extends RegExp {}"))
   (is-equal "'1 xay'" (js-after-fill "[]" "const m = /a/.exec('xay'); m.index + ' ' + m.input")))
+
+(deftest shapes-computed-loads
+  ;; Keys with the same length and initial, plus the empty key.
+  (is-equal "'1,1,1,2,2,2,1,3,3,3'" (js "(()=>{
+    let o={aa:1,ab:2,'':3}, a='aa',b='ab';
+    return [a,a,a,b,b,b,a,'','',''].map(k=>o[k]).join()})()"))
+  ;; Repeat each key at one site, then change the holder and descriptor.
+  (is-equal "'1,1,1,2,3,4,5,6,6'" (js "(()=>{
+    let read=(o,k)=>o[k], p={v:1},o=Object.create(p),key='v',a=[];
+    for(let i=0;i<3;i++)a.push(read(o,key));
+    p.v=2; a.push(read(o,key)); o.v=3; a.push(read(o,key));
+    delete o.v; Object.setPrototypeOf(o,{v:4}); a.push(read(o,key));
+    Object.defineProperty(o,key,{get(){return 5}}); a.push(read(o,key));
+    let proxy=new Proxy(o,{get(){return 6}}); a.push(read(proxy,key),read(proxy,key));
+    return a.join()})()"))
+  (is-equal "'2,2,2,3,9,9,9,a'" (js "(()=>{
+    let read=(o,k)=>o[k],a=[9,8],k='length',i='0';
+    return [read(a,k),read(a,k),read(a,k),read('abc',k),
+            read(a,i),read(a,i),read(a,i),read('abc',i)].join()})()")))
