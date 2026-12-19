@@ -427,6 +427,7 @@ A0 to A3: its value."
   (ip 0 :type fixnum)
   (stack (make-array 16 :adjustable t :fill-pointer 0))
   (ctrls (make-array 8 :adjustable t :fill-pointer 0))
+  (known-ref nil)                       ; last successful local ref.test on this path
   (locals #())                          ; the variables of the locals
   (local-kinds #())
   (vars (make-hash-table :test 'equal)) ; (height . kind) -> the variable of the slot
@@ -646,7 +647,22 @@ path reaches its end)."
   (stmt g '(wasm-trap "unreachable"))
   (unreachable g))
 
+(defun remember-ref-test (g test)
+  ;; Only local variables have stable identities across stack operations.
+  ;; Remember one exact test, including its nullability. No inference about
+  ;; subtypes or values in mutable globals, fields or operand slots.
+  (when (and (consp test) (eq (car test) 'ref-test)
+             (symbolp (second test)) (local-var-p g (second test)))
+    (setf (gen-known-ref g) test)))
+
+(defun known-ref-p (g value heap nullable)
+  (let ((test (gen-known-ref g)))
+    (and test (eq value (second test)) (eq heap (third test))
+         (eq nullable (fourth test)))))
+
 (defgen gen-02 (#x02 #x03)
+  ;; A back edge can bring a different value into a loop.
+  (when (= op #x03) (setf (gen-known-ref g) nil))
   (let ((np (next g)) (nr (next g)))
     (prepare-block g np)
     (let ((ctl (make-ctl (if (= op #x02) :block :loop) (- (height g) np) np nr)))
@@ -657,11 +673,13 @@ path reaches its end)."
   (let ((np (next g)) (nr (next g)) (c (pop-opnd g)))
     (prepare-block g np)
     (let ((ctl (make-ctl :if (- (height g) np) np nr)))
+      (remember-ref-test g (test-form c))
       (setf (ctl-test ctl) (test-form c)
             (ctl-pvars ctl) (mapcar #'second (top-opnds g np)))
       (vector-push-extend ctl (gen-ctrls g)))))
 
 (defgen gen-05 (#x05)
+  (setf (gen-known-ref g) nil)
   (let ((ctl (top-ctl g)))
     (when (gen-reachable g) (end-moves g ctl))
     ;; the forms of then are done: those of else follow
@@ -706,6 +724,8 @@ path reaches its end)."
       ,(branch-form g target srcs))))
 
 (defgen gen-0b (#x0B)
+  ;; The end of a block can join several paths.
+  (setf (gen-known-ref g) nil)
   (let ((ctl (top-ctl g)))
     (if (eq (ctl-kind ctl) :func)
         (progn
@@ -738,6 +758,9 @@ path reaches its end)."
   (let ((ctl (label g (next g)))
          (c (pop-opnd g)))
     (flush-exprs g)
+    (let ((test (test-form c)))
+      (when (and (consp test) (eq (car test) 'not))
+        (remember-ref-test g (second test))))
     (emit g `(when ,(test-form c) ,(branch-form g ctl (top-opnds g (label-arity ctl)))))))
 
 (defgen gen-0e (#x0E)
@@ -796,6 +819,10 @@ path reaches its end)."
     (flush-exprs g)
     (let* ((h (height g))
            (r (opnd-form (aref (gen-stack g) (1- h)))))
+      (when (= op #x119)
+        ;; br_on_cast_fail falls through only when the cast succeeds.
+        (when (known-ref-p g r heap nullable) (return-from gen-d5 nil))
+        (remember-ref-test g `(ref-test ,r ,heap ,nullable)))
       (if (= op #xD5)
           (emit g `(when (eq ,r :null)
                      ,(branch-form g ctl (opnds-at g (- h 1 arity) (1- h)))))
@@ -956,6 +983,7 @@ parameters and 1 result) with the values of FORMS."
          (kind (svref (gen-local-kinds g) k))
          (o (pop-opnd g)))
     (flush-exprs g)
+    (when (eq var (second (gen-known-ref g))) (setf (gen-known-ref g) nil))
     (flush-var g var)
     (emit g `(setq ,var ,(val o kind)))
     (when (= op #x22) (push-opnd g (opnd :var var kind)))))
@@ -1117,10 +1145,37 @@ of OUT: of one operand A, or two A and B as the template uses B."
           ((consp tree) (or (tree-find x (car tree)) (tree-find x (cdr tree))))
           (t nil))))
 
+(defmacro ref-in (value &rest heaps)
+  "Test non-null final GC types with a single type lookup."
+  (let ((type (gensym "TYPE")))
+    `(and (wasm-gc-p ,value)
+          (let ((,type (wasm-gc-type ,value)))
+            (or ,@(loop for heap in heaps collect `(eq ,type ',heap)))))))
+
+(defun final-gc-tests (test)
+  (when (consp test)
+    (case (car test)
+      (ref-in (cddr test))
+      (ref-test
+       (let ((heap (third test)))
+         (when (and (not (fourth test)) (deftype-p heap)
+                    (deftype-final heap) (not (deftype-func-p heap)))
+           (list heap)))))))
+
+(defgen gen-72 (#x72)
+  ;; i32.or evaluates both inputs. Only merge tests of the very same
+  ;; variable: neither input can trap or have observable side effects.
+  (let* ((b (pop-opnd g)) (a (pop-opnd g))
+         (left (opnd-test a)) (right (opnd-test b))
+         (x (final-gc-tests left)) (y (final-gc-tests right)))
+    (if (and x y (symbolp (second left)) (eq (second left) (second right)))
+        (push-test g `(ref-in ,(second left) ,@x ,@y))
+        (push-expr g `(logior ,(val a :i) ,(val b :i)) :i))))
+
 (defnums :i :i (#x67 (- 32 (integer-length (wasm-u32 a)))) (#x68 (wasm-ctz a 32))
   (#x69 (logcount (wasm-u32 a))) (#x6A (w32 (+ a b))) (#x6B (w32 (- a b))) (#x6C (w32 (* a b)))
   (#x6D (wasm-div-s a b 32)) (#x6E (wasm-div-u a b 32)) (#x6F (wasm-rem-s a b))
-  (#x70 (wasm-rem-u a b 32)) (#x71 (logand a b)) (#x72 (logior a b)) (#x73 (logxor a b))
+  (#x70 (wasm-rem-u a b 32)) (#x71 (logand a b)) (#x73 (logxor a b))
   (#x74 (w32 (ash (logand a #xFFFFFFFF) (logand b 31)))) (#x75 (ash a (- (logand b 31))))
   (#x76 (w32 (ash (logand a #xFFFFFFFF) (- (logand b 31)))))
   (#x77 (wasm-rotl a (logand b 31) 32)) (#x78 (wasm-rotl a (- 32 (logand b 31)) 32))
@@ -1257,10 +1312,15 @@ of OUT: of one operand A, or two A and B as the template uses B."
 
 (defgen gen-114 (#x114)
   (let ((heap (next g)) (nullable (next g)))
-    (cmp1 :r (a) `(ref-test ,a ,heap ,nullable))))
+    (let ((a (val (pop-opnd g) :r)))
+      (if (known-ref-p g a heap nullable)
+          (push-opnd g (opnd :const 1 :i))
+          (push-test g `(ref-test ,a ,heap ,nullable))))))
 
 (defgen gen-116 (#x116)
   (let ((heap (next g)) (nullable (next g)) (v (gensym "V")))
+    (when (known-ref-p g (opnd-form (aref (gen-stack g) (1- (height g)))) heap nullable)
+      (return-from gen-116 nil))
     (un :r :r (a) `(let ((,v ,a))
                      (unless (ref-test ,v ,heap ,nullable) (wasm-trap "illegal cast"))
                      ,v))))
