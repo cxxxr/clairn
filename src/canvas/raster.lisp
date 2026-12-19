@@ -262,7 +262,7 @@ shown through a smaller image."
   (x 0 :type fixnum) (y 0 :type fixnum)
   (width 0 :type fixnum) (height 0 :type fixnum)
   ;; Optional [start,end) pixel ranges for sparse scan lines.
-  (ranges nil)
+  (ranges nil :type (or null (simple-array fixnum (*))))
   (data (make-octets 0) :type octets))     ; coverage 0..255, WIDTH x HEIGHT
 
 ;;; ---- the rasterizer
@@ -300,21 +300,32 @@ shown through a smaller image."
   (slope 0d0 :type double-float)
   (direction 1 :type fixnum))
 
+(declaim (inline rising-edge))
+(defun rising-edge (x0 y0 x1 y1 direction)
+  ;; Preserve exact arithmetic until the final conversion for rational
+  ;; coordinates. Device coordinates are usually already doubles.
+  (let ((slope (if (and (typep x0 'double-float) (typep y0 'double-float)
+                        (typep x1 'double-float) (typep y1 'double-float))
+                   (/ (- x1 x0) (- y1 y0))
+                   (coerce (/ (- x1 x0) (- y1 y0)) 'double-float))))
+    (make-edge (coerce y0 'double-float) (coerce y1 'double-float)
+               (coerce x0 'double-float) slope direction)))
+
 (defun polygon-edges (polygons)
   "The non-horizontal edges of the closed POLYGONS, sorted by top."
+  (declare (optimize (speed 3)))
   (let ((edges '()))
     (dolist (polygon polygons)
-      (let ((n (floor (length polygon) 2)))
-        (when (>= n 2)
-          (dotimes (i n)
-            (let* ((j (mod (1+ i) n))
-                   (x0 (aref polygon (* 2 i))) (y0 (aref polygon (1+ (* 2 i))))
-                   (x1 (aref polygon (* 2 j))) (y1 (aref polygon (1+ (* 2 j)))))
-              (unless (= y0 y1)
-                (flet ((d (x) (coerce x 'double-float)))
-                  (if (< y0 y1)
-                      (push (make-edge (d y0) (d y1) (d x0) (d (/ (- x1 x0) (- y1 y0))) 1) edges)
-                      (push (make-edge (d y1) (d y0) (d x1) (d (/ (- x0 x1) (- y0 y1))) -1) edges)))))))))
+      (let ((end (* 2 (floor (length polygon) 2))))
+        (declare (fixnum end))
+        (when (>= end 4)
+          (let ((x0 (aref polygon 0)) (y0 (aref polygon 1)))
+            (loop for i of-type fixnum from 2 to end by 2
+                  for j = (if (= i end) 0 i)
+                  for x1 = (aref polygon j) for y1 = (aref polygon (1+ j))
+                  do (cond ((< y0 y1) (push (rising-edge x0 y0 x1 y1 1) edges))
+                           ((> y0 y1) (push (rising-edge x1 y1 x0 y0 -1) edges)))
+                     (setf x0 x1 y0 y1))))))
     (sort (coerce edges 'simple-vector)
           (lambda (a b) (< (edge-top a) (edge-top b))))))
 
@@ -322,6 +333,7 @@ shown through a smaller image."
   "The coverage of POLYGONS (vectors x0 y0 x1 y1 ..., in pixels, each
 closed) by the fill RULE (:nonzero or :evenodd) on a WIDTH x HEIGHT
 bitmap: a MASK, or NIL when nothing is covered."
+  (declare (optimize (speed 3)))
   (let ((polygons (finite-polygons polygons)))
     (multiple-value-bind (min-x min-y max-x max-y) (polygons-bounds polygons)
       (unless min-x (return-from polygon-mask nil))
@@ -341,7 +353,7 @@ bitmap: a MASK, or NIL when nothing is covered."
                (run (make-array (+ w 2) :element-type 'fixnum :initial-element 0))
                (data (make-octets (* w h)))
                ;; Long diagonal lines cover only a few pixels per row.
-               (ranges (and (>= w 32) (>= (* w h) 4096)
+               (ranges (and (>= w 16) (>= (* w h) 256)
                             (make-array (* h 2) :element-type 'fixnum)))
                (left (coerce x0 'double-float))
                (right (coerce x1 'double-float))
@@ -667,12 +679,19 @@ backdrop DR DG DB DA gives with the blend mode OP."
             (values (channel sr dr r) (channel sg dg g) (channel sb db b)
                     (min 255 (+ sa (div255 (* da (- 255 sa)))))))))))
 
+(declaim (inline div255-product))
+(defun div255-product (x)
+  "Round X / 255 for the product of two bytes. Multiplying by 257
+gives the same result as DIV255 over 0..65025 without division."
+  (declare (type (integer 0 65025) x))
+  (ash (* (+ x 128) 257) -16))
+
 (defun composite-solid-over (bitmap mask clip alpha sr0 sg0 sb0 sa0)
   "COMPOSITE of the color SR0 SG0 SB0 SA0 (premultiplied) with source-over,
 where MASK covers (the most common case): the pixels of a row of a tile one
 after the other.  The same pixels as COMPOSITE's general way (a pixel left
 transparent black gets no tile, one not covered is not changed)."
-  (declare (type (integer 0 255) alpha sr0 sg0 sb0 sa0))
+  (declare (optimize (speed 3)) (type (integer 0 255) alpha sr0 sg0 sb0 sa0))
   (let ((tiles (bitmap-tiles bitmap))
         (bw (bitmap-width bitmap)) (bh (bitmap-height bitmap))
         (mx (mask-x mask)) (my (mask-y mask))
@@ -703,16 +722,16 @@ transparent black gets no tile, one not covered is not changed)."
                                   do (let ((coverage (aref mdata (+ mbase c))))
                                        (declare (type (integer 0 255) coverage))
                                        (when (and clip (plusp coverage))
-                                         (setf coverage (div255 (* coverage
+                                         (setf coverage (div255-product (* coverage
                                                                    (mask-coverage clip (+ mx c) py)))))
-                                       (let ((m (div255 (* coverage alpha))))
+                                       (let ((m (if (= alpha 255) coverage (div255-product (* coverage alpha)))))
                                          (declare (type (integer 0 255) m))
                                          (when (plusp m)
                                            (let* ((full (= m 255))
-                                                  (sr (if full sr0 (div255 (* sr0 m))))
-                                                  (sg (if full sg0 (div255 (* sg0 m))))
-                                                  (sb (if full sb0 (div255 (* sb0 m))))
-                                                  (sa (if full sa0 (div255 (* sa0 m)))))
+                                                  (sr (if full sr0 (div255-product (* sr0 m))))
+                                                  (sg (if full sg0 (div255-product (* sg0 m))))
+                                                  (sb (if full sb0 (div255-product (* sb0 m))))
+                                                  (sa (cond (full sa0) ((= sa0 255) m) (t (div255-product (* sa0 m))))))
                                              (declare (type (integer 0 255) sr sg sb sa))
                                              (cond
                                                ((= sa 255)
@@ -722,11 +741,11 @@ transparent black gets no tile, one not covered is not changed)."
                                                       (aref tile (+ o 2)) sb (aref tile (+ o 3)) 255))
                                                (tile
                                                 (let* ((fb (- 255 sa))
-                                                       (ra (+ sa (div255 (* (aref tile (+ o 3)) fb)))))
+                                                       (ra (+ sa (div255-product (* (aref tile (+ o 3)) fb)))))
                                                   (declare (type (integer 0 255) fb ra))
                                                   (flet ((channel (s d)
                                                            (declare (type (integer 0 255) s d))
-                                                           (min ra (+ s (div255 (* d fb))))))
+                                                           (min ra (+ s (div255-product (* d fb))))))
                                                     (declare (inline channel))
                                                     (setf (aref tile o) (channel sr (aref tile o))
                                                           (aref tile (+ o 1)) (channel sg (aref tile (+ o 1)))
