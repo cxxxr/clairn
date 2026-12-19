@@ -47,6 +47,10 @@ function clear() { x.reset(); }
   (js-all +canvas-page+
     "for(let i=0;i<10;i++){x.rect(10*i,0,4,i%2?30:10); x.rect(10*i+4,15,4,10)} x.fill('evenodd'); [5,12,20,27,32].map(y=>[2,6,12,16].map(t=>x.getImageData(t,y,1,1).data[3]?1:0).join('')).join(' ')"
     "1010 0010 0111 0010 0000"
+    ;; The closing edge counts even without closePath. Repeated and
+    ;; horizontal segments, including a whole flat subpath, contribute none.
+    "clear(); x.moveTo(1,1); x.lineTo(5,1); x.lineTo(5,1); x.lineTo(1,5); x.moveTo(0,7); x.lineTo(4,7); x.lineTo(9,7); x.fill(); [px(1,2),px(4,3),px(2,7)].join(' ')"
+    "0:0:0:255 0:0:0:0 0:0:0:0"
     ;; Both edges of the inner triangle meet exactly on a sample line.
     "clear(); x.rect(.1,0,1.1,4); x.moveTo(.2,.1); x.lineTo(.2,3); x.lineTo(1.2,3); x.closePath(); x.fill(); px(0,0)"
     "0:0:0:194"))
