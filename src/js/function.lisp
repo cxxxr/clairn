@@ -54,7 +54,7 @@
            #:make-js-error-of #:make-native-constructor #:make-native-function #:materialize-lazy
            #:native #:ordinary-create-from-constructor #:run-interrupt-hook #:set-function-name
            #:species-constructor #:throw-error #:throw-range-error #:throw-reference-error
-           #:throw-stack-overflow #:throw-syntax-error #:throw-type-error #:with-call-depth)
+           #:throw-stack-overflow #:throw-syntax-error #:throw-type-error #:with-call-depth #:with-native-frame)
   ;; Forward declarations: this file calls these first; their definitions are in realm.lisp,
   ;; compile-core.lisp (which import them from here).
   (:export #:call-in-realm #:compile-code-entry #:source-line-column))

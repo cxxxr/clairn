@@ -17,7 +17,9 @@
 (defpackage :clairn/js/builtins-wasm
   (:use :cl :clairn/util)
   (:import-from :clairn/js/float #:infinite-p #:nan-p)
-  (:import-from :clairn/js/types #:*symbol-to-string-tag* #:+attr-accessor+ #:+attr-configurable+
+  (:import-from :clairn/js/compile-core #:*hot-call-threshold*)
+  (:import-from :clairn/js/types #:clo-code #:code-kind #:code-node #:code-async #:code-generator
+                #:js-closure-p #:fn-realm #:*symbol-to-string-tag* #:+attr-accessor+ #:+attr-configurable+
                 #:+attr-default+ #:+attr-enumerable+ #:+no-slots+ #:accessor-p #:descriptor
                 #:intrinsic #:js-bigint-p #:js-native-p #:js-number #:js-object-p
                 #:js-wasm-global-p #:js-wasm-instance-p #:js-wasm-memory-p #:js-wasm-module-p
@@ -33,7 +35,7 @@
                 #:set-integrity-level)
   (:import-from :clairn/js/convert #:flat #:string-to-key #:to-boolean #:to-number #:to-string)
   (:import-from :clairn/js/function #:&argc #:&args #:*native-frame* #:defgetter #:defnative
-                #:defsetter #:get-prototype-from-constructor #:make-error-object #:make-js-error-of
+                #:compile-code-entry #:defsetter #:get-prototype-from-constructor #:make-error-object #:make-js-error-of
                 #:make-native-constructor #:make-native-function #:native #:throw-range-error
                 #:throw-type-error)
   (:import-from :clairn/js/promise #:enqueue-microtask #:new-promise #:reject-promise
@@ -170,6 +172,16 @@
 (defun wasm-link-error (context control &rest args)
   (wasm-throw :wasm-link-error-prototype context (apply #'format nil control args)))
 
+(defun import-body (host)
+  "Prepare the JS form on the VM thread. Leave complex parameters,
+constructors and resumable functions to the regular call machinery."
+  (when (and *hot-call-threshold* (js-closure-p host))
+    (let ((code (clo-code host)))
+      (when (and (member (code-kind code) '(:normal :arrow))
+                 (not (or (code-async code) (code-generator code)))
+                 (every (lambda (p) (eq (car p) :id)) (third (code-node code))))
+        (compile-code-entry code (fn-realm host) t)))))
+
 (defun wasm-read-imports (module import-object context)
   "Read the imports of the WASM-MODULE from IMPORT-OBJECT: a vector of
 externs for WASM-INSTANTIATE-MODULE."
@@ -203,7 +215,7 @@ externs for WASM-INSTANTIATE-MODULE."
                              f
                              (wasm-link-error context "Import #~D \"~A\" \"~A\": imported function does not match the expected type"
                                               i mod-name name))
-                         (make-wasm-func :type desc :host v :index i))))
+                         (make-wasm-func :type desc :host v :index i :host-form (import-body v)))))
                   (:global
                    (let ((type (car desc)) (mutable (cdr desc)))
                      (cond ((js-wasm-global-p v)

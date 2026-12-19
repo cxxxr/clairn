@@ -7,12 +7,12 @@
   (:import-from :clairn/js/compile-core #:hot-body-form #:statement-position #:node-position)
   (:import-from :clairn/js/compile-expr #:cached-string-get #:+index-key-cache-size+
                 #:strict-equal-inline #:index-load #:local-slot)
-  (:import-from :clairn/js/types #:smi-p #:js-object-p #:vm-budget)
+  (:import-from :clairn/js/types #:%absent #:smi-p #:js-object-p #:vm-budget)
   (:import-from :clairn/js/float #:f64+ #:f64- #:f64*)
   (:import-from :clairn/js/function #:run-interrupt-hook)
   (:import-from :clairn/js/objects #:mark-position #:mark-position-if)
   (:import-from :clairn/js/scope #:scope-has-env #:id-var #:var-kind)
-  (:import-from :clairn/js/convert #:truthy #:js-loose-equal #:js-typeof #:to-numeric)
+  (:import-from :clairn/js/convert #:truthy #:js-loose-equal #:js-typeof #:js-type-tag #:typeof-tag #:to-numeric)
   (:import-from :clairn/js/operators #:js-add #:js-sub #:js-mul #:js-rem #:js-less
                 #:js-less-equal #:js-greater #:js-greater-equal #:js-bitand #:js-bitor
                 #:js-bitxor #:js-increment))
@@ -33,18 +33,23 @@
                                     :test #'equal))))
              (and fn `(,fn ,left ,right))))))
 
-(defun lower-body (body size nparams numeric &optional fast)
+(defun lower-body (body size nparams numeric &optional fast import-mode)
   "Return a maker for a native function or NIL. Bound both recursion and
 compiler work, even for inputs with very long expression chains."
-  (let* ((budget 48)
+  (let* ((budget (if import-mode 32 48))
          (args '(a0 a1 a2 a3))
          (locals (loop for i from (1+ nparams) below size collect (gensym "LOCAL")))
          (slots (list* nil (append (subseq args 0 nparams) locals)))
          (caches nil)
          (initialized (subseq args 0 nparams))
-         (in-loop nil))
+         (in-loop nil)
+         (can-retry nil)
+         (retry nil))
     (labels
-        ((skip () (return-from lower-body nil))
+        ((skip ()
+           (if can-retry
+               (throw 'unsupported-default nil)
+               (return-from lower-body nil)))
          (count-node () (when (minusp (decf budget)) (skip)))
          (slot (node)
            (let ((index (and (eq (car node) :id) (local-slot node))))
@@ -53,6 +58,15 @@ compiler work, even for inputs with very long expression chains."
                  (skip))))
          (expr (node)
            (count-node)
+           ;; A frame can only be omitted if nothing here can call JS,
+           ;; throw, or invoke the interrupt hook. In particular even a
+           ;; simple indexed read can reach a getter or Proxy.
+           (when (eq import-mode :pure)
+             (unless (or (member (car node) '(:num :str :true :false :null :%undefined
+                                               :id :logical :unary :cond))
+                         (and (eq (car node) :binary)
+                              (member (second node) '("===" "!==") :test #'equal)))
+               (skip)))
            (when numeric
              (return-from expr
                (case (car node)
@@ -128,6 +142,7 @@ compiler work, even for inputs with very long expression chains."
                  `(,fn ,(expr (third test)) ,(expr (fourth test))))
                `(truthy ,(expr test))))
          (iteration (test update inner)
+           (when import-mode (skip))
            (setf in-loop t)
            `(loop while ,(if test (condition-form test) t)
                   do ,(stmt inner)
@@ -135,31 +150,49 @@ compiler work, even for inputs with very long expression chains."
                      (when (minusp (the fixnum (setf (vm-budget vm)
                                                      (1- (the fixnum (vm-budget vm))))))
                        (run-interrupt-hook))))
+         (default-arm (node)
+           ;; A pure prefix can be replayed from the start, using the
+           ;; original arguments, even if the default needs a full closure.
+           (if (eq import-mode :pure)
+               (progn
+                 (setf can-retry t)
+                 (let ((form (catch 'unsupported-default (stmt node))))
+                   (setf can-retry nil)
+                   (or form (progn
+                              (setf retry t)
+                              '(return-from result '%absent)))))
+               (stmt node)))
+         (switch-form (disc cases scope)
+           (when (or numeric (and scope (scope-has-env scope))) (skip))
+           (let* ((tags (and (eq (car disc) :unary) (equal (second disc) "typeof")
+                             (every (lambda (c) (or (null (car c)) (eq (caar c) :str))) cases)))
+                  (key (if tags `(js-type-tag ,(expr (third disc))) (expr disc))))
+             `(let ((key ,key))
+                (cond ,@(loop for (clause . rest) on cases
+                              for test = (first clause)
+                              unless (and (or test (null rest))
+                                          (null (cddr clause))
+                                          (eq (car (second clause)) :return))
+                                do (skip)
+                              collect
+                              (cond ((null test) `(t ,(default-arm (second clause))))
+                                    (tags `((eql key ,(typeof-tag (second test)))
+                                            ,(stmt (second clause))))
+                                    (t `((strict-equal-inline key ,(expr test))
+                                         ,(stmt (second clause))))))))))
          (stmt (node)
            (count-node)
            (when (eq (car node) :block)
              (when (and (third node) (scope-has-env (third node))) (skip))
              (return-from stmt `(progn ,@(mapcar #'stmt (second node)))))
-           (let ((position (statement-position node))
+           (let ((position (unless (eq import-mode :pure) (statement-position node)))
                  (form
                    (case (car node)
                      (:return `(return-from result ,(if (second node) (expr (second node)) :undefined)))
                      (:expr (expr (second node)))
                      (:if `(if ,(condition-form (second node)) ,(stmt (third node))
                                ,(when (fourth node) (stmt (fourth node)))))
-                     (:switch
-                      (when numeric (skip))
-                      (destructuring-bind (disc cases scope) (cdr node)
-                        (when (and scope (scope-has-env scope)) (skip))
-                        `(let ((key ,(expr disc)))
-                           (cond ,@(loop for (clause . rest) on cases
-                                         for test = (first clause)
-                                         unless (and (or test (null rest))
-                                                     (null (cddr clause))
-                                                     (eq (car (second clause)) :return))
-                                           do (skip)
-                                         collect `(,(if test `(strict-equal-inline key ,(expr test)) t)
-                                                   ,(stmt (second clause))))))))
+                     (:switch (switch-form (second node) (third node) (fourth node)))
                      (:var
                       (unless (eq (second node) :var) (skip))
                       `(progn ,@(loop for (target init) in (third node)
@@ -184,6 +217,16 @@ compiler work, even for inputs with very long expression chains."
                  (not (member (car (find-if-not (lambda (n) (eq (car n) :var)) body)) '(:while :for))))
         (skip))
       (let ((forms (mapcar #'stmt body)))
+        (when import-mode
+          ;; Each compiled call site owns its caches. No object from the
+          ;; compiler thread is used as mutable literal data.
+          (return-from lower-body
+            (list (if retry :retry import-mode)
+                  `(lambda (vm ,@args)
+                     (declare (ignorable vm ,@args))
+                     (let ,(loop for (name init) in caches
+                                 collect `(,name (load-time-value ,init)))
+                       (block result ,@forms :undefined))))))
         (when numeric
           (unless (and in-loop (subsetp locals initialized)) (skip))
           (return-from lower-body
@@ -203,6 +246,9 @@ compiler work, even for inputs with very long expression chains."
                            ,fast ,ordinary)
                       ordinary)))))))))
 
-(defun hot-body-form (body size nparams)
+(defun hot-body-form (body size nparams &optional for-import)
   (when (and (plusp size) (<= (length body) 48))
-    (lower-body body size nparams nil (lower-body body size nparams t))))
+    (if for-import
+        (or (lower-body body size nparams nil nil :pure)
+            (lower-body body size nparams nil nil :framed))
+        (lower-body body size nparams nil (lower-body body size nparams t)))))
