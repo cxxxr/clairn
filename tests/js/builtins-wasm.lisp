@@ -290,3 +290,23 @@ functions and exports it is given.")
                    [forward(()=>cap)(),forward((a,b,c)=>c===void 0?5:0)(),
                     forward((a=6)=>a)(),E(()=>forward(class {})()),
                     inc({valueOf(){return inc(7)}})].join()"))))
+
+(deftest wasm-float-imports
+  (let ((clairn/js/wasm-compile:*wasm-native-threshold* 0)
+        (clairn/js/wasm-compile:*wasm-native-later* nil))
+    (js *wb*)
+    ;; Repeated calls exercise both inlined JS and the ordinary fallback.
+    (js "function floatChain(t,h,n) {
+           let ops=[32,0]; while(n-->0)ops.push(16,0);
+           return WB({types:[[96,1,t,1,t]], imports:[[1,109,1,104,0,0]],
+                      env:{m:{h}}, funcs:[[0,[],ops]],exports:[['f',0,1]]}).f
+         }")
+    (is-equal "'true,true,Infinity,16777216,16777217'"
+              (js "var f=floatChain(124,x=>x,12), g=floatChain(125,x=>x,12);
+                   [Object.is(f(-0),-0),Number.isNaN(g(NaN)),f(Infinity),
+                    g(16777217),f(16777217)].join()"))
+    ;; Coercion happens once per return, before rounding to the result type.
+    (is-equal "'16777216,4,16777220,8,TypeError'"
+              (js "var count=0, box=x=>({valueOf(){count++;return x+1}});
+                   var a=floatChain(125,box,4), b=floatChain(124,box,4);
+                   [a(16777216),count,b(16777216),count,E(()=>floatChain(124,x=>1n,1)(0))].join()"))))
