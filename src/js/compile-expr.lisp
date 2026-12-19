@@ -306,36 +306,46 @@
                (index-get-slow %o %k)))
          (index-get-slow %o %k))))
 
-(defconstant +index-key-cache-size+ 4
-  "The string keys of an o[k] whose property keys it remembers.")
+(defconstant +index-key-cache-size+ 32
+  "Number of string keys remembered at an indexed load site (a power of two).")
+
+(declaim (inline cached-string-get))
+(defun cached-string-get (table o k vm)
+  "Read O[K] through this indexed load site's table of string keys."
+  (declare (simple-vector table) (simple-string k))
+  ;; A cheap hash chooses a pair. Collisions evict it and only identity hits.
+  (let* ((n (length k))
+         (hash (logxor (if (zerop n) 0 (char-code (schar k 0))) (ash (logand n 7) 2)))
+         (i (* 2 (logand (1- +index-key-cache-size+) hash)))
+         (hit (eq (svref table i) k))
+         (entry (if hit
+                    (svref table (1+ i))
+                    (setf (svref table i) k (svref table (1+ i)) (string-to-key k)))))
+    (cond ((stringp o) (get-value-primitive o (if (ic-p entry) (ic-key entry) entry)))
+          ((ic-p entry) (ic-load entry o vm))
+          ((and hit (pkey-p entry))
+           (ic-get-miss (setf (svref table (1+ i)) (make-ic entry)) o))
+          (t (js-get o entry o)))))
 
 (defun compile-index-get (object-fn key-fn &optional position object-slot key-slot)
   "o[k]: OBJECT-FN and KEY-FN compute o and k; OBJECT-SLOT and KEY-SLOT,
 when not NIL, are the places of local variables o and k (see LOCAL-SLOT)."
   (declare (function object-fn key-fn))
-  ;; (the property keys of the last string keys: o[name] with the same
-  ;; string again does not hash it again; strings are not mutated)
-  (let ((strings (make-array +index-key-cache-size+ :initial-element nil))
-        (keys (make-array +index-key-cache-size+ :initial-element nil))
-        (next 0))
-    (declare (fixnum next))
+  ;; Allocate only for string lookups. Each pair holds the string and
+  ;; its property key, promoted to a named load cache on repeated use.
+  (let ((cache nil) (vm *vm*))
     (macrolet ((index-get (o-form k-form)
                  `(lambda (env)
+                    (declare (optimize (speed 3)))
                     (let ((o ,o-form)
                           (k ,k-form))
                       (when (or (eq o :undefined) (eq o :null))
                         (mark-position-if position))
                       (if (and (simple-string-p k) (or (js-object-p o) (stringp o)))
-                          (let ((key (dotimes (i +index-key-cache-size+
-                                                 (let ((key (string-to-key k)))
-                                                   (setf (svref strings next) k
-                                                         (svref keys next) key
-                                                         next (mod (1+ next) +index-key-cache-size+))
-                                                   key))
-                                       (when (eq (svref strings i) k) (return (svref keys i))))))
-                            (if (stringp o)
-                                (get-value-primitive o key)
-                                (js-get o key o)))
+                          (cached-string-get
+                           (or cache (setf cache (make-array (* 2 +index-key-cache-size+)
+                                                           :initial-element nil)))
+                           o k vm)
                           (index-load o k))))))
       (if (and object-slot key-slot)
           (let ((i object-slot) (j key-slot))
