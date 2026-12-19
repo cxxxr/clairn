@@ -5,6 +5,7 @@
   (:import-from :clairn-tests/js/unicode #:js)
   (:import-from :clairn/js/builtins-global)
   (:import-from :clairn/js/eval)
+  (:import-from :clairn/js/compile-core #:*hot-call-threshold*)
   (:import-from :clairn/js/promise)
   (:import-from :clairn/js/realm)
   (:import-from :clairn/js/unicode)
@@ -89,3 +90,17 @@
               capture(1,2,3,4);
               return [args(1,2,3,4,5), args(1,2), f(), local(3)].join('|')
             })()")))
+
+(deftest local-function-compilation
+  (let ((*hot-call-threshold* 0))
+    (is-equal "7" (js "(function(n,x){var s=1; while(n>0){s=s+x;n--}return s})(3,2)"))
+    (is-equal "'122'" (js "(function(n,x){var s=1; while(n>0){s=s+x;n--}return s})(2,'2')"))
+    (is-equal "-Infinity" (js "1/(function(n,x){while(n>0){x=x*2;n--}return x})(2,-0)"))
+    (is-equal "true" (js "(function(a,b){return a===null || b===void 0})(1)"))
+    (is-equal "12" (js "(function(n){var s=0;for(var i=0;i<n;i++)s=s+i*2;return s})(4)"))
+    (is-equal "9" (js "(function(){function get(o,k){return o[k]}
+                         return get({get a(){return get({a:9},'a')}},'a')})()"))
+    (is-equal "3" (js "(function(){function get(o,k){return o[k]}
+                         try{get(null,'a')}catch(e){return get({a:3},'a')}})()"))
+    (is-equal "5" (js "(function(x){return function(y){return x+y}})(2)(3)"))
+    (is-equal "2" (js "(function(x){switch(typeof x){case 'number':return 2;default:return 0}})(4)"))))

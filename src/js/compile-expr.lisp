@@ -47,7 +47,7 @@
                 #:compile-named-expr #:compile-special-get #:compile-statements #:compile-var-get
                 #:ctx-realm #:depth-lambda #:do-dynamic-steps #:dynamic-steps #:e #:env #:env-up
                 #:node-position #:obj #:strict-p #:throw-not-defined)
-  (:export #:compile-expr #:compile-invalid-target #:compile-private-name #:compile-property-key
+  (:export #:cached-string-get #:+index-key-cache-size+ #:strict-equal-inline #:compile-expr #:compile-invalid-target #:compile-private-name #:compile-property-key
            #:compile-reference #:compile-simple-assign #:concat-strings #:copy-data-properties #:ic
            #:ic-load #:ic-store #:index-load #:index-store #:local-slot #:make-ic #:private-add
            #:private-set #:property-key-string #:set-home-object #:super-set)

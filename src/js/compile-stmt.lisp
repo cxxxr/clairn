@@ -2,6 +2,7 @@
 
 (defpackage :clairn/js/compile-stmt
   (:use :cl :clairn/util)
+  (:import-from :clairn/js/compile-hot)
   (:import-from :clairn/js/parser #:offset-log-entries)
   (:import-from :clairn/js/types #:*realm* #:*vm* #:+attr-enumerable+ #:intrinsic #:js-array-length
                 #:js-array-p #:js-symbol-p #:js-typed-array-p #:key #:obj-elements #:obj-shape
