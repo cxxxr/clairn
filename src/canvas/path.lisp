@@ -138,11 +138,18 @@ turn at most)."
 ;;; ---- strokes
 
 (defun polygon-area (polygon)
-  (let ((n (floor (length polygon) 2)) (sum 0d0))
-    (dotimes (i n sum)
-      (let ((j (mod (1+ i) n)))
-        (incf sum (- (* (aref polygon (* 2 i)) (aref polygon (1+ (* 2 j))))
-                     (* (aref polygon (* 2 j)) (aref polygon (1+ (* 2 i))))))))))
+  (declare (simple-vector polygon) (optimize (speed 3)))
+  (let ((end (length polygon)) (sum 0d0))
+    (loop for i from 0 below end by 2
+          for j = (if (= (+ i 2) end) 0 (+ i 2))
+          for x = (svref polygon i) for y = (svref polygon (1+ i))
+          for u = (svref polygon j) for v = (svref polygon (1+ j))
+          ;; Keep double arithmetic unboxed without coercing exact coordinates.
+          do (incf sum (if (and (typep x 'double-float) (typep y 'double-float)
+                                (typep u 'double-float) (typep v 'double-float))
+                           (- (* x v) (* u y))
+                           (- (* x v) (* u y)))))
+    sum))
 
 (defun oriented (polygon)
   "Orient a fresh stroke polygon in place so that overlapping strokes add."
@@ -162,29 +169,29 @@ turn at most)."
               (svref out (1+ (* 2 i))) (+ cy (* r (sin angle))))))))
 
 (defun dedupe-points (points)
-  "POINTS (x y ...) without points equal to the one before."
-  (let ((out (make-array (length points) :fill-pointer 0)))
+  "Return a coordinate buffer and the number of distinct consecutive points."
+  (let ((out (make-array (length points))) (used 0))
     (loop for i from 0 below (1- (length points)) by 2
-          do (let ((x (aref points i)) (y (aref points (1+ i))))
-               (let ((n (fill-pointer out)))
-                 (unless (and (>= n 2)
-                              (< (abs (- x (aref out (- n 2)))) 1d-9)
-                              (< (abs (- y (aref out (- n 1)))) 1d-9))
-                   (vector-push x out)
-                   (vector-push y out)))))
-    out))
+          for x = (aref points i) for y = (aref points (1+ i))
+          unless (and (>= used 2)
+                      (< (abs (- x (svref out (- used 2)))) 1d-9)
+                      (< (abs (- y (svref out (1- used)))) 1d-9))
+            do (setf (svref out used) x (svref out (1+ used)) y)
+               (incf used 2))
+    (values out (ash used -1))))
 
 (defun stroke-polyline (points closed hw cap join miter-limit scale out)
   "Push onto the list in the cons OUT the convex polygons of the stroke of
 the polyline POINTS (user space) with half width HW."
-  (let* ((points (dedupe-points points))
-         (n (floor (length points) 2)))
+  (declare (optimize (speed 3)))
+  (multiple-value-bind (points n) (dedupe-points points)
+    (declare (simple-vector points) (fixnum n))
     (when (and closed (> n 2)
                (< (abs (- (aref points 0) (aref points (* 2 (1- n))))) 1d-9)
                (< (abs (- (aref points 1) (aref points (1+ (* 2 (1- n)))))) 1d-9))
       (decf n))
-    (flet ((px (i) (aref points (* 2 (mod i n))))
-           (py (i) (aref points (1+ (* 2 (mod i n)))))
+    (flet ((px (i) (svref points (* 2 (if (= i n) 0 i))))
+           (py (i) (svref points (1+ (* 2 (if (= i n) 0 i)))))
            (emit (x0 y0 x1 y1 x2 y2 &optional x3 y3)
              (push (oriented (if x3 (vector x0 y0 x1 y1 x2 y2 x3 y3)
                                  (vector x0 y0 x1 y1 x2 y2)))
@@ -199,16 +206,20 @@ the polyline POINTS (user space) with half width HW."
              (:square (emit (- x hw) (- y hw) (+ x hw) (- y hw) (+ x hw) (+ y hw)
                             (- x hw) (+ y hw))))))
         (t
-         (let ((segments (if closed n (1- n))))
+         ;; Joins and caps use the same unit directions as the segments.
+         (let* ((segments (if closed n (1- n)))
+                (directions (make-array (* 2 segments))))
            (flet ((direction (i)
-                    (let* ((dx (- (px (1+ i)) (px i))) (dy (- (py (1+ i)) (py i)))
-                           (length (sqrt (+ (* dx dx) (* dy dy)))))
-                      (values (/ dx length) (/ dy length)))))
-             ;; the segments
+                    (let ((j (* 2 (if (minusp i) (1- segments) i))))
+                      (values (svref directions j) (svref directions (1+ j))))))
              (dotimes (i segments)
-               (multiple-value-bind (dx dy) (direction i)
-                 (let ((nx (* (- dy) hw)) (ny (* dx hw))
-                       (x0 (px i)) (y0 (py i)) (x1 (px (1+ i))) (y1 (py (1+ i))))
+               (let* ((x0 (px i)) (y0 (py i)) (x1 (px (1+ i))) (y1 (py (1+ i)))
+                      (sx (- x1 x0)) (sy (- y1 y0))
+                      (length (sqrt (+ (* sx sx) (* sy sy))))
+                      (dx (/ sx length)) (dy (/ sy length)))
+                 (setf (svref directions (* 2 i)) dx
+                       (svref directions (1+ (* 2 i))) dy)
+                 (let ((nx (* (- dy) hw)) (ny (* dx hw)))
                    (emit (+ x0 nx) (+ y0 ny) (+ x1 nx) (+ y1 ny)
                          (- x1 nx) (- y1 ny) (- x0 nx) (- y0 ny)))))
              ;; the joins
