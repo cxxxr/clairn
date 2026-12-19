@@ -51,6 +51,17 @@ function clear() { x.reset(); }
     "clear(); x.rect(.1,0,1.1,4); x.moveTo(.2,.1); x.lineTo(.2,3); x.lineTo(1.2,3); x.closePath(); x.fill(); px(0,0)"
     "0:0:0:194"))
 
+(deftest canvas-crossing-lines-and-joins
+  (js-all +canvas-page+
+    ;; Two edges change order halfway down, without either edge ending.
+    "x.moveTo(0,0); x.lineTo(20,20); x.lineTo(0,20); x.lineTo(20,0); x.fill(); [px(9,2),px(2,9),px(9,17)].join(' ')"
+    "0:0:0:255 0:0:0:0 0:0:0:255"
+    ;; Skip coincident points and join the last segment to the first.
+    "clear(); x.lineWidth=4; x.moveTo(5,5); x.lineTo(20,5); x.lineTo(20,5); x.lineTo(20,20); x.lineTo(5,20); x.lineTo(5,5); x.closePath(); x.stroke(); [px(3,3),px(21,3),px(10,10)].join(' ')"
+    "0:0:0:255 0:0:0:255 0:0:0:0"
+    "clear(); x.lineWidth=4; x.lineCap='square'; x.moveTo(5,5); x.lineTo(20,5); x.lineTo(20,20); x.stroke(); [px(3,3),px(21,21),px(22,21)].join(' ')"
+    "0:0:0:255 0:0:0:255 0:0:0:0"))
+
 (deftest canvas-sparse-composite
   ;; The gap between disjoint shapes and rows outside the clip must
   ;; keep the background, including the repeated rows of vertical edges.
