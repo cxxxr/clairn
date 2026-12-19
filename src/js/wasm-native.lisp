@@ -34,7 +34,7 @@
                 #:arraybuffer-data #:fn-call #:js-function-p #:wasm-global-mutable #:wasm-global-type
                 #:wasm-global-value #:wasm-memory-buffer #:wasm-table-entries)
   (:import-from :clairn/js/objects #:js-throw #:js-try)
-  (:import-from :clairn/js/convert #:norm-int #:to-int32)
+  (:import-from :clairn/js/convert #:norm-int #:norm-number #:to-double #:to-int32)
   (:import-from :clairn/js/function #:apply-vector #:with-native-frame #:throw-stack-overflow)
   (:import-from :clairn/js/builtins-typedarray #:*no-bytes* #:ta-bytes)
   (:import-from :clairn/js/wasm-types #:float-box-type-p #:deftype-defaults #:deftype-fields #:deftype-final
@@ -216,12 +216,19 @@ A0 to A3: its value."
   "The form of the JavaScript value of FORM, a value of WebAssembly of TYPE."
   (case type
     (:i32 `(norm-int ,form))
+    ((:f32 :f64) `(norm-number ,form))
     (:externref form)
     (t `(wasm-to-js-value ',type ,form))))
 
 (defun to-wasm-form (type form)
   (case type
     (:i32 `(to-int32 ,form))
+    ((:f32 :f64)
+     ;; Evaluate the JS call once, including any observable coercion.
+     (let ((value (gensym "NUMBER")))
+       `(let ((,value ,form))
+          (let ((number (if (typep ,value 'double-float) ,value (to-double ,value))))
+            ,(if (eq type :f32) '(js-fround number) 'number)))))
     (:externref form)
     (t `(js-to-wasm-value ',type ,form))))
 
@@ -427,7 +434,9 @@ A0 to A3: its value."
   (tails '())                           ; (tag form) of the tail calls in try_table
   (tries 0)                             ; the try_tables around
   (done nil)                            ; the CTL of the function, at its end
-  (host-budget 3)                       ; limit the growth of the native caller
+  ;; Frame setup and retry paths generate substantially more code than
+  ;; pure imports. Bound expansion to three full calls or nine pure ones.
+  (host-budget 9)
   (inline-budget 64)                    ; IR words of small callees per caller
   (exprs 0)                             ; the expressions pushed since the last flush
   (reachable t))
@@ -840,10 +849,11 @@ when it is known), of the DEFTYPE TYPE, with the operands ARGS."
 observe a JS frame or to reenter Wasm. Keep the depth check even then."
   (let* ((host (wasm-func-host callee))
          (slow `(let ((*wasm-depth* d)) (call-js ',host ,n ,@args)))
-         (template (wasm-func-host-form callee)))
-    (if (and template (plusp (gen-host-budget g)))
+         (template (wasm-func-host-form callee))
+         (cost (if (eq (first template) :pure) 1 3)))
+    (if (and template (>= (gen-host-budget g) cost))
         (destructuring-bind (mode body) template
-          (decf (gen-host-budget g))
+          (decf (gen-host-budget g) cost)
           (let ((call `(,body vm ,@args)))
             `(if (eq *realm* ',(fn-realm host))
                  (let ((vm *vm*))
