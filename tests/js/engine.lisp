@@ -91,6 +91,21 @@
               return [args(1,2,3,4,5), args(1,2), f(), local(3)].join('|')
             })()")))
 
+(deftest local-method-compilation
+  (let ((*hot-call-threshold* 0))
+    (is-equal "'get,arg,call,12'"
+              (js "(function(){
+                     var trace=[], o={n:5,get f(){trace.push('get');
+                       return function(a,b){trace.push('call');return this.n+a+b}}};
+                     function invoke(o,g){return o.f(g(),o=4)}
+                     var n=invoke(o,()=>{trace.push('arg');return 3});
+                     return trace.concat(n).join()
+                   })()"))
+    (is-equal "'1,2,3,4'"
+              (js "(function(f){return f(1,2,3,4)})((...a)=>a.join())"))
+    (is-equal "'1,0'" (js "(function(){function empty(){return []}
+                            var a=empty();a.push(1);return [a.length,empty().length].join()})()"))))
+
 (deftest local-function-compilation
   (let ((*hot-call-threshold* 0))
     (is-equal "7" (js "(function(n,x){var s=1; while(n>0){s=s+x;n--}return s})(3,2)"))

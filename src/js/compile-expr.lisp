@@ -49,7 +49,7 @@
                 #:node-position #:obj #:strict-p #:throw-not-defined)
   (:export #:cached-string-get #:+index-key-cache-size+ #:strict-equal-inline #:compile-expr #:compile-invalid-target #:compile-private-name #:compile-property-key
            #:compile-reference #:compile-simple-assign #:concat-strings #:copy-data-properties #:ic
-           #:ic-load #:ic-store #:index-load #:index-store #:local-slot #:make-ic #:private-add
+           #:ic-load #:ic-store #:make-ic-at #:throw-not-callable-node #:index-load #:index-store #:local-slot #:make-ic #:private-add
            #:private-set #:property-key-string #:set-home-object #:super-set)
   ;; Forward declarations: this file calls these first; their definitions are in
   ;; compile-pattern.lisp, compile-class.lisp, eval.lisp, module.lisp, builtins-regexp.lisp,

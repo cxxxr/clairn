@@ -4,14 +4,16 @@
 
 (defpackage :clairn/js/compile-hot
   (:use :cl :clairn/util)
-  (:import-from :clairn/js/compile-core #:hot-body-form #:statement-position #:node-position)
+  (:import-from :clairn/js/compile-core #:compile-id-get #:hot-body-form #:statement-position #:node-position)
   (:import-from :clairn/js/compile-expr #:cached-string-get #:+index-key-cache-size+
-                #:strict-equal-inline #:index-load #:local-slot)
-  (:import-from :clairn/js/types #:%absent #:smi-p #:js-object-p #:vm-budget)
+                #:strict-equal-inline #:index-load #:local-slot #:ic-load #:make-ic-at
+                #:throw-not-callable-node)
+  (:import-from :clairn/js/types #:%absent #:%make-array #:*realm* #:+no-slots+ #:realm-array-shape
+                #:fn-call #:js-function-p #:smi-p #:js-object-p #:vm-budget)
   (:import-from :clairn/js/float #:f64+ #:f64- #:f64*)
   (:import-from :clairn/js/function #:run-interrupt-hook)
   (:import-from :clairn/js/objects #:mark-position #:mark-position-if)
-  (:import-from :clairn/js/scope #:scope-has-env #:id-var #:var-kind)
+  (:import-from :clairn/js/scope #:id-dynamics #:name-key #:scope-has-env #:id-var #:var-kind)
   (:import-from :clairn/js/convert #:truthy #:js-loose-equal #:js-typeof #:js-type-tag #:typeof-tag #:to-numeric)
   (:import-from :clairn/js/operators #:js-add #:js-sub #:js-mul #:js-rem #:js-less
                 #:js-less-equal #:js-greater #:js-greater-equal #:js-bitand #:js-bitor
@@ -56,6 +58,39 @@ compiler work, even for inputs with very long expression chains."
              (or (and index (member (var-kind (id-var node)) '(:var :param))
                       (nth index slots))
                  (skip))))
+         (call-form (node)
+           ;; Resolve the callee before evaluating the arguments. Keep the
+           ;; receiver even if an argument reassigns the original variable.
+           (destructuring-bind (callee args) (cdr node)
+             (when (> (length args) 4) (skip))
+             (let* ((position (node-position node))
+                    (receiver (gensym "THIS"))
+                    (values (loop repeat (length args) collect (gensym "ARG")))
+                    (target
+                      (case (car callee)
+                        (:member
+                         (let ((cache (gensym "IC")))
+                           (push `(,cache (make-ic-at ',(name-key (third callee))
+                                                      ',(node-position callee))) caches)
+                           `((,receiver ,(expr (second callee)))
+                             (fn (ic-load ,cache ,receiver vm)))))
+                        (:id
+                         (when (id-dynamics callee) (skip))
+                         ;; Only an unresolved global can use a getter with
+                         ;; no environment. Captured bindings stay on the
+                         ;; ordinary compiler path.
+                         `((,receiver :undefined)
+                           (fn ,(if (id-var callee) (slot callee)
+                                    `(funcall ',(compile-id-get callee) nil)))))
+                        (t (skip)))))
+               `(let* (,@target
+                       ,@(loop for name in values for arg in args collect `(,name ,(expr arg))))
+                  ,@(when position `((mark-position vm ',position)))
+                  (let ((entry (and (js-function-p fn) (fn-call fn))))
+                    (if entry
+                        (funcall (the function entry) fn ,receiver ,(length args)
+                                 ,@values ,@(make-list (- 4 (length args)) :initial-element :undefined) nil)
+                        (throw-not-callable-node fn ',callee)))))))
          (expr (node)
            (count-node)
            ;; A frame can only be omitted if nothing here can call JS,
@@ -64,6 +99,7 @@ compiler work, even for inputs with very long expression chains."
            (when (eq import-mode :pure)
              (unless (or (member (car node) '(:num :str :true :false :null :%undefined
                                                :id :logical :unary :cond))
+                         (and (eq (car node) :array) (null (second node)))
                          (and (eq (car node) :binary)
                               (member (second node) '("===" "!==") :test #'equal)))
                (skip)))
@@ -95,6 +131,10 @@ compiler work, even for inputs with very long expression chains."
              (:null :null)
              (:%undefined :undefined)
              (:id (slot node))
+             (:array
+              (when (second node) (skip))
+              '(%make-array (realm-array-shape *realm*) +no-slots+ nil 0))
+             (:call (call-form node))
              (:binary (or (binary-form (second node) (expr (third node)) (expr (fourth node)))
                           (skip)))
              (:logical
