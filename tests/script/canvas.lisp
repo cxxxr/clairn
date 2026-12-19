@@ -41,6 +41,15 @@ function clear() { x.reset(); }
     "x.beginPath(); x.moveTo(0,0); x.lineTo(50,50); x.lineTo(0,50); x.fillStyle='white'; x.fill(); px(40,35)+' '+px(40,45)"
     "255:0:0:255 255:255:255:255"))
 
+(deftest canvas-fractional-spans
+  ;; Two spans share a pixel. Their combined coverage must stop at
+  ;; the next boundary, even when a later row extends past it.
+  (js-all +canvas-page+
+    "x.rect(.25,0,.25,1); x.rect(.75,0,.5,1); x.rect(0,1,4,1); x.fill(); [px(0,0),px(1,0),px(2,0),px(1,1),px(2,1)].join(' ')"
+    "0:0:0:128 0:0:0:64 0:0:0:0 0:0:0:255 0:0:0:255"
+    "clear(); x.rect(98.5,0,4,1); x.rect(97,1,2,1); x.fill(); [px(98,0),px(99,0),px(98,1),px(99,1)].join(' ')"
+    "0:0:0:128 0:0:0:255 0:0:0:255 0:0:0:0"))
+
 (deftest canvas-changing-active-edges
   ;; More than 16 crossings. The shorter bars end before a new row of
   ;; bars begins, while the taller bars remain active.
