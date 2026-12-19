@@ -338,6 +338,32 @@ in one pass. Keep the general arithmetic for other coordinate types."
     (make-edge (coerce y0 'double-float) (coerce y1 'double-float)
                (coerce x0 'double-float) slope direction)))
 
+(defun sort-edges (edges)
+  "Heap sort by top, comparing unboxed coordinates in the inner loop."
+  (declare (simple-vector edges) (optimize (speed 3)))
+  (flet ((sink (i end)
+           (declare (fixnum i end))
+           (let* ((edge (svref edges i)) (top (edge-top edge)))
+             ;; Check for a leaf before doubling the index.
+             (loop with limit = (floor end 2)
+                   while (< i limit) do
+                   (let ((child (1+ (* i 2))))
+                     ;; Choose the left child on ties and leave equal parents
+                     ;; in place. The crossing order can affect rounding.
+                     (when (and (< (1+ child) end)
+                                (< (edge-top (svref edges child))
+                                   (edge-top (svref edges (1+ child)))))
+                       (incf child))
+                     (unless (< top (edge-top (svref edges child))) (return))
+                     (setf (svref edges i) (svref edges child) i child)))
+             (setf (svref edges i) edge))))
+    (let ((n (length edges)))
+      (loop for i downfrom (1- (floor n 2)) to 0 do (sink i n))
+      (loop for end downfrom (1- n) above 0 do
+        (rotatef (svref edges 0) (svref edges end))
+        (sink 0 end))))
+  edges)
+
 (defun polygon-edges (polygons count)
   "The non-horizontal edges of the closed POLYGONS, sorted by top."
   (declare (optimize (speed 3)))
@@ -365,8 +391,7 @@ in one pass. Keep the general arithmetic for other coordinate types."
                                            ((> y0 y1) (add (rising-edge x1 y1 x0 y0 -1))))
                                      (setf x0 x1 y0 y1))))))))
         (if count (walk svref double-float) (walk aref t))))
-    (sort (or edges (coerce others 'simple-vector))
-          (lambda (a b) (< (edge-top a) (edge-top b))))))
+    (sort-edges (or edges (coerce others 'simple-vector)))))
 
 (defun polygon-mask (polygons rule width height)
   "The coverage of POLYGONS (vectors x0 y0 x1 y1 ..., in pixels, each
@@ -388,8 +413,9 @@ bitmap: a MASK, or NIL when nothing is covered."
                (xs (make-array (min count 16) :element-type 'double-float :initial-element 0d0))
                (dirs (make-array (min count 16) :element-type 'fixnum :initial-element 0))
                (nxs 0)
-               (acc (make-array (+ w 2) :element-type 'fixnum :initial-element 0))
-               (run (make-array (+ w 2) :element-type 'fixnum :initial-element 0))
+               ;; Coverage changes at each pixel boundary. The sentinel
+               ;; after the final touched pixel cancels the last change.
+               (delta (make-array (+ w 2) :element-type 'fixnum :initial-element 0))
                (data (make-octets (* w h)))
                ;; Long diagonal lines cover only a few pixels per row.
                (ranges (and (>= w 16) (>= (* w h) 256)
@@ -397,12 +423,12 @@ bitmap: a MASK, or NIL when nothing is covered."
                (left (coerce x0 'double-float))
                (right (coerce x1 'double-float))
                (evenodd (eq rule :evenodd))
-               ;; the part of ACC and RUN that the spans of the row touched
+               ;; the part of DELTA that the spans of the row touched
                (lo (+ w 2)) (hi -1)
                (any nil))
           (declare (simple-vector edges) (fixnum count next repeat-end active nxs w h lo hi)
                    (type (simple-array double-float (*)) xs)
-                   (type (simple-array fixnum (*)) dirs acc run)
+                   (type (simple-array fixnum (*)) dirs delta)
                    (type octets data) (double-float left right change-y))
           (flet ((crossing (edge sy)
                    (declare (double-float sy))
@@ -417,12 +443,17 @@ bitmap: a MASK, or NIL when nothing is covered."
                          (declare (fixnum ia ib))
                          (setf lo (min lo ia) hi (max hi ib))
                          (if (= ia ib)
-                             (incf (aref acc ia) (round (* (- b a) +unit+)))
-                             (progn
-                               (incf (aref acc ia) (round (* (- (1+ ia) a) +unit+)))
-                               (incf (aref run (1+ ia)) +unit+)
-                               (decf (aref run ib) +unit+)
-                               (incf (aref acc ib) (round (* (- b ib) +unit+))))))))))
+                             (let ((v (round (* (- b a) +unit+))))
+                               (incf (aref delta ia) v)
+                               (decf (aref delta (1+ ia)) v))
+                             (let ((first (round (* (- (1+ ia) a) +unit+)))
+                                   (last (round (* (- b ib) +unit+))))
+                               ;; Ramp up to full coverage, then back down.
+                               ;; Adjacent endpoints share the middle entry.
+                               (incf (aref delta ia) first)
+                               (incf (aref delta (1+ ia)) (- +unit+ first))
+                               (decf (aref delta ib) (- +unit+ last))
+                               (decf (aref delta (1+ ib)) last))))))))
             (declare (inline crossing add-span))
             (loop for py of-type fixnum from y0 below y1
                   if (< py repeat-end)
@@ -505,7 +536,7 @@ bitmap: a MASK, or NIL when nothing is covered."
                                        ((and was (not now)) (add-span start (aref xs i)))))))))
                        next-sample)
                      ;; the row (only the part the spans touched: elsewhere
-                     ;; ACC and RUN are 0)
+                     ;; DELTA is 0)
                      (let ((running 0) (base (* (- py y0) w)))
                        (declare (fixnum running) (type index base))
                        (when ranges
@@ -513,13 +544,14 @@ bitmap: a MASK, or NIL when nothing is covered."
                            (setf (aref ranges i) lo (aref ranges (1+ i)) (min w (1+ hi)))))
                        (loop for i of-type fixnum from lo to hi
                              do (when (< i w)
-                                  (incf running (aref run i))
-                                  (let ((c (floor (+ running (aref acc i) 8) 16)))
+                                  (incf running (aref delta i))
+                                  (let ((c (ash (+ running 8) -4)))
                                     (declare (fixnum c))
                                     (when (plusp c)
                                       (setf any t)
                                       (setf (aref data (+ base i)) (min 255 c)))))
-                                (setf (aref acc i) 0 (aref run i) 0))
+                                (setf (aref delta i) 0))
+                       (setf (aref delta (1+ hi)) 0)
                        (setf lo (+ w 2) hi -1))))
           (when any
             (let ((mask (make-mask x0 y0 w h data)))
