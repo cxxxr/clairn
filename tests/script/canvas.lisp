@@ -348,3 +348,23 @@ function px(px, py) { return Array.from(x.getImageData(px, py, 1, 1).data).join(
                 (coerce raw 'list))
       ;; the CRC of IEND is the well known one
       (is-equal '(#xAE #x42 #x60 #x82) (coerce (subseq png (- (length png) 4)) 'list)))))
+
+(deftest canvas-stroke-and-fill-spans
+  (js-all +canvas-page+
+    ;; A closed path resumes at its first point even across a fill.
+    "x.moveTo(5,5);x.lineTo(35,5);x.lineTo(35,20);x.closePath();x.fill();
+     x.lineTo(5,45);x.strokeStyle='blue';x.lineWidth=2;x.stroke();px(5,40)+' '+px(35,40)"
+    "0:0:255:255 0:0:0:0"
+    ;; The right end is in the third tile. A gap in the middle of a
+    ;; fully covered row must remain transparent, even with equal ends.
+    "c.width=301;x.fillStyle='#123456';x.rect(1,1,299,30);x.rect(185,5,2,6);
+     x.fill('evenodd');[0,1,127,128,185,255,256,299,300].map(i=>px(i,7)).join(' ')"
+    "0:0:0:0 18:52:86:255 18:52:86:255 18:52:86:255 0:0:0:0 18:52:86:255 18:52:86:255 18:52:86:255 0:0:0:0"
+    ;; Solid colors still respect the clip and global opacity.
+    "x.beginPath();x.rect(140,0,120,20);x.clip();x.globalAlpha=0.5;x.fillStyle='red';
+     x.fillRect(0,0,301,40);[139,140,259,260].map(i=>px(i,2)).join(' ')"
+    "18:52:86:255 137:26:43:255 137:26:43:255 18:52:86:255"
+    ;; Empty strokes and fills with copy must clear the destination.
+    "clear();x.fillRect(0,0,20,20);x.globalCompositeOperation='copy';x.moveTo(-50,0);x.lineTo(-50,10);x.stroke();px(2,2)"
+    "0:0:0:0"
+    "x.fillRect(0,0,20,20);x.lineTo(-70,10);x.fill();px(2,2)" "0:0:0:0"))
