@@ -49,6 +49,10 @@
             (js "var cv=W([0x7e],[0x7d],[0x20,0,0xb5]).f; [cv(-1n),cv(16777217n),cv(16777219n),cv(9007199254740993n)].join()"))
   (is-equal "'2,4,true,4503599627370497,-Infinity'"
             (js "var nr=W([0x7c],[0x7c],[0x20,0,0x9e]).f; [nr(2.5),nr(3.5),Object.is(nr(-0.5),-0),nr(4503599627370497),nr(-Infinity)].join()"))
+  ;; Rounding a value just inside the integral range can reach either endpoint.
+  (is-equal "'4503599627370496,-4503599627370496,true,true'"
+            (js "var edge=4503599627370495.5;
+                 [nr(edge),nr(-edge),Object.is(nr(-0),-0),Number.isNaN(nr(NaN))].join()"))
   (is-equal "'64,32,32,32'"
             (js "var cz=W([0x7f],[0x7f],[0x20,0,0x67,0x20,0,0x68,0x6a,0x20,0,0x69,0x6a]).f; [cz(0),cz(1),cz(-1),cz(0x80000000)].join()"))
   (is-equal "'3,2,591751041'"
@@ -61,6 +65,10 @@
             (js "var ri=W([0x7d],[0x7f],[0x20,0,0xbc]).f; [ri(1),ri(-0),ri(Infinity)].join()"))
   (is-equal "'1,0'"
             (js "var rf=W([0x7e],[0x7c],[0x20,0,0xbf]).f; [rf(4607182418800017408n),rf(-9223372036854775808n)].join()"))
+  (is-equal "'0,-9223372036854775808,-4616189618054758400,1,-1'"
+            (js "var bits=W([0x7c],[0x7e],[0x20,0,0xbd]).f;
+                 var roundTrip=W([0x7e],[0x7e],[0x20,0,0xbf,0xbd]).f;
+                 [bits(0),bits(-0),bits(-1),roundTrip(1n),roundTrip(-1n)].join()"))
   (is-equal "'9223372036854775807,3,RuntimeError:divide by zero'"
             (js "var ds=W([0x7e,0x7e],[0x7e],[0x20,0,0x20,1,0x80]).f; [ds(-1n,2n),ds(10n,3n),E(()=>ds(1n,0n))].join()"))
   (is-equal "'15,-1,16'"
