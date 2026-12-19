@@ -51,6 +51,13 @@ function clear() { x.reset(); }
     "clear(); x.rect(.1,0,1.1,4); x.moveTo(.2,.1); x.lineTo(.2,3); x.lineTo(1.2,3); x.closePath(); x.fill(); px(0,0)"
     "0:0:0:194"))
 
+(deftest canvas-sparse-composite
+  ;; The gap between disjoint shapes and rows outside the clip must
+  ;; keep the background, including the repeated rows of vertical edges.
+  (js-all +canvas-page+
+    "x.fillStyle='blue'; x.fillRect(0,0,100,60); x.rect(0,5,100,20); x.clip(); x.beginPath(); x.rect(1.5,1,3,9); x.rect(24,17,2,12); x.fillStyle='red'; x.globalAlpha=0.5; x.fill(); [px(1,6),px(2,9),px(9,13),px(24,23),px(24,25)].join(' ')"
+    "64:0:191:255 128:0:127:255 0:0:255:255 128:0:127:255 0:0:255:255"))
+
 (deftest canvas-full-background-and-lines
   (js-all +canvas-page+
     ;; Cover multiple tiles, including the partial tiles at the edges.
