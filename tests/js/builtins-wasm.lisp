@@ -225,3 +225,22 @@ functions and exports it is given.")
               (js "var body=[0x20,0]; for(var i=0;i<1800;i++)body.push(0x41,1,0x6a);
                 var M=WB({types:[[0x60,1,0x7f,1,0x7f]],funcs:[[0,[],body]],exports:[['f',0,0]]});
                 [M.f(3),M.f(4)].join()"))))
+
+(deftest wasm-small-direct-calls
+  (let ((clairn/js/wasm-compile:*wasm-native-threshold* 0)
+        (clairn/js/wasm-compile:*wasm-native-later* nil))
+    (js *wb*)
+    ;; A noncommutative operation makes argument order observable, including
+    ;; when the leaf traps and the caller is invoked again.
+    (is-equal "'3,RuntimeError,2'"
+              (js "var D=WB({types:[[0x60,2,0x7f,0x7f,1,0x7f]],
+                      funcs:[[0,[],[0x20,0,0x20,1,0x6d]],
+                             [0,[],[0x20,0,0x20,1,0x10,0]]],
+                      exports:[['div',0,1]]});
+                   [D.div(10,3),E(()=>D.div(1,0)),D.div(8,4)].join()"))
+    (is-equal "'6.25,Infinity'"
+              (js "var F=WB({types:[[0x60,1,0x7c,1,0x7c]],
+                      funcs:[[0,[],[0x20,0,0x20,0,0xa2]],
+                             [0,[],[0x20,0,0x10,0]]],
+                      exports:[['square',0,1]]});
+                   [F.square(2.5),1/F.square(-0)].join()"))))

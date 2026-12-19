@@ -426,6 +426,7 @@ A0 to A3: its value."
   (tails '())                           ; (tag form) of the tail calls in try_table
   (tries 0)                             ; the try_tables around
   (done nil)                            ; the CTL of the function, at its end
+  (inline-budget 64)                    ; IR words of small callees per caller
   (exprs 0)                             ; the expressions pushed since the last flush
   (reachable t))
 
@@ -806,6 +807,18 @@ path reaches its end)."
 
 ;;; calls
 
+(defun inline-leaf (g callee forms)
+  "Translate a small direct callee as a local lambda. Retain the depth
+check and the step, with arguments evaluated once in the caller. The
+leaf translation rejects calls before dispatch, so cannot recurse."
+  (let* ((code (wasm-func-code callee))
+         (size (and code (length (wasm-code-code code)))))
+    (when (and size (<= size 24) (<= size (gen-inline-budget g))
+               (<= (length (wasm-code-local-types code)) 8))
+      (decf (gen-inline-budget g) size)
+      (let ((leaf (translate callee t)))
+        (when leaf `(,leaf (1+ d) ,@forms))))))
+
 (defun call-form (g fn-form type args tail)
   "The form of a call of the function FN-FORM gives (the WASM-FUNC itself
 when it is known), of the DEFTYPE TYPE, with the operands ARGS."
@@ -817,6 +830,7 @@ when it is known), of the DEFTYPE TYPE, with the operands ARGS."
           ((and (wasm-func-p fn-form) (null (wasm-func-code fn-form))
                 (<= (length forms) 4) (<= (length (deftype-results type)) 1))
            (host-call-form fn-form type forms))
+          ((and (not tail) (wasm-func-p fn-form) (inline-leaf g fn-form forms)))
           (t `(call-native ,(if (wasm-func-p fn-form) `',fn-form fn-form) d ,tail ,@forms)))))
 
 (defun host-call-form (callee type forms)
@@ -1226,10 +1240,11 @@ of OUT: of one operand A, or two A and B as the template uses B."
 
 ;;; ---- translating a function
 
-(defun translate (func)
+(defun translate (func &optional leaf)
   "The lambda expression of the WASM-FUNC FUNC (of a module): of no
 arguments, it returns the compiled function and the closure of a frame of
-wasm-compile.lisp that calls it.  NIL when an instruction is not translated."
+wasm-compile.lisp that calls it. For LEAF return the inner lambda itself,
+accepting only straight-line code. NIL for an unsupported instruction."
   (let* ((code (wasm-func-code func))
          (type (wasm-func-type func))
          (g (make-gen func (wasm-func-instance func) (wasm-code-code code)))
@@ -1245,6 +1260,10 @@ wasm-compile.lisp that calls it.  NIL when an instruction is not translated."
     (loop until (gen-done g)
           do (let* ((op (next g))
                     (fn (and (< op (length *gens*)) (svref *gens* op))))
+               (when (and leaf (not (or (= op #x0B) (<= #x1A op #x24)
+                                        (<= #x28 op #x3F) (<= #x41 op #xC4)
+                                        (<= #x102 op #x104))))
+                 (return-from translate nil))
                (unless fn (return-from translate nil))
                (funcall (the function fn) g op)))
     (let* ((ctl (gen-done g))
@@ -1266,9 +1285,9 @@ wasm-compile.lisp that calls it.  NIL when an instruction is not translated."
                                              (let ((v (svref inits (- k np))))
                                                (if (or (numberp v) (keywordp v)) v `',v))))
                          (gen-decls g)))
-           (results (loop for i below nres collect (gensym "R"))))
-      `(lambda ()
-         (labels ((nat (d ,@params)
+           (results (loop for i below nres collect (gensym "R")))
+           (definition
+             `(,(if leaf 'lambda 'nat) (d ,@params)
                     (declare (optimize (speed 3) (safety 1) (debug 0) (compilation-speed 1))
                              (fixnum d)
                              ,@(funcall decl (loop for k below np
@@ -1277,7 +1296,10 @@ wasm-compile.lisp that calls it.  NIL when an instruction is not translated."
                     (wasm-step)
                     (let ,(loop for (v nil init) in lets collect (list v init))
                       (declare ,@(funcall decl lets) (ignorable ,@(mapcar #'first lets)))
-                      ,body)))
+                      ,body))))
+      (when leaf (return-from translate definition))
+      `(lambda ()
+         (labels (,definition)
            (values #'nat
                    (lambda (f)
                      (declare (simple-vector f))
