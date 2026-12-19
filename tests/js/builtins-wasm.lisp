@@ -310,3 +310,41 @@ functions and exports it is given.")
               (js "var count=0, box=x=>({valueOf(){count++;return x+1}});
                    var a=floatChain(125,box,4), b=floatChain(124,box,4);
                    [a(16777216),count,b(16777216),count,E(()=>floatChain(124,x=>1n,1)(0))].join()"))))
+
+(deftest wasm-local-reference-tests
+  (let ((clairn/js/wasm-compile:*wasm-native-threshold* 0)
+        (clairn/js/wasm-compile:*wasm-native-later* nil))
+    (js *wb*)
+    (js "function checked(ops){
+           return WB({types:[[0x5f,0],[0x5f,1,127,0],[0x60,1,110,1,127]],
+                      funcs:[[2,[],ops]],exports:[['f',0,0]]}).f
+         }
+         var get=[32,0], test=[...get,251,20,0], cast=[...get,251,22,0,26];
+         var make=WB({types:[[0x5f,0],[0x5f,1,127,0],[96,0,1,110]],
+                      funcs:[[2,[],[251,1,0]],[2,[],[251,1,1]]],
+                      exports:[['a',0,0],['b',0,1]]});
+         var a=make.a(),b=make.b()")
+    ;; The successful check applies only inside its arm, with the same
+    ;; nullability and until the local changes (including via local.tee).
+    (is-equal "'1,0,RuntimeError,RuntimeError,RuntimeError'"
+              (js "var same=checked([...test,4,127,...cast,...test,5,65,0,11]);
+                   var change=checked([...test,4,64,208,110,34,0,26,...cast,11,65,1]);
+                   var after=checked([...test,4,64,...cast,11,...cast,65,1]);
+                   var nullable=checked([...get,251,21,0,4,64,...cast,11,65,1]);
+                   [same(a),same(b),E(()=>change(a)),E(()=>after(b)),E(()=>nullable(null))].join()"))
+    ;; Only the fall-through path of br_on_cast_fail has a proof.
+    (is-equal "'1,0,0,1,0'"
+              (js "var guarded=checked([2,110,...get,251,25,1,0,110,0,26,
+                                        ...get,251,25,1,0,110,0,26,...test,15,11,26,65,0]);
+                   var branch=checked([2,64,...test,69,13,0,...cast,65,1,15,11,65,0]);
+                   [guarded(a),guarded(b),guarded(null),branch(a),branch(b)].join()"))
+    ;; An incoming back edge invalidates the test before the loop.
+    (is-equal "'RuntimeError'"
+              (js "var back=checked([...test,4,64,3,64,...cast,...get,209,13,1,208,110,33,0,12,0,11,11,65,0]);
+                   E(()=>back(a))"))
+    ;; A local may match any of several final types. A trap in the
+    ;; second operand of i32.or must still occur when the first is true.
+    (is-equal "'1,1,0,0,RuntimeError'"
+              (js "var union=checked([...test,...get,251,20,1,114]);
+                   var trap=checked([...test,...get,251,22,1,251,20,1,114]);
+                   [union(a),union(b),union(3),union(null),E(()=>trap(a))].join()"))))
