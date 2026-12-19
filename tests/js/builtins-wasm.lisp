@@ -273,6 +273,18 @@ functions and exports it is given.")
                    });
                    function slow(x){calls++;return 8}
                    [1,'a',true,()=>1,Symbol(),1n,undefined,{},null].map(x=>classify(x)).concat(calls).join()"))
+    (is-equal "'false,0,2,9,TypeError,7'"
+              (js "var fresh=forward(()=>[]), append=forward((o,v)=>o.push(v));
+                   var first=fresh(), second=fresh(); append(first,1);
+                   var receiver={n:5,push(v){return this.n+v}};
+                   var r=append(receiver,4); receiver.push=0;
+                   [first===second,second.length,append(first,2),r,E(()=>append(receiver,3)),
+                    append({get push(){return v=>append([1],v)+5}},4)].join()"))
+    (is-equal "'8,42,TypeError'"
+              (js "var convert=forward(v=>Number(v)), oldNumber=Number;
+                   var a=convert('8'); Number=v=>42; var b=convert(1);
+                   Number=null; var err=E(()=>convert(2)); Number=oldNumber;
+                   [a,b,err].join()"))
     (is-equal "'4,5,6,TypeError,9'"
               (js "var cap=4, inc=forward(x=>x+1);
                    [forward(()=>cap)(),forward((a,b,c)=>c===void 0?5:0)(),
