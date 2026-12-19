@@ -301,8 +301,10 @@
         ((or (zerop x) (infinite-p x)) x)
         (t (sqrt x))))
 
+(declaim (inline wasm-fint))
 (defun wasm-fint (x kind)
   "ceil, floor, trunc or nearest of the double X."
+  (declare (double-float x))
   (if (or (not (finite-p x)) (zerop x) (>= (abs x) 4503599627370496d0))
       x
       (let ((n (ecase kind
@@ -310,6 +312,7 @@
                  (:floor (floor x))
                  (:trunc (truncate x))
                  (:nearest (round x)))))
+        (declare (type (integer -4503599627370496 4503599627370496) n))
         (if (zerop n)
             (if (minusp x) -0d0 0d0)
             (float n 1d0)))))
@@ -345,9 +348,12 @@
 (defun wasm-integer-to-f64 (n)
   (if (typep n 'fixnum) (float n 1d0) (integer-to-double n)))
 
+(declaim (inline wasm-f64-bits wasm-bits-f64))
 (defun wasm-f64-bits (x)
   (multiple-value-bind (hi lo) (double-bits x)
-    (wasm-i64 (logior (ash hi 32) lo))))
+    ;; Sign-extend before shifting so the result stays in signed 64 bits.
+    (let ((signed-hi (- (logxor hi #x80000000) #x80000000)))
+      (logior (ash signed-hi 32) lo))))
 
 (defun wasm-bits-f64 (n)
   (let ((u (wasm-u64 n)))
