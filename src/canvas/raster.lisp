@@ -788,6 +788,11 @@ after the other.  The same pixels as COMPOSITE's general way (a pixel left
 transparent black gets no tile, one not covered is not changed)."
   (declare (optimize (speed 3)) (type (integer 0 255) alpha sr0 sg0 sb0 sa0))
   (let ((opaque (and (null clip) (= alpha 255) (= sa0 255)))
+        ;; Scale the paint once for all fully covered pixels.
+        (red (div255-product (* sr0 alpha)))
+        (green (div255-product (* sg0 alpha)))
+        (blue (div255-product (* sb0 alpha)))
+        (opacity (div255-product (* sa0 alpha)))
         (source nil)
         (tiles (bitmap-tiles bitmap))
         (bw (bitmap-width bitmap)) (bh (bitmap-height bitmap))
@@ -815,58 +820,70 @@ transparent black gets no tile, one not covered is not changed)."
                                  (tile (svref tiles index))
                                  (o (tile-offset px py)))
                             (declare (fixnum px run-end index o) (type (or null octets) tile))
-                            ;; Check a whole tile row once. Keep the usual
-                            ;; tight pixel loop for short spans and edges.
-                            (let ((coverage (aref mdata (+ mbase col))))
-                              (cond
-                                ((and (>= (- run-end col) 16)
-                                      (or (zerop coverage) (and opaque (= coverage 255)))
-                                      (loop for i from (1+ col) below run-end
-                                            always (= (aref mdata (+ mbase i)) coverage)))
-                                 (when (plusp coverage)
-                                   (unless source (setf source (solid-row sr0 sg0 sb0)))
-                                   (unless tile (setf tile (ensure-tile bitmap index)))
-                                   (replace tile source :start1 o :end1 (+ o (* 4 (- run-end col))))))
-                                (t
-                                  (loop for c of-type fixnum from col below run-end
-                                        do (let ((coverage (aref mdata (+ mbase c))))
-                                             (declare (type (integer 0 255) coverage))
-                                             (when (and clip (plusp coverage))
-                                               (setf coverage (div255-product (* coverage
-                                                                         (mask-coverage clip (+ mx c) py)))))
-                                             (let ((m (if (= alpha 255) coverage (div255-product (* coverage alpha)))))
-                                               (declare (type (integer 0 255) m))
-                                               (when (plusp m)
-                                                 (let* ((full (= m 255))
-                                                        (sr (if full sr0 (div255-product (* sr0 m))))
-                                                        (sg (if full sg0 (div255-product (* sg0 m))))
-                                                        (sb (if full sb0 (div255-product (* sb0 m))))
-                                                        (sa (cond (full sa0) ((= sa0 255) m) (t (div255-product (* sa0 m))))))
-                                                   (declare (type (integer 0 255) sr sg sb sa))
-                                                   (cond
-                                                     ((= sa 255)
-                                                      ;; Fully covered opaque pixels replace the destination.
-                                                      (unless tile (setf tile (ensure-tile bitmap index)))
-                                                      (setf (aref tile o) sr (aref tile (+ o 1)) sg
-                                                            (aref tile (+ o 2)) sb (aref tile (+ o 3)) 255))
-                                                     (tile
-                                                      (let* ((fb (- 255 sa))
-                                                             (ra (+ sa (div255-product (* (aref tile (+ o 3)) fb)))))
-                                                        (declare (type (integer 0 255) fb ra))
+                            ;; Interior spans may start or end at a fractional
+                            ;; edge inside this tile. Skip transparent runs and
+                            ;; copy opaque runs even on these mixed rows.
+                            (loop while (< col run-end) do
+                              (let ((coverage (aref mdata (+ mbase col))))
+                                (declare (type (integer 0 255) coverage))
+                                (cond
+                                  ((and (or (zerop coverage) (and opaque (= coverage 255)))
+                                        (>= (- run-end col) 8)
+                                        (= coverage (aref mdata (+ mbase col 1))))
+                                   (let ((start col))
+                                     (incf col 2)
+                                     (loop while (and (< col run-end)
+                                                      (= coverage (aref mdata (+ mbase col))))
+                                           do (incf col))
+                                     (let ((next (+ o (* 4 (- col start)))))
+                                       (when (plusp coverage)
+                                         (unless source (setf source (solid-row sr0 sg0 sb0)))
+                                         (unless tile (setf tile (ensure-tile bitmap index)))
+                                         (replace tile source :start1 o :end1 next))
+                                       (setf o next))))
+                                  (t
+                                    (when (and clip (plusp coverage))
+                                      (setf coverage (div255-product
+                                                      (* coverage (mask-coverage clip (+ mx col) py)))))
+                                    (let ((m (if (= alpha 255) coverage (div255-product (* coverage alpha)))))
+                                      (declare (type (integer 0 255) m))
+                                      (when (plusp m)
+                                        (let* ((full (= coverage 255))
+                                               (sr (if full red (div255-product (* sr0 m))))
+                                               (sg (if full green (div255-product (* sg0 m))))
+                                               (sb (if full blue (div255-product (* sb0 m))))
+                                               (sa (cond (full opacity) ((= sa0 255) m) (t (div255-product (* sa0 m))))))
+                                          (declare (type (integer 0 255) sr sg sb sa))
+                                          (cond
+                                            ((= sa 255)
+                                             ;; Fully covered opaque pixels replace the destination.
+                                             (unless tile (setf tile (ensure-tile bitmap index)))
+                                             (setf (aref tile o) sr (aref tile (+ o 1)) sg
+                                                   (aref tile (+ o 2)) sb (aref tile (+ o 3)) 255))
+                                            (tile
+                                             (let ((fb (- 255 sa)) (da (aref tile (+ o 3))))
+                                               (flet ((mix (limit)
+                                                        (declare (type (integer 0 255) limit))
                                                         (flet ((channel (s d)
                                                                  (declare (type (integer 0 255) s d))
-                                                                 (min ra (+ s (div255-product (* d fb))))))
+                                                                 (min limit (+ s (div255-product (* d fb))))))
                                                           (declare (inline channel))
                                                           (setf (aref tile o) (channel sr (aref tile o))
                                                                 (aref tile (+ o 1)) (channel sg (aref tile (+ o 1)))
-                                                                (aref tile (+ o 2)) (channel sb (aref tile (+ o 2)))
-                                                                (aref tile (+ o 3)) ra))))
-                                                     ((plusp sa)
-                                                      (setf tile (ensure-tile bitmap index))
-                                                      (setf (aref tile o) (min sr sa) (aref tile (+ o 1)) (min sg sa)
-                                                            (aref tile (+ o 2)) (min sb sa) (aref tile (+ o 3)) sa))))))
-                                             (incf o 4))))))
-                            (setf col run-end))))))
+                                                                (aref tile (+ o 2)) (channel sb (aref tile (+ o 2)))))))
+                                                 (declare (inline mix))
+                                                 ;; An opaque destination stays opaque.
+                                                 (if (= da 255)
+                                                     (mix 255)
+                                                     (let ((ra (+ sa (div255-product (* da fb)))))
+                                                       (mix ra)
+                                                       (setf (aref tile (+ o 3)) ra))))))
+                                            ((plusp sa)
+                                             (setf tile (ensure-tile bitmap index))
+                                             (setf (aref tile o) (min sr sa) (aref tile (+ o 1)) (min sg sa)
+                                                   (aref tile (+ o 2)) (min sb sa) (aref tile (+ o 3)) sa))))))
+                                    (incf col)
+                                    (incf o 4))))))))))
     (setf (bitmap-empty bitmap) nil)
     (bitmap-changed bitmap)))
 

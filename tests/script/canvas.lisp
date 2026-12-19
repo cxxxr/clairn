@@ -82,6 +82,16 @@ function clear() { x.reset(); }
     "x.fillStyle='blue'; x.fillRect(0,0,100,60); x.rect(0,5,100,20); x.clip(); x.beginPath(); x.rect(1.5,1,3,9); x.rect(24,17,2,12); x.fillStyle='red'; x.globalAlpha=0.5; x.fill(); [px(1,6),px(2,9),px(9,13),px(24,23),px(24,25)].join(' ')"
     "64:0:191:255 128:0:127:255 0:0:255:255 128:0:127:255 0:0:255:255"))
 
+(deftest canvas-mixed-coverage-runs
+  ;; The gap and the two solid interiors share a tile with fractional
+  ;; endpoints. The second interior continues into the next tile.
+  (js-all +canvas-page+
+    "c.width=180; x.fillStyle='blue'; x.fillRect(0,0,180,5); x.fillStyle='red'; x.rect(.5,0,30,5); x.rect(70.5,0,90,5); x.fill(); [0,1,30,31,70,127,128,160,161].map(i=>px(i,2)).join(' ')"
+    "128:0:127:255 255:0:0:255 128:0:127:255 0:0:255:255 128:0:127:255 255:0:0:255 255:0:0:255 128:0:127:255 0:0:255:255"
+    ;; A fractional clip and global opacity still scale the source twice.
+    "x.beginPath(); x.rect(10.5,0,50,5); x.clip(); x.globalAlpha=.5; x.fillStyle='lime'; x.fillRect(0,0,180,5); [10,11,59,60,61].map(i=>px(i,2)).join(' ')"
+    "191:64:0:255 127:128:0:255 0:128:127:255 0:64:191:255 0:0:255:255"))
+
 (deftest canvas-full-background-and-lines
   (js-all +canvas-page+
     ;; Cover multiple tiles, including the partial tiles at the edges.
