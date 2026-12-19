@@ -385,43 +385,47 @@ flags) and the position after them."
                     (when (null numbers) (return)))))))))
     (reverse commands)))
 
-(defmacro define-path-methods (iface record)
-  "The methods that make paths, on IFACE; RECORD: a function of the data
-and a command (op . args) that does it."
-  `(definterface ,iface ()
-     (:method "closePath" :void (p) (funcall ,record p (list :close-path)))
-     (:method "moveTo" :void (p x y)
-       (with-finite ((x x) (y y)) (funcall ,record p (list :move-to x y))))
-     (:method "lineTo" :void (p x y)
-       (with-finite ((x x) (y y)) (funcall ,record p (list :line-to x y))))
-     (:method "quadraticCurveTo" :void (p cpx cpy x y)
-       (with-finite ((cpx cpx) (cpy cpy) (x x) (y y))
-         (funcall ,record p (list :quadratic-curve-to cpx cpy x y))))
-     (:method "bezierCurveTo" :void (p cp1x cp1y cp2x cp2y x y)
-       (with-finite ((cp1x cp1x) (cp1y cp1y) (cp2x cp2x) (cp2y cp2y) (x x) (y y))
-         (funcall ,record p (list :bezier-curve-to cp1x cp1y cp2x cp2y x y))))
-     (:method "arcTo" :void (p x1 y1 x2 y2 r)
-       (with-finite ((x1 x1) (y1 y1) (x2 x2) (y2 y2) (r r))
-         (when (minusp r) (dom-throw "IndexSizeError" "The radius ~A is negative" r))
-         (funcall ,record p (list :arc-to x1 y1 x2 y2 r))))
-     (:method "rect" :void (p x y w h)
-       (with-finite ((x x) (y y) (w w) (h h)) (funcall ,record p (list :rect x y w h))))
-     (:method "roundRect" :void (p x y w h &optional radii)
-       (with-finite ((x x) (y y) (w w) (h h))
-         (let ((radii (round-rect-radii radii)))
-           (when radii
-             (funcall ,record p (list :round-rect x y w h radii))))))
-     (:method "arc" :void (p x y r start end &optional anticlockwise)
-       (with-finite ((x x) (y y) (r r) (start start) (end end))
-         (when (minusp r) (dom-throw "IndexSizeError" "The radius ~A is negative" r))
-         (funcall ,record p (list :arc x y r start end (value-to-boolean anticlockwise)))))
-     (:method "ellipse" :void (p x y rx ry rotation start end
-                                 &optional anticlockwise)
-       (with-finite ((x x) (y y) (rx rx) (ry ry) (rotation rotation) (start start) (end end))
-         (when (or (minusp rx) (minusp ry))
-           (dom-throw "IndexSizeError" "The radius is negative"))
-         (funcall ,record p (list :ellipse x y rx ry rotation start end
-                                  (value-to-boolean anticlockwise)))))))
+(defmacro define-path-methods (iface &optional record)
+  "Path2D saves commands for replay. A context executes each command
+directly, without allocating an intermediate command list."
+  (flet ((emit (operation function &optional arguments)
+           (if record
+               `(funcall ,record p (list ,operation ,@arguments))
+               `(,function p ,@arguments))))
+    `(definterface ,iface ()
+       (:method "closePath" :void (p) ,(emit :close-path 'clairn/canvas:close-path))
+       (:method "moveTo" :void (p x y)
+         (with-finite ((x x) (y y)) ,(emit :move-to 'clairn/canvas:move-to '(x y))))
+       (:method "lineTo" :void (p x y)
+         (with-finite ((x x) (y y)) ,(emit :line-to 'clairn/canvas:line-to '(x y))))
+       (:method "quadraticCurveTo" :void (p cpx cpy x y)
+         (with-finite ((cpx cpx) (cpy cpy) (x x) (y y))
+           ,(emit :quadratic-curve-to 'clairn/canvas:quadratic-curve-to '(cpx cpy x y))))
+       (:method "bezierCurveTo" :void (p cp1x cp1y cp2x cp2y x y)
+         (with-finite ((cp1x cp1x) (cp1y cp1y) (cp2x cp2x) (cp2y cp2y) (x x) (y y))
+           ,(emit :bezier-curve-to 'clairn/canvas:bezier-curve-to '(cp1x cp1y cp2x cp2y x y))))
+       (:method "arcTo" :void (p x1 y1 x2 y2 r)
+         (with-finite ((x1 x1) (y1 y1) (x2 x2) (y2 y2) (r r))
+           (when (minusp r) (dom-throw "IndexSizeError" "The radius ~A is negative" r))
+           ,(emit :arc-to 'clairn/canvas:arc-to '(x1 y1 x2 y2 r))))
+       (:method "rect" :void (p x y w h)
+         (with-finite ((x x) (y y) (w w) (h h)) ,(emit :rect 'clairn/canvas:rect '(x y w h))))
+       (:method "roundRect" :void (p x y w h &optional radii)
+         (with-finite ((x x) (y y) (w w) (h h))
+           (let ((radii (round-rect-radii radii)))
+             (when radii
+               ,(emit :round-rect 'clairn/canvas:round-rect '(x y w h radii))))))
+       (:method "arc" :void (p x y r start end &optional anticlockwise)
+         (with-finite ((x x) (y y) (r r) (start start) (end end))
+           (when (minusp r) (dom-throw "IndexSizeError" "The radius ~A is negative" r))
+           ,(emit :arc 'clairn/canvas:arc '(x y r start end (value-to-boolean anticlockwise)))))
+       (:method "ellipse" :void (p x y rx ry rotation start end
+                                   &optional anticlockwise)
+         (with-finite ((x x) (y y) (rx rx) (ry ry) (rotation rotation) (start start) (end end))
+           (when (or (minusp rx) (minusp ry))
+             (dom-throw "IndexSizeError" "The radius is negative"))
+           ,(emit :ellipse 'clairn/canvas:ellipse '(x y rx ry rotation start end
+                                    (value-to-boolean anticlockwise))))))))
 
 (defun round-rect-radii (value)
   "The radii of roundRect: a list of numbers or (x . y); NIL (after a
@@ -442,20 +446,6 @@ RangeError) when they are wrong."
                  radii)
            (throw-js-error :range-error "roundRect: a radius is negative"))
           (t radii))))
-
-(defun run-path-command (context command)
-  (destructuring-bind (op &rest args) command
-    (ecase op
-      (:close-path (clairn/canvas:close-path context))
-      (:move-to (apply #'clairn/canvas:move-to context args))
-      (:line-to (apply #'clairn/canvas:line-to context args))
-      (:quadratic-curve-to (apply #'clairn/canvas:quadratic-curve-to context args))
-      (:bezier-curve-to (apply #'clairn/canvas:bezier-curve-to context args))
-      (:arc-to (apply #'clairn/canvas:arc-to context args))
-      (:rect (apply #'clairn/canvas:rect context args))
-      (:round-rect (apply #'clairn/canvas:round-rect context args))
-      (:arc (apply #'clairn/canvas:arc context args))
-      (:ellipse (apply #'clairn/canvas:ellipse context args)))))
 
 (definterface "Path2D"
     (:type path2d
@@ -778,7 +768,7 @@ RangeError) when they are wrong."
       (setf (getf (node-plist owner) :canvas-binding) value))
     value))
 
-(define-path-methods "CanvasRenderingContext2D" #'run-path-command)
+(define-path-methods "CanvasRenderingContext2D")
 
 (define-number-property "lineWidth" clairn/canvas:line-width (lambda (v) (> v 0)))
 (define-number-property "miterLimit" clairn/canvas:miter-limit (lambda (v) (> v 0)))

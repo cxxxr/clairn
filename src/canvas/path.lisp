@@ -36,8 +36,19 @@
 
 (declaim (inline apply-transform))
 (defun apply-transform (m x y)
-  (values (+ (* (svref m 0) x) (* (svref m 2) y) (svref m 4))
-          (+ (* (svref m 1) x) (* (svref m 3) y) (svref m 5))))
+  (let ((a (svref m 0)) (b (svref m 1)) (c (svref m 2))
+        (d (svref m 3)) (e (svref m 4)) (f (svref m 5)))
+    ;; The fast expansion keeps both products in floating point registers.
+    (macrolet ((transform (type)
+                 `(locally
+                      (declare (type ,type a b c d e f x y))
+                    (values (+ (* a x) (* c y) e) (+ (* b x) (* d y) f)))))
+      (if (and (typep x 'double-float) (typep y 'double-float)
+               (typep a 'double-float) (typep b 'double-float)
+               (typep c 'double-float) (typep d 'double-float)
+               (typep e 'double-float) (typep f 'double-float))
+          (transform double-float)
+          (transform t)))))
 
 (defun transform-scale (m)
   "How much M enlarges lengths (on average)."
@@ -170,7 +181,9 @@ turn at most)."
 
 (defun dedupe-points (points)
   "Return a coordinate buffer and the number of distinct consecutive points."
+  (declare (optimize (speed 3)))
   (let ((out (make-array (length points))) (used 0))
+    (declare (fixnum used))
     (loop for i from 0 below (1- (length points)) by 2
           for x = (aref points i) for y = (aref points (1+ i))
           unless (and (>= used 2)
@@ -180,22 +193,24 @@ turn at most)."
                (incf used 2))
     (values out (ash used -1))))
 
-(defun stroke-polyline (points closed hw cap join miter-limit scale out)
-  "Push onto the list in the cons OUT the convex polygons of the stroke of
-the polyline POINTS (user space) with half width HW."
-  (declare (optimize (speed 3)))
-  (multiple-value-bind (points n) (dedupe-points points)
-    (declare (simple-vector points) (fixnum n))
+(defmacro define-stroke-body (name coordinate)
+  ;; Device coordinates usually arrive as doubles. Keep the normals and
+  ;; join calculations unboxed in that case, and retain exact arithmetic
+  ;; for paths containing integers or rationals.
+  `(defun ,name (points n closed hw cap join miter-limit scale out)
+    (declare (simple-vector points) (fixnum n) (type ,coordinate hw)
+             (optimize (speed 3)))
     (when (and closed (> n 2)
                (< (abs (- (aref points 0) (aref points (* 2 (1- n))))) 1d-9)
                (< (abs (- (aref points 1) (aref points (1+ (* 2 (1- n)))))) 1d-9))
       (decf n))
-    (flet ((px (i) (svref points (* 2 (if (= i n) 0 i))))
-           (py (i) (svref points (1+ (* 2 (if (= i n) 0 i)))))
+    (flet ((px (i) (the ,coordinate (svref points (* 2 (if (= i n) 0 i)))))
+           (py (i) (the ,coordinate (svref points (1+ (* 2 (if (= i n) 0 i))))))
            (emit (x0 y0 x1 y1 x2 y2 &optional x3 y3)
              (push (oriented (if x3 (vector x0 y0 x1 y1 x2 y2 x3 y3)
                                  (vector x0 y0 x1 y1 x2 y2)))
                    (car out))))
+      (declare (inline px py emit))
       (cond
         ((zerop n))
         ((= n 1)
@@ -208,17 +223,19 @@ the polyline POINTS (user space) with half width HW."
         (t
          ;; Joins and caps use the same unit directions as the segments.
          (let* ((segments (if closed n (1- n)))
-                (directions (make-array (* 2 segments))))
+                (directions (make-array (* 2 segments) :element-type ',coordinate)))
+           (declare (type (simple-array ,coordinate (*)) directions))
            (flet ((direction (i)
                     (let ((j (* 2 (if (minusp i) (1- segments) i))))
-                      (values (svref directions j) (svref directions (1+ j))))))
+                      (values (aref directions j) (aref directions (1+ j))))))
+             (declare (inline direction))
              (dotimes (i segments)
                (let* ((x0 (px i)) (y0 (py i)) (x1 (px (1+ i))) (y1 (py (1+ i)))
                       (sx (- x1 x0)) (sy (- y1 y0))
                       (length (sqrt (+ (* sx sx) (* sy sy))))
                       (dx (/ sx length)) (dy (/ sy length)))
-                 (setf (svref directions (* 2 i)) dx
-                       (svref directions (1+ (* 2 i))) dy)
+                 (setf (aref directions (* 2 i)) dx
+                       (aref directions (1+ (* 2 i))) dy)
                  (let ((nx (* (- dy) hw)) (ny (* dx hw)))
                    (emit (+ x0 nx) (+ y0 ny) (+ x1 nx) (+ y1 ny)
                          (- x1 nx) (- y1 ny) (- x0 nx) (- y0 ny)))))
@@ -260,6 +277,20 @@ the polyline POINTS (user space) with half width HW."
                    (cap-at (px 0) (py 0) (- dx) (- dy)))
                  (multiple-value-bind (dx dy) (direction (- n 2))
                    (cap-at (px (1- n)) (py (1- n)) dx dy)))))))))))
+
+(define-stroke-body stroke-doubles double-float)
+(define-stroke-body stroke-general t)
+
+(defun stroke-polyline (points closed hw cap join miter-limit scale out)
+  "Push onto the list in the cons OUT the convex polygons of the stroke of
+the polyline POINTS (user space) with half width HW."
+  (declare (optimize (speed 3)))
+  (multiple-value-bind (points n) (dedupe-points points)
+    (declare (simple-vector points) (fixnum n))
+    (if (and (typep hw 'double-float)
+             (loop for i below (* 2 n) always (typep (svref points i) 'double-float)))
+        (stroke-doubles points n closed hw cap join miter-limit scale out)
+        (stroke-general points n closed hw cap join miter-limit scale out))))
 
 (defun dash-polylines (points closed dashes offset)
   "The dashes of the polyline POINTS: a list of open polylines."
@@ -323,6 +354,7 @@ Use the same normal and duplicate-point tolerance as STROKE-POLYLINE."
 
 (defun outside-stroke-p (points margin width height)
   "True if every point lies beyond the same side of the padded bitmap."
+  (declare (optimize (speed 3)))
   (let ((right (+ width margin)) (bottom (+ height margin)) (low (- margin)))
     (or (loop for i from 0 below (length points) by 2 always (< (aref points i) low))
         (loop for i from 0 below (length points) by 2 always (> (aref points i) right))

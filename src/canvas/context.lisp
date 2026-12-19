@@ -610,12 +610,18 @@ alpha and the operation of the state."
 
 ;;; ---- paths: fill, stroke, clip, hit tests
 
+(defun draw-path-mask (context mask style)
+  ;; A clipped-out path needs no paint conversion. Unbounded compositing
+  ;; (e.g. copy) can still clear the destination with an empty source.
+  (when (or mask (member (composite-operation context) *unbounded-operations*))
+    (draw-mask context mask (style-paint context style))))
+
 (defun fill-path (context rule)
   (let ((bitmap (context-bitmap context)))
-    (draw-mask context
-               (polygon-mask (path-polygons (context-path context)) rule
-                             (bitmap-width bitmap) (bitmap-height bitmap))
-               (style-paint context (fill-style context)))))
+    (draw-path-mask context
+                    (polygon-mask (path-polygons (context-path context)) rule
+                                  (bitmap-width bitmap) (bitmap-height bitmap))
+                    (fill-style context))))
 
 (defun current-stroke-polygons (context &optional bitmap)
   (let ((state (context-state context)))
@@ -625,11 +631,12 @@ alpha and the operation of the state."
                      (and bitmap (bitmap-width bitmap)) (and bitmap (bitmap-height bitmap)))))
 
 (defun stroke-path (context)
-  (let ((bitmap (context-bitmap context)))
-    (draw-mask context
-               (polygon-mask (current-stroke-polygons context bitmap) :nonzero
-                             (bitmap-width bitmap) (bitmap-height bitmap))
-               (style-paint context (stroke-style context)))))
+  (let* ((bitmap (context-bitmap context))
+         (polygons (current-stroke-polygons context bitmap)))
+    (draw-path-mask context
+                    (and polygons (polygon-mask polygons :nonzero
+                                                (bitmap-width bitmap) (bitmap-height bitmap)))
+                    (stroke-style context))))
 
 (defun clip-path (context rule)
   (let* ((bitmap (context-bitmap context))
