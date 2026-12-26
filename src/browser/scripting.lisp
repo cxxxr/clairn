@@ -481,6 +481,13 @@ and their index: (uses . index)), :siblings, :focus-within."
   ;; STATE-PSEUDO-CLASS-ANCHORS), or :UNKNOWN
   (state-anchors (make-hash-table :test 'equal)))
 
+(defun forget-sheet-features (page)
+  "The style sheets of PAGE (or their rules) changed: what was read from
+their selectors is read again."
+  (remf (page-data page) :selector-attributes)
+  (remf (page-data page) :sheet-features)
+  (remf (page-data page) :context-features))
+
 (defun context-features (page)
   "The CONTEXT-FEATURES of the sheets of PAGE (made when first needed after
 the sheets changed)."
@@ -1079,9 +1086,7 @@ in their number)."
                   (or (eq (clairn/dom:node-root node) (page-document page))
                       (string= (clairn/dom:element-local-name node) "link")))
        (setf (getf (page-data page) :sheet-rules-changed) t))
-     (remf (page-data page) :selector-attributes)
-     (remf (page-data page) :sheet-features)
-     (remf (page-data page) :context-features))
+     (forget-sheet-features page))
     (:text (note-layout-dirty page node))
     (:control (note-layout-dirty page (and (clairn/dom:element-p node) node) :control))
     (:image (note-layout-dirty page nil :image))   ; (a lazy one is fetched)
@@ -1310,8 +1315,7 @@ styles are then to be computed again)."
          (remf (page-data page) :sheet-rules-changed)
          (setf (getf (page-data page) :sheet-signature) signature)
          (clairn/css:engine-set-author-sheets (page-engine page) sheets)
-         (remf (page-data page) :selector-attributes)
-         (remf (page-data page) :sheet-features)
+         (forget-sheet-features page)
          ;; (all the styles are computed again, not only those of some roots)
          (remf (page-data page) :style-dirty-by-roots)
          (note-time page :sheets start)

@@ -987,6 +987,22 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
               (browser-js browser "[f.contentDocument.compatMode, f.contentDocument.documentElement.clientHeight, f.contentDocument.scrollingElement.scrollHeight].join()"))))
 
 #-(and clysm (not clysm-native))
+(deftest a-class-change-is-seen-by-the-rules-of-sheets-that-came-later
+  ;; a script changed the document before its sheets were read (while it was
+  ;; parsed), or a sheet came later: what the selectors look at is read
+  ;; again, and the descendants are styled when the class changes
+  (let ((browser (open-test-browser
+                  "<style>#c.on ~ .p .w { display: none }</style><div id=c></div><script>c.className = 'on'</script><div class=p><p class=w id=w>w</div>")))
+    (is-equal "none" (browser-js browser "getComputedStyle(w).display"))
+    (is-equal "block" (browser-js browser "c.className = ''; getComputedStyle(w).display"))
+    (is-equal "none" (browser-js browser "c.className = 'on'; getComputedStyle(w).display")))
+  (let ((browser (open-test-browser "<div id=c><p><b id=w>w</b></p></div>")))
+    (browser-js browser "w.offsetTop; c.className = 'x'; w.offsetTop")
+    (browser-js browser "var s = document.createElement('style'); s.textContent = '.open b { color: red }'; document.head.append(s); w.offsetTop")
+    (is-equal "rgb(255, 0, 0)" (browser-js browser "c.className = 'open'; getComputedStyle(w).color"))
+    (is-equal "rgb(0, 0, 0)" (browser-js browser "c.className = ''; getComputedStyle(w).color"))))
+
+#-(and clysm (not clysm-native))
 (deftest the-focus-leaves-what-is-not-rendered
   ;; HTML (focus fixup), as Chrome: the focused element that is hidden or
   ;; disabled loses the focus, after the script, with blur
