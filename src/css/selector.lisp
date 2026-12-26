@@ -461,6 +461,13 @@ not depend on the tree).")
   "The -webkit- pseudo-elements that Chrome knows (selector() of @supports is
 true only for these; a style sheet takes any -webkit- one).")
 
+(defun pseudo-element-key (name)
+  "The keyword of the pseudo-element NAME; an old name (as Chrome) is that
+of the one it is an alias of."
+  (cond ((string= name "-webkit-input-placeholder") :placeholder)
+        ((string= name "-webkit-file-upload-button") :file-selector-button)
+        (t (intern (string-upcase name) :keyword))))
+
 (defvar *supports-selector* nil
   "True while parsing the argument of selector() in @supports.")
 
@@ -886,7 +893,7 @@ Returns the compound and the remaining values; NIL when malformed."
                            ;; ::part(...)::before: the pseudo-element of the
                            ;; element of the shadow tree
                            (when (member name '("part" "slotted") :test #'string=) (fail))
-                           (setf (sp-after-part state) (intern (string-upcase name) :keyword)))
+                           (setf (sp-after-part state) (pseudo-element-key name)))
                           ((or (sp-pseudo-element state)
                                (and (sp-slotted state) (sp-last-pseudo state)))
                            ;; ::before::marker and the like: valid, but they
@@ -897,8 +904,7 @@ Returns the compound and the remaining values; NIL when malformed."
                           ((and (sp-slotted state)
                                 (member name '("part" "slotted") :test #'string=))
                            (fail))
-                          (t (setf (sp-pseudo-element state)
-                                   (intern (string-upcase name) :keyword))))
+                          (t (setf (sp-pseudo-element state) (pseudo-element-key name))))
                     (setf (sp-last-pseudo state) name)
                     (incf (sp-c state)))
                    ((and (eq (sp-pseudo-element state) :part) (not (sp-after-part state)))

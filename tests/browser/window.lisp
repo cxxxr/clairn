@@ -1013,7 +1013,7 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
   ;; ::placeholder pseudo-element: grey (#757575) as in Chrome, unless the
   ;; page says otherwise; the value is drawn in the field's color
   (let ((browser (open-test-browser
-                  "<style>#c::placeholder { color: red }</style><input id=a placeholder=ph><input id=b value=v placeholder=ph><input id=c placeholder=ph><textarea id=d placeholder=ph></textarea>")))
+                  "<style>#c::placeholder { color: red }</style><input id=a placeholder=ph><input id=b value=v placeholder=ph><input id=c placeholder=ph><textarea id=d placeholder=ph></textarea><style>#e::-webkit-input-placeholder { color: blue }</style><input id=e placeholder=ph>")))
     (flet ((text-color (id)
              (let* ((e (clairn/dom:get-element-by-id
                         (clairn/browser:page-document (clairn/browser:browser-page browser)) id))
@@ -1025,6 +1025,8 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (is-equal '(0 0 0) (text-color "b"))
       (is-equal '(255 0 0) (text-color "c"))
       (is-equal '(117 117 117) (text-color "d"))
+      ;; (its old name, as Chrome)
+      (is-equal '(0 0 255) (text-color "e"))
       (browser-js browser "a.value = 'x'; 1")
       (clairn/browser::browser-run-loop browser)
       (is-equal '(0 0 0) (text-color "a")))))
