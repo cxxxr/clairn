@@ -68,6 +68,26 @@
     (is-equal 0 (ldb (byte 8 24) (pixel image 30 10)))
     (is-equal 0 (ldb (byte 8 24) (pixel image 1 1)))))
 
+#-(and clysm (not clysm-native))
+(deftest svg-file-keeps-the-proportions-of-its-viewbox
+  ;; the viewBox is fitted in the size of the picture (preserveAspectRatio),
+  ;; and in the size it is drawn at, not stretched to it
+  (flet ((green-columns (attributes &optional width height)
+           (let* ((octets (clairn/util:string-to-utf8
+                           (format nil "<svg xmlns=\"http://www.w3.org/2000/svg\" ~A><rect width=\"40\" height=\"80\" fill=\"#00ff00\"/></svg>"
+                                   attributes)))
+                  (image (or (clairn/browser/media::svg-file-viewports-image octets width height)
+                             (clairn/platform:decode-svg octets width height)))
+                  (w (clairn/platform:image-width image)))
+             (list w (count-if (lambda (x) (plusp (ldb (byte 8 24) (pixel image x 20))))
+                               (loop for x below w collect x))
+                   (plusp (ldb (byte 8 24) (pixel image (floor w 2) 20)))))))
+    (is-equal '(40 20 t) (green-columns "width=\"40\" height=\"40\" viewBox=\"0 0 40 80\""))
+    (is-equal '(40 40 t)
+              (green-columns "width=\"40\" height=\"40\" viewBox=\"0 0 40 80\" preserveAspectRatio=\"none\""))
+    (is-equal '(100 20 t) (green-columns "width=\"40\" height=\"80\" viewBox=\"0 0 40 80\"" 100 40))
+    (is-equal '(20 20 t) (green-columns "viewBox=\"0 0 40 80\"" 20 40))))
+
 (defparameter +square+
   ;; a picture in a data: URL: red on the left half, green on the right
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='10'%3E%3Crect width='10' height='10' fill='red'/%3E%3Crect x='10' width='10' height='10' fill='%2300ff00'/%3E%3C/svg%3E")
