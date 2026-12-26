@@ -265,7 +265,10 @@ ELEMENT asks for with its modifier keys (LINK-CLICK-NEW-CONTEXT), or NIL."
                                 ((or (null n) (eq n element)) nil)
                               (when (html-named-p n "a" "button" "input" "select" "textarea")
                                 (return t))))))
-         (when (html-named-p control "input" "textarea" "select" "button")
+         ;; (one that is not rendered, a checkbox with display: none, cannot
+         ;; be focused)
+         (when (and (html-named-p control "input" "textarea" "select" "button")
+                    (focus-rendered-p control))
            (focus-element-1 control))
          (synthetic-click control))))
     ((html-named-p element "summary")
@@ -984,6 +987,24 @@ focused); Tab goes on from there."
       (if (and frame (not (window-closed frame)))
           (user-focus-window frame)
           (focus-element-1 element :scroll scroll)))))
+
+(defun focus-lost-p (element)
+  "True when the focused ELEMENT can no longer have the focus: it is not
+rendered any more, or it is a control that was disabled."
+  (or (control-disabled-p element) (not (focus-rendered-p element))))
+
+(defun schedule-focus-fixup (window)
+  "HTML (focus fixup): when the focused element of WINDOW can no longer have
+the focus, it loses it, with the events as in Chrome.  In a task: not
+while a script that asked for the layout runs."
+  (let ((focus (focused-element window)))
+    (when (and focus (not (wdata :focus-fixup window)) (focus-lost-p focus))
+      (setf (wdata :focus-fixup window) t)
+      (queue-task
+       (lambda ()
+         (setf (wdata :focus-fixup window) nil)
+         (when (and (eq focus (focused-element window)) (focus-lost-p focus))
+           (focus-element-1 nil)))))))
 
 (defun keyboard-input (window)
   "The user pressed a key: as Chrome, the focused element shows its focus
@@ -2556,6 +2577,7 @@ are looked at then."
 (defun notify-layout-done (window)
   "Layout was done again: the observers of sizes and intersections look."
   (with-window (window)
+    (schedule-focus-fixup window)
     (schedule-lazy-image-check window)
     (js-entry (call-helper "layoutChanged"))))
 

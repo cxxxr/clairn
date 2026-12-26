@@ -987,6 +987,27 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
               (browser-js browser "[f.contentDocument.compatMode, f.contentDocument.documentElement.clientHeight, f.contentDocument.scrollingElement.scrollHeight].join()"))))
 
 #-(and clysm (not clysm-native))
+(deftest the-focus-leaves-what-is-not-rendered
+  ;; HTML (focus fixup), as Chrome: the focused element that is hidden or
+  ;; disabled loses the focus, after the script, with blur
+  (dolist (change '("d.style.display = 'none'" "i.style.visibility = 'hidden'"
+                    "d.hidden = true" "i.disabled = true"))
+    (let ((browser (open-test-browser
+                    "<div id=d><input id=i></div><script>var L = []; i.onblur = () => L.push('blur')</script>")))
+      (is-equal "i" (browser-js browser (format nil "i.focus(); ~A; d.offsetWidth; document.activeElement.id" change)))
+      (clairn/browser::browser-run-loop browser)
+      (is-equal "BODY blur" (browser-js browser "document.activeElement.nodeName + ' ' + L"))))
+  ;; what stays rendered keeps it
+  (let ((browser (open-test-browser "<div id=d><input id=i></div>")))
+    (browser-js browser "i.focus(); d.style.width = '50px'; d.offsetWidth")
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "i" (browser-js browser "document.activeElement.id")))
+  ;; a label does not focus its control with display: none
+  (let ((browser (open-test-browser
+                  "<label id=l for=c>label</label><input type=checkbox id=c style='display:none'>")))
+    (is-equal "true BODY" (browser-js browser "l.click(); c.checked + ' ' + document.activeElement.nodeName"))))
+
+#-(and clysm (not clysm-native))
 (deftest a-placeholder-has-the-style-of-placeholder
   ;; the placeholder of a text field is drawn in the style of its
   ;; ::placeholder pseudo-element: grey (#757575) as in Chrome, unless the
