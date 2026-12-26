@@ -987,12 +987,49 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
               (browser-js browser "[f.contentDocument.compatMode, f.contentDocument.documentElement.clientHeight, f.contentDocument.scrollingElement.scrollHeight].join()"))))
 
 #-(and clysm (not clysm-native))
+(deftest a-class-change-is-seen-by-the-rules-of-sheets-that-came-later
+  ;; a script changed the document before its sheets were read (while it was
+  ;; parsed), or a sheet came later: what the selectors look at is read
+  ;; again, and the descendants are styled when the class changes
+  (let ((browser (open-test-browser
+                  "<style>#c.on ~ .p .w { display: none }</style><div id=c></div><script>c.className = 'on'</script><div class=p><p class=w id=w>w</div>")))
+    (is-equal "none" (browser-js browser "getComputedStyle(w).display"))
+    (is-equal "block" (browser-js browser "c.className = ''; getComputedStyle(w).display"))
+    (is-equal "none" (browser-js browser "c.className = 'on'; getComputedStyle(w).display")))
+  (let ((browser (open-test-browser "<div id=c><p><b id=w>w</b></p></div>")))
+    (browser-js browser "w.offsetTop; c.className = 'x'; w.offsetTop")
+    (browser-js browser "var s = document.createElement('style'); s.textContent = '.open b { color: red }'; document.head.append(s); w.offsetTop")
+    (is-equal "rgb(255, 0, 0)" (browser-js browser "c.className = 'open'; getComputedStyle(w).color"))
+    (is-equal "rgb(0, 0, 0)" (browser-js browser "c.className = ''; getComputedStyle(w).color"))))
+
+#-(and clysm (not clysm-native))
+(deftest the-focus-leaves-what-is-not-rendered
+  ;; HTML (focus fixup), as Chrome: the focused element that is hidden or
+  ;; disabled loses the focus, after the script, with blur
+  (dolist (change '("d.style.display = 'none'" "i.style.visibility = 'hidden'"
+                    "d.hidden = true" "i.disabled = true"))
+    (let ((browser (open-test-browser
+                    "<div id=d><input id=i></div><script>var L = []; i.onblur = () => L.push('blur')</script>")))
+      (is-equal "i" (browser-js browser (format nil "i.focus(); ~A; d.offsetWidth; document.activeElement.id" change)))
+      (clairn/browser::browser-run-loop browser)
+      (is-equal "BODY blur" (browser-js browser "document.activeElement.nodeName + ' ' + L"))))
+  ;; what stays rendered keeps it
+  (let ((browser (open-test-browser "<div id=d><input id=i></div>")))
+    (browser-js browser "i.focus(); d.style.width = '50px'; d.offsetWidth")
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "i" (browser-js browser "document.activeElement.id")))
+  ;; a label does not focus its control with display: none
+  (let ((browser (open-test-browser
+                  "<label id=l for=c>label</label><input type=checkbox id=c style='display:none'>")))
+    (is-equal "true BODY" (browser-js browser "l.click(); c.checked + ' ' + document.activeElement.nodeName"))))
+
+#-(and clysm (not clysm-native))
 (deftest a-placeholder-has-the-style-of-placeholder
   ;; the placeholder of a text field is drawn in the style of its
   ;; ::placeholder pseudo-element: grey (#757575) as in Chrome, unless the
   ;; page says otherwise; the value is drawn in the field's color
   (let ((browser (open-test-browser
-                  "<style>#c::placeholder { color: red }</style><input id=a placeholder=ph><input id=b value=v placeholder=ph><input id=c placeholder=ph><textarea id=d placeholder=ph></textarea>")))
+                  "<style>#c::placeholder { color: red }</style><input id=a placeholder=ph><input id=b value=v placeholder=ph><input id=c placeholder=ph><textarea id=d placeholder=ph></textarea><style>#e::-webkit-input-placeholder { color: blue }</style><input id=e placeholder=ph>")))
     (flet ((text-color (id)
              (let* ((e (clairn/dom:get-element-by-id
                         (clairn/browser:page-document (clairn/browser:browser-page browser)) id))
@@ -1004,6 +1041,8 @@ command does (BROWSER-SCRIPT-COMMAND, then until the scripts are idle)."
       (is-equal '(0 0 0) (text-color "b"))
       (is-equal '(255 0 0) (text-color "c"))
       (is-equal '(117 117 117) (text-color "d"))
+      ;; (its old name, as Chrome)
+      (is-equal '(0 0 255) (text-color "e"))
       (browser-js browser "a.value = 'x'; 1")
       (clairn/browser::browser-run-loop browser)
       (is-equal '(0 0 0) (text-color "a")))))

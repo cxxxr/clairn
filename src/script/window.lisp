@@ -1211,6 +1211,19 @@ which THIS-DATA would take for the current window."
 
 (defvar *prelude-function* nil "Set by prelude.lisp: (lambda (window host-object)).")
 
+(defparameter *replaceable-window-attributes*
+  '("event" "innerWidth" "innerHeight" "outerWidth" "outerHeight" "scrollX" "scrollY"
+    "pageXOffset" "pageYOffset" "screenX" "screenY" "screenLeft" "screenTop"
+    "devicePixelRatio" "length" "origin")
+  "The read-only attributes of Window that are [Replaceable] (Web IDL).")
+
+(defun replacing-setter (global name)
+  "The setter of the [Replaceable] attribute NAME of GLOBAL: the value
+assigned takes its place, as a plain property."
+  (lambda (this value)
+    (declare (ignore this))
+    (define-property global name value :enumerable t :writable t :configurable t)))
+
 (defun install-global (window &optional worker)
   "The members of Window as own properties of the global object of WINDOW.
 WORKER: the global of a worker, which has no window, frames or opener."
@@ -1222,7 +1235,10 @@ WORKER: the global of a worker, which has no window, frames or opener."
     (dolist (m (iface-members iface))
       (destructuring-bind (kind name a b) m
         (ecase kind
-          (:prop (define-accessor global name a b)
+          (:prop
+           (define-accessor global name a
+             (or b (and (member name *replaceable-window-attributes* :test #'string=)
+                        (replacing-setter global name))))
            (delete-property proto name))
           (:method (define-method global name b a)
            (delete-property proto name))
@@ -1309,11 +1325,7 @@ URLs; what the user does goes through the window all the same."
                    (if (window-detached-p window)
                        :null
                        (window-js-for parent window)))
-                 ;; ([Replaceable])
-                 (lambda (this value)
-                   (declare (ignore this))
-                   (define-property global "parent" value :enumerable t
-                                                          :writable t :configurable t))))))
+                 (replacing-setter global "parent")))))
           (t
            (setf (clairn/loop::event-loop-after-task loop)
                  (lambda ()

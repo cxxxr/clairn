@@ -1,0 +1,14 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<!-- .a ~ .b .c and .a + .b .c: .a is a sibling of an ancestor, not an ancestor -->
+<style>
+body { margin: 8px; font: 16px/20px sans-serif }
+.item { width: 100px; height: 20px }
+.toggle[checked] ~ .page .item { width: 200px }
+#mark + .page > .item { height: 40px }
+.missing ~ .page .item { width: 300px }
+</style>
+<input type="checkbox" class="toggle" checked>
+<div id="mark">mark</div>
+<div class="page"><div class="item">one</div></div>
+<div class="page"><section><div class="item">two</div></section></div>
