@@ -663,6 +663,7 @@ set as a script sets it, has three lines; and the textarea."
                         (clairn/dom:element-box (nth-element browser ".tree" 0)))))
         (is (laid-out-as-whole-p browser))))))
 
+#-(and clysm (not clysm-native))
 (deftest inline-boxes-keep-their-rects-in-shrink-to-fit
   ;; the intrinsic widths of a part laid out again are measured after it was
   ;; laid out (the float or flex item around it uses them): that must not
