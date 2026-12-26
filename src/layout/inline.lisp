@@ -305,6 +305,10 @@ CJK punctuation and symbols)."
 
 ;;; ---- collecting the segments
 
+(defvar *measuring-only* nil
+  "True while segments are collected for the intrinsic widths alone: the
+boxes may be laid out already (a part laid out again is measured for the
+box around it, RELAYOUT-PARTS), and keep their fragments.")
 (defvar *segments* nil "The segments collected so far, newest first.")
 (defvar *word-parts* nil "Parts of the word being collected, newest first.")
 (defvar *word-has-text* nil)
@@ -482,8 +486,9 @@ white space as its white-space property says."
          (part-start 0)
          (n (length raw)))
     (declare (string raw) (fixnum n part-start))
-    (setf (box-font box) font
-          (box-fragments box) '())
+    (setf (box-font box) font)
+    (unless *measuring-only*
+      (setf (box-fragments box) '()))
     (labels ((end-part (&optional next trim)
                ;; the characters of OUT from PART-START are one text part;
                ;; NEXT: the character that follows it in the same text;
@@ -724,7 +729,8 @@ with a margin of -1px before it and 1em after it."
      (cond
        ((out-of-flow-p box) (collect-out-of-flow box))
        (t
-        (setf (box-fragments box) '())
+        (unless *measuring-only*
+          (setf (box-fragments box) '()))
         (multiple-value-bind (start-width end-width) (inline-edge-widths box cb-width)
           (push (make-part :open box 0 0 start-width) *word-parts*)
           (when (html-element-named (box-node box) "wbr")
@@ -2644,7 +2650,7 @@ under edge.  Returns the content height."
 
 (defun inline-intrinsic-widths (box)
   "Min-content and max-content widths of the inline content of BOX."
-  (let ((segments (collect-segments box 0d0))
+  (let ((segments (let ((*measuring-only* t)) (collect-segments box 0d0)))
         (min 0d0) (max 0d0) (line 0d0) (run 0d0) (trailing 0d0) (run-trailing 0d0)
         ;; the text-indent of the first line widens its first run and the
         ;; line (a percentage counts as zero, as Chrome)

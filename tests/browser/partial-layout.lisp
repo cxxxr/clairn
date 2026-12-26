@@ -663,6 +663,29 @@ set as a script sets it, has three lines; and the textarea."
                         (clairn/dom:element-box (nth-element browser ".tree" 0)))))
         (is (laid-out-as-whole-p browser))))))
 
+(deftest inline-boxes-keep-their-rects-in-shrink-to-fit
+  ;; the intrinsic widths of a part laid out again are measured after it was
+  ;; laid out (the float or flex item around it uses them): that must not
+  ;; take the fragments of its inline boxes and texts away (the link had no
+  ;; rectangle for getBoundingClientRect after :active changed its color)
+  (dolist (around '("float: right" "display: flex" "display: inline-block" "position: absolute"))
+    (let* ((browser (partial-browser
+                     (format nil "body { margin: 0; font: 16px/20px monospace } .around { ~A }" around)
+                     "<div class=\"around\"><p>see <a>About</a> it</p></div>"))
+           (link (nth-element browser "a" 0))
+           (before (partial-count browser))
+           (rect (multiple-value-list (clairn/layout:element-rect link))))
+      (is (plusp (third rect)))
+      (clairn/dom:set-attribute link "style" "color: red")
+      (browser-settle browser)
+      ;; (what an inline-block holds is laid out with the whole page)
+      (unless (string= around "display: inline-block")
+        (is (> (partial-count browser) before)))
+      (is-equal rect (multiple-value-list (clairn/layout:element-rect link)))
+      (is (every #'clairn/layout/box:box-fragments
+                 (clairn/layout/box:box-children (clairn/dom:element-box link))))
+      (is (laid-out-as-whole-p browser)))))
+
 (deftest svg-attribute-change-paints-again
   ;; an attribute of an element of an inline <svg> (font-size, d, fill...)
   ;; says what its picture is: the <svg> is painted again even when no
