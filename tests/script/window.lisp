@@ -37,6 +37,18 @@
     "performance.now() >= 0 && performance.mark('m').name" "m"
     "typeof requestAnimationFrame + typeof requestIdleCallback + typeof queueMicrotask + typeof getSelection + typeof IntersectionObserver + typeof ResizeObserver + typeof Worker + typeof MessageChannel" "functionfunctionfunctionfunctionfunctionfunctionfunctionfunction"))
 
+(deftest replaceable-window-attributes
+  ;; [Replaceable]: an assignment makes them plain properties, also in strict
+  ;; mode (React 16 in development assigns window.event: it threw, and
+  ;; nothing was rendered)
+  (js-all "<!doctype html><body></body>"
+    "(() => { 'use strict'; window.event = window.event; return typeof window.event })()" "undefined"
+    "['event', 'innerWidth', 'innerHeight', 'outerWidth', 'outerHeight', 'scrollX', 'scrollY', 'pageXOffset', 'pageYOffset', 'screenX', 'screenY', 'screenLeft', 'screenTop', 'devicePixelRatio', 'length', 'origin'].filter((name) => { 'use strict'; window[name] = 'own'; const d = Object.getOwnPropertyDescriptor(window, name); return !(window[name] === 'own' && d.value === 'own' && d.writable && d.enumerable && d.configurable) }).join()" ""
+    ;; the others stay read-only
+    "['closed', 'document', 'history', 'localStorage', 'isSecureContext'].filter((name) => { 'use strict'; try { window[name] = 1; return true } catch (e) { return !(e instanceof TypeError) } }).join()" "")
+  (js-all "<!doctype html><script>var length = 3, screenX = 'x'</script>"
+    "length + screenX" "3x"))
+
 (deftest local-storage-is-kept-in-the-profile
   (let* ((dir (format nil "~A/clairn-profile-~D-~D/"
                       (or (clairn/platform:getenv "TMPDIR") "/tmp")
