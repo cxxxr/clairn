@@ -244,6 +244,19 @@
     (is-equal "16px" (cv d "c" "font-size"))
     (is-equal "9px" (cv d "f" "width"))))
 
+(deftest cascade-ancestor-filter-siblings-of-ancestors
+  ;; what is left of + or ~ is a sibling, of an ancestor here: not an
+  ;; ancestor that the filter must have (as #menu:checked ~ .page .nav)
+  (let ((d (styled "<!doctype html><body><header id=h><input id=i class=k><b></b><nav class=n><p id=a>a</p></nav></header>"
+                   :css "#i.k ~ .n p { color: red }
+                         .k + b + .n > p { font-size: 30px }
+                         header .k ~ nav p { width: 7px }
+                         #missing ~ .n p, .missing .k ~ .n p { height: 9px }")))
+    (is-equal "rgb(255, 0, 0)" (cv d "a" "color"))
+    (is-equal "30px" (cv d "a" "font-size"))
+    (is-equal "7px" (cv d "a" "width"))
+    (is-equal "auto" (cv d "a" "height"))))
+
 (deftest cascade-letter-spacing-normal
   ;; Chrome prints a zero letter-spacing as normal; word-spacing stays 0px
   (let ((d (styled "<!doctype html><p id=a>a</p><p id=b>b</p><p id=c>c</p><p id=d>d</p>"

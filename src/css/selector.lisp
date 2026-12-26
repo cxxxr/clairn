@@ -1268,19 +1268,18 @@ table mapping elements to their ancestor filters, valid while
   "The bits (a list of indices) that the ancestor filter of an element must
 have for CSEL to match it: of the tags, ids and classes of the compounds
 that are ancestors of the subject (left of a child or descendant
-combinator; those only left of sibling combinators are siblings)."
+combinator; one left of a sibling combinator is a sibling of the subject
+or of an ancestor, as the first one of .a ~ .b .c)."
   (let ((bits (csel-ancestor-cache csel)))
     (if (eq bits :unknown)
         (setf (csel-ancestor-cache csel)
-              (let ((result '()) (ancestor nil))
+              (let ((result '()))
                 (flet ((add (name)
                          (multiple-value-bind (a b) (name-filter-bits name)
                            (pushnew a result)
                            (pushnew b result))))
                   (dolist (compound (rest (csel-compounds csel)))
                     (when (member (compound-combinator compound) '(:child :descendant))
-                      (setf ancestor t))
-                    (when ancestor
                       (when (compound-tag compound) (add (compound-tag compound)))
                       (when (compound-id compound) (add (compound-id compound)))
                       (dolist (c (compound-classes compound)) (add c)))))
