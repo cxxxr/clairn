@@ -4913,6 +4913,16 @@ es.onerror = () => log.push('error');</script>")))
         (funcall stop)))))
 
 #-(and clysm (not clysm-native))
+(deftest imported-sheets-count-for-restyling
+  ;; the selectors of a sheet that @import brings are looked at too when
+  ;; a class changes
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>@import url('data:text/css,.on b{display:none}');</style><p id=p><b id=b>x</b></p>")))
+    (is-equal "inline" (browser-js browser "getComputedStyle(b).display"))
+    (is-equal "none" (browser-js browser "p.className = 'on'; getComputedStyle(b).display"))
+    (is-equal "inline" (browser-js browser "p.className = ''; getComputedStyle(b).display"))))
+
+#-(and clysm (not clysm-native))
 (deftest press-in-an-open-details
   ;; the content of an open details is a box of the details itself: the
   ;; search for the text under the point goes down from box to box (it did

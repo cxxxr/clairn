@@ -70,7 +70,7 @@
            #:engine-animation-hook #:engine-animations-live #:engine-time-origin #:engine-clock
            #:engine-scroll-progress #:engine-keyframes-cache #:*animated-custom-properties*
            #:*matched-cache* #:*sibling-matches* #:shared-matching-entries
-           #:make-style-engine #:engine-sheets #:engine-invalidate #:engine-set-author-sheets
+           #:make-style-engine #:engine-sheets #:engine-all-sheets #:engine-invalidate #:engine-set-author-sheets
            #:engine-set-viewport #:*starting-style* #:*before-change-style*
            #:stylesheet-import-rules #:ensure-index #:*shadow-scope-index* #:shadow-root-index
            #:element-shadow-root #:host-scoped-entries #:assigned-slot-style #:part-entries
@@ -188,6 +188,21 @@ those with the values of its animations.")
 
 (defun engine-sheets (engine)
   (append (engine-ua-sheets engine) (engine-author-sheets engine)))
+
+(defun engine-all-sheets (engine)
+  "The sheets of ENGINE and those that they import, whose rules the
+@import rules of the others hold: every sheet with tokens of selectors."
+  (let ((sheets '()))
+    (labels ((visit (sheet)
+               (unless (member sheet sheets :test #'eq)
+                 (push sheet sheets)
+                 (dolist (rule (stylesheet-rules sheet))
+                   (when (and (at-rule-p rule) (string= (at-rule-name rule) "import")
+                              (at-rule-rules rule))
+                     (let ((imported (rule-sheet (first (at-rule-rules rule)))))
+                       (when imported (visit imported))))))))
+      (mapc #'visit (engine-sheets engine)))
+    (nreverse sheets)))
 
 (defun engine-invalidate (engine)
   "Forget the rule index (after sheets or the viewport changed)."
