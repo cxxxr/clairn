@@ -140,7 +140,7 @@
                 #:engine-resolution #:engine-scripting #:engine-animations #:engine-animation-ids
                 #:engine-animation-hook #:engine-animations-live #:engine-time-origin
                 #:engine-clock #:engine-scroll-progress #:make-style-engine #:engine-sheets
-                #:engine-invalidate #:engine-set-author-sheets #:engine-set-viewport
+                #:engine-all-sheets #:engine-invalidate #:engine-set-author-sheets #:engine-set-viewport
                 #:stylesheet-import-rules #:font-face-rules #:keyframes-rules #:initial-style
                 #:*minimum-logical-font-size* #:color-scheme-dark-p #:update-container-sizes
                 #:update-container-scroll-states #:style-display #:style-none-p #:used-color
@@ -292,8 +292,8 @@
            #:engine-author-sheets #:engine-containers #:engine-width #:engine-height
            #:engine-resolution #:engine-scripting #:engine-animations #:engine-animation-ids
            #:engine-animation-hook #:engine-animations-live #:engine-time-origin #:engine-clock
-           #:engine-scroll-progress #:make-style-engine #:engine-sheets #:engine-invalidate
-           #:engine-set-author-sheets #:engine-set-viewport #:stylesheet-import-rules
+           #:engine-scroll-progress #:make-style-engine #:engine-sheets #:engine-all-sheets
+           #:engine-invalidate #:engine-set-author-sheets #:engine-set-viewport #:stylesheet-import-rules
            #:font-face-rules #:keyframes-rules #:initial-style #:*minimum-logical-font-size*
            #:color-scheme-dark-p #:update-container-sizes #:update-container-scroll-states
            #:style-display #:style-none-p #:used-color #:timeline-offset-px

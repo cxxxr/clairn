@@ -70,7 +70,7 @@
            #:engine-animation-hook #:engine-animations-live #:engine-time-origin #:engine-clock
            #:engine-scroll-progress #:engine-keyframes-cache #:*animated-custom-properties*
            #:*matched-cache* #:*sibling-matches* #:shared-matching-entries
-           #:make-style-engine #:engine-sheets #:engine-invalidate #:engine-set-author-sheets
+           #:make-style-engine #:engine-sheets #:engine-all-sheets #:engine-invalidate #:engine-set-author-sheets
            #:engine-set-viewport #:*starting-style* #:*before-change-style*
            #:stylesheet-import-rules #:ensure-index #:*shadow-scope-index* #:shadow-root-index
            #:element-shadow-root #:host-scoped-entries #:assigned-slot-style #:part-entries
@@ -188,6 +188,23 @@ those with the values of its animations.")
 
 (defun engine-sheets (engine)
   (append (engine-ua-sheets engine) (engine-author-sheets engine)))
+
+(defun engine-all-sheets (engine)
+  "The sheets of ENGINE and those that they import, whose rules the
+@import rules of the others hold: every sheet with tokens of selectors."
+  (let ((sheets '())
+        (waiting (engine-sheets engine)))
+    ;; (a loop, not a recursion: sheets may import one another in a long chain)
+    (loop while waiting
+          do (let ((sheet (pop waiting)))
+               (unless (member sheet sheets :test #'eq)
+                 (push sheet sheets)
+                 (dolist (rule (stylesheet-rules sheet))
+                   (when (and (at-rule-p rule) (string= (at-rule-name rule) "import")
+                              (at-rule-rules rule))
+                     (let ((imported (rule-sheet (first (at-rule-rules rule)))))
+                       (when imported (push imported waiting))))))))
+    (nreverse sheets)))
 
 (defun engine-invalidate (engine)
   "Forget the rule index (after sheets or the viewport changed)."
@@ -584,12 +601,13 @@ of a tree are computed.")
 
 (defun same-attributes-p (a b)
   "True when the elements A and B have the same name, attributes and state
-(the bits of :hover ..., the marks of :popover-open and :modal)."
+(the bits of :hover ..., the marks of :popover-open, :modal and :defined)."
   (and (eq (clairn/dom:element-local-name a) (clairn/dom:element-local-name b))
        (= (clairn/dom:element-state a) (clairn/dom:element-state b))
        (let ((pa (clairn/dom:node-plist a)) (pb (clairn/dom:node-plist b)))
          (and (eq (and (getf pa :popover-open) t) (and (getf pb :popover-open) t))
-              (eq (and (getf pa :modal) t) (and (getf pb :modal) t))))
+              (eq (and (getf pa :modal) t) (and (getf pb :modal) t))
+              (eq (and (getf pa :custom) t) (and (getf pb :custom) t))))
        (eq (clairn/dom:element-namespace a) (clairn/dom:element-namespace b))
        (equal (clairn/dom:element-prefix a) (clairn/dom:element-prefix b))
        (let ((as (clairn/dom:element-attributes a)) (bs (clairn/dom:element-attributes b)))

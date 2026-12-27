@@ -9,7 +9,7 @@
 ;;;;                                               each a list: top right bottom left
 ;;;;                                               (RADII: the corners of a rounded
 ;;;;                                               dotted or dashed border)
-;;;;   #(:text x y w h string start end font color baseline-y)
+;;;;   #(:text x y w h string start end font color baseline-y [letter-spacing])
 ;;;;   #(:image x y w h image)
 ;;;;   #(:gradient x y w h tiles)                  TILES: GRADIENT-TILE-SPEC
 ;;;;   #(:rrect x y w h color radii)               radii: top-left, top-right,
@@ -1553,9 +1553,14 @@ other side, and the line-through in the middle."
                         (box-text box) (frag-start frag) (frag-end frag) font color baseline))
                 (if (oddp (frag-level frag))
                     (paint-rtl-text box frag x y font color baseline)
-                    (emit :text x y (frag-width frag) (frag-height frag)
-                          (box-text box) (frag-start frag) (frag-end frag) font color
-                          baseline))))
+                    (let ((spacing (sref style +letter-spacing+)))
+                      (if (and (realp spacing) (/= spacing 0))
+                          (emit :text x y (frag-width frag) (frag-height frag)
+                                (box-text box) (frag-start frag) (frag-end frag) font color
+                                baseline (float spacing 0d0))
+                          (emit :text x y (frag-width frag) (frag-height frag)
+                                (box-text box) (frag-start frag) (frag-end frag) font color
+                                baseline))))))
         (dolist (decoration (decoration-lines box))
           (destructuring-bind (line decoration-color line-style) decoration
             (declare (ignorable line-style))
@@ -3093,7 +3098,9 @@ where the page is on the canvas."
                                             (* sy (clairn/platform:font-size font))
                                             (clairn/platform:font-weight font)
                                             (clairn/platform:font-italic font)))
-           (setf (svref new 10) (nth-value 1 (place (svref item 1) (svref item 10))))))
+           (setf (svref new 10) (nth-value 1 (place (svref item 1) (svref item 10))))
+           (when (> (length item) 11)
+             (setf (svref new 11) (* sx (svref item 11))))))
         (:layer (setf (svref new 5) (radii (svref item 5))))
         (:rrect (setf (svref new 6) (radii (svref item 6))))
         (:ring (setf (svref new 6) (radii (svref item 6))
@@ -3108,6 +3115,18 @@ where the page is on the canvas."
          (when (> (length item) 8)
            (setf (svref new 8) (radii (svref item 8)))))))
     new))
+
+(defun draw-spaced-text (canvas font text start end x baseline color spacing)
+  "Draw TEXT[START,END) a character at a time, SPACING px after each: where
+the layout puts them (kerned as without the spacing; not in ligatures)."
+  (loop for (from . to) in (text-clusters text start end)
+        do (clairn/platform:canvas-draw-text
+            canvas font text from to
+            (+ x (if (= from start)
+                     0d0
+                     (+ (clairn/platform:text-width font text start from)
+                        (* spacing (- from start)))))
+            baseline (color-r color) (color-g color) (color-b color) (color-a color))))
 
 (defun render-display-list (items canvas &rest args)
   "Draw the display list ITEMS on CANVAS, the page scrolled by SCROLL-X,
@@ -3306,10 +3325,14 @@ clipped to."
                          (:text
                           (let ((c (svref item 9)))
                             (when (color-p c)
-                              (clairn/platform:canvas-draw-text
-                               canvas (svref item 8) (svref item 5) (svref item 6) (svref item 7)
-                               x (+ dy (svref item 10))
-                               (color-r c) (color-g c) (color-b c) (color-a c)))))
+                              (if (> (length item) 11)
+                                  (draw-spaced-text
+                                   canvas (svref item 8) (svref item 5) (svref item 6)
+                                   (svref item 7) x (+ dy (svref item 10)) c (svref item 11))
+                                  (clairn/platform:canvas-draw-text
+                                   canvas (svref item 8) (svref item 5) (svref item 6)
+                                   (svref item 7) x (+ dy (svref item 10))
+                                   (color-r c) (color-g c) (color-b c) (color-a c))))))
                          (:image
                           (clairn/platform:canvas-draw-image canvas (svref item 5) x y w h))
                          (:rrect
@@ -3667,13 +3690,16 @@ that they cover; the dots of a dotted one are drawn round, whole."
                      for length in (list w h w h)
                      collect (border-bands style color width top-or-left length))))
     (if (let ((one (find-if #'identity bands)))
-          ;; one solid color all around: the plain rectangles do
-          (every (lambda (b)
-                   (or (null b)
+          ;; one solid color all around: the plain rectangles do.  (A side
+          ;; that is not drawn but has a width, a transparent one, still
+          ;; meets the others on the diagonals: a triangle made of borders)
+          (every (lambda (b width)
+                   (if (null b)
+                       (not (plusp width))
                        (and (null (rest b))
                             (null (fourth (first b)))
                             (color-equal (third (first b)) (third (first one))))))
-                 bands))
+                 bands widths))
         (render-plain-border canvas x y w h widths bands)
         (render-mitered-border canvas x y w h widths bands))))
 

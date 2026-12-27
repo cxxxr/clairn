@@ -118,3 +118,15 @@
     (is-equal #xFFFFFF (page-pixel browser 1 85))
     (is-equal 0 (page-pixel browser 30 87))
     (is-equal #xFFFFFF (page-pixel browser 36 87))))
+
+#-(and clysm (not clysm-native))
+(deftest transparent-borders-make-a-triangle
+  ;; a transparent side has its width: the colored one meets it on a slant
+  (let ((browser (open-test-browser
+                  "<!doctype html><body style='margin:0'>
+<div style='width:0;height:0;border:20px solid transparent;border-top-color:#000'></div>")))
+    (is-equal 0 (page-pixel browser 20 3))
+    (is-equal 0 (page-pixel browser 20 15))
+    (is-equal #xFFFFFF (page-pixel browser 2 15))
+    (is-equal #xFFFFFF (page-pixel browser 37 15))
+    (is-equal #xFFFFFF (page-pixel browser 20 25))))

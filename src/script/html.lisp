@@ -8,7 +8,7 @@
                 #:window-document #:window-focus #:window-js)
   (:import-from :clairn/script/binding #:%args #:&args #:*element-interface-function* #:*ifaces*
                 #:add-member #:arg #:call-helper #:definterface #:dict-bool #:dict-get #:dom-throw
-                #:iface #:iface-get #:illegal-invocation #:int #:jbool #:js-list
+                #:ensure-iface #:iface #:iface-get #:illegal-invocation #:int #:jbool #:js-list
                 #:nullish #:str #:target #:this-data #:unwrap-node #:wclass #:with-window #:wrap)
   (:import-from :clairn/script/events #:*forwarding-element* #:define-event-handlers #:event-target
                 #:fire-event #:node-host)
@@ -280,19 +280,93 @@ NIL when the scheme of URL does not change, else the new scheme (lower case)."
           do (dolist (tag tags) (setf (gethash tag table) iface)))
     table))
 
+(defparameter *svg-interfaces*
+  '(("SVGGeometryElement" "SVGGraphicsElement")
+    ("SVGTextContentElement" "SVGGraphicsElement")
+    ("SVGTextPositioningElement" "SVGTextContentElement")
+    ("SVGGradientElement" "SVGElement")
+    ("SVGAnimationElement" "SVGElement")
+    ("SVGComponentTransferFunctionElement" "SVGElement")
+    ("SVGAElement" "SVGGraphicsElement" "a")
+    ("SVGDefsElement" "SVGGraphicsElement" "defs")
+    ("SVGForeignObjectElement" "SVGGraphicsElement" "foreignObject")
+    ("SVGGElement" "SVGGraphicsElement" "g")
+    ("SVGImageElement" "SVGGraphicsElement" "image")
+    ("SVGSwitchElement" "SVGGraphicsElement" "switch")
+    ("SVGSymbolElement" "SVGGraphicsElement" "symbol")
+    ("SVGUseElement" "SVGGraphicsElement" "use")
+    ("SVGCircleElement" "SVGGeometryElement" "circle")
+    ("SVGEllipseElement" "SVGGeometryElement" "ellipse")
+    ("SVGLineElement" "SVGGeometryElement" "line")
+    ("SVGPathElement" "SVGGeometryElement" "path")
+    ("SVGPolygonElement" "SVGGeometryElement" "polygon")
+    ("SVGPolylineElement" "SVGGeometryElement" "polyline")
+    ("SVGRectElement" "SVGGeometryElement" "rect")
+    ("SVGTextPathElement" "SVGTextContentElement" "textPath")
+    ("SVGTextElement" "SVGTextPositioningElement" "text")
+    ("SVGTSpanElement" "SVGTextPositioningElement" "tspan")
+    ("SVGLinearGradientElement" "SVGGradientElement" "linearGradient")
+    ("SVGRadialGradientElement" "SVGGradientElement" "radialGradient")
+    ("SVGAnimateElement" "SVGAnimationElement" "animate")
+    ("SVGAnimateMotionElement" "SVGAnimationElement" "animateMotion")
+    ("SVGAnimateTransformElement" "SVGAnimationElement" "animateTransform")
+    ("SVGSetElement" "SVGAnimationElement" "set")
+    ("SVGFEFuncAElement" "SVGComponentTransferFunctionElement" "feFuncA")
+    ("SVGFEFuncBElement" "SVGComponentTransferFunctionElement" "feFuncB")
+    ("SVGFEFuncGElement" "SVGComponentTransferFunctionElement" "feFuncG")
+    ("SVGFEFuncRElement" "SVGComponentTransferFunctionElement" "feFuncR")
+    ("SVGClipPathElement" "SVGElement" "clipPath")
+    ("SVGDescElement" "SVGElement" "desc")
+    ("SVGFilterElement" "SVGElement" "filter")
+    ("SVGMarkerElement" "SVGElement" "marker")
+    ("SVGMaskElement" "SVGElement" "mask")
+    ("SVGMetadataElement" "SVGElement" "metadata")
+    ("SVGMPathElement" "SVGElement" "mpath")
+    ("SVGPatternElement" "SVGElement" "pattern")
+    ("SVGScriptElement" "SVGElement" "script")
+    ("SVGStopElement" "SVGElement" "stop")
+    ("SVGStyleElement" "SVGElement" "style")
+    ("SVGTitleElement" "SVGElement" "title")
+    ("SVGViewElement" "SVGElement" "view")
+    ("SVGFEBlendElement" "SVGElement" "feBlend")
+    ("SVGFEColorMatrixElement" "SVGElement" "feColorMatrix")
+    ("SVGFEComponentTransferElement" "SVGElement" "feComponentTransfer")
+    ("SVGFECompositeElement" "SVGElement" "feComposite")
+    ("SVGFEConvolveMatrixElement" "SVGElement" "feConvolveMatrix")
+    ("SVGFEDiffuseLightingElement" "SVGElement" "feDiffuseLighting")
+    ("SVGFEDisplacementMapElement" "SVGElement" "feDisplacementMap")
+    ("SVGFEDistantLightElement" "SVGElement" "feDistantLight")
+    ("SVGFEDropShadowElement" "SVGElement" "feDropShadow")
+    ("SVGFEFloodElement" "SVGElement" "feFlood")
+    ("SVGFEGaussianBlurElement" "SVGElement" "feGaussianBlur")
+    ("SVGFEImageElement" "SVGElement" "feImage")
+    ("SVGFEMergeElement" "SVGElement" "feMerge")
+    ("SVGFEMergeNodeElement" "SVGElement" "feMergeNode")
+    ("SVGFEMorphologyElement" "SVGElement" "feMorphology")
+    ("SVGFEOffsetElement" "SVGElement" "feOffset")
+    ("SVGFEPointLightElement" "SVGElement" "fePointLight")
+    ("SVGFESpecularLightingElement" "SVGElement" "feSpecularLighting")
+    ("SVGFESpotLightElement" "SVGElement" "feSpotLight")
+    ("SVGFETileElement" "SVGElement" "feTile")
+    ("SVGFETurbulenceElement" "SVGElement" "feTurbulence"))
+  "The interfaces of the SVG elements other than svg: (name parent [tag]),
+a parent before its children.")
+
+(defparameter *svg-element-interfaces*
+  (let ((table (make-hash-table :test 'equal)))
+    (setf (gethash "svg" table) "SVGSVGElement")
+    (loop for (name nil tag) in *svg-interfaces*
+          do (when tag (setf (gethash tag table) name)))
+    table)
+  "The local name of an SVG element -> its interface.")
+
 (defun element-interface-name (element)
   (case (element-namespace element)
     (:html (let ((name (element-local-name element)))
              (or (gethash name *element-interfaces*)
                  (if (find #\- name) "HTMLElement" "HTMLUnknownElement"))))
     (:svg (let ((name (element-local-name element)))
-            (cond ((string= name "svg") "SVGSVGElement")
-                  ((member name '("g" "path" "rect" "circle" "ellipse" "line" "polyline"
-                                  "polygon" "text" "tspan" "textPath" "use" "image" "a"
-                                  "foreignObject" "defs" "switch")
-                           :test #'string=)
-                   "SVGGraphicsElement")
-                  (t "SVGElement"))))
+            (or (gethash name *svg-element-interfaces*) "SVGElement")))
     (:mathml "MathMLElement")
     (t "Element")))
 
@@ -743,7 +817,7 @@ the selection in its line (a collapsible space at the start is kept)."
     "mouseenter" "mouseleave" "mousemove" "mouseout" "mouseover" "mouseup" "paste" "pause"
     "play" "playing" "pointercancel" "pointerdown" "pointerenter" "pointerleave"
     "pointermove" "pointerout" "pointerover" "pointerup" "progress" "ratechange" "reset"
-    "resize" "scroll" "scrollend" "securitypolicyviolation" "seeked" "seeking" "select"
+    "resize" "scroll" "scrollend" "search" "securitypolicyviolation" "seeked" "seeking" "select"
     "selectionchange" "selectstart" "slotchange" "stalled" "submit" "suspend" "timeupdate"
     "toggle" "transitioncancel"
     "transitionend" "transitionrun" "transitionstart" "animationend" "animationiteration"
@@ -874,7 +948,39 @@ the selection in its line (a collapsible space at the start is kept)."
 
 (definterface "HTMLUnknownElement" (:parent "HTMLElement" :type element))
 
+;; An attribute as SVG gives it: an object that reads and writes it (there
+;; are no animations of attributes: animVal is baseVal).
+(defstruct (animated-string (:constructor make-animated-string (element name)))
+  element name)
+
+(defun animated-string-attribute (string)
+  "The name of the attribute that STRING stands for: as SVG 2, xlink:href
+when the element has that one and no href."
+  (let ((element (animated-string-element string)) (name (animated-string-name string)))
+    (if (and (string= name "href") (not (has-attribute element "href"))
+             (has-attribute element "xlink:href"))
+        "xlink:href"
+        name)))
+
+(defun animated-string-value (string)
+  (or (get-attribute (animated-string-element string) (animated-string-attribute string)) ""))
+
+(definterface "SVGAnimatedString" (:type animated-string)
+  (:get "baseVal" :str (s) (animated-string-value s))
+  (:set "baseVal" (s (v :str))
+    (set-attribute (animated-string-element s) (animated-string-attribute s) v))
+  (:get "animVal" :str (s) (animated-string-value s)))
+
+(defun element-animated-string (element name)
+  "The SVGAnimatedString of the attribute NAME of ELEMENT, always the same."
+  (or (cdr (assoc name (getf (node-plist element) :animated-strings) :test #'string=))
+      (let ((object (make-host-object (wclass "SVGAnimatedString")
+                                      (make-animated-string element name))))
+        (push (cons name object) (getf (node-plist element) :animated-strings))
+        object)))
+
 (definterface "SVGElement" (:parent "Element" :type element)
+  (:get "className" :any (e) (element-animated-string e "class"))
   (:get "style" :any (e) (element-style-declaration e))
   (:set "style" (e (v :str)) (set-attribute e "style" v))
   (:get "dataset" :any (e)
@@ -901,6 +1007,18 @@ the selection in its line (a collapsible space at the start is kept)."
 (definterface "SVGSVGElement" (:parent "SVGGraphicsElement" :type element)
   (:method "createSVGRect" :any (e) (make-dom-rect 0 0 0 0))
   (:method "getElementById" :node (e (id :str)) (get-element-by-id e id)))
+(loop for (name parent) in *svg-interfaces*
+      do (ensure-iface name :parent parent :type 'element))
+(macrolet ((define-hrefs (&rest names)
+             `(progn ,@(loop for name in names
+                             collect `(definterface ,name (:type element)
+                                        (:get "href" :any (e)
+                                          (element-animated-string e "href")))))))
+  (define-hrefs "SVGAElement" "SVGImageElement" "SVGUseElement" "SVGTextPathElement"
+    "SVGPatternElement" "SVGGradientElement" "SVGScriptElement" "SVGFilterElement"
+    "SVGFEImageElement" "SVGMPathElement" "SVGAnimationElement"))
+(definterface "SVGAElement" (:type element)
+  (:get "target" :any (e) (element-animated-string e "target")))
 (definterface "MathMLElement" (:parent "Element" :type element)
   (:get "style" :any (e) (element-style-declaration e)))
 

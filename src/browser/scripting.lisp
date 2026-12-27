@@ -450,7 +450,7 @@ USES and the anchors of FOCUS-WITHIN (or T) last first (see SHEET-FEATURES)."
 and their index: (uses . index)), :siblings, :focus-within."
   (or (getf (page-data page) :sheet-features)
       (let ((uses '()) (siblings nil) (focus-within nil))
-        (dolist (sheet (clairn/css:engine-sheets (page-engine page)))
+        (dolist (sheet (clairn/css:engine-all-sheets (page-engine page)))
           (destructuring-bind (sheet-uses sheet-siblings sheet-focus-within)
               (sheet-cached sheet :features #'tokens-features)
             (setf uses (append sheet-uses uses))
@@ -494,7 +494,7 @@ the sheets changed)."
   (or (getf (page-data page) :context-features)
       (setf (getf (page-data page) :context-features)
             (let ((cf (make-context-features)))
-              (dolist (sheet (clairn/css:engine-sheets (page-engine page)))
+              (dolist (sheet (clairn/css:engine-all-sheets (page-engine page)))
                 (context-features-of-tokens cf (clairn/css:stylesheet-tokens sheet)))
               cf))))
 
@@ -635,6 +635,7 @@ NIL when DETAIL does not tell (any state)."
     (:active '("active"))
     (:focus '("focus" "focus-visible"))
     (:focus-within '("focus-within"))
+    (:defined '("defined"))
     (t nil)))
 
 (defparameter *non-state-pseudo-classes*
@@ -823,7 +824,7 @@ document dirty.  DETAIL and OLD: see PAGE-INVALIDATE."
                   (clairn/dom:element-p node)
                   ;; (:focus-within: a change of the focus is seen by
                   ;; the ancestors; a change of the hover state is not)
-                  (not (and (eq kind :state) (not (member detail '(:hover :focus-within)))
+                  (not (and (eq kind :state) (not (member detail '(:hover :focus-within :defined)))
                             (eq (getf features :focus-within) t)))
                   (if (and (not (member kind '(:tree :style))) (getf features :siblings))
                       ;; the siblings after it may depend on it
@@ -1000,7 +1001,7 @@ is to be styled again."
 (attribute selectors and attr()): a hash table, made again when the sheets change."
   (or (getf (page-data page) :selector-attributes)
       (let ((table (make-hash-table :test 'equal)))
-        (dolist (sheet (clairn/css:engine-sheets (page-engine page)))
+        (dolist (sheet (clairn/css:engine-all-sheets (page-engine page)))
           (dolist (name (sheet-cached sheet :selector-attributes #'tokens-selector-attributes))
             (setf (gethash name table) t)))
         (setf (getf (page-data page) :selector-attributes) table))))

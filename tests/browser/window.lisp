@@ -4911,3 +4911,84 @@ es.onerror = () => log.push('error');</script>")))
                (is-equal "open,one,two" (browser-js browser "log.join()"))
                (is (null (car log)))))
         (funcall stop)))))
+
+#-(and clysm (not clysm-native))
+(deftest letter-spacing-is-drawn
+  ;; the letters are drawn as far apart as the layout puts them
+  (let ((browser (open-test-browser
+                  "<!doctype html><body style='margin:0;font:20px/20px sans-serif'><div style='letter-spacing:60px'>ll</div>")))
+    (flet ((dark-p (x0 x1)
+             (loop for x from x0 below x1
+                   thereis (loop for y from 2 below 18
+                                 thereis (< (ldb (byte 8 8) (window-pixel browser x y)) 128)))))
+      (is (dark-p 0 10))
+      (is (not (dark-p 10 60)))
+      (is (dark-p 60 80)))))
+
+#-(and clysm (not clysm-native))
+(deftest imported-sheets-count-for-restyling
+  ;; the selectors of a sheet that @import brings are looked at too when
+  ;; a class changes
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>@import url('data:text/css,.on b{display:none}');</style><p id=p><b id=b>x</b></p>")))
+    (is-equal "inline" (browser-js browser "getComputedStyle(b).display"))
+    (is-equal "none" (browser-js browser "p.className = 'on'; getComputedStyle(b).display"))
+    (is-equal "inline" (browser-js browser "p.className = ''; getComputedStyle(b).display"))))
+
+#-(and clysm (not clysm-native))
+(deftest back-to-a-fragment-moves-the-focus
+  ;; going back to an entry with a fragment focuses its target (or
+  ;; nothing), as following the link does
+  (let ((browser (open-test-browser
+                  "<!doctype html><a id=l href='#t'>go</a><p style='height:2000px'>x</p><h2 id=t tabindex=-1>t</h2><a id=m href='#u'>on</a><h2 id=u>u</h2>")))
+    (browser-js browser "l.click(); 1")
+    (clairn/browser::browser-run-loop browser)
+    (browser-js browser "m.focus(); m.click(); m.focus(); 1")
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "m" (browser-js browser "document.activeElement.id"))
+    (clairn/browser:browser-back browser)
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "t" (browser-js browser "document.activeElement.id"))))
+
+#-(and clysm (not clysm-native))
+(deftest press-in-an-open-details
+  ;; the content of an open details is a box of the details itself: the
+  ;; search for the text under the point goes down from box to box (it did
+  ;; not end)
+  (let ((browser (open-test-browser
+                  "<!doctype html><body style='margin:0'><details open style='padding-bottom:60px'><summary>s</summary><div>some text</div></details>")))
+    (clairn/browser:browser-event browser '(:mouse-down 20 110))
+    (clairn/browser:browser-event browser '(:mouse-up 20 110))
+    (is-equal "true" (browser-js browser "String(document.querySelector('details').open)"))))
+
+#-(and clysm (not clysm-native))
+(deftest defined-pseudo-class
+  ;; :defined: not a custom element that no script defined yet
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>x-a:not(:defined){display:none}</style><x-a id=a>a</x-a><p id=p is=x-p>p</p><i id=i>i</i>")))
+    (is-equal "none false false true"
+              (browser-js browser "[getComputedStyle(a).display, a.matches(':defined'), p.matches(':defined'), i.matches(':defined')].join(' ')"))
+    (is-equal "inline true"
+              (browser-js browser "customElements.define('x-a', class extends HTMLElement {}); [getComputedStyle(a).display, a.matches(':defined')].join(' ')"))))
+
+#-(and clysm (not clysm-native))
+(deftest link-inserted-while-parsing-fires-load
+  ;; a script that inserts a style sheet while the document is parsed and
+  ;; listens to its load (as Vite's preloading does)
+  (let ((browser (open-test-browser
+                  "<!doctype html><script>var log = []; var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'data:text/css,b{}'; document.head.appendChild(l); l.addEventListener('load', () => log.push('load'));</script><p>x</p>")))
+    (is-equal "load" (browser-js browser "log.join()"))))
+
+#-(and clysm (not clysm-native))
+(deftest search-field-fires-search
+  ;; as Chrome: a search event at Enter (after the submission) and when
+  ;; Escape empties the field, not when it is empty
+  (let ((browser (open-test-browser
+                  "<!doctype html><form onsubmit='log.push(\"submit\"); return false'><input type=search id=q></form><script>var log = []; q.onsearch = e => log.push('search ' + q.value + e.bubbles); q.focus();</script>")))
+    (clairn/browser:browser-event browser '(:text "a"))
+    (clairn/browser:browser-event browser '(:key :return))
+    (is-equal "submit,search atrue" (browser-js browser "log.join()"))
+    (browser-js browser "log = []; 1")
+    (clairn/browser:browser-event browser '(:key :escape))
+    (clairn/browser:browser-event browser '(:key :escape))
+    (is-equal "search true" (browser-js browser "log.join()"))))

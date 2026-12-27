@@ -431,3 +431,12 @@ q { animation: x 1s; transition: opacity 1s ease 0s, all; outline: 1px solid; fl
       "var g = s('g'), n = s('n'); [g.gridTemplateColumns, g.transformOrigin, n.gridTemplateColumns, n.transformOrigin, n.perspectiveOrigin].join('|')"
       "50px 50px 50px|0% 100%|1fr 2fr|10% 20%|50% 50%"
       "[CSS.supports('touch-action', 'pan-x pan-y'), CSS.supports('touch-action', 'banana'), CSS.supports('scale', '2')].join()" "true,false,true")))
+
+(deftest svg-interfaces
+  (js-all "<!doctype html><svg id=s><a id=a href='/x'><circle id=c class='k' /></a></svg>"
+    "var $ = id => document.getElementById(id); [$('a') instanceof SVGAElement, $('c') instanceof SVGCircleElement, $('c') instanceof SVGGeometryElement, $('s') instanceof SVGSVGElement, $('c') instanceof SVGAElement].join()"
+    "true,true,true,true,false"
+    "[$('a').href instanceof SVGAnimatedString, $('a').href.baseVal, $('c').className.baseVal].join()"
+    "true,/x,k"
+    "$('a').href.baseVal = '/y'; $('c').className.baseVal = 'm'; [$('a').getAttribute('href'), $('c').getAttribute('class')].join()"
+    "/y,m"))

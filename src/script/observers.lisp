@@ -10,7 +10,7 @@
   (:import-from :clairn/script/node #:*mutation-batch* #:call-with-mutation-batch
                 #:custom-element-attribute-changed #:custom-element-connected
                 #:custom-element-disconnected #:custom-element-moved #:element-created
-                #:in-main-document-p #:namespace-uri #:observe-attribute #:observe-insert
+                #:in-main-document-p #:invalidate #:namespace-uri #:observe-attribute #:observe-insert
                 #:observe-remove #:observe-text #:static-node-list)
   (:import-from :clairn/script/html #:construct-custom-element)
   (:import-from :clairn/script/window #:custom-element-registry)
@@ -299,6 +299,7 @@ callbacks of a removal and an insertion."
       (let ((wrapper (wrap element)))
         (unless (eq (object-prototype wrapper) (definition-prototype definition))
           (setf (object-prototype wrapper) (definition-prototype definition))))
+      (when (in-main-document-p element) (invalidate :state element :defined)) ; :defined
       (when (definition-attribute-changed definition)
         (dolist (a (copy-list (element-attributes element)))
           (when (member (attr-name a) (definition-observed definition) :test #'string=)

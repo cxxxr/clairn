@@ -819,25 +819,6 @@ or NIL when it is not one."
                                                  #.(code-char 11))))
                  text))
 
-(defun cluster-continues-p (code)
-  "True when the character CODE stays with the one before it (a
-combining mark, a joiner, a variation selector)."
-  (or (<= #x300 code #x36F) (<= #x1AB0 code #x1AFF) (<= #x1DC0 code #x1DFF)
-      (<= #x20D0 code #x20FF) (<= #xFE20 code #xFE2F) (<= #xFE00 code #xFE0F)
-      (= code #x200C) (= code #x200D) (<= #xDC00 code #xDFFF) (<= #xE0100 code #xE01EF)))
-
-(defun text-clusters (text)
-  "The characters of TEXT that letter-spacing goes after: (start . end)s."
-  (let ((clusters '()) (start 0))
-    (loop for i from 1 below (length text)
-          do (let ((code (char-code (char text i))))
-               (unless (or (cluster-continues-p code)
-                           (= (char-code (char text (1- i))) #x200D))
-                 (push (cons start i) clusters)
-                 (setf start i))))
-    (when (plusp (length text)) (push (cons start (length text)) clusters))
-    (nreverse clusters)))
-
 (defun spaced-width (font text letter-spacing word-spacing)
   "The advance of TEXT in FONT with LETTER-SPACING after each character
 and WORD-SPACING after each space (px of FONT)."
