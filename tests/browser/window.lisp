@@ -4992,3 +4992,14 @@ es.onerror = () => log.push('error');</script>")))
     (clairn/browser:browser-event browser '(:key :escape))
     (clairn/browser:browser-event browser '(:key :escape))
     (is-equal "search true" (browser-js browser "log.join()"))))
+
+#-(and clysm (not clysm-native))
+(deftest removing-the-focused-element-blurs-it
+  ;; as Chrome (#333): blur and focusout are fired before the element goes
+  ;; (it is still in the document), also when what is around it is removed
+  (let ((browser (open-test-browser
+                  "<!doctype html><div id=d></div><script>var log; function run(remove) { d.innerHTML = '<p id=p><input id=i></p>'; log = []; const f = i; for (const t of ['blur', 'focusout']) f.addEventListener(t, e => log.push(t + e.target.isConnected + document.activeElement.tagName)); f.focus(); remove(f); return log.join() + ' ' + document.activeElement.tagName }</script>")))
+    (dolist (remove '("f => f.remove()" "f => p.remove()" "f => d.textContent = ''"
+                      "f => d.innerHTML = '<b></b>'" "f => p.replaceWith('x')"))
+      (is-equal "blurtrueBODY,focusouttrueBODY BODY"
+                (browser-js browser (format nil "run(~A)" remove))))))

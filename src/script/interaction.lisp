@@ -13,8 +13,8 @@
                 #:event-target #:event-trusted #:fire-event #:lisp-value #:make-js-event #:now-ms
                 #:type-listened-p)
   (:import-from :clairn/script/node #:cd-replace #:cd-units #:create-element #:document-window
-                #:focused-window #:in-main-document-p #:invalidate #:node-owner #:resolve-url
-                #:set-focus-ancestors #:shadow-connected-p #:split-text #:window-active-element
+                #:focus-element-1 #:focused-window #:in-main-document-p #:invalidate #:node-owner
+                #:resolve-url #:set-focus-ancestors #:shadow-connected-p #:split-text #:window-active-element
                 #:window-inside-p)
   (:import-from :clairn/script/element #:element-client-rect #:element-set-attribute #:flush-layout
                 #:focused-element #:metric #:note-element-scroll #:queue-task
@@ -22,7 +22,7 @@
                 #:schedule-lazy-image-check #:top-window)
   (:import-from :clairn/script/html #:button-type #:close-dialog #:control-checked-p
                 #:control-disabled-p #:control-form #:control-selection-changed #:control-value
-                #:dialog-cancel #:element-draggable-p #:file-input-value #:focus-element-1
+                #:dialog-cancel #:element-draggable-p #:file-input-value
                 #:focus-if-focusable #:focusable-p #:form-controls #:html-named-p #:input-file-list
                 #:input-type #:label-control #:light-dismiss-pending-p #:opaque-ranges-value-set
                 #:option-select #:option-selected-p #:option-text #:option-value

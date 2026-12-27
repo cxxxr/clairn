@@ -14,7 +14,7 @@
                 #:fire-event #:node-host)
   (:import-from :clairn/script/node #:copy-clone-state #:details-attribute-changed
                 #:details-connected #:document-base #:document-window #:dom-insert
-                #:element-created #:hide-popover #:in-main-document-p #:invalidate
+                #:element-created #:focus-element-1 #:hide-popover #:in-main-document-p #:invalidate
                 #:main-document-p #:node-owner #:popover-disconnected #:popover-state #:resolve-url
                 #:shadow-including-root #:static-node-list #:style-element-changed
                 #:sync-checked-state #:u32 #:window-js-for)
@@ -51,7 +51,7 @@
   ;; style.lisp, origin.lisp, window.lisp, observers.lisp, range.lisp, opaque-range.lisp, interaction.lisp (which import them from here).
   (:export #:button-type #:construct-custom-element #:control-selection-changed
            #:create-value-range #:dom-range-js #:element-draggable-p #:element-style-declaration
-           #:file-input-value #:focus-element-1 #:focus-if-focusable #:focusable-p #:frame-window
+           #:file-input-value #:focus-if-focusable #:focusable-p #:frame-window
            #:html-named-p #:image-complete-p #:image-decode #:input-file-list
            #:opaque-ranges-replaced #:opaque-ranges-value-set #:owner-sheet-object #:request-submit
            #:reset-form #:same-origin-windows-p #:sanitized-range-value #:set-input-files
