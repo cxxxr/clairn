@@ -13,10 +13,12 @@
                 #:content-box-width #:content-size #:distribute-auto-margins
                 #:element-scrollbar-gutter #:gutter-width #:has-inline-content-p #:horizontal-edges
                 #:nested-root-p #:orthogonal-root-p #:ratio-width #:resolve-edges #:vertical-edges)
-  (:import-from :clairn/css #:+aspect-ratio+ #:+overflow-y+ #:+border-left-width+ #:+border-right-width+
+  (:import-from :clairn/css #:+aspect-ratio+ #:+overflow-y+ #:+border-bottom-width+
+                #:+border-left-width+ #:+border-right-width+ #:+border-top-width+
                 #:+contain-intrinsic-height+ #:+contain-intrinsic-width+ #:+container-type+
-                #:+float+ #:+height+ #:+margin-left+ #:+margin-right+ #:+max-width+ #:+min-width+
-                #:+padding-left+ #:+padding-right+ #:+position+ #:+width+ #:aspect-ratio-number
+                #:+float+ #:+height+ #:+margin-left+ #:+margin-right+ #:+max-height+
+                #:+max-width+ #:+min-height+ #:+min-width+ #:+padding-bottom+ #:+padding-left+
+                #:+padding-right+ #:+padding-top+ #:+position+ #:+width+ #:aspect-ratio-number
                 #:pct-p #:token-number-p #:tokenize)
   (:import-from :clairn/dom #:element-namespace #:element-p #:get-attribute #:node-plist)
   (:import-from :clairn/platform)
@@ -60,6 +62,10 @@ gutters that scrollbar-gutter keeps."
   (multiple-value-bind (left right) (element-scrollbar-gutter style)
     (+ (edge-sum style +padding-left+ +padding-right+ +border-left-width+ +border-right-width+)
        left right)))
+
+(defun vertical-padding-border (style)
+  "The padding and border of STYLE at the top and the bottom."
+  (edge-sum style +padding-top+ +padding-bottom+ +border-top-width+ +border-bottom-width+))
 
 (defun horizontal-margins (style)
   (edge-sum style +margin-left+ +margin-right+))
@@ -370,8 +376,22 @@ aspect-ratio (auto <ratio>)."
                (if (border-box-p style)
                    (max 0d0 (- width (horizontal-padding-border style)))
                    width))
-              ((and (floatp height) ratio) (* height ratio))
-              (t (or nw (and nh ratio (* nh ratio)) 300d0)))))))
+              (t
+               ;; an automatic width follows the height through the ratio
+               ;; when min-height or max-height changes it (as
+               ;; LAYOUT-REPLACED-BLOCK)
+               (let ((w (if (and (floatp height) ratio)
+                            (* height ratio)
+                            (or nw (and nh ratio (* nh ratio)) 300d0)))
+                     (min-height (sref style +min-height+))
+                     (max-height (sref style +max-height+)))
+                 (flet ((limit (h)
+                          (* ratio (if (border-box-p style)
+                                       (max 0d0 (- h (vertical-padding-border style)))
+                                       h))))
+                   (when (and ratio (floatp max-height)) (setf w (min w (limit max-height))))
+                   (when (and ratio (floatp min-height)) (setf w (max w (limit min-height))))
+                   w))))))))
 
 (defun layout-replaced-block (box cb-width cb-height)
   "Size the replaced BOX (CSS 2.1, 10.3.2 and 10.6.2)."

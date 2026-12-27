@@ -1,0 +1,17 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<style>
+  body { margin: 8px; font: 16px/20px sans-serif }
+  img { display: block }
+  .row { display: flex; justify-content: center; width: 200px; background: #eee }
+  .float { float: left; clear: left }
+  .both { max-width: 88px; max-height: 35px }
+</style>
+<!-- the width that an image gives its container follows max-height and
+     min-height through the ratio of the image -->
+<div class="row"><picture><img class="both" src="data:image/svg+xml,&lt;svg xmlns='http://www.w3.org/2000/svg' width='256' height='256'/>"></picture></div>
+<div class="float"><img class="both" src="data:image/svg+xml,&lt;svg xmlns='http://www.w3.org/2000/svg' width='256' height='256'/>"></div>
+<div class="float"><img style="max-height: 50px" src="data:image/svg+xml,&lt;svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'/>"></div>
+<div class="float"><img style="min-height: 60px" src="data:image/svg+xml,&lt;svg xmlns='http://www.w3.org/2000/svg' width='40' height='20'/>"></div>
+<div class="float"><img style="max-height: 50px; box-sizing: border-box; padding: 5px" src="data:image/svg+xml,&lt;svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'/>"></div>
+<div class="float"><img style="height: 80px; max-height: 40px" src="data:image/svg+xml,&lt;svg xmlns='http://www.w3.org/2000/svg' width='200' height='100'/>"></div>
