@@ -3667,13 +3667,16 @@ that they cover; the dots of a dotted one are drawn round, whole."
                      for length in (list w h w h)
                      collect (border-bands style color width top-or-left length))))
     (if (let ((one (find-if #'identity bands)))
-          ;; one solid color all around: the plain rectangles do
-          (every (lambda (b)
-                   (or (null b)
+          ;; one solid color all around: the plain rectangles do.  (A side
+          ;; that is not drawn but has a width, a transparent one, still
+          ;; meets the others on the diagonals: a triangle made of borders)
+          (every (lambda (b width)
+                   (if (null b)
+                       (not (plusp width))
                        (and (null (rest b))
                             (null (fourth (first b)))
                             (color-equal (third (first b)) (third (first one))))))
-                 bands))
+                 bands widths))
         (render-plain-border canvas x y w h widths bands)
         (render-mitered-border canvas x y w h widths bands))))
 
