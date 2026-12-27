@@ -192,16 +192,18 @@ those with the values of its animations.")
 (defun engine-all-sheets (engine)
   "The sheets of ENGINE and those that they import, whose rules the
 @import rules of the others hold: every sheet with tokens of selectors."
-  (let ((sheets '()))
-    (labels ((visit (sheet)
+  (let ((sheets '())
+        (waiting (engine-sheets engine)))
+    ;; (a loop, not a recursion: sheets may import one another in a long chain)
+    (loop while waiting
+          do (let ((sheet (pop waiting)))
                (unless (member sheet sheets :test #'eq)
                  (push sheet sheets)
                  (dolist (rule (stylesheet-rules sheet))
                    (when (and (at-rule-p rule) (string= (at-rule-name rule) "import")
                               (at-rule-rules rule))
                      (let ((imported (rule-sheet (first (at-rule-rules rule)))))
-                       (when imported (visit imported))))))))
-      (mapc #'visit (engine-sheets engine)))
+                       (when imported (push imported waiting))))))))
     (nreverse sheets)))
 
 (defun engine-invalidate (engine)
