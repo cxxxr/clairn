@@ -4923,6 +4923,21 @@ es.onerror = () => log.push('error');</script>")))
     (is-equal "inline" (browser-js browser "p.className = ''; getComputedStyle(b).display"))))
 
 #-(and clysm (not clysm-native))
+(deftest back-to-a-fragment-moves-the-focus
+  ;; going back to an entry with a fragment focuses its target (or
+  ;; nothing), as following the link does
+  (let ((browser (open-test-browser
+                  "<!doctype html><a id=l href='#t'>go</a><p style='height:2000px'>x</p><h2 id=t tabindex=-1>t</h2><a id=m href='#u'>on</a><h2 id=u>u</h2>")))
+    (browser-js browser "l.click(); 1")
+    (clairn/browser::browser-run-loop browser)
+    (browser-js browser "m.focus(); m.click(); m.focus(); 1")
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "m" (browser-js browser "document.activeElement.id"))
+    (clairn/browser:browser-back browser)
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "t" (browser-js browser "document.activeElement.id"))))
+
+#-(and clysm (not clysm-native))
 (deftest press-in-an-open-details
   ;; the content of an open details is a box of the details itself: the
   ;; search for the text under the point goes down from box to box (it did
