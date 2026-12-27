@@ -91,7 +91,7 @@
   (:import-from :clairn/layout/inline)
   (:export #:*canvas-image* #:*frame-items* #:*image-at-scale* #:*image-for-url*
            #:*painted-indeterminate-progress* #:*progress-phase* #:*reuse-paint* #:*svg-image*
-           #:*svg-mask* #:*video-image* #:canvas-background #:display-list-extents #:extents-damage
+           #:*svg-mask* #:*svg-proportions* #:*video-image* #:canvas-background #:display-list-extents #:extents-damage
            #:paint-box-image #:paint-document #:render-display-list #:resizer-corner
            #:resizer-left-p #:resizer-p #:scroll-layer-box-p #:scrollbar-track))
 (in-package :clairn/paint/paint)
@@ -155,6 +155,11 @@ when there is no such <mask>.")
 px: the picture rasterized again at that size when it is made of vectors
 (an SVG file), else NIL.")
 
+(defvar *svg-proportions* nil
+  "NIL, or a function of a decoded image: when it is of an SVG file with a
+viewBox that lacks a width or a height, (values ratio width height), the
+one it lacks NIL; else NIL.")
+
 (defun sharp-image (image w h)
   "IMAGE, to be drawn at W x H px: the picture of an SVG file rasterized
 again at that size in device px, as Chrome (scaled, it would be blurred)."
@@ -176,6 +181,20 @@ again at that size in device px, as Chrome (scaled, it would be blurred)."
   (and (color-p color) (zerop (color-a color))))
 
 ;;; ---- backgrounds and borders
+
+(defun background-natural-size (image resolution area-w area-h)
+  "The natural size in CSS px of the background or mask IMAGE (RESOLUTION:
+image px per CSS px) in a positioning area of AREA-W x AREA-H.  An SVG file
+that has only the proportions of its viewBox is as large as fits in the area
+(CSS Images: the default sizing algorithm)."
+  (multiple-value-bind (ratio w h) (and *svg-proportions* (funcall *svg-proportions* image))
+    (cond ((null ratio)
+           (values (/ (coerce (clairn/platform:image-width image) 'double-float) resolution)
+                   (/ (coerce (clairn/platform:image-height image) 'double-float) resolution)))
+          (w (values w (/ w ratio)))
+          (h (values (* h ratio) h))
+          (t (let ((fitted (min area-w (* area-h ratio))))
+               (values fitted (/ fitted ratio)))))))
 
 (defun background-image-size (image-w image-h size area-w area-h)
   "The drawn size of a background image of natural size IMAGE-W x IMAGE-H."
@@ -381,12 +400,9 @@ image that is not decoded)."
            (when (and decoded (plusp (clairn/platform:image-width decoded))
                       (plusp (clairn/platform:image-height decoded)))
              (multiple-value-bind (tw th)
-                 (background-image-size
-                  (/ (coerce (clairn/platform:image-width decoded) 'double-float)
-                     (css-url-resolution image))
-                  (/ (coerce (clairn/platform:image-height decoded) 'double-float)
-                     (css-url-resolution image))
-                  size aw ah)
+                 (multiple-value-bind (iw ih)
+                     (background-natural-size decoded (css-url-resolution image) aw ah)
+                   (background-image-size iw ih size aw ah))
                (multiple-value-bind (tw th tx ty period-x period-y)
                    (tile-placement repeat size tw th ax ay aw ah position)
                  (list :image period-x period-y tx ty tw th
@@ -560,9 +576,9 @@ url() mask that is loaded is not painted here (a :layer masks the box)."
             (or icon (null mask)))
        ;; an icon: the background shows through the mask image
        (when (and mask (not (transparent-p color)))
-         (let* ((resolution (css-url-resolution (first (sref style +mask-image+))))
-                (iw (/ (coerce (clairn/platform:image-width mask) 'double-float) resolution))
-                (ih (/ (coerce (clairn/platform:image-height mask) 'double-float) resolution)))
+         (multiple-value-bind (iw ih)
+             (background-natural-size mask (css-url-resolution (first (sref style +mask-image+)))
+                                      w h)
            (multiple-value-bind (dw dh)
                (background-image-size iw ih (first (sref style +mask-size+)) w h)
              (let ((position (first (sref style +mask-position+))))
@@ -604,8 +620,7 @@ url() mask that is loaded is not painted here (a :layer masks the box)."
 (defun paint-background-image (image x y w h bx by bw bh position size repeat
                                &optional (resolution 1d0))
   "RESOLUTION: image px per CSS px (of an image-set() candidate)."
-  (let ((iw (/ (coerce (clairn/platform:image-width image) 'double-float) resolution))
-        (ih (/ (coerce (clairn/platform:image-height image) 'double-float) resolution)))
+  (multiple-value-bind (iw ih) (background-natural-size image resolution bw bh)
     (when (and (plusp iw) (plusp ih))
       (multiple-value-bind (dw dh) (background-image-size iw ih size bw bh)
         (when (and (>= dw 0.5d0) (>= dh 0.5d0))

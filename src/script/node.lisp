@@ -60,7 +60,7 @@
            #:destroy-window #:details-attribute-changed #:details-connected
            #:disconnect-opaque-ranges #:document-close #:document-open #:document-style-sheets
            #:document-write #:effective-domain #:element-created #:exec-command #:finite
-           #:focused-window #:forget-attr-owner #:forget-frame-window-proxy #:frame-source-changed
+           #:focus-element-1 #:focused-window #:forget-attr-owner #:forget-frame-window-proxy #:frame-source-changed
            #:frame-stopped-delaying-load #:hide-popover #:iframe-connected #:image-connected
            #:iterators-node-removed #:lazy-loading-p #:location-navigate #:make-attr-wrapper
            #:media-connected #:media-element-p #:media-hook #:named-collection
@@ -303,6 +303,28 @@ and every frame below it, breadth first (no recursion)."
   (funcall (host-invalidate (window-host *window*)) kind node detail))
 
 (defun dom-mutated (window kind node details)
+  (if (eq kind :before-remove)
+      (blur-before-removal window node (first details))
+      (dom-changed window kind node details)))
+
+(defun blur-before-removal (window parent node)
+  "NODE (NIL: every child of PARENT) is about to be removed from WINDOW's
+document: as Chrome, a focused element in it loses the focus first, with its
+events (change, blur, focusout), while it is still in the tree."
+  (let ((focus (window-focus window)))
+    (when (and focus (not (wdata :moving window))
+               (if node
+                   (shadow-including-inside-p focus node)
+                   (and (not (eq focus parent)) (shadow-including-inside-p focus parent))))
+      (with-window (window) (focus-element-1 nil)))))
+
+(defun shadow-including-inside-p (node ancestor)
+  "True when NODE is ANCESTOR or inside it, shadow trees included."
+  (do ((n node (or (node-parent n) (shadow-root-host n))))
+      ((null n) nil)
+    (when (eq n ancestor) (return t))))
+
+(defun dom-changed (window kind node details)
   (incf (window-version window))
   (incf *dom-version*)
   (if (eq window *window*)
@@ -717,7 +739,9 @@ REPLACING, in place of CHILD)."
     (with-post-connection
       (with-mutation-batch (parent)
         ;; (replacing a child with itself: it was removed just above, and goes back)
-        (unless (eq node child) (remove-child parent child))
+        (when (eq (node-parent child) parent) (remove-child parent child))
+        (when (and reference (not (eq (node-parent reference) parent)))
+          (setf reference nil))
         (insert-before parent node reference))))
   child)
 

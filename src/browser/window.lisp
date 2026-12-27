@@ -1512,11 +1512,17 @@ page up to date.  True when the window has to be drawn again."
 
 (defun adopt-anchored-scroll (browser)
   "When the layout scrolled the page to keep its anchor in place (scroll
-anchoring), the window follows.  True when it did."
+anchoring), the window follows; a smooth scroll of the user that is going on
+goes to the same content (as Chrome).  True when it did."
   (let ((page (browser-page browser)))
     (when (and page (getf (page-data page) :scroll-anchored))
       (remf (page-data page) :scroll-anchored)
-      (set-scroll browser (page-scroll-y page) (page-scroll-x page))
+      (let ((x (browser-scroll-x browser)) (y (browser-scroll-y browser))
+            (going (user-scroll-of browser '(:viewport nil))))
+        (set-scroll browser (page-scroll-y page) (page-scroll-x page))
+        (when (and going (= x (uscroll-x going)) (= y (uscroll-y going)))
+          (move-user-scroll going (- (browser-scroll-x browser) x)
+                            (- (browser-scroll-y browser) y))))
       t)))
 
 (defun browser-run-loop (browser &key (max-ms 3000))
@@ -2494,7 +2500,7 @@ True when one did."
     (let* ((top (browser-window browser))
            (window (and top (key-window browser)))
            (node (and window (or (clairn/script:focused-element window)
-                                 (clairn/script:focus-start window)))))
+                                 (clairn/script:pressed-node window)))))
       (dotimes (depth 8 nil)
         (let* ((frame (and window (not (eq window top))
                            (browser-page browser)
@@ -2872,6 +2878,7 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
                                                :button (dom-button button)
                                                :count (getf press :count)
                                                :ctrl ctrl :shift shift :alt alt :meta meta)
+                  (clairn/script:render-after-input window)
                   (let ((drag (getf press :drag)))
                     (when (and drag (= x (first drag)) (= y (second drag)))
                       ;; a click on the selected text: the selection
@@ -3320,6 +3327,15 @@ or :fragment says how.  True when it moves."
              (clairn/platform:schedule-tick 16)
              t)))))))
 
+(defun move-user-scroll (s dx dy)
+  "The content that S scrolls to moved by DX, DY: so does all of S."
+  (incf (uscroll-from-x s) dx)
+  (incf (uscroll-to-x s) dx)
+  (incf (uscroll-x s) dx)
+  (incf (uscroll-from-y s) dy)
+  (incf (uscroll-to-y s) dy)
+  (incf (uscroll-y s) dy))
+
 (defun end-user-scroll (browser s fire)
   "S is over (FIRE: see CLAIRN/SCRIPT:RELEASE-SCROLLEND)."
   (setf (browser-user-scrolls browser) (remove s (browser-user-scrolls browser)))
@@ -3344,6 +3360,7 @@ or :fragment says how.  True when it moves."
 
 (defun step-user-scrolls (browser)
   "A frame of the smooth scrolls of the user.  True when something moved."
+  (adopt-anchored-scroll browser)
   (let ((now (clairn/platform:current-time-ms))
         (moved nil))
     (dolist (s (reverse (browser-user-scrolls browser)) moved)

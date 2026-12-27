@@ -11,7 +11,8 @@
   (:use :cl :clairn/util)
   (:import-from :clairn/browser/loader #:add-svg-file-images #:document-site-for-cookies
                 #:draw-svg-image-element #:draw-svg-images #:fetch-image #:fetch-image-resource
-                #:resolve-url #:svg-has-image-p #:svg-image-at-scale #:svg-image-url #:svg-multiply
+                #:resolve-url #:svg-has-image-p #:svg-image-at-scale #:svg-image-href #:svg-image-url
+                #:svg-multiply
                 #:svg-octets-search)
   (:import-from :clairn/browser/media #:+svg-hidden-elements+ #:+svg-identity+
                 #:make-svg-text-style #:svg-context-paint #:svg-element-transform
@@ -26,8 +27,7 @@
   (:import-from :clairn/net)
   (:import-from :clairn/platform)
   (:import-from :clairn/script/canvas)
-  (:import-from :clairn/url)
-  (:export #:svg-image-href))
+  (:import-from :clairn/url))
 (in-package :clairn/browser/svg-image)
 
 ;;; ---- the vertices of shapes
@@ -265,7 +265,8 @@ with a default are always written, the others when set."
                                 ("stroke-miterlimit" "4") ("fill-rule" "nonzero")
                                 ("clip-rule" "nonzero") ("visibility" "visible")
                                 ("paint-order" "normal") ("font-family" nil) ("font-size" nil)
-                                ("font-weight" nil) ("font-style" nil) ("text-anchor" nil))
+                                ("font-weight" nil) ("font-style" nil) ("text-anchor" nil)
+                                ("dominant-baseline" nil))
         do (let ((value (or (svg-inherited-property marker name) default)))
              (when (and value (not (clairn/dom:get-attribute marker name)))
                (format out " ~A=\"" name)

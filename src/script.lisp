@@ -41,8 +41,8 @@
                 #:*navigation-controller* #:*navigation-load* #:make-client-id
                 #:focus-fragment-target #:frame-at-path #:frame-path #:freeze-window
                 #:load-document-with-scripts #:make-window #:navigation-init
-                #:navigation-traverse-away #:notify-popstate #:restore-frame-entries
-                #:run-javascript-url #:service-worker-for-navigation #:thaw-window #:traverse-frame
+                #:navigation-traverse-away #:notify-popstate #:render-after-input
+                #:restore-frame-entries #:run-javascript-url #:service-worker-for-navigation #:thaw-window #:traverse-frame
                 #:unload-window #:window-eval #:window-eval-string #:window-nav-entry)
   (:import-from :clairn/script/observers)
   (:import-from :clairn/script/animations #:dispatch-animation-events #:window-time-origin)
@@ -65,10 +65,10 @@
   (:import-from :clairn/script/cache)
   (:import-from :clairn/script/interaction #:blur-focused #:choose-select-option #:close-select
                 #:dispatch-key-event #:dispatch-mouse-event #:dispatch-simple-event #:file-paths
-                #:focus-element #:focus-start #:manual-scroll-restoration-p #:navigation-traverse
+                #:focus-element #:manual-scroll-restoration-p #:navigation-traverse
                 #:notify-layout-done #:notify-resize #:notify-scroll #:open-select
-                #:run-animation-frames #:save-form-state #:select-option-labels #:set-hover-target
-                #:take-hover-stale #:text-control-p #:user-cancel-composition #:user-choose-files
+                #:pressed-node #:run-animation-frames #:save-form-state
+                #:select-option-labels #:set-hover-target #:take-hover-stale #:text-control-p #:user-cancel-composition #:user-choose-files
                 #:user-click #:user-clipboard-key #:user-commit-composition
                 #:user-control-select-at #:user-control-select-to #:user-drag-cancel
                 #:user-drag-image #:user-drag-outside-leave #:user-drag-outside-over
@@ -98,7 +98,7 @@
            #:element-canvas-image #:element-stylesheet #:element-target #:element-video-image
            #:event-current-target #:event-p #:event-prevent-default #:event-property
            #:event-stop-propagation #:event-target #:event-type #:execute-script-text #:file-paths
-           #:finish-document-load #:focus-element #:focus-fragment-target #:focus-start
+           #:finish-document-load #:focus-element #:focus-fragment-target
            #:focused-element #:focused-window #:form-control-display-text #:frame-at-path
            #:frame-path #:frame-window #:freeze-window #:has-selection-p #:hold-scrollend #:host
            #:host-alert #:host-animation-frame #:host-confirm #:host-device-pixel-ratio
@@ -116,8 +116,8 @@
            #:navigation-restored #:navigation-scroll-restorer #:navigation-traverse
            #:navigation-traverse-away
            #:note-element-scroll #:notify-layout-done #:notify-popstate #:notify-resize
-           #:notify-scroll #:open-select #:queue-content-visibility-events #:release-scrollend
-           #:remove-lisp-listener #:restore-form-state #:restore-frame-entries
+           #:notify-scroll #:open-select #:pressed-node #:queue-content-visibility-events
+           #:release-scrollend #:remove-lisp-listener #:render-after-input #:restore-form-state #:restore-frame-entries
            #:run-animation-frames #:run-javascript-url #:save-form-state #:select-option-labels
            #:select-selected-option #:selection-intersection-test #:selection-intersects-p
            #:selection-node-span #:selection-string #:selection-text-spans

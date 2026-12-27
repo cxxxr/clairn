@@ -30,7 +30,7 @@
            #:page-paint-dirty #:page-response #:page-scripting #:page-scroll-x #:page-scroll-y
            #:page-sheets-dirty #:page-style-dirty #:page-url #:page-width #:page-window #:paint-page
            #:refresh-scroll-states #:resolve-url #:response-document-text #:response-mime-type
-           #:restyle-page #:save-download #:svg-element-image #:svg-image-at-scale
+           #:restyle-page #:save-download #:svg-element-image #:svg-file-target #:svg-image-at-scale
            #:timeline-progress #:with-cv-selection #:xml-response-text)
   ;; Forward declarations: this file uses these first; their definitions are in
   ;; scripting.lisp, native.lisp, fonts.lisp, media.lisp, svg-text.lisp, svg-image.lisp
@@ -41,7 +41,7 @@
            #:install-native-hook #:load-page-with-scripts #:load-static-frames #:load-web-fonts
            #:note-scroll-timelines #:page-flush #:restore-scriptless-form-state
            #:schedule-animation-tick #:svg-css-mask #:svg-file-viewports-image #:svg-has-image-p
-           #:svg-image-url #:svg-markup #:svg-multiply #:svg-octets-search #:svg-scale-clip
+           #:svg-file-document #:svg-file-proportions #:svg-image-href #:svg-image-url #:svg-markup #:svg-multiply #:svg-octets-search #:svg-scale-clip
            #:svg-segments-affordable-p #:svg-segments-image))
 (in-package :clairn/browser/loader)
 
@@ -377,48 +377,53 @@ DOCUMENT, before and after its document element."
 
 (defun load-imports (sheet encoding depth document)
   "Fetch the style sheets that SHEET (of DOCUMENT) imports and put their
-rules in the @import rules."
-  (when (< depth 6)
-    (let* ((imports (clairn/css:stylesheet-import-rules sheet))
-           (base (clairn/css:stylesheet-url sheet))
-           ;; (the Referer: the URL of the sheet, or the document's for a <style>)
-           (referrer (or (clairn/css:stylesheet-referrer sheet)
-                         (clairn/dom:document-url document)))
-           (site (document-site-for-cookies document))
-           ;; (those that the service worker of the document answers, first)
-           (answered (mapcar (lambda (import)
-                               (let ((url (clairn/url:parse-url (cdr import) base)))
-                                 (if url
-                                     (multiple-value-bind (response handled)
-                                         (controlled-response document url "style"
-                                                              :referrer referrer)
-                                       (if handled (list response) :network))
-                                     :network)))
-                             imports))
-           (loaded
-             (clairn/platform:pmap
-              (lambda (import)
-                (let* ((url (clairn/url:parse-url (cdr import) base))
-                       (known (nth (position import imports) answered))
-                       (response (cond ((consp known) (first known))
-                                       (url (fetch-resource url :referrer referrer
-                                                                :site-for-cookies site
-                                                                :destination :style)))))
-                  (and response
-                       (< (clairn/net:response-status response) 400)
-                       (let* ((clairn/css:*base-url* url)
-                              (clairn/css:*url-referrer* (clairn/url:url-string url :fragment nil))
-                              (imported (clairn/css:parse-stylesheet
-                                         (decode-css response encoding)
-                                         :url url :referrer clairn/css:*url-referrer*)))
-                         imported))))
-              imports)))
+rules in the @import rules.  True when all of them could be loaded."
+  (when (>= depth 6)
+    (return-from load-imports t))
+  (let* ((imports (clairn/css:stylesheet-import-rules sheet))
+         (base (clairn/css:stylesheet-url sheet))
+         ;; (the Referer: the URL of the sheet, or the document's for a <style>)
+         (referrer (or (clairn/css:stylesheet-referrer sheet)
+                       (clairn/dom:document-url document)))
+         (site (document-site-for-cookies document))
+         ;; (those that the service worker of the document answers, first)
+         (answered (mapcar (lambda (import)
+                             (let ((url (clairn/url:parse-url (cdr import) base)))
+                               (if url
+                                   (multiple-value-bind (response handled)
+                                       (controlled-response document url "style"
+                                                            :referrer referrer)
+                                     (if handled (list response) :network))
+                                   :network)))
+                           imports))
+         (loaded
+           (clairn/platform:pmap
+            (lambda (import)
+              (let* ((url (clairn/url:parse-url (cdr import) base))
+                     (known (nth (position import imports) answered))
+                     (response (cond ((consp known) (first known))
+                                     (url (fetch-resource url :referrer referrer
+                                                              :site-for-cookies site
+                                                              :destination :style)))))
+                (and response
+                     (< (clairn/net:response-status response) 400)
+                     (let* ((clairn/css:*base-url* url)
+                            (clairn/css:*url-referrer* (clairn/url:url-string url :fragment nil))
+                            (imported (clairn/css:parse-stylesheet
+                                       (decode-css response encoding)
+                                       :url url :referrer clairn/css:*url-referrer*)))
+                       imported))))
+            imports)))
+    (let ((complete t))
       (loop for import in imports
             for imported in loaded
-            do (when imported
-                 (load-imports imported encoding (1+ depth) document)
-                 (setf (clairn/css:at-rule-rules (car import))
-                       (clairn/css:stylesheet-rules imported)))))))
+            do (cond (imported
+                      (unless (load-imports imported encoding (1+ depth) document)
+                        (setf complete nil))
+                      (setf (clairn/css:at-rule-rules (car import))
+                            (clairn/css:stylesheet-rules imported)))
+                     (t (setf complete nil))))
+      complete)))
 
 (defun collect-stylesheets (document)
   "The author style sheets of DOCUMENT, in tree order.  Linked sheets are
@@ -472,6 +477,8 @@ fetched (several at a time)."
                   (t
                    (let ((response (gethash owner responses))
                          (key (link-url owner base)))
+                     ;; (for the load or error event of the link: style.lisp)
+                     (setf (getf (clairn/dom:node-plist owner) :sheet-failed) t)
                      (and response
                           (< (clairn/net:response-status response) 400)
                           (let* ((url (clairn/net:response-url response))
@@ -495,7 +502,8 @@ fetched (several at a time)."
                                          :url url :owner owner
                                          :referrer clairn/css:*url-referrer*
                                          :media (media-attribute owner))))
-                            (load-imports sheet encoding 0 document)
+                            (when (load-imports sheet encoding 0 document)
+                              (remf (clairn/dom:node-plist owner) :sheet-failed))
                             (setf (getf (clairn/dom:node-plist owner) :sheet-cache)
                                   (cons (and key (clairn/url:url-string key)) sheet))
                             sheet)))))))
@@ -1911,9 +1919,67 @@ CONTROLLED-RESPONSE), not fetched; NIL for a network error."
 (defvar *svg-scaled-cache* (make-hash-table :test 'equal)
   "(image width height) -> that image's SVG file rasterized at the size.")
 
+(defvar *svg-proportions* (make-hash-table :test 'eq)
+  "Decoded image -> the values of SVG-FILE-PROPORTIONS for its SVG file.")
+
 (defun note-svg-source (image octets)
-  (when (> (hash-table-count *svg-sources*) 2000) (clrhash *svg-sources*))
+  (when (> (hash-table-count *svg-sources*) 2000)
+    (clrhash *svg-sources*)
+    (clrhash *svg-proportions*))
   (setf (gethash image *svg-sources*) octets))
+
+(defun svg-image-proportions (image)
+  "The values of SVG-FILE-PROPORTIONS for the SVG file that IMAGE was
+decoded from; NIL when it is not of one."
+  (let ((octets (gethash image *svg-sources*)))
+    (when octets
+      (multiple-value-bind (known found) (gethash image *svg-proportions*)
+        (values-list (if found
+                         known
+                         (setf (gethash image *svg-proportions*)
+                               (multiple-value-list (svg-file-proportions octets))))))))) ; (media.lisp)
+
+(defvar *svg-file-cache* (make-hash-table :test 'equal)
+  "URL string (without a fragment) -> the document of the SVG file that a
+<use> refers to, or :FAILED.")
+
+(defun svg-file-url (element href)
+  "The URL (with its fragment) of the element of another file that HREF of
+the <use> ELEMENT names, or NIL.  As Chrome: only a file of the same origin."
+  (unless (or (zerop (length href)) (char= (char href 0) #\#))
+    (let* ((document (clairn/dom:node-document element))
+           (url (resolve-url document href))
+           (own (clairn/dom:document-url document)))
+      (and url (clairn/url:url-p own)
+           (member (clairn/url:url-scheme url) '("http" "https") :test #'string=)
+           (string= (clairn/url:url-origin url) (clairn/url:url-origin own))
+           (plusp (length (clairn/url:url-fragment url)))
+           url))))
+
+(defun svg-file-target (element href)
+  "The element of another SVG file that HREF of the <use> ELEMENT names,
+when the file is loaded (LOAD-SVG-FILES); or NIL."
+  (let* ((url (svg-file-url element href))
+         (document (and url (gethash (clairn/url:url-string url :fragment nil)
+                                     *svg-file-cache*))))
+    (and document (not (eq document :failed))
+         (clairn/dom:get-element-by-id document (clairn/url:url-fragment url)))))
+
+(defun load-svg-files (document urls)
+  "Fetch and parse the SVG files at URLS (strings) that <use> elements of
+DOCUMENT refer to, those not loaded yet."
+  (dolist (url (remove-if (lambda (url) (gethash url *svg-file-cache*)) urls))
+    (let ((response (multiple-value-bind (response handled)
+                        (controlled-response document url "image")
+                      (if handled
+                          response
+                          (fetch-image-resource url (clairn/dom:document-url document)
+                                                (document-site-for-cookies document))))))
+      (setf (gethash url *svg-file-cache*)
+            (or (and response
+                     (< (clairn/net:response-status response) 400)
+                     (svg-file-document (clairn/net:response-body response) url))
+                :failed)))))
 
 (defun svg-image-at-scale (image width height)
   "The SVG file that IMAGE was decoded from rasterized at WIDTH x HEIGHT
@@ -2042,6 +2108,7 @@ not inside a root."
                                     (coerce (page-height page) 'double-float)))
   (let ((document (page-document page))
         (urls '())                    ; (URL-string . referrer or NIL)
+        (svg-files '())               ; the URLs of the files <use> refers to
         ;; the document, then the shadow trees found in it (their elements
         ;; are not its descendants)
         (roots '()) (singles '())
@@ -2067,6 +2134,12 @@ not inside a root."
           ;; (svg-image.lisp: drawn on the picture of the <svg>)
           (let ((url (svg-image-url node document)))
             (when url (pushnew (list url) urls :test #'string= :key #'car))))
+        (when (and (eq (clairn/dom:element-namespace node) :svg)
+                   (string= (clairn/dom:element-local-name node) "use"))
+          (let ((url (svg-file-url node (or (svg-image-href node) ""))))
+            (when url
+              (pushnew (clairn/url:url-string url :fragment nil) svg-files
+                       :test #'string=))))
         (let ((style (clairn/dom:element-style node)))
           (unless (eq style last-style)
             (setf last-style style
@@ -2088,6 +2161,7 @@ not inside a root."
                 ;; (a part is looked at itself too)
                 (when (clairn/dom:element-p root) (visit root))
                 (clairn/dom:do-descendants (node root) (visit node)))))
+    (load-svg-files document svg-files)
     (let ((new (remove-if (lambda (url)
                             (or (gethash (car url) *image-cache*)
                                 ;; (the service worker of the document answers it)
@@ -2328,6 +2402,7 @@ canvases...); LIVE is bound to whether its animations move."
           (clairn/paint:*svg-image* #'svg-element-image)
           (clairn/paint:*svg-mask* #'svg-css-mask)
           (clairn/paint:*image-at-scale* #'svg-image-at-scale)
+          (clairn/paint:*svg-proportions* #'svg-image-proportions)
           (*svg-css-engine* (page-engine ,page))   ; (svg-paint.lisp)
           (clairn/paint:*frame-items* #'frame-display-list)
           (clairn/paint:*canvas-image* #'clairn/script:element-canvas-image)

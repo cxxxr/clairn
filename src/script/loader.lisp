@@ -12,10 +12,9 @@
                 #:console-output #:js-entry #:str #:target #:with-window)
   (:import-from :clairn/script/events #:fire-event #:listeners-of)
   (:import-from :clairn/script/node #:document-base #:document-close #:document-open
-                #:document-window #:document-write #:in-main-document-p #:node-owner #:resolve-url
-                #:script-connected #:with-mutation-batch)
+                #:document-window #:document-write #:focus-element-1 #:in-main-document-p #:node-owner
+                #:resolve-url #:script-connected #:with-mutation-batch)
   (:import-from :clairn/script/element #:fragment-from-markup #:queue-task #:set-window-timer)
-  (:import-from :clairn/script/html #:focus-element-1)
   (:import-from :clairn/script/style #:finish-document-load #:preload-module #:sheet-owner-p)
   (:import-from :clairn/script/context #:current-url-string #:navigate-to)
   (:import-from :clairn/script/origin #:sandboxed-p)

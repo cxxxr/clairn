@@ -241,6 +241,11 @@ MEMBER with STRING= (the lengths are compared first)."
             (,hook (and ,doc (document-mutation-hook ,doc))))
        (when ,hook (funcall ,hook ,kind ,node ,@details)))))
 
+(defun notify-before-removal (parent node)
+  "NODE is about to leave its parent PARENT (NIL: all the children of PARENT
+are): the scripts may run first (the focus leaves it), and may change the tree."
+  (notify parent :before-remove node))
+
 ;;; ---- attributes
 
 (defun find-attr (element name &optional namespace)
@@ -525,7 +530,15 @@ A document fragment gives its children instead."
      (when (eq node reference)
        (setf reference (node-next-sibling node)))
      (when (node-parent node)
-       (remove-child (node-parent node) node))
+       (remove-child (node-parent node) node)
+       ;; (what ran before the removal may have put NODE elsewhere, moved
+       ;; REFERENCE, or put PARENT inside NODE)
+       (when (node-parent node)
+         (unlink-child (node-parent node) node))
+       (when (contains-p node parent)
+         (return-from insert-before node))
+       (when (and reference (not (eq (node-parent reference) parent)))
+         (setf reference nil)))
      (let ((doc (owner-document parent)))
        (unless (eq (node-document node) doc)
          (set-document-recursively node doc)))
@@ -539,6 +552,14 @@ A document fragment gives its children instead."
 
 (defun remove-child (parent node)
   (assert (eq (node-parent node) parent))
+  (notify-before-removal parent node)
+  ;; (the scripts that ran may have taken it away already)
+  (when (eq (node-parent node) parent)
+    (unlink-child parent node))
+  node)
+
+(defun unlink-child (parent node)
+  "Take NODE out of its parent PARENT."
   (let ((previous (node-previous-sibling node))
         (next (node-next-sibling node)))
     (if previous
@@ -563,12 +584,16 @@ A document fragment gives its children instead."
   (let ((reference (node-next-sibling old)))
     (when (eq reference new) (setf reference (node-next-sibling new)))
     (remove-child parent old)
+    (when (and reference (not (eq (node-parent reference) parent)))
+      (setf reference nil))
     (insert-before parent new reference)
     old))
 
 (defun remove-all-children (node)
+  (when (node-first-child node)
+    (notify-before-removal node nil))
   (loop while (node-first-child node)
-        do (remove-child node (node-first-child node))))
+        do (unlink-child node (node-first-child node))))
 
 (defun clone-node (node &optional deep (document (owner-document node)))
   (let ((copy

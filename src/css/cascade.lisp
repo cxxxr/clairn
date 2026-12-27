@@ -94,6 +94,8 @@
                              ; 4 author from outside the shadow tree (::part())
   (layer 0 :type fixnum)     ; rank of the cascade layer (unlayered: the highest)
   (position 0 :type fixnum)  ; order of appearance
+  (context 2 :type fixnum)   ; 0 :host and 1 ::slotted() rules, for an element
+                             ; outside their tree; 2 the element's own tree
   (shared nil)               ; true when it is under several keys of the index
   (pure :unknown))           ; CSEL-SUBJECT-PURE-P of its selector, once known
 
@@ -436,17 +438,23 @@ or the engine change)."
 
 (defun host-scoped-entries (engine host element)
   "The entries of the shadow tree of HOST that match ELEMENT (the host
-itself, or one of its children) only because of :host or ::slotted()."
+itself, or one of its children) only because of :host or ::slotted().
+They get the context of an inner tree: the rules of the tree that ELEMENT
+is in win over them (ENTRY<)."
   (let* ((root (element-shadow-root host))
-         (sheets (and root (shadow-root-sheets root))))
+         (sheets (and root (shadow-root-sheets root)))
+         (context (if (eq host element) 0 1)))
     (and sheets
-         (let ((index (shadow-root-index engine root)))
-           (remove-if (lambda (entry)
-                        (or (zerop (entry-origin entry))
-                            (let ((*shadow-host* nil))
-                              (matches-csel-p (entry-csel entry) element))))
-                      (let ((*shadow-host* host))
-                        (matching-entries index element)))))))
+         (let ((entries (remove-if (lambda (entry)
+                                     (or (zerop (entry-origin entry))
+                                         (let ((*shadow-host* nil))
+                                           (matches-csel-p (entry-csel entry) element))))
+                                   (let ((*shadow-host* host))
+                                     (matching-entries (shadow-root-index engine root)
+                                                       element)))))
+           ;; (a selector is of :host or of ::slotted(), never of both)
+           (dolist (entry entries entries)
+             (setf (entry-context entry) context))))))
 
 (defun assigned-slot-style (host child)
   "The style of the slot of HOST's shadow tree that the child CHILD of HOST
@@ -646,6 +654,8 @@ name and attributes when they were all pure (*SIBLING-MATCHES*)."
 (defun entry< (a b)
   (let ((oa (entry-origin a)) (ob (entry-origin b)))
     (cond ((/= oa ob) (< oa ob))
+          ;; the rules of an outer tree win over those of an inner one
+          ((/= (entry-context a) (entry-context b)) (< (entry-context a) (entry-context b)))
           ((/= (entry-layer a) (entry-layer b)) (< (entry-layer a) (entry-layer b)))
           (t
            (let ((sa (csel-specificity (entry-csel a))) (sb (csel-specificity (entry-csel b))))
@@ -654,9 +664,10 @@ name and attributes when they were all pure (*SIBLING-MATCHES*)."
                  (< (entry-position a) (entry-position b))))))))
 
 (defun entry-important< (a b)
-  ;; for !important declarations origins and layers apply in reverse
+  ;; for !important declarations origins, trees and layers apply in reverse
   (let ((oa (entry-origin a)) (ob (entry-origin b)))
     (cond ((/= oa ob) (> oa ob))
+          ((/= (entry-context a) (entry-context b)) (> (entry-context a) (entry-context b)))
           ((/= (entry-layer a) (entry-layer b)) (> (entry-layer a) (entry-layer b)))
           (t
            (let ((sa (csel-specificity (entry-csel a))) (sb (csel-specificity (entry-csel b))))

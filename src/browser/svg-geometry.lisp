@@ -260,7 +260,7 @@ not count in the box of a group (a rectangle or circle of no size)."
                                        glyphs))
                        t)))))
         ((string= name "use")
-         (let ((target (svg-use-target (clairn/dom:node-document element) element)))
+         (let ((target (svg-use-target element)))
            (when (and target (< depth 8) (svg-displayed-p target))
              (let ((move (list 1d0 0d0 0d0 1d0 (n "x" (first viewport))
                                (n "y" (second viewport)))))

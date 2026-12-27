@@ -207,23 +207,3 @@ URL を出す。WPT `navigation-api/navigate-event/intercept-reject.html` と
 const err = new TypeError("a message");   // 2 行目
 Promise.reject(err);                      // 期待: err から 2 行目、列 13 とこのスクリプトの URL が分かること
 ```
-
-## 14. `import()` の約束を、読み込み済みのモジュールでもタスクで解決したい
-
-`dynamic-import`(`src/js/module.lisp`)は、モジュールの読み込み、リンク、評価をその場で済ませて約束を
-解決するので、読み込み済みのモジュールの `import()` のあとの処理が、ほかのマイクロタスクと同じ列に
-並ぶ。Chrome では、取得済みのモジュールでも、先に並んでいたマイクロタスクがすべて終わったあとになる
-(`setTimeout(0)` との前後は一定しない)。Vue のサイトの「戻る」は、この順序でスクロールの位置が変わる
-(ルーターが import() のあとに位置を戻す)。
-
-ほしいもの: 埋め込み側が渡すフック(例えば realm の `:queue-module-task`)で、`import()` の読み込みと
-約束の解決を後のタスクに回せること。フックがなければ今のままでよい。回避策はまだない。
-
-```js
-await import("./m.js");                       // 一度読み込んでおく
-const log = [];
-import("./m.js").then(() => log.push("import"));
-let p = Promise.resolve();
-for (let i = 1; i <= 6; i++) p = p.then(() => log.push("m" + i));
-setTimeout(() => log.push("t0"), 0);          // 期待: import は m1..m6 のあと   今: import,m1..m6,t0
-```

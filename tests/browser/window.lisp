@@ -4992,3 +4992,101 @@ es.onerror = () => log.push('error');</script>")))
     (clairn/browser:browser-event browser '(:key :escape))
     (clairn/browser:browser-event browser '(:key :escape))
     (is-equal "search true" (browser-js browser "log.join()"))))
+
+#-(and clysm (not clysm-native))
+(deftest removing-the-focused-element-blurs-it
+  ;; as Chrome (#333): blur and focusout are fired before the element goes
+  ;; (it is still in the document), also when what is around it is removed
+  (let ((browser (open-test-browser
+                  "<!doctype html><div id=d></div><script>var log; function run(remove) { d.innerHTML = '<p id=p><input id=i></p>'; log = []; const f = i; for (const t of ['blur', 'focusout']) f.addEventListener(t, e => log.push(t + e.target.isConnected + document.activeElement.tagName)); f.focus(); remove(f); return log.join() + ' ' + document.activeElement.tagName }</script>")))
+    (dolist (remove '("f => f.remove()" "f => p.remove()" "f => d.textContent = ''"
+                      "f => d.innerHTML = '<b></b>'" "f => p.replaceWith('x')"))
+      (is-equal "blurtrueBODY,focusouttrueBODY BODY"
+                (browser-js browser (format nil "run(~A)" remove))))))
+
+#-(and clysm (not clysm-native))
+(deftest a-key-scrolls-what-was-pressed-after-following-a-fragment
+  ;; as Chrome (#344): the keys scroll the container of what the mouse
+  ;; pressed last, though the link moved the focus to the fragment
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><body style='margin:0'><div id=d style='height:100px;overflow:auto'><a href='#t'>go</a><p style='height:500px'>p</p></div><p style='height:900px'>p</p><h2 id=t>t</h2><p style='height:3000px'>")))
+    (clairn/browser:browser-event browser (list :mouse-down 8 (+ +view-top+ 8)))
+    (clairn/browser:browser-event browser (list :mouse-up 8 (+ +view-top+ 8)))
+    (clairn/browser::browser-run-loop browser)
+    (let ((y (browser-js browser "String(scrollY)")))
+      (is (not (equal y "0")))
+      (clairn/browser:browser-event browser '(:key :page-down))
+      (clairn/browser::browser-run-loop browser)
+      (is-equal (format nil "~A true" y)
+                (browser-js browser "scrollY + ' ' + (d.scrollTop > 0)")))))
+
+#-(and clysm (not clysm-native))
+(deftest a-click-on-a-fragment-link-scrolls-before-hashchange
+  ;; as Chrome (#343): the frame after an input comes before the tasks
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><body style='margin:0'><a href='#t' style='display:block;height:30px'>go</a><p style='height:3000px'>p</p><h2 id=t>t</h2><p style='height:2000px'><script>var log = []; for (const t of ['popstate', 'hashchange', 'scroll']) addEventListener(t, () => log.push(t))</script>")))
+    (clairn/browser:browser-event browser (list :mouse-down 8 (+ +view-top+ 8)))
+    (clairn/browser:browser-event browser (list :mouse-up 8 (+ +view-top+ 8)))
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "popstate,scroll,hashchange" (browser-js browser "log.join()"))))
+
+#-(and clysm (not clysm-native))
+(deftest a-style-sheet-that-fails-fires-error
+  ;; HTML (#339): error, not load, at a <link> whose sheet, or one that it
+  ;; imports, is not there
+  (with-fake-sites (log `(("https://a.test/p.html" "text/html"
+                           "<!doctype html><script>var log = []; const on = (e, l) => log.push(l.id + ':' + e.type)</script>
+<link id=parsed rel=stylesheet href=none.css onload='on(event, this)' onerror='on(event, this)'>
+<script>for (const [id, href] of [['none', 'none2.css'], ['import', 'i.css'], ['good', 'g.css']]) { const l = document.createElement('link'); l.id = id; l.rel = 'stylesheet'; l.href = href; l.onload = l.onerror = e => on(e, l); document.head.append(l) }</script>")
+                          ("https://a.test/i.css" "text/css" "@import 'none3.css'; b {}")
+                          ("https://a.test/g.css" "text/css" "b {}")))
+    (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600
+                                                :scripting t)))
+      (clairn/browser:browser-navigate browser "https://a.test/p.html")
+      (clairn/browser::browser-run-loop browser)
+      (is-equal "good:load,import:error,none:error,parsed:error"
+                (browser-js browser "log.sort().join()")))))
+
+#-(and clysm (not clysm-native))
+(deftest scroll-anchoring-moves-the-target-of-a-smooth-scroll
+  ;; as Chrome (#342): when the page gets shorter above while the wheel
+  ;; scrolls it, the scroll goes on to the same content (it stopped there)
+  (let ((browser (open-test-browser
+                  "<!doctype html><body style='margin:0'><div id=h style='height:100px'></div><p style='height:300px'>a</p><p style='height:300px'>b</p><p style='height:5000px'>c</p><script>onscroll = () => { if (scrollY > 200) h.style.height = '40px' }</script>")))
+    (browser-js browser "scrollTo(0, 200)")
+    (clairn/browser::browser-run-loop browser)
+    (clairn/browser:browser-event browser '(:wheel 0 400))
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "540" (browser-js browser "String(scrollY)"))))
+
+#-(and clysm (not clysm-native))
+(deftest background-svg-with-only-proportions
+  ;; as Chrome (#341): an SVG file with a viewBox and no size is as large
+  ;; as fits in the background area, not as large as its viewBox
+  (flet ((pixels (attributes)
+           (let ((browser (open-test-browser
+                           (format nil "<!doctype html><body style='margin:0'><div style='width:60px;height:40px;background:url(\"data:image/svg+xml,<svg xmlns=%2522http://www.w3.org/2000/svg%2522 ~A><rect fill=%2522blue%2522 width=%25222%2522 height=%25222%2522/></svg>\")'>"
+                                   attributes))))
+             (loop for x in '(5 15 25 35 45)
+                   collect (if (= (window-pixel browser x 5) #x0000ff) 1 0)))))
+    (is-equal '(1 1 0 0 1) (pixels "viewBox=%25220 0 4 4%2522"))
+    (is-equal '(1 0 1 0 1) (pixels "width=%252220%2522 viewBox=%25220 0 4 4%2522"))))
+
+#-(and clysm (not clysm-native))
+(deftest a-use-of-another-svg-file
+  ;; #340: <use> draws an element of another file of the same origin, with
+  ;; the resources and the style sheet of that file; the custom properties
+  ;; come from the <use>, and percentages are of the viewBox around
+  (with-fake-sites (log `(("https://a.test/p.html" "text/html"
+                           "<!doctype html><body style='margin:0'><svg style='display:block;--b:blue' width=100 height=20 viewBox='0 0 100 20'><use href='s.svg#full' width=40 height=20 /><use href='s.svg#class' x=40 /><use href='https://b.test/s.svg#class' x=60 /></svg>")
+                          ("https://a.test/s.svg" "image/svg+xml"
+                           "<svg xmlns='http://www.w3.org/2000/svg' id='full' viewBox='0 0 400 200'><style>.g { fill: #008000 }</style><symbol id='half' viewBox='0 0 10 10' fill='#ff0000'><rect width='5' height='10'/><rect x='5' width='5' height='10' fill='var(--b, black)'/></symbol><defs><rect id='class' class='g' width='20' height='20'/></defs><use href='#half' x='-100'/></svg>")
+                          ("https://b.test/s.svg" "image/svg+xml"
+                           "<svg xmlns='http://www.w3.org/2000/svg'><rect id='class' width='20' height='20'/></svg>")))
+    (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600
+                                                :scripting t)))
+      (clairn/browser:browser-navigate browser "https://a.test/p.html")
+      (clairn/browser::browser-run-loop browser)
+      (is-equal '(#xff0000 #x0000ff #xffffff #x008000 #xffffff)
+                (mapcar (lambda (x) (window-pixel browser x 10)) '(5 15 30 50 70)))
+      (is-equal 0 (length (requests-for log "https://b.test/s.svg"))))))

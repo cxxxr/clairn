@@ -191,6 +191,8 @@ height attributes)."
   (opacity 1d0)                    ; the product of the ancestors' opacity
   (color clairn/css:+black+)
   (anchor :start)
+  (baseline nil)                   ; dominant-baseline: a string (inherited), or NIL
+  (alignment nil)                  ; alignment-baseline of the element itself, or NIL
   (visible t)
   (matrix +svg-identity+)
   ;; the size (w h) of the viewport in user units (for percentages)
@@ -407,6 +409,10 @@ and paint servers."
                   (cond ((string= v "middle") :middle)
                         ((string= v "end") :end)
                         (t :start))))))
+      (let ((v (property "dominant-baseline")))
+        (when v (setf (svg-ts-baseline style) (ascii-downcase v))))
+      (let ((v (property "alignment-baseline")))
+        (setf (svg-ts-alignment style) (and v (ascii-downcase v))))
       (let ((v (property "visibility")))
         (when v
           (setf (svg-ts-visible style)
@@ -488,6 +494,34 @@ pixels to those of IMAGE), sampled bilinearly."
 (defun svg-text-font (style scale)
   (clairn/platform:open-font (svg-ts-families style) (* scale (svg-ts-size style))
                              (svg-ts-weight style) (svg-ts-italic style)))
+
+(defun svg-baseline-shift (style)
+  "How far under the y of a character its alphabetic baseline is, in user
+units: what the alignment-baseline or the dominant-baseline of STYLE names
+is at the y, measured in the font of STYLE (as Chrome)."
+  (let ((scale (svg-matrix-scale (svg-ts-matrix style)))
+        (name (let ((own (svg-ts-alignment style)))
+                (cond ((or (null own) (member own '("auto" "baseline") :test #'string=))
+                       (svg-ts-baseline style))
+                      ((string= own "before-edge") "text-before-edge")
+                      ((string= own "after-edge") "text-after-edge")
+                      (t own)))))
+    (if (or (null name) (not (plusp scale)) (not (plusp (svg-ts-size style)))
+            (member name '("auto" "alphabetic") :test #'string=))
+        0d0
+        (let* ((font (svg-text-font style scale))
+               (ascent (/ (clairn/platform:font-ascent font) scale))
+               (descent (/ (clairn/platform:font-descent font) scale)))
+          (coerce (cond ((string= name "central") (/ (- ascent descent) 2))
+                        ((string= name "middle")
+                         (/ (clairn/platform:font-x-height font) scale 2))
+                        ((string= name "hanging") (* ascent 8/10))
+                        ((string= name "mathematical") (/ ascent 2))
+                        ((string= name "text-before-edge") ascent)
+                        ((member name '("text-after-edge" "ideographic") :test #'string=)
+                         (- descent))
+                        (t 0))
+                  'double-float)))))
 
 (defun svg-stroke-mask (mask radius)
   "The coverage (in a new canvas of the size of MASK) of a stroke RADIUS
@@ -797,6 +831,13 @@ start text chunks, which are moved by their text-anchor)."
                              (t 0d0))))
                (loop for i from start below end
                      do (incf (svg-glyph-px (aref glyphs i)) shift))))
+    ;; (the characters of an element share their style)
+    (let ((style nil) (shift 0d0))
+      (loop for g across glyphs
+            do (unless (eq (svg-glyph-style g) style)
+                 (setf style (svg-glyph-style g)
+                       shift (svg-baseline-shift style)))
+               (incf (svg-glyph-py g) shift)))
     glyphs))
 
 (defun svg-glyphs-box (glyphs)

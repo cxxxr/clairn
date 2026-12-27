@@ -415,16 +415,28 @@ the second value is :done or the promise of its evaluation."
     (if source (source-name source) nil)))
 
 (defun dynamic-import (specifier referrer-name realm)
-  "The promise of import(SPECIFIER)."
+  "The promise of import(SPECIFIER).  The hook :QUEUE-MODULE-TASK of REALM
+may put the loading off to a task of the embedder."
   (let ((promise (new-promise)))
     (js-try
      (let* ((*realm* realm)
             (name (to-string specifier))
             (allowed (getf (realm-hooks realm) :dynamic-import))
-            (m (if (or (null allowed) (funcall allowed))
-                   (load-module realm name referrer-name)
-                   (throw-type-error "import() is disallowed here: '~A'"
-                                     (utf16-to-lisp-string name)))))
+            (queue (getf (realm-hooks realm) :queue-module-task)))
+       (unless (or (null allowed) (funcall allowed))
+         (throw-type-error "import() is disallowed here: '~A'" (utf16-to-lisp-string name)))
+       (if queue
+           (funcall queue name referrer-name
+                    (lambda () (import-module-for promise name referrer-name realm)))
+           (import-module-for promise name referrer-name realm)))
+     (e) (reject-promise promise e))
+    promise))
+
+(defun import-module-for (promise name referrer-name realm)
+  "Load and evaluate the module NAME, and settle PROMISE, that of its import()."
+  (js-try
+     (let* ((*realm* realm)
+            (m (load-module realm name referrer-name)))
        (link-module m)
        (let ((r (module-evaluate m)))
          (if (js-promise-p r)
@@ -435,8 +447,7 @@ the second value is :done or the promise of its evaluation."
                         (e) (reject-promise promise e)))
               (lambda (e) (reject-promise promise e)))
              (resolve-promise promise (module-namespace-object m)))))
-     (e) (reject-promise promise e))
-    promise))
+     (e) (reject-promise promise e)))
 
 (defun compile-import-call (node)
   (let ((specifier (compile-expr (second node)))

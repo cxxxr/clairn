@@ -6,7 +6,7 @@
 (defpackage :clairn/browser/svg-paint
   (:use :cl :clairn/util)
   (:import-from :clairn/browser/loader #:*svg-css-engine*)
-  (:import-from :clairn/browser/media #:+svg-identity+ #:svg-attribute-value #:svg-file-css-engine
+  (:import-from :clairn/browser/media #:*svg-use-style* #:+svg-identity+ #:svg-attribute-value #:svg-file-css-engine
                 #:svg-length #:svg-property #:svg-root-style #:svg-style-attribute-with-css
                 #:svg-url-target #:svg-use-target)
   (:import-from :clairn/browser/svg-text #:svg-css-value #:svg-gradient-color #:svg-opacity
@@ -25,7 +25,7 @@
     "stroke-linecap" "stroke-linejoin" "stroke-miterlimit" "stroke-dasharray"
     "stroke-dashoffset" "opacity" "color" "display" "visibility" "stop-color"
     "stop-opacity" "flood-color" "flood-opacity" "font-family" "font-size" "font-weight"
-    "font-style" "text-anchor" "filter" "clip-path" "clip-rule" "mask"
+    "font-style" "text-anchor" "dominant-baseline" "alignment-baseline" "filter" "clip-path" "clip-rule" "mask"
     "color-interpolation-filters" "transform" "transform-origin" "transform-box"
     "paint-order" "marker" "marker-start" "marker-mid" "marker-end" "mask-type")
   "The properties of SVG elements that are taken from style sheets.")
@@ -49,8 +49,12 @@ the keywords of the cascade (the attribute or the parent's value counts)."
   "The properties of +SVG-CSS-PROPERTIES+ that the author's rules of
 *SVG-CSS-ENGINE* give ELEMENT, as (NAME . VALUE) in increasing precedence.
 Kept in the plist of the element with its computed style (a new style is
-computed when its rules may have changed)."
-  (let ((engine *svg-css-engine*))
+computed when its rules may have changed).  An element of an SVG file that a
+<use> refers to has the style sheets of its file only."
+  (let* ((document (and (clairn/dom:element-p element) (clairn/dom:node-document element)))
+         (engine (if (and document (getf (clairn/dom:node-plist document) :svg-file))
+                     (getf (clairn/dom:node-plist document) :svg-css-engine)
+                     *svg-css-engine*)))
     (when (and engine (clairn/dom:element-p element))
       (let ((style (clairn/dom:element-style element))
             (cache (getf (clairn/dom:node-plist element) :svg-css)))
@@ -80,15 +84,18 @@ computed when its rules may have changed)."
 (defun svg-attribute-value (element attribute)
   "The value of ATTRIBUTE of ELEMENT for the rasterizer: a presentation
 attribute with var() (fill=\"var(--accent)\") as its computed value, which
-the cascade substituted (clairn/css presentational hints); else as written."
+the cascade substituted (clairn/css presentational hints); else as written.
+An element of another SVG file has no style: it inherits the custom
+properties of the <use> that shows it."
   (let ((name (clairn/dom:attr-name attribute))
         (value (clairn/dom:attr-value attribute)))
     (or (and (search "var(" value)
              (member name +svg-css-properties+ :test #'string=)
              (let ((style (clairn/dom:element-style element)))
-               (and style
-                    (handler-case (clairn/css:property-value-string style name)
-                      (error () nil)))))
+               (if style
+                   (handler-case (clairn/css:property-value-string style name)
+                     (error () nil))
+                   (clairn/css:style-substitute-var-text *svg-use-style* value))))
         value)))
 
 (defun svg-style-attribute-with-css (element)
@@ -188,7 +195,7 @@ refers to with href."
              (setf element (svg-gradient-href element)))))
 
 (defun svg-gradient-href (element)
-  (let ((target (svg-use-target (clairn/dom:node-document element) element)))
+  (let ((target (svg-use-target element)))
     (and target (member (clairn/dom:element-local-name target)
                         '("linearGradient" "radialGradient") :test #'string=)
          target)))
