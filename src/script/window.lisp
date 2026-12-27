@@ -1486,7 +1486,7 @@ Navigation, its name, its custom elements)."
                    :blocking-scripts :deferred-scripts :async-scripts :ordered-scripts
                    :script-created :load-waiting :load-pending :images-delaying-load :frames-delaying-load
                    :unloading :unload-counter :hover :hover-stale :active-chain :focus-chain
-                   :focus-hosts :focus-start :selection :selection-dirty :sheet-links
+                   :focus-hosts :focus-start :pressed-node :selection :selection-dirty :sheet-links
                    :lazy-images :scrolled-elements :opaque-elements :written-depth
                    :ignore-destructive-writes :indexed-frames :computed-names
                    :history-restoring :held-scrollends :smooth-scrolls))

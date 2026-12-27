@@ -70,7 +70,7 @@
            #:dispatch-mouse-event #:dispatch-simple-event #:file-paths #:fire-input-event
            #:focus-element #:focus-start #:keyboard-input #:manual-scroll-restoration-p
            #:navigation-focus-reset
-           #:notify-layout-done #:notify-resize #:notify-scroll #:open-select #:replace-selection
+           #:notify-layout-done #:notify-resize #:notify-scroll #:open-select #:pressed-node #:replace-selection
            #:run-animation-frames #:save-form-state #:select-option-labels #:set-caret
            #:set-hover-target #:take-hover-stale #:text-control-p #:user-choose-files #:user-click
            #:user-clipboard-key #:user-control-select-at #:user-control-select-to
@@ -948,6 +948,13 @@ goes on from there when nothing is focused."
   (let ((node (wdata :focus-start window)))
     (and node (connected-p node) node)))
 
+(defun pressed-node (window)
+  "What the user pressed last in WINDOW, or NIL: the keys that scroll start
+from it when nothing is focused (as Chrome, also after a navigation to a
+fragment moved the starting point of Tab)."
+  (let ((node (wdata :pressed-node window)))
+    (and node (connected-p node) node)))
+
 (defun focus-fragment-target (window element)
   "A navigation to a fragment went to ELEMENT (as HTML and Chrome): it is
 focused when it can be; otherwise nothing is, and Tab goes on from it."
@@ -1272,7 +1279,8 @@ Chrome: the focus does not move)."
          (setf (wdata :press window) nil)
          nil)
         (t
-         (setf (wdata :press window) (list target button))
+         (setf (wdata :press window) (list target button)
+               (wdata :pressed-node window) target)
          (flet ((mouse (type &rest args)
                   (apply #'dispatch-mouse-event window type target x y :button button
                          :ctrl ctrl :shift shift :alt alt :meta meta args)))

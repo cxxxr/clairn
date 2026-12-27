@@ -2494,7 +2494,7 @@ True when one did."
     (let* ((top (browser-window browser))
            (window (and top (key-window browser)))
            (node (and window (or (clairn/script:focused-element window)
-                                 (clairn/script:focus-start window)))))
+                                 (clairn/script:pressed-node window)))))
       (dotimes (depth 8 nil)
         (let* ((frame (and window (not (eq window top))
                            (browser-page browser)

@@ -5005,6 +5005,22 @@ es.onerror = () => log.push('error');</script>")))
                 (browser-js browser (format nil "run(~A)" remove))))))
 
 #-(and clysm (not clysm-native))
+(deftest a-key-scrolls-what-was-pressed-after-following-a-fragment
+  ;; as Chrome (#344): the keys scroll the container of what the mouse
+  ;; pressed last, though the link moved the focus to the fragment
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><body style='margin:0'><div id=d style='height:100px;overflow:auto'><a href='#t'>go</a><p style='height:500px'>p</p></div><p style='height:900px'>p</p><h2 id=t>t</h2><p style='height:3000px'>")))
+    (clairn/browser:browser-event browser (list :mouse-down 8 (+ +view-top+ 8)))
+    (clairn/browser:browser-event browser (list :mouse-up 8 (+ +view-top+ 8)))
+    (clairn/browser::browser-run-loop browser)
+    (let ((y (browser-js browser "String(scrollY)")))
+      (is (not (equal y "0")))
+      (clairn/browser:browser-event browser '(:key :page-down))
+      (clairn/browser::browser-run-loop browser)
+      (is-equal (format nil "~A true" y)
+                (browser-js browser "scrollY + ' ' + (d.scrollTop > 0)")))))
+
+#-(and clysm (not clysm-native))
 (deftest a-click-on-a-fragment-link-scrolls-before-hashchange
   ;; as Chrome (#343): the frame after an input comes before the tasks
   (let ((browser (open-test-browser
