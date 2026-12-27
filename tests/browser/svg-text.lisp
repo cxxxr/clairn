@@ -443,3 +443,26 @@ ones), with how many there are; NIL when there are none."
 (deftest inline-svg-text-inherits-the-page-font
   ;; i is as wide as any letter in monospace and narrow in the others
   (is (> (svg-text-right-edge "monospace") (+ 20 (svg-text-right-edge "sans-serif")))))
+
+#-(and clysm (not clysm-native))
+(deftest svg-text-baselines
+  ;; #338: dominant-baseline is inherited, alignment-baseline is not
+  (flet ((rows (text)
+           ;; the first and the last dark row of TEXT at y = 50
+           (let* ((octets (clairn/util:string-to-utf8
+                           (format nil "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"100\" height=\"100\"><rect width=\"100\" height=\"100\" fill=\"#fff\"/>~A</svg>" text)))
+                  (rows (nth-value 1 (dark-columns
+                                      (clairn/browser/svg-text::add-svg-file-text
+                                       (clairn/platform:decode-image octets) octets)))))
+             (cons (reduce #'min rows) (reduce #'max rows)))))
+    (let ((plain (rows "<text y=\"50\" font-size=\"40\">H</text>"))
+          (central (rows "<g dominant-baseline=\"central\"><text y=\"50\" font-size=\"40\">H</text></g>"))
+          (hanging (rows "<text y=\"50\" font-size=\"40\" dominant-baseline=\"hanging\">H</text>"))
+          (aligned (rows "<text y=\"50\" font-size=\"40\"><tspan alignment-baseline=\"central\">H</tspan></text>"))
+          (not-inherited (rows "<text y=\"50\" font-size=\"40\" alignment-baseline=\"central\"><tspan>H</tspan></text>")))
+      (is (<= 48 (cdr plain) 50))
+      ;; the middle of the letter is about at y
+      (is (<= 45 (/ (+ (car central) (cdr central)) 2) 55))
+      (is (< (car central) (car hanging) 62))
+      (is-equal central aligned)
+      (is-equal plain not-inherited))))
