@@ -1146,11 +1146,13 @@ one, and so on down.  When the text of ELEMENT is in more than one
 writing mode, the element it ends at (lines across one another are not on
 one axis, so that the nearest of all the text is not found); else ELEMENT
 (whose text nearest to the point is looked for)."
-  (let ((start element) (crossed (mixed-writing-modes-p (element-box element))))
+  ;; (from box to box, not by their elements: the content of an open details
+  ;; is a box of the same element inside its box)
+  (let ((start element) (box (element-box element))
+        (crossed (mixed-writing-modes-p (element-box element))))
     (loop
-      (let* ((box (element-box element))
-             (style (and box (box-style box)))
-             (chosen nil))
+      (let ((style (and box (box-style box)))
+            (chosen nil))
         (unless style (return))
         (dolist (child (box-children box))
           (let ((child-style (box-style child)))
@@ -1171,7 +1173,7 @@ one axis, so that the nearest of all the text is not found); else ELEMENT
         (unless chosen (return))
         (unless (eq (sref (box-style chosen) +writing-mode+) (sref style +writing-mode+))
           (setf crossed t))
-        (setf element (box-node chosen))))
+        (setf box chosen element (box-node chosen))))
     (if crossed element start)))
 
 (defun text-position-at (viewport x y &key (scroll-x 0d0) (scroll-y 0d0))

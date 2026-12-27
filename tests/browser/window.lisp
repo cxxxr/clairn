@@ -4911,3 +4911,14 @@ es.onerror = () => log.push('error');</script>")))
                (is-equal "open,one,two" (browser-js browser "log.join()"))
                (is (null (car log)))))
         (funcall stop)))))
+
+#-(and clysm (not clysm-native))
+(deftest press-in-an-open-details
+  ;; the content of an open details is a box of the details itself: the
+  ;; search for the text under the point goes down from box to box (it did
+  ;; not end)
+  (let ((browser (open-test-browser
+                  "<!doctype html><body style='margin:0'><details open style='padding-bottom:60px'><summary>s</summary><div>some text</div></details>")))
+    (clairn/browser:browser-event browser '(:mouse-down 20 110))
+    (clairn/browser:browser-event browser '(:mouse-up 20 110))
+    (is-equal "true" (browser-js browser "String(document.querySelector('details').open)"))))
