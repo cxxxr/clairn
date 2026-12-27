@@ -295,13 +295,13 @@ ratio, and a natural size of 0 in the contained axes."
       ((and (element-p node) (eq (clairn/dom:element-namespace node) :svg))
        (let ((w (attribute-pixels node "width")) (h (attribute-pixels node "height"))
              (view-box (get-attribute node "viewBox")))
-         (let ((ratio (cond ((and w h (plusp h)) (/ w h))
+         (let ((ratio (cond ((and w h (plusp w) (plusp h)) (/ w h))
                             (view-box
                              (let ((numbers (mapcar (lambda (s) (handler-case (parse-css-number s) (error () nil)))
                                                     (split-ascii-whitespace
                                                      (substitute #\Space #\, view-box)))))
                                (and (= (length numbers) 4) (every #'realp numbers)
-                                    (plusp (fourth numbers))
+                                    (plusp (third numbers)) (plusp (fourth numbers))
                                     (/ (third numbers) (fourth numbers)))))
                             (t nil))))
            (values (or w (and (null ratio) 300d0)) (or h (and (null ratio) 150d0)) ratio))))
@@ -323,7 +323,7 @@ ratio, and a natural size of 0 in the contained axes."
       ((html-element-named node "canvas")
        (let ((w (or (attribute-pixels node "width") 300d0))
              (h (or (attribute-pixels node "height") 150d0)))
-         (values w h (if (plusp h) (/ w h) nil))))
+         (values w h (if (and (plusp w) (plusp h)) (/ w h) nil))))
       ((html-element-named node "audio") (values 300d0 54d0 nil))
       ((html-element-named node "img" "input")
        ;; an image that is not loaded: the size of its alt text, or nothing
