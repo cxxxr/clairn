@@ -5003,3 +5003,13 @@ es.onerror = () => log.push('error');</script>")))
                       "f => d.innerHTML = '<b></b>'" "f => p.replaceWith('x')"))
       (is-equal "blurtrueBODY,focusouttrueBODY BODY"
                 (browser-js browser (format nil "run(~A)" remove))))))
+
+#-(and clysm (not clysm-native))
+(deftest a-click-on-a-fragment-link-scrolls-before-hashchange
+  ;; as Chrome (#343): the frame after an input comes before the tasks
+  (let ((browser (open-test-browser
+                  "<!DOCTYPE html><body style='margin:0'><a href='#t' style='display:block;height:30px'>go</a><p style='height:3000px'>p</p><h2 id=t>t</h2><p style='height:2000px'><script>var log = []; for (const t of ['popstate', 'hashchange', 'scroll']) addEventListener(t, () => log.push(t))</script>")))
+    (clairn/browser:browser-event browser (list :mouse-down 8 (+ +view-top+ 8)))
+    (clairn/browser:browser-event browser (list :mouse-up 8 (+ +view-top+ 8)))
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "popstate,scroll,hashchange" (browser-js browser "log.join()"))))

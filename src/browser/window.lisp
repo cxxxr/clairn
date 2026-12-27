@@ -2872,6 +2872,7 @@ now, the rest when the button is released (BROWSER-MOUSE-UP)."
                                                :button (dom-button button)
                                                :count (getf press :count)
                                                :ctrl ctrl :shift shift :alt alt :meta meta)
+                  (clairn/script:render-after-input window)
                   (let ((drag (getf press :drag)))
                     (when (and drag (= x (first drag)) (= y (second drag)))
                       ;; a click on the selected text: the selection

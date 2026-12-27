@@ -41,8 +41,8 @@
                 #:*navigation-controller* #:*navigation-load* #:make-client-id
                 #:focus-fragment-target #:frame-at-path #:frame-path #:freeze-window
                 #:load-document-with-scripts #:make-window #:navigation-init
-                #:navigation-traverse-away #:notify-popstate #:restore-frame-entries
-                #:run-javascript-url #:service-worker-for-navigation #:thaw-window #:traverse-frame
+                #:navigation-traverse-away #:notify-popstate #:render-after-input
+                #:restore-frame-entries #:run-javascript-url #:service-worker-for-navigation #:thaw-window #:traverse-frame
                 #:unload-window #:window-eval #:window-eval-string #:window-nav-entry)
   (:import-from :clairn/script/observers)
   (:import-from :clairn/script/animations #:dispatch-animation-events #:window-time-origin)
@@ -116,8 +116,8 @@
            #:navigation-restored #:navigation-scroll-restorer #:navigation-traverse
            #:navigation-traverse-away
            #:note-element-scroll #:notify-layout-done #:notify-popstate #:notify-resize
-           #:notify-scroll #:open-select #:queue-content-visibility-events #:release-scrollend
-           #:remove-lisp-listener #:restore-form-state #:restore-frame-entries
+           #:notify-scroll #:open-select #:pressed-node #:queue-content-visibility-events
+           #:release-scrollend #:remove-lisp-listener #:render-after-input #:restore-form-state #:restore-frame-entries
            #:run-animation-frames #:run-javascript-url #:save-form-state #:select-option-labels
            #:select-selected-option #:selection-intersection-test #:selection-intersects-p
            #:selection-node-span #:selection-string #:selection-text-spans

@@ -86,7 +86,7 @@
            #:focus-fragment-target #:load-document-with-scripts #:load-module #:navigation-commit
            #:navigation-fire #:navigation-init #:navigation-not-initial #:navigation-pending-state
            #:navigation-reload #:navigation-request-init #:navigation-traverse-away #:navigation-url-update
-           #:notify-popstate #:resolve-module-specifier #:run-javascript-url
+           #:notify-popstate #:render-after-input #:resolve-module-specifier #:run-javascript-url
            #:reset-initial-controller #:service-worker-client-gone #:service-worker-for-navigation
            #:service-workers-registered-p #:set-initial-controller
            #:run-destroy-hooks #:terminate-worker #:window-nav-entry))
@@ -157,10 +157,21 @@
 scheduled for its frame tree, accounting for an overrun of the current frame."
   (let ((top (top-window window)))
     (unless (or (wdata :rendering-update-queued top) (null (window-loop top)))
-      (setf (wdata :rendering-update-queued top) t)
       (let ((delay (frame-delay (- (now-ms) (window-start-time top))
                                 (wdata :frame-start top) (wdata :frame-end top))))
-        (set-window-timer (lambda () (update-the-rendering top)) delay nil top)))))
+        (setf (wdata :rendering-update-queued top)
+              (set-window-timer (lambda () (update-the-rendering top)) delay nil top))))))
+
+(defun render-after-input (window)
+  "The user clicked in WINDOW: as Chrome, whose scheduler puts the frame
+after an input first, a frame that waits comes before the tasks that the
+handlers queued (a click on a link to a fragment gives scroll before
+hashchange)."
+  (let* ((top (top-window window))
+         (timer (wdata :rendering-update-queued top)))
+    (when (and timer (not (window-closed top)))
+      (clairn/loop:clear-timer (window-loop top) timer)
+      (update-the-rendering top))))
 
 (defun update-the-rendering (top)
   "A frame for the frame tree of the window TOP (REQUEST-RENDERING-UPDATE)."
