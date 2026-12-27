@@ -98,6 +98,10 @@
 ;;;; errors of microtasks; :import-meta (lambda (meta-object module-name));
 ;;;; :dynamic-import (lambda ()) -> false when import() rejects (with a
 ;;;; TypeError) in the realm, as in a service worker;
+;;;; :queue-module-task (lambda (specifier referrer-name thunk)): calls THUNK,
+;;;; which loads and evaluates the module of an import() and settles its
+;;;; promise, in a later task (without the hook, at once); it may throw when
+;;;; SPECIFIER cannot be resolved;
 ;;;; :structured-clone (lambda (object)) -> the copy that structuredClone
 ;;;; makes of OBJECT, a serializable platform object of the embedder, or NIL
 ;;;; for an ordinary object (asked only when the prototype is not

@@ -1073,3 +1073,14 @@ test window for the URL and pushes it on the list in the cons OPENED."
     (is-equal '(0 "c.html") (parse ".5;url=c.html"))
     (is-equal '(nil) (parse "x; url=a.html"))
     (is-equal '(nil) (parse "3 a.html"))))
+
+(deftest dynamic-import-resolves-in-a-task
+  ;; as Chrome (#337): the promise of import() is settled after the
+  ;; microtasks that were queued, also for a module that is loaded; a
+  ;; specifier that cannot be resolved rejects at once
+  (js-all "<!doctype html><body></body>"
+    "var log = []; const url = 'data:text/javascript,export default 1'; const chain = () => { let p = Promise.resolve(); for (let i = 1; i <= 9; i++) p = p.then(() => log.push(i)) };
+import(url).then(() => { log = []; import(url).then(m => log.push('import' + m.default)); chain() }); 'x'" "x"
+    "log.join()" "1,2,3,4,5,6,7,8,9,import1"
+    "log = []; import('bare').catch(e => log.push(e.name)); chain(); 'x'" "x"
+    "log.slice(0, 4).includes('TypeError')" "true"))

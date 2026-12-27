@@ -2486,6 +2486,17 @@ its frames; then what waited runs."
                     (if resolved
                         (js-string resolved)
                         (js-type-error "Failed to resolve the module specifier"))))))))
+    ;; import(): as Chrome, a specifier that cannot be resolved rejects at
+    ;; once; the module comes in a task, also one that is loaded already
+    (setf (realm-hook realm :queue-module-task)
+          (lambda (specifier referrer thunk)
+            (let ((specifier (lisp-string specifier)))
+              (with-window (window)
+                (unless (resolve-module-specifier
+                         specifier (if (stringp referrer) (lisp-string referrer) ""))
+                  (js-type-error (format nil "Failed to resolve the module specifier '~A'"
+                                         specifier))))
+              (queue-task (lambda () (js-entry (funcall thunk))) window))))
     (setf (realm-hook realm :promise-rejection)
           (lambda (promise operation)
             (if (eq operation :reject)
