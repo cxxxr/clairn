@@ -4978,3 +4978,17 @@ es.onerror = () => log.push('error');</script>")))
   (let ((browser (open-test-browser
                   "<!doctype html><script>var log = []; var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'data:text/css,b{}'; document.head.appendChild(l); l.addEventListener('load', () => log.push('load'));</script><p>x</p>")))
     (is-equal "load" (browser-js browser "log.join()"))))
+
+#-(and clysm (not clysm-native))
+(deftest search-field-fires-search
+  ;; as Chrome: a search event at Enter (after the submission) and when
+  ;; Escape empties the field, not when it is empty
+  (let ((browser (open-test-browser
+                  "<!doctype html><form onsubmit='log.push(\"submit\"); return false'><input type=search id=q></form><script>var log = []; q.onsearch = e => log.push('search ' + q.value + e.bubbles); q.focus();</script>")))
+    (clairn/browser:browser-event browser '(:text "a"))
+    (clairn/browser:browser-event browser '(:key :return))
+    (is-equal "submit,search atrue" (browser-js browser "log.join()"))
+    (browser-js browser "log = []; 1")
+    (clairn/browser:browser-event browser '(:key :escape))
+    (clairn/browser:browser-event browser '(:key :escape))
+    (is-equal "search true" (browser-js browser "log.join()"))))

@@ -2018,6 +2018,7 @@ range steps, Escape empties a search field.  True when it did."
            (set-control-value element "")
            (invalidate :control element)
            (fire-event element "input" :bubbles t :composed t)
+           (fire-event element "search" :bubbles t)
            t))))
 
 (defun range-click (element x)
@@ -2460,6 +2461,8 @@ True when the page took the key (the window should not use it)."
                          ((implicit-submission-field-p target)
                           (commit-change target)
                           (implicit-submission target t)
+                          (when (string= (input-type target) "search")
+                            (fire-event target "search" :bubbles t))
                           (setf handled t))
                          ((text-control-p target)     ; the date and time fields
                           (commit-change target)
