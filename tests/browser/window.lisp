@@ -4942,3 +4942,11 @@ es.onerror = () => log.push('error');</script>")))
               (browser-js browser "[getComputedStyle(a).display, a.matches(':defined'), p.matches(':defined'), i.matches(':defined')].join(' ')"))
     (is-equal "inline true"
               (browser-js browser "customElements.define('x-a', class extends HTMLElement {}); [getComputedStyle(a).display, a.matches(':defined')].join(' ')"))))
+
+#-(and clysm (not clysm-native))
+(deftest link-inserted-while-parsing-fires-load
+  ;; a script that inserts a style sheet while the document is parsed and
+  ;; listens to its load (as Vite's preloading does)
+  (let ((browser (open-test-browser
+                  "<!doctype html><script>var log = []; var l = document.createElement('link'); l.rel = 'stylesheet'; l.href = 'data:text/css,b{}'; document.head.appendChild(l); l.addEventListener('load', () => log.push('load'));</script><p>x</p>")))
+    (is-equal "load" (browser-js browser "log.join()"))))

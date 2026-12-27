@@ -11,7 +11,7 @@
   (:import-from :clairn/script/binding #:%this #:arg #:call-helper #:call-reporting #:definterface
                 #:dict-bool #:dom-throw #:iface #:instance-for #:int #:js-list #:js-object #:lstr
                 #:new-promise #:resolved-promise #:unwrap #:wclass #:wrap)
-  (:import-from :clairn/script/events #:fire-event)
+  (:import-from :clairn/script/events #:fire-event #:has-listener-p)
   (:import-from :clairn/script/node #:adopted-sheets-changed #:document-base
                 #:document-style-sheets #:iframe-connected #:image-connected #:in-main-document-p
                 #:invalidate #:lazy-loading-p #:main-document-p #:node-owner #:release-lazy-frame
@@ -2145,20 +2145,26 @@ the element under :SHEET-CACHE as (key . sheet)."
   (when (and (string= (element-local-name element) "link") (window-parser *window*)
              (eq (node-owner element) (window-document *window*)))
     (push element (wdata :sheet-links)))
-  (when (and (string= (element-local-name element) "link") (link-loads-p element)
-             (or (not (window-parser *window*)) (has-attribute element "onload")))
-    (let ((href (get-attribute element "href")))
+  (when (and (string= (element-local-name element) "link") (link-loads-p element))
+    (let ((href (get-attribute element "href"))
+          (parsing (window-parser *window*)))
       (unless (equal href (getf (node-plist element) :load-fired))
         (setf (getf (node-plist element) :load-fired) href)
         (queue-task (lambda ()
-                      (if (member "modulepreload"
-                                  (split-ascii-whitespace
-                                   (ascii-downcase (or (get-attribute element "rel") "")))
-                                  :test #'string=)
-                          (fire-event element (if (preload-module element) "load" "error"))
-                          (progn
-                            (flush-layout) ; the browser fetches the sheet
-                            (fire-event element "load")))))))))
+                      ;; (while the document is parsed, only for a link that
+                      ;; a script waits for: it inserted the link, as Vite's
+                      ;; preloading does, or the link has an onload)
+                      (when (or (not parsing) (has-attribute element "onload")
+                                (has-listener-p element "load")
+                                (has-listener-p element "error"))
+                        (if (member "modulepreload"
+                                    (split-ascii-whitespace
+                                     (ascii-downcase (or (get-attribute element "rel") "")))
+                                    :test #'string=)
+                            (fire-event element (if (preload-module element) "load" "error"))
+                            (progn
+                              (flush-layout) ; the browser fetches the sheet
+                              (fire-event element "load"))))))))))
 
 (defun sheet-owner-disconnected (element)
   (invalidate :sheets element))
