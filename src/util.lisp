@@ -14,7 +14,7 @@
            #:with-string-builder #:hex-digit-value
            #:parse-decimal #:when-let #:if-let #:while
            #:search-octets #:concat #:empty-string-p #:join-strings
-           #:hash-keys #:ensure-list #:lastcar
+           #:hash-keys #:ensure-list #:lastcar #:text-clusters
            #:make-buffer #:buffer-push #:buffer-string
            #:*css-color-keyword-data*))
 
@@ -309,3 +309,25 @@ springgreen 00ff7f steelblue 4682b4 tan d2b48c teal 008080 thistle d8bfd8
 tomato ff6347 turquoise 40e0d0 violet ee82ee wheat f5deb3 white ffffff
 whitesmoke f5f5f5 yellow ffff00 yellowgreen 9acd32"
   "The CSS named colors: each name followed by its rrggbb in hex.")
+
+;;; ---- the characters as the user sees them
+
+(defun cluster-continues-p (code)
+  "True when the character CODE stays with the one before it (a
+combining mark, a joiner, a variation selector)."
+  (or (<= #x300 code #x36F) (<= #x1AB0 code #x1AFF) (<= #x1DC0 code #x1DFF)
+      (<= #x20D0 code #x20FF) (<= #xFE20 code #xFE2F) (<= #xFE00 code #xFE0F)
+      (= code #x200C) (= code #x200D) (<= #xDC00 code #xDFFF) (<= #xE0100 code #xE01EF)))
+
+(defun text-clusters (text &optional (from 0) (to (length text)))
+  "The characters of TEXT[FROM,TO) that letter-spacing goes after:
+(start . end)s."
+  (let ((clusters '()) (start from))
+    (loop for i from (1+ from) below to
+          do (let ((code (char-code (char text i))))
+               (unless (or (cluster-continues-p code)
+                           (= (char-code (char text (1- i))) #x200D))
+                 (push (cons start i) clusters)
+                 (setf start i))))
+    (when (< from to) (push (cons start to) clusters))
+    (nreverse clusters)))

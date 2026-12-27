@@ -4913,6 +4913,19 @@ es.onerror = () => log.push('error');</script>")))
         (funcall stop)))))
 
 #-(and clysm (not clysm-native))
+(deftest letter-spacing-is-drawn
+  ;; the letters are drawn as far apart as the layout puts them
+  (let ((browser (open-test-browser
+                  "<!doctype html><body style='margin:0;font:20px/20px sans-serif'><div style='letter-spacing:60px'>ll</div>")))
+    (flet ((dark-p (x0 x1)
+             (loop for x from x0 below x1
+                   thereis (loop for y from 2 below 18
+                                 thereis (< (ldb (byte 8 8) (window-pixel browser x y)) 128)))))
+      (is (dark-p 0 10))
+      (is (not (dark-p 10 60)))
+      (is (dark-p 60 80)))))
+
+#-(and clysm (not clysm-native))
 (deftest imported-sheets-count-for-restyling
   ;; the selectors of a sheet that @import brings are looked at too when
   ;; a class changes
