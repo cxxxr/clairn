@@ -5048,6 +5048,18 @@ es.onerror = () => log.push('error');</script>")))
                 (browser-js browser "log.sort().join()")))))
 
 #-(and clysm (not clysm-native))
+(deftest scroll-anchoring-moves-the-target-of-a-smooth-scroll
+  ;; as Chrome (#342): when the page gets shorter above while the wheel
+  ;; scrolls it, the scroll goes on to the same content (it stopped there)
+  (let ((browser (open-test-browser
+                  "<!doctype html><body style='margin:0'><div id=h style='height:100px'></div><p style='height:300px'>a</p><p style='height:300px'>b</p><p style='height:5000px'>c</p><script>onscroll = () => { if (scrollY > 200) h.style.height = '40px' }</script>")))
+    (browser-js browser "scrollTo(0, 200)")
+    (clairn/browser::browser-run-loop browser)
+    (clairn/browser:browser-event browser '(:wheel 0 400))
+    (clairn/browser::browser-run-loop browser)
+    (is-equal "540" (browser-js browser "String(scrollY)"))))
+
+#-(and clysm (not clysm-native))
 (deftest background-svg-with-only-proportions
   ;; as Chrome (#341): an SVG file with a viewBox and no size is as large
   ;; as fits in the background area, not as large as its viewBox

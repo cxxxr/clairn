@@ -1570,6 +1570,20 @@ position, alternates).")
       by #'cddr
       do (setf (gethash alias *aliases*) target))
 
+;;; The old names of the logical properties (-webkit-padding-start).
+(flet ((old-name (old name)
+         (setf (gethash old *aliases*) (or (gethash name *aliases*) name))))
+  (loop for (old side) on '("start" "inline-start" "end" "inline-end"
+                            "before" "block-start" "after" "block-end")
+        by #'cddr
+        do (dolist (box '("margin" "padding"))
+             (old-name (concat "-webkit-" box "-" old) (concat box "-" side)))
+           (dolist (part '("" "-width" "-style" "-color"))
+             (old-name (concat "-webkit-border-" old part) (concat "border-" side part))))
+  (dolist (limit '("" "min-" "max-"))
+    (old-name (concat "-webkit-" limit "logical-width") (concat limit "inline-size"))
+    (old-name (concat "-webkit-" limit "logical-height") (concat limit "block-size"))))
+
 ;;; The logical properties of the inline direction stand for the left or
 ;;; the right ones by the direction of the element: the cascade puts their
 ;;; values on the mirror property in rtl (CASCADE-AND-COMPUTE).
@@ -2419,6 +2433,15 @@ and invalid declarations."
 ;;; direction of the target when the animation applies (and when it is
 ;;; decided which animations replace others), not when they are parsed.
 
+(defun old-logical-property-name-p (name)
+  "True when NAME is an old name of a logical property: -webkit-margin-start,
+-webkit-border-before-width, -webkit-min-logical-width ..."
+  (and (string-prefix-p "-webkit-" name)
+       (gethash name *aliases*)
+       (or (search "-start" name) (search "-end" name) (search "-before" name)
+           (search "-after" name) (search "logical-" name))
+       t))
+
 (defun logical-property-name-p (name)
   "True when the property NAME (a longhand or a shorthand) has logical sides
 or axes."
@@ -2432,14 +2455,16 @@ or axes."
                      thereis (and (char= (char name i) c)
                                   (string= name word :start1 i :end1 (+ i m)))))))
     (or (contains-p "inline") (contains-p "block")
-        (string-prefix-p "border-start-" name) (string-prefix-p "border-end-" name))))
+        (string-prefix-p "border-start-" name) (string-prefix-p "border-end-" name)
+        (old-logical-property-name-p name))))
 
 (defvar *logical-longhands* (make-hash-table :test 'eq)
   "PROP (the side or axis in horizontal-tb and ltr) -> the logical longhand
 that stands for it there (margin-left -> \"margin-inline-start\").")
 
 (maphash (lambda (alias target)
-           (when (and (logical-property-name-p alias) (find-prop target))
+           (when (and (logical-property-name-p alias) (not (old-logical-property-name-p alias))
+                      (find-prop target))
              (setf (gethash (find-prop target) *logical-longhands*) alias)))
          *aliases*)
 

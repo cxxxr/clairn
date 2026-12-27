@@ -1087,6 +1087,14 @@ tree(w, '::slotted(x-s) { display: block; height: 20px }'); tree(s, ':host { hei
 [a, c, inner, s].map(g).join()"
     "36px 50px,48px 50px,36px 48px,20px 40px"))
 
+(deftest old-names-of-logical-properties
+  ;; #342: -webkit-padding-start and the like
+  (js-all "<!doctype html><style>div { padding: 0 32px; -webkit-padding-start: 24px; -webkit-margin-after: 7px; -webkit-border-start: 3px solid red; -webkit-logical-height: 20px }</style><body><div id=l></div><div id=r dir=rtl></div></body>"
+    "[l, r].map(e => { const c = getComputedStyle(e); return [c.padding, c.marginBottom, c.borderLeftWidth, c.borderRightWidth, c.height].join(' ') }).join()"
+    "0px 32px 0px 24px 7px 3px 0px 20px,0px 24px 0px 32px 7px 0px 3px 20px"
+    "CSS.supports('-webkit-border-before-color', 'red') + ',' + CSS.supports('-webkit-min-logical-width', '1px')"
+    "true,true"))
+
 (deftest dynamic-import-resolves-in-a-task
   ;; as Chrome (#337): the promise of import() is settled after the
   ;; microtasks that were queued, also for a module that is loaded; a
