@@ -2164,7 +2164,12 @@ the element under :SHEET-CACHE as (key . sheet)."
                             (fire-event element (if (preload-module element) "load" "error"))
                             (progn
                               (flush-layout) ; the browser fetches the sheet
-                              (fire-event element "load"))))))))))
+                              ;; (as Chrome: error too when a sheet that it
+                              ;; imports could not be loaded)
+                              (fire-event element
+                                          (if (getf (node-plist element) :sheet-failed)
+                                              "error"
+                                              "load")))))))))))
 
 (defun sheet-owner-disconnected (element)
   (invalidate :sheets element))

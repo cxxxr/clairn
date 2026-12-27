@@ -5029,3 +5029,20 @@ es.onerror = () => log.push('error');</script>")))
     (clairn/browser:browser-event browser (list :mouse-up 8 (+ +view-top+ 8)))
     (clairn/browser::browser-run-loop browser)
     (is-equal "popstate,scroll,hashchange" (browser-js browser "log.join()"))))
+
+#-(and clysm (not clysm-native))
+(deftest a-style-sheet-that-fails-fires-error
+  ;; HTML (#339): error, not load, at a <link> whose sheet, or one that it
+  ;; imports, is not there
+  (with-fake-sites (log `(("https://a.test/p.html" "text/html"
+                           "<!doctype html><script>var log = []; const on = (e, l) => log.push(l.id + ':' + e.type)</script>
+<link id=parsed rel=stylesheet href=none.css onload='on(event, this)' onerror='on(event, this)'>
+<script>for (const [id, href] of [['none', 'none2.css'], ['import', 'i.css'], ['good', 'g.css']]) { const l = document.createElement('link'); l.id = id; l.rel = 'stylesheet'; l.href = href; l.onload = l.onerror = e => on(e, l); document.head.append(l) }</script>")
+                          ("https://a.test/i.css" "text/css" "@import 'none3.css'; b {}")
+                          ("https://a.test/g.css" "text/css" "b {}")))
+    (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600
+                                                :scripting t)))
+      (clairn/browser:browser-navigate browser "https://a.test/p.html")
+      (clairn/browser::browser-run-loop browser)
+      (is-equal "good:load,import:error,none:error,parsed:error"
+                (browser-js browser "log.sort().join()")))))

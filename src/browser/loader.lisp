@@ -377,48 +377,53 @@ DOCUMENT, before and after its document element."
 
 (defun load-imports (sheet encoding depth document)
   "Fetch the style sheets that SHEET (of DOCUMENT) imports and put their
-rules in the @import rules."
-  (when (< depth 6)
-    (let* ((imports (clairn/css:stylesheet-import-rules sheet))
-           (base (clairn/css:stylesheet-url sheet))
-           ;; (the Referer: the URL of the sheet, or the document's for a <style>)
-           (referrer (or (clairn/css:stylesheet-referrer sheet)
-                         (clairn/dom:document-url document)))
-           (site (document-site-for-cookies document))
-           ;; (those that the service worker of the document answers, first)
-           (answered (mapcar (lambda (import)
-                               (let ((url (clairn/url:parse-url (cdr import) base)))
-                                 (if url
-                                     (multiple-value-bind (response handled)
-                                         (controlled-response document url "style"
-                                                              :referrer referrer)
-                                       (if handled (list response) :network))
-                                     :network)))
-                             imports))
-           (loaded
-             (clairn/platform:pmap
-              (lambda (import)
-                (let* ((url (clairn/url:parse-url (cdr import) base))
-                       (known (nth (position import imports) answered))
-                       (response (cond ((consp known) (first known))
-                                       (url (fetch-resource url :referrer referrer
-                                                                :site-for-cookies site
-                                                                :destination :style)))))
-                  (and response
-                       (< (clairn/net:response-status response) 400)
-                       (let* ((clairn/css:*base-url* url)
-                              (clairn/css:*url-referrer* (clairn/url:url-string url :fragment nil))
-                              (imported (clairn/css:parse-stylesheet
-                                         (decode-css response encoding)
-                                         :url url :referrer clairn/css:*url-referrer*)))
-                         imported))))
-              imports)))
+rules in the @import rules.  True when all of them could be loaded."
+  (when (>= depth 6)
+    (return-from load-imports t))
+  (let* ((imports (clairn/css:stylesheet-import-rules sheet))
+         (base (clairn/css:stylesheet-url sheet))
+         ;; (the Referer: the URL of the sheet, or the document's for a <style>)
+         (referrer (or (clairn/css:stylesheet-referrer sheet)
+                       (clairn/dom:document-url document)))
+         (site (document-site-for-cookies document))
+         ;; (those that the service worker of the document answers, first)
+         (answered (mapcar (lambda (import)
+                             (let ((url (clairn/url:parse-url (cdr import) base)))
+                               (if url
+                                   (multiple-value-bind (response handled)
+                                       (controlled-response document url "style"
+                                                            :referrer referrer)
+                                     (if handled (list response) :network))
+                                   :network)))
+                           imports))
+         (loaded
+           (clairn/platform:pmap
+            (lambda (import)
+              (let* ((url (clairn/url:parse-url (cdr import) base))
+                     (known (nth (position import imports) answered))
+                     (response (cond ((consp known) (first known))
+                                     (url (fetch-resource url :referrer referrer
+                                                              :site-for-cookies site
+                                                              :destination :style)))))
+                (and response
+                     (< (clairn/net:response-status response) 400)
+                     (let* ((clairn/css:*base-url* url)
+                            (clairn/css:*url-referrer* (clairn/url:url-string url :fragment nil))
+                            (imported (clairn/css:parse-stylesheet
+                                       (decode-css response encoding)
+                                       :url url :referrer clairn/css:*url-referrer*)))
+                       imported))))
+            imports)))
+    (let ((complete t))
       (loop for import in imports
             for imported in loaded
-            do (when imported
-                 (load-imports imported encoding (1+ depth) document)
-                 (setf (clairn/css:at-rule-rules (car import))
-                       (clairn/css:stylesheet-rules imported)))))))
+            do (cond (imported
+                      (unless (load-imports imported encoding (1+ depth) document)
+                        (setf complete nil))
+                      (setf (clairn/css:at-rule-rules (car import))
+                            (clairn/css:stylesheet-rules imported)))
+                     (t (setf complete nil))))
+      complete)))
 
 (defun collect-stylesheets (document)
   "The author style sheets of DOCUMENT, in tree order.  Linked sheets are
@@ -472,6 +477,8 @@ fetched (several at a time)."
                   (t
                    (let ((response (gethash owner responses))
                          (key (link-url owner base)))
+                     ;; (for the load or error event of the link: style.lisp)
+                     (setf (getf (clairn/dom:node-plist owner) :sheet-failed) t)
                      (and response
                           (< (clairn/net:response-status response) 400)
                           (let* ((url (clairn/net:response-url response))
@@ -495,7 +502,8 @@ fetched (several at a time)."
                                          :url url :owner owner
                                          :referrer clairn/css:*url-referrer*
                                          :media (media-attribute owner))))
-                            (load-imports sheet encoding 0 document)
+                            (when (load-imports sheet encoding 0 document)
+                              (remf (clairn/dom:node-plist owner) :sheet-failed))
                             (setf (getf (clairn/dom:node-plist owner) :sheet-cache)
                                   (cons (and key (clairn/url:url-string key)) sheet))
                             sheet)))))))
