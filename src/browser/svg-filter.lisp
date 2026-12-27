@@ -12,14 +12,14 @@
 
 (defpackage :clairn/browser/svg-filter
   (:use :cl :clairn/util)
-  (:import-from :clairn/browser/loader #:draw-svg-image-element #:svg-image-url #:svg-multiply)
+  (:import-from :clairn/browser/loader #:draw-svg-image-element #:svg-image-href #:svg-image-url
+                #:svg-multiply)
   (:import-from :clairn/browser/media #:+svg-identity+ #:svg-apply-filter #:svg-blank-image
                 #:svg-bounding-fraction #:svg-file-element #:svg-filter-target #:svg-length
                 #:svg-numbers #:svg-property #:svg-resource-markup #:svg-transformed-rect
                 #:svg-url-target #:svg-viewport-length)
   (:import-from :clairn/browser/svg-text #:svg-alpha-box #:svg-invert #:svg-opacity #:svg-paint
                 #:svg-scan-number)
-  (:import-from :clairn/browser/svg-image #:svg-image-href)
   (:import-from :clairn/browser/svg-paint #:svg-gradient-attribute)
   (:import-from :clairn/css)
   (:import-from :clairn/dom)

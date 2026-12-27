@@ -5046,3 +5046,22 @@ es.onerror = () => log.push('error');</script>")))
       (clairn/browser::browser-run-loop browser)
       (is-equal "good:load,import:error,none:error,parsed:error"
                 (browser-js browser "log.sort().join()")))))
+
+#-(and clysm (not clysm-native))
+(deftest a-use-of-another-svg-file
+  ;; #340: <use> draws an element of another file of the same origin, with
+  ;; the resources and the style sheet of that file; the custom properties
+  ;; come from the <use>, and percentages are of the viewBox around
+  (with-fake-sites (log `(("https://a.test/p.html" "text/html"
+                           "<!doctype html><body style='margin:0'><svg style='display:block;--b:blue' width=100 height=20 viewBox='0 0 100 20'><use href='s.svg#full' width=40 height=20 /><use href='s.svg#class' x=40 /><use href='https://b.test/s.svg#class' x=60 /></svg>")
+                          ("https://a.test/s.svg" "image/svg+xml"
+                           "<svg xmlns='http://www.w3.org/2000/svg' id='full' viewBox='0 0 400 200'><style>.g { fill: #008000 }</style><symbol id='half' viewBox='0 0 10 10' fill='#ff0000'><rect width='5' height='10'/><rect x='5' width='5' height='10' fill='var(--b, black)'/></symbol><defs><rect id='class' class='g' width='20' height='20'/></defs><use href='#half' x='-100'/></svg>")
+                          ("https://b.test/s.svg" "image/svg+xml"
+                           "<svg xmlns='http://www.w3.org/2000/svg'><rect id='class' width='20' height='20'/></svg>")))
+    (let ((browser (clairn/browser:make-browser :view-top +view-top+ :width 800 :height 600
+                                                :scripting t)))
+      (clairn/browser:browser-navigate browser "https://a.test/p.html")
+      (clairn/browser::browser-run-loop browser)
+      (is-equal '(#xff0000 #x0000ff #xffffff #x008000 #xffffff)
+                (mapcar (lambda (x) (window-pixel browser x 10)) '(5 15 30 50 70)))
+      (is-equal 0 (length (requests-for log "https://b.test/s.svg"))))))

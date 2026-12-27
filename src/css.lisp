@@ -123,7 +123,7 @@
                 #:supports-condition-p)
   (:import-from :clairn/css/vars #:registered-property-p #:registered-name
                 #:build-registered-property #:style-custom-property #:style-custom-property-text
-                #:style-custom-property-source-text #:same-style-p)
+                #:style-custom-property-source-text #:style-substitute-var-text #:same-style-p)
   (:import-from :clairn/css/container #:container-query #:container-query-p #:container-query-name
                 #:container-query-condition #:container-query-axes
                 #:container-query-scroll-state-p #:container-size-type
@@ -279,7 +279,7 @@
            #:css-wide-keyword-p #:parse-property-value #:expand-declaration #:*media-width*
            #:*media-height* #:media-matches-p #:supports-condition-p #:registered-property-p
            #:registered-name #:build-registered-property #:style-custom-property
-           #:style-custom-property-text #:style-custom-property-source-text #:container-query
+           #:style-custom-property-text #:style-custom-property-source-text #:style-substitute-var-text #:container-query
            #:container-query-p #:container-query-name #:container-query-condition
            #:container-query-axes #:container-query-scroll-state-p #:container-size-type
            #:container-scroll-state-type-p #:vertical-writing-mode-p #:scrolls-from-the-right-p

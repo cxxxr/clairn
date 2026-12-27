@@ -19,7 +19,8 @@
            #:parse-property-rule #:registered-text-values #:registered-compute
            #:registered-value-text #:vars #:lookup-var #:substitute-vars #:make-element-vars
            #:compute-registered-vars #:same-style-p #:style-custom-property
-           #:style-custom-property-text #:substitute-var-text #:style-custom-property-source-text))
+           #:style-custom-property-text #:substitute-var-text #:style-custom-property-source-text
+           #:style-substitute-var-text))
 (in-package :clairn/css/vars)
 
 ;;; ---- custom properties and var()
@@ -596,3 +597,10 @@ no fallback."
 Chrome keeps it, or NIL when it is not known or it has no value."
   (let ((text (var-text (style-ref style +custom-properties+) name)))
     (and (stringp text) text)))
+
+(defun style-substitute-var-text (style text)
+  "TEXT with its var() replaced by the custom properties of STYLE (or by the
+fallbacks alone, when STYLE is NIL); NIL when one has no value."
+  (let ((result (substitute-var-text
+                 text (and style (style-ref style +custom-properties+)))))
+    (and (stringp result) result)))

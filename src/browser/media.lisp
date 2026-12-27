@@ -5,7 +5,7 @@
   (:use :cl :clairn/util)
   (:import-from :clairn/browser/loader #:*svg-css-engine* #:*svg-root-box* #:*viewport-for-images*
                 #:element-image-source #:expand-svg-file #:svg-css-mask #:svg-element-image
-                #:svg-file-viewports-image #:svg-has-image-p #:svg-markup #:svg-multiply
+                #:svg-file-document #:svg-file-target #:svg-file-viewports-image #:svg-has-image-p #:svg-markup #:svg-multiply
                 #:svg-octets-search #:svg-scale-clip #:svg-segments-affordable-p
                 #:svg-segments-image)
   (:import-from :clairn/css)
@@ -13,7 +13,8 @@
   (:import-from :clairn/encoding)
   (:import-from :clairn/html)
   (:import-from :clairn/platform)
-  (:export #:+svg-hidden-elements+ #:composite-pixels-clipped #:svg-blank-image
+  (:import-from :clairn/url)
+  (:export #:*svg-use-style* #:+svg-hidden-elements+ #:composite-pixels-clipped #:svg-blank-image
            #:svg-bounding-fraction #:svg-file-element #:svg-resource-markup #:svg-symbol-view-box
            #:svg-transformed-rect #:svg-use-target #:svg-viewport-length)
   ;; Forward declarations: this file uses these first; their definitions are in
@@ -174,15 +175,22 @@ BEST-SRCSET-CANDIDATE."
 
 ;;; ---- inline SVG
 
-(defun svg-use-target (document element)
-  "The element that the <use> ELEMENT refers to in DOCUMENT, or NIL."
+(defvar *svg-use-style* nil
+  "While the element of another SVG file that a <use> refers to is written:
+the computed style of the <use>.")
+
+(defun svg-use-target (element)
+  "The element that the <use> ELEMENT refers to, in its document or in
+another SVG file (of the same origin, loaded with the images); or NIL."
   (let ((href (or (clairn/dom:get-attribute element "href")
                   (clairn/dom:get-attribute element "xlink:href")
                   (let ((a (find "href" (clairn/dom:element-attributes element)
                                  :key #'clairn/dom:attr-local-name :test #'equal)))
                     (and a (clairn/dom:attr-value a))))))
-    (and href (> (length href) 1) (char= (char href 0) #\#)
-         (clairn/dom:get-element-by-id document (subseq href 1)))))
+    (cond ((or (null href) (< (length href) 2)) nil)
+          ((char= (char href 0) #\#)
+           (clairn/dom:get-element-by-id (clairn/dom:node-document element) (subseq href 1)))
+          (t (svg-file-target element href)))))
 
 (defun svg-viewport-length (string reference)
   "The SVG length STRING in px, where a percentage is of REFERENCE; NIL
@@ -368,8 +376,7 @@ images: PATH lists the elements it inherits from, outermost first, and
 VIEWPORT is the size (w h) of its viewport.  The third value lists the
 other texts, as overlays, in order: they are drawn over the picture.
 With a SEGMENT number, only the shapes of that segment are written."
-  (let ((document (clairn/dom:node-document element))
-        (viewport-width (or width 300)) (viewport-height (or height 150))
+  (let ((viewport-width (or width 300)) (viewport-height (or height 150))
         ;; markers are written as groups of their content where they are
         ;; drawn (svg-image.lisp) when the rasterizer does not draw them
         (expand-markers (not (clairn/platform:svg-marker-supported-p)))
@@ -435,7 +442,7 @@ With a SEGMENT number, only the shapes of that segment are written."
                                         :test #'string=))
                            ;; the rasterizer reads only the markup: the
                            ;; picture as a data: URL
-                           (or (svg-image-data-url node document) "")
+                           (or (svg-image-data-url node (clairn/dom:node-document node)) "")
                            (context-paint (svg-attribute-value node a)))
                        out t)
                       (write-char #\" out)))
@@ -503,8 +510,9 @@ With a SEGMENT number, only the shapes of that segment are written."
                 (effect (node)
                   ;; (:CLIP, :MASK or :ALPHA-MASK, the <clipPath> or <mask>)
                   ;; of NODE
-                  (let ((clip (svg-url-target document (svg-property node "clip-path")))
-                        (mask (svg-url-target document (svg-property node "mask"))))
+                  (let* ((document (clairn/dom:node-document node))
+                         (clip (svg-url-target document (svg-property node "clip-path")))
+                         (mask (svg-url-target document (svg-property node "mask"))))
                     (cond ((and clip (string= (clairn/dom:element-local-name clip) "clipPath"))
                            (list :clip clip))
                           ((and mask (string= (clairn/dom:element-local-name mask) "mask"))
@@ -569,7 +577,7 @@ With a SEGMENT number, only the shapes of that segment are written."
                   ;; how many elements NODE paints, up to 2
                   (let ((count 0)
                         (root (if (string= (clairn/dom:element-local-name node) "use")
-                                  (svg-use-target document node)
+                                  (svg-use-target node)
                                   node)))
                     (when root
                       (clairn/dom:find-element
@@ -669,22 +677,24 @@ With a SEGMENT number, only the shapes of that segment are written."
                         (write-string "</g>" out))))
                 (viewport (node view-box-node x y w h depth children)
                   ;; the content of NODE in a viewport of W x H at X, Y, as a
-                  ;; group with the transform of the viewBox of VIEW-BOX-NODE
-                  (let ((local (svg-multiply (list 1d0 0d0 0d0 1d0
-                                                   (coerce x 'double-float)
-                                                   (coerce y 'double-float))
-                                             (or (svg-viewport-matrix
-                                                  (clairn/dom:get-attribute view-box-node
-                                                                            "viewBox")
-                                                  (clairn/dom:get-attribute
-                                                   view-box-node "preserveAspectRatio")
-                                                  w h)
-                                                 +svg-identity+)))
-                        (saved-matrix matrix)
-                        (saved-width viewport-width) (saved-height viewport-height))
+                  ;; group with the transform of the viewBox of VIEW-BOX-NODE,
+                  ;; whose size the percentages of the content are of
+                  (let* ((view-box (clairn/dom:get-attribute view-box-node "viewBox"))
+                         (view (svg-viewport-matrix
+                                view-box
+                                (clairn/dom:get-attribute view-box-node "preserveAspectRatio")
+                                w h))
+                         (local (svg-multiply (list 1d0 0d0 0d0 1d0
+                                                    (coerce x 'double-float)
+                                                    (coerce y 'double-float))
+                                              (or view +svg-identity+)))
+                         (saved-matrix matrix)
+                         (saved-width viewport-width) (saved-height viewport-height))
                     (write-svg-matrix local out)
-                    (setf viewport-width w viewport-height h
-                          matrix (svg-multiply matrix local))
+                    (destructuring-bind (content-width content-height)
+                        (if view (cddr (svg-numbers view-box)) (list w h))
+                      (setf viewport-width content-width viewport-height content-height))
+                    (setf matrix (svg-multiply matrix local))
                     (dolist (child children) (emit child depth))
                     (setf viewport-width saved-width viewport-height saved-height
                           matrix saved-matrix)
@@ -715,12 +725,26 @@ With a SEGMENT number, only the shapes of that segment are written."
                      (push node path)
                      (emit-element node depth)
                      (pop path))))
+                (symbol-group (symbol function)
+                  ;; a <symbol> is a nested <svg>: what it draws (written by
+                  ;; FUNCTION) inherits its properties
+                  (let ((saved opacity))
+                    (setf opacity (* opacity (own-opacity symbol)))
+                    (write-string "<g" out)
+                    (attributes symbol '("id" "x" "y" "width" "height" "viewBox"
+                                         "preserveAspectRatio" "xmlns" "xmlns:xlink"))
+                    (write-char #\> out)
+                    (funcall function)
+                    (write-string "</g>" out)
+                    (setf opacity saved)))
                 (emit-element (node depth)
                   (cond
                     ((and (string= (clairn/dom:element-local-name node) "use")
                           (< depth 8)
-                          (svg-use-target document node))
-                     (let* ((target (svg-use-target document node))
+                          (svg-use-target node))
+                     (let* ((target (svg-use-target node))
+                            (*svg-use-style* (or (clairn/dom:element-style node)
+                                                 *svg-use-style*))
                             (x (or (number node "x") 0)) (y (or (number node "y") 0))
                             (target-name (clairn/dom:element-local-name target))
                             (symbol (string= target-name "symbol"))
@@ -745,19 +769,31 @@ With a SEGMENT number, only the shapes of that segment are written."
                              (clairn/dom:escape-html-text v out t)
                              (write-char #\" out))))
                        (write-char #\> out)
+                       ;; (in another file: its resources come along)
+                       (unless (eq (clairn/dom:node-document target)
+                                   (clairn/dom:node-document node))
+                         (dolist (resource (svg-file-resources target))
+                           (emit resource (1+ depth))))
                        (cond ((and symbol width)
                               ;; the symbol's viewBox maps it to the use's size
                               (let ((w (size node "width" viewport-width))
                                     (h (size node "height" viewport-height)))
                                 (push target path)
-                                (clipped target 0d0 0d0 w h
-                                         (lambda ()
-                                           (viewport target target 0d0 0d0 w h
-                                                     (1+ depth) (children target))))
+                                (symbol-group
+                                 target
+                                 (lambda ()
+                                   (clipped target 0d0 0d0 w h
+                                            (lambda ()
+                                              (viewport target target 0d0 0d0 w h
+                                                        (1+ depth) (children target))))))
                                 (pop path)))
                              (symbol
                               (push target path)
-                              (clairn/dom:do-children (child target) (emit child (1+ depth)))
+                              (symbol-group
+                               target
+                               (lambda ()
+                                 (clairn/dom:do-children (child target)
+                                   (emit child (1+ depth)))))
                               (pop path))
                              (t (emit target (1+ depth))))
                        (setf matrix saved opacity saved-opacity)
@@ -768,10 +804,16 @@ With a SEGMENT number, only the shapes of that segment are written."
                      (attributes node '("x" "y" "width" "height" "viewBox"
                                         "preserveAspectRatio" "xmlns" "xmlns:xlink"))
                      (write-char #\> out)
-                     (let ((x (or (number node "x") 0d0)) (y (or (number node "y") 0d0))
-                           (w (size node "width" viewport-width))
-                           (h (size node "height" viewport-height))
-                           (saved-opacity opacity))
+                     (let* ((x (or (number node "x") 0d0)) (y (or (number node "y") 0d0))
+                            ;; (the size that a <use> gives wins)
+                            (around (or (second path) node))
+                            (use (and (string= (clairn/dom:element-local-name around) "use")
+                                      around))
+                            (w (size (if (and use (number use "width")) use node)
+                                     "width" viewport-width))
+                            (h (size (if (and use (number use "height")) use node)
+                                     "height" viewport-height))
+                            (saved-opacity opacity))
                        (setf opacity (* opacity (own-opacity node)))
                        (transformed
                         node
@@ -1000,7 +1042,7 @@ with a viewBox (and the svg has none): that viewBox."
     (let ((use (clairn/dom:find-element
                 element (lambda (e) (string= (clairn/dom:element-local-name e) "use")))))
       (when use
-        (let ((target (svg-use-target (clairn/dom:node-document element) use)))
+        (let ((target (svg-use-target use)))
           (and target (clairn/dom:get-attribute target "viewBox")))))))
 
 (defun svg-file-element (octets)
@@ -1013,6 +1055,28 @@ with a viewBox (and the svg has none): that viewBox."
      (clairn/dom:find-element
       document
       (lambda (e) (string= (clairn/dom:element-local-name e) "svg")))) (error () nil)))
+
+(defun svg-file-document (octets url)
+  "The document of the SVG file in OCTETS, from URL, for the <use>s of other
+documents; NIL on failure.  Its style sheets apply to it alone
+(SVG-CSS-DECLARATIONS)."
+  (let ((svg (svg-file-element octets)))
+    (when svg
+      (let ((document (clairn/dom:node-document svg)))
+        (setf (clairn/dom:document-url document) (clairn/url:parse-url url)
+              (getf (clairn/dom:node-plist document) :svg-file) t
+              (getf (clairn/dom:node-plist document) :svg-css-engine)
+              (svg-file-css-engine svg))
+        document))))
+
+(defun svg-file-resources (element)
+  "What the content of the SVG file of ELEMENT may refer to with url(#id)."
+  (clairn/dom:find-elements
+   (clairn/dom:node-document element)
+   (lambda (e)
+     (member (clairn/dom:element-local-name e)
+             '("linearGradient" "radialGradient" "pattern" "clipPath" "mask" "filter" "marker")
+             :test #'string=))))
 
 (defun svg-file-with-uses-expanded (octets)
   "The SVG file in OCTETS written again with every <use> replaced; NIL on

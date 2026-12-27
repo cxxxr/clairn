@@ -30,7 +30,7 @@
            #:page-paint-dirty #:page-response #:page-scripting #:page-scroll-x #:page-scroll-y
            #:page-sheets-dirty #:page-style-dirty #:page-url #:page-width #:page-window #:paint-page
            #:refresh-scroll-states #:resolve-url #:response-document-text #:response-mime-type
-           #:restyle-page #:save-download #:svg-element-image #:svg-image-at-scale
+           #:restyle-page #:save-download #:svg-element-image #:svg-file-target #:svg-image-at-scale
            #:timeline-progress #:with-cv-selection #:xml-response-text)
   ;; Forward declarations: this file uses these first; their definitions are in
   ;; scripting.lisp, native.lisp, fonts.lisp, media.lisp, svg-text.lisp, svg-image.lisp
@@ -41,7 +41,7 @@
            #:install-native-hook #:load-page-with-scripts #:load-static-frames #:load-web-fonts
            #:note-scroll-timelines #:page-flush #:restore-scriptless-form-state
            #:schedule-animation-tick #:svg-css-mask #:svg-file-viewports-image #:svg-has-image-p
-           #:svg-image-url #:svg-markup #:svg-multiply #:svg-octets-search #:svg-scale-clip
+           #:svg-file-document #:svg-image-href #:svg-image-url #:svg-markup #:svg-multiply #:svg-octets-search #:svg-scale-clip
            #:svg-segments-affordable-p #:svg-segments-image))
 (in-package :clairn/browser/loader)
 
@@ -1923,6 +1923,48 @@ CONTROLLED-RESPONSE), not fetched; NIL for a network error."
   (when (> (hash-table-count *svg-sources*) 2000) (clrhash *svg-sources*))
   (setf (gethash image *svg-sources*) octets))
 
+(defvar *svg-file-cache* (make-hash-table :test 'equal)
+  "URL string (without a fragment) -> the document of the SVG file that a
+<use> refers to, or :FAILED.")
+
+(defun svg-file-url (element href)
+  "The URL (with its fragment) of the element of another file that HREF of
+the <use> ELEMENT names, or NIL.  As Chrome: only a file of the same origin."
+  (unless (or (zerop (length href)) (char= (char href 0) #\#))
+    (let* ((document (clairn/dom:node-document element))
+           (url (resolve-url document href))
+           (own (clairn/dom:document-url document)))
+      (and url (clairn/url:url-p own)
+           (member (clairn/url:url-scheme url) '("http" "https") :test #'string=)
+           (string= (clairn/url:url-origin url) (clairn/url:url-origin own))
+           (plusp (length (clairn/url:url-fragment url)))
+           url))))
+
+(defun svg-file-target (element href)
+  "The element of another SVG file that HREF of the <use> ELEMENT names,
+when the file is loaded (LOAD-SVG-FILES); or NIL."
+  (let* ((url (svg-file-url element href))
+         (document (and url (gethash (clairn/url:url-string url :fragment nil)
+                                     *svg-file-cache*))))
+    (and document (not (eq document :failed))
+         (clairn/dom:get-element-by-id document (clairn/url:url-fragment url)))))
+
+(defun load-svg-files (document urls)
+  "Fetch and parse the SVG files at URLS (strings) that <use> elements of
+DOCUMENT refer to, those not loaded yet."
+  (dolist (url (remove-if (lambda (url) (gethash url *svg-file-cache*)) urls))
+    (let ((response (multiple-value-bind (response handled)
+                        (controlled-response document url "image")
+                      (if handled
+                          response
+                          (fetch-image-resource url (clairn/dom:document-url document)
+                                                (document-site-for-cookies document))))))
+      (setf (gethash url *svg-file-cache*)
+            (or (and response
+                     (< (clairn/net:response-status response) 400)
+                     (svg-file-document (clairn/net:response-body response) url))
+                :failed)))))
+
 (defun svg-image-at-scale (image width height)
   "The SVG file that IMAGE was decoded from rasterized at WIDTH x HEIGHT
 px (cached), as it is drawn; NIL when IMAGE is not of an SVG file or is
@@ -2050,6 +2092,7 @@ not inside a root."
                                     (coerce (page-height page) 'double-float)))
   (let ((document (page-document page))
         (urls '())                    ; (URL-string . referrer or NIL)
+        (svg-files '())               ; the URLs of the files <use> refers to
         ;; the document, then the shadow trees found in it (their elements
         ;; are not its descendants)
         (roots '()) (singles '())
@@ -2075,6 +2118,12 @@ not inside a root."
           ;; (svg-image.lisp: drawn on the picture of the <svg>)
           (let ((url (svg-image-url node document)))
             (when url (pushnew (list url) urls :test #'string= :key #'car))))
+        (when (and (eq (clairn/dom:element-namespace node) :svg)
+                   (string= (clairn/dom:element-local-name node) "use"))
+          (let ((url (svg-file-url node (or (svg-image-href node) ""))))
+            (when url
+              (pushnew (clairn/url:url-string url :fragment nil) svg-files
+                       :test #'string=))))
         (let ((style (clairn/dom:element-style node)))
           (unless (eq style last-style)
             (setf last-style style
@@ -2096,6 +2145,7 @@ not inside a root."
                 ;; (a part is looked at itself too)
                 (when (clairn/dom:element-p root) (visit root))
                 (clairn/dom:do-descendants (node root) (visit node)))))
+    (load-svg-files document svg-files)
     (let ((new (remove-if (lambda (url)
                             (or (gethash (car url) *image-cache*)
                                 ;; (the service worker of the document answers it)
