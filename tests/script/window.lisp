@@ -1074,6 +1074,19 @@ test window for the URL and pushes it on the list in the cons OPENED."
     (is-equal '(nil) (parse "x; url=a.html"))
     (is-equal '(nil) (parse "3 a.html"))))
 
+(deftest outer-tree-rules-win-over-host-rules
+  ;; CSS Cascade (#341): the normal rules of the tree that the host is in win
+  ;; over :host of its own tree, whatever the specificity; those of ::slotted
+  ;; are between the two; !important ones the other way around
+  (js-all "<!doctype html><style>x-a { height: 36px } x-c { height: 30px !important }</style><body><x-a id=a></x-a><x-c id=c></x-c><x-o id=o></x-o><x-w id=w><x-s id=s></x-s></x-w></body>"
+    "function tree(e, css, html) { const r = e.attachShadow({mode: 'open'}), s = new CSSStyleSheet(); s.replaceSync(css); r.adoptedStyleSheets = [s]; r.innerHTML = html || '<slot></slot>'; return r }
+function g(e) { const c = getComputedStyle(e); return c.height + ' ' + c.width }
+tree(a, ':host { display: block; height: 48px; width: 50px }'); tree(c, ':host { display: block; height: 48px !important; width: 50px }');
+var inner = tree(o, 'x-b { height: 36px }', '<x-b></x-b>').firstChild; tree(inner, ':host { display: block; height: 48px; width: 48px }');
+tree(w, '::slotted(x-s) { display: block; height: 20px }'); tree(s, ':host { height: 40px; width: 40px }');
+[a, c, inner, s].map(g).join()"
+    "36px 50px,48px 50px,36px 48px,20px 40px"))
+
 (deftest dynamic-import-resolves-in-a-task
   ;; as Chrome (#337): the promise of import() is settled after the
   ;; microtasks that were queued, also for a module that is loaded; a

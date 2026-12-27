@@ -5048,6 +5048,19 @@ es.onerror = () => log.push('error');</script>")))
                 (browser-js browser "log.sort().join()")))))
 
 #-(and clysm (not clysm-native))
+(deftest background-svg-with-only-proportions
+  ;; as Chrome (#341): an SVG file with a viewBox and no size is as large
+  ;; as fits in the background area, not as large as its viewBox
+  (flet ((pixels (attributes)
+           (let ((browser (open-test-browser
+                           (format nil "<!doctype html><body style='margin:0'><div style='width:60px;height:40px;background:url(\"data:image/svg+xml,<svg xmlns=%2522http://www.w3.org/2000/svg%2522 ~A><rect fill=%2522blue%2522 width=%25222%2522 height=%25222%2522/></svg>\")'>"
+                                   attributes))))
+             (loop for x in '(5 15 25 35 45)
+                   collect (if (= (window-pixel browser x 5) #x0000ff) 1 0)))))
+    (is-equal '(1 1 0 0 1) (pixels "viewBox=%25220 0 4 4%2522"))
+    (is-equal '(1 0 1 0 1) (pixels "width=%252220%2522 viewBox=%25220 0 4 4%2522"))))
+
+#-(and clysm (not clysm-native))
 (deftest a-use-of-another-svg-file
   ;; #340: <use> draws an element of another file of the same origin, with
   ;; the resources and the style sheet of that file; the custom properties

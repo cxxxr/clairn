@@ -5,7 +5,7 @@
   (:use :cl :clairn/util)
   (:import-from :clairn/browser/loader #:*svg-css-engine* #:*svg-root-box* #:*viewport-for-images*
                 #:element-image-source #:expand-svg-file #:svg-css-mask #:svg-element-image
-                #:svg-file-document #:svg-file-target #:svg-file-viewports-image #:svg-has-image-p #:svg-markup #:svg-multiply
+                #:svg-file-document #:svg-file-proportions #:svg-file-target #:svg-file-viewports-image #:svg-has-image-p #:svg-markup #:svg-multiply
                 #:svg-octets-search #:svg-scale-clip #:svg-segments-affordable-p
                 #:svg-segments-image)
   (:import-from :clairn/css)
@@ -1114,14 +1114,35 @@ file: its attributes, else the size of its viewBox, else 300 x 150."
                 (and (= (length view-box) 4) (fourth view-box))
                 150))))
 
+(defun svg-file-root (octets)
+  "The root element of the SVG file in OCTETS, of which only the start tag
+is read; or NIL."
+  (let* ((start (svg-octets-search "<svg" octets))
+         (end (and start (position (char-code #\>) octets :start start))))
+    (and end (svg-file-element (subseq octets start (1+ end))))))
+
+(defun svg-file-proportions (octets)
+  "When the root element of the SVG file in OCTETS has a viewBox but lacks
+a width or a height (or has it in percent): (values ratio width height),
+those it lacks NIL.  Else NIL."
+  (let* ((root (svg-file-root octets))
+         (view-box (and root (svg-numbers (or (clairn/dom:get-attribute root "viewBox") ""))))
+         (aspect (and root (clairn/dom:get-attribute root "preserveAspectRatio"))))
+    (when (and (= (length view-box) 4) (plusp (third view-box)) (plusp (fourth view-box))
+               (not (and aspect (search "none" aspect))))
+      (flet ((given (name)
+               (let ((value (clairn/dom:get-attribute root name)))
+                 (and value (not (find #\% value)) (svg-length value 16d0)))))
+        (let ((width (given "width")) (height (given "height")))
+          (unless (and width height)
+            (values (/ (coerce (third view-box) 'double-float) (fourth view-box))
+                    width height)))))))
+
 (defun svg-file-stretched-p (octets to-width to-height)
   "True when a rasterizer that stretches the viewBox of the SVG file in
 OCTETS to TO-WIDTH x TO-HEIGHT px (NIL: its size) would distort it: they
 are not of the same proportions."
-  (let* ((start (svg-octets-search "<svg" octets))
-         (end (and start (position (char-code #\>) octets :start start)))
-         ;; (the start tag alone is read)
-         (root (and end (svg-file-element (subseq octets start (1+ end)))))
+  (let* ((root (svg-file-root octets))
          (view-box (and root (svg-numbers
                               (or (clairn/dom:get-attribute root "viewBox") "")))))
     (when (and (= (length view-box) 4) (plusp (third view-box)) (plusp (fourth view-box)))

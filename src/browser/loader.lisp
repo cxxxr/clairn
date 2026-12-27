@@ -41,7 +41,7 @@
            #:install-native-hook #:load-page-with-scripts #:load-static-frames #:load-web-fonts
            #:note-scroll-timelines #:page-flush #:restore-scriptless-form-state
            #:schedule-animation-tick #:svg-css-mask #:svg-file-viewports-image #:svg-has-image-p
-           #:svg-file-document #:svg-image-href #:svg-image-url #:svg-markup #:svg-multiply #:svg-octets-search #:svg-scale-clip
+           #:svg-file-document #:svg-file-proportions #:svg-image-href #:svg-image-url #:svg-markup #:svg-multiply #:svg-octets-search #:svg-scale-clip
            #:svg-segments-affordable-p #:svg-segments-image))
 (in-package :clairn/browser/loader)
 
@@ -1919,9 +1919,25 @@ CONTROLLED-RESPONSE), not fetched; NIL for a network error."
 (defvar *svg-scaled-cache* (make-hash-table :test 'equal)
   "(image width height) -> that image's SVG file rasterized at the size.")
 
+(defvar *svg-proportions* (make-hash-table :test 'eq)
+  "Decoded image -> the values of SVG-FILE-PROPORTIONS for its SVG file.")
+
 (defun note-svg-source (image octets)
-  (when (> (hash-table-count *svg-sources*) 2000) (clrhash *svg-sources*))
+  (when (> (hash-table-count *svg-sources*) 2000)
+    (clrhash *svg-sources*)
+    (clrhash *svg-proportions*))
   (setf (gethash image *svg-sources*) octets))
+
+(defun svg-image-proportions (image)
+  "The values of SVG-FILE-PROPORTIONS for the SVG file that IMAGE was
+decoded from; NIL when it is not of one."
+  (let ((octets (gethash image *svg-sources*)))
+    (when octets
+      (multiple-value-bind (known found) (gethash image *svg-proportions*)
+        (values-list (if found
+                         known
+                         (setf (gethash image *svg-proportions*)
+                               (multiple-value-list (svg-file-proportions octets))))))))) ; (media.lisp)
 
 (defvar *svg-file-cache* (make-hash-table :test 'equal)
   "URL string (without a fragment) -> the document of the SVG file that a
@@ -2386,6 +2402,7 @@ canvases...); LIVE is bound to whether its animations move."
           (clairn/paint:*svg-image* #'svg-element-image)
           (clairn/paint:*svg-mask* #'svg-css-mask)
           (clairn/paint:*image-at-scale* #'svg-image-at-scale)
+          (clairn/paint:*svg-proportions* #'svg-image-proportions)
           (*svg-css-engine* (page-engine ,page))   ; (svg-paint.lisp)
           (clairn/paint:*frame-items* #'frame-display-list)
           (clairn/paint:*canvas-image* #'clairn/script:element-canvas-image)
