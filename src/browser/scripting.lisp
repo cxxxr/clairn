@@ -635,6 +635,7 @@ NIL when DETAIL does not tell (any state)."
     (:active '("active"))
     (:focus '("focus" "focus-visible"))
     (:focus-within '("focus-within"))
+    (:defined '("defined"))
     (t nil)))
 
 (defparameter *non-state-pseudo-classes*
@@ -823,7 +824,7 @@ document dirty.  DETAIL and OLD: see PAGE-INVALIDATE."
                   (clairn/dom:element-p node)
                   ;; (:focus-within: a change of the focus is seen by
                   ;; the ancestors; a change of the hover state is not)
-                  (not (and (eq kind :state) (not (member detail '(:hover :focus-within)))
+                  (not (and (eq kind :state) (not (member detail '(:hover :focus-within :defined)))
                             (eq (getf features :focus-within) t)))
                   (if (and (not (member kind '(:tree :style))) (getf features :siblings))
                       ;; the siblings after it may depend on it

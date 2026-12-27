@@ -599,12 +599,13 @@ of a tree are computed.")
 
 (defun same-attributes-p (a b)
   "True when the elements A and B have the same name, attributes and state
-(the bits of :hover ..., the marks of :popover-open and :modal)."
+(the bits of :hover ..., the marks of :popover-open, :modal and :defined)."
   (and (eq (clairn/dom:element-local-name a) (clairn/dom:element-local-name b))
        (= (clairn/dom:element-state a) (clairn/dom:element-state b))
        (let ((pa (clairn/dom:node-plist a)) (pb (clairn/dom:node-plist b)))
          (and (eq (and (getf pa :popover-open) t) (and (getf pb :popover-open) t))
-              (eq (and (getf pa :modal) t) (and (getf pb :modal) t))))
+              (eq (and (getf pa :modal) t) (and (getf pb :modal) t))
+              (eq (and (getf pa :custom) t) (and (getf pb :custom) t))))
        (eq (clairn/dom:element-namespace a) (clairn/dom:element-namespace b))
        (equal (clairn/dom:element-prefix a) (clairn/dom:element-prefix b))
        (let ((as (clairn/dom:element-attributes a)) (bs (clairn/dom:element-attributes b)))

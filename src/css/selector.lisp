@@ -237,6 +237,21 @@ Returns A, B and the rest (the values after \"of\", or NIL); NIL if invalid."
   (and (element-name-in element '("a" "area"))
        (clairn/dom:get-attribute element "href")))
 
+(defun defined-p (element)
+  "False for a custom element (by its name or its is attribute) that no
+script defined (clairn/script marks those that were upgraded)."
+  (or (not (eq (clairn/dom:element-namespace element) :html))
+      (and (getf (clairn/dom:node-plist element) :custom) t)
+      (let ((name (clairn/dom:element-local-name element)))
+        (if (find #\- name)
+            ;; (names with a hyphen that are not those of custom elements)
+            (and (member name '("annotation-xml" "color-profile" "font-face" "font-face-src"
+                                "font-face-uri" "font-face-format" "font-face-name"
+                                "missing-glyph")
+                         :test #'string=)
+                 t)
+            (not (clairn/dom:has-attribute element "is"))))))
+
 (defun form-control-p (element)
   (element-name-in element '("input" "button" "select" "textarea" "optgroup" "option"
                              "fieldset")))
@@ -717,7 +732,8 @@ NIL when it is not known or malformed."
       ((string= name "default")
        (pure (simple (lambda (e) (or (clairn/dom:has-attribute e "checked")
                                      (clairn/dom:has-attribute e "selected"))))))
-      ((string= name "defined") (pure (simple (constantly t))))
+      ;; (pure: the sharing compares the marks of the upgraded elements)
+      ((string= name "defined") (pure (simple #'defined-p)))
       ((string= name "open")
        (pure (simple (lambda (e) (clairn/dom:has-attribute e "open")))))
       ((string= name "popover-open")

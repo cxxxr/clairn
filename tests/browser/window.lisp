@@ -4932,3 +4932,13 @@ es.onerror = () => log.push('error');</script>")))
     (clairn/browser:browser-event browser '(:mouse-down 20 110))
     (clairn/browser:browser-event browser '(:mouse-up 20 110))
     (is-equal "true" (browser-js browser "String(document.querySelector('details').open)"))))
+
+#-(and clysm (not clysm-native))
+(deftest defined-pseudo-class
+  ;; :defined: not a custom element that no script defined yet
+  (let ((browser (open-test-browser
+                  "<!doctype html><style>x-a:not(:defined){display:none}</style><x-a id=a>a</x-a><p id=p is=x-p>p</p><i id=i>i</i>")))
+    (is-equal "none false false true"
+              (browser-js browser "[getComputedStyle(a).display, a.matches(':defined'), p.matches(':defined'), i.matches(':defined')].join(' ')"))
+    (is-equal "inline true"
+              (browser-js browser "customElements.define('x-a', class extends HTMLElement {}); [getComputedStyle(a).display, a.matches(':defined')].join(' ')"))))
